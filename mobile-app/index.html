@@ -378,7 +378,7 @@
               tagName === "SCRIPT" &&
               (
                 source.includes(
-                  "/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&efficiencyMobile=20261030-entry-fix-v2&smpDispatch=20261201-v1"
+                  "/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&efficiencyMobile=20261030-entry-fix-v2&smpDispatch=20261201-v7"
                 ) ||
                 source.includes(
                   "/maintenance/shift-log-navigation.js"
@@ -983,7 +983,7 @@
   <link rel="stylesheet" href="/maintenance/bed-ash-mobile-week-month-nav-v1.css?v=20260903-v1">
   <link
     rel="preload"
-    href="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v1"
+    href="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7"
     as="script"
   >
 
@@ -1078,7 +1078,7 @@
     defer
   ></script>
   <script
-    src="/maintenance/main-floating-notification-dock.js?v=20260902-mobile-notification-center-v1-3-r1"
+    src="/maintenance/main-floating-notification-dock.js?v=20260902-mobile-notification-center-v1-3-r1&amp;smpToday=20261201-v7"
     defer
   ></script>
   <script
@@ -1102,12 +1102,14 @@
 <!-- GS_MOBILE_MENU_COMPACT_V1_CSS -->
 <link rel="stylesheet" href="/assets/mobile-menu-compact-v1.css?v=20261021-v1">
 <!-- GS_EFFICIENCY_MOBILE_ENTRY_FIX_V2: actual authenticated mobile entry -->
-<link rel="stylesheet" href="/maintenance/efficiency-mobile-menu-v1.css?v=20261030-detail-v4&amp;smpDispatch=20261201-v1">
-<script src="/maintenance/efficiency-mobile-menu-v1.js?v=20261030-detail-v4&amp;smpDispatch=20261201-v1" defer></script>
+<link rel="stylesheet" href="/maintenance/efficiency-mobile-menu-v1.css?v=20261030-detail-v4&amp;smpDispatch=20261201-v7">
+<script src="/maintenance/efficiency-mobile-menu-v1.js?v=20261030-detail-v4&amp;smpDispatch=20261201-v7" defer></script>
 <!-- SMP_DISPATCH_V1 -->
-<link rel="stylesheet" href="/efficiency/smp-dispatch.css?v=20261201-v6">
+<link rel="stylesheet" href="/efficiency/smp-dispatch.css?v=20261201-v7">
 <script src="/efficiency/smp-dispatch-model.js?v=20261201-v1" defer></script>
-<script src="/efficiency/smp-dispatch.js?v=20261201-v6" defer></script>
+<link rel="stylesheet" href="/efficiency/smp-today.css?v=20261201-v7">
+<script src="/efficiency/smp-today.js?v=20261201-v7" defer></script>
+<script src="/efficiency/smp-dispatch.js?v=20261201-v7" defer></script>
 
 </head>
 
@@ -6025,6 +6027,14 @@
     <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 20V12M12 20V4M18 20V8M3 20h18" /></svg></span>
     <span class="efficiency-team-tab__label">혼소율</span>
   </button>
+  <!-- SMP 감발 검토 -->
+  <button type="button" class="efficiency-team-tab" id="efficiencySmpDispatchTab"
+    data-efficiency-tab="smp-dispatch" role="tab" aria-selected="false"
+    aria-controls="efficiencySmpDispatchView">
+    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M7 9l4 3 4-6 5 3" /></svg></span>
+    <span class="efficiency-team-tab__label">SMP 감발 검토</span>
+  </button>
+
   <button type="button" class="efficiency-team-tab" id="efficiencySolidFuelTab"
     data-efficiency-tab="solid-fuel" role="tab" aria-selected="false"
     aria-controls="efficiencySolidFuelView" tabindex="-1">
@@ -6076,14 +6086,6 @@
     </span>
 
 
-  </button>
-
-  <!-- SMP 감발 검토 -->
-  <button type="button" class="efficiency-team-tab" id="efficiencySmpDispatchTab"
-    data-efficiency-tab="smp-dispatch" role="tab" aria-selected="false"
-    aria-controls="efficiencySmpDispatchView">
-    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4v16h16M7 9l4 3 4-6 5 3" /></svg></span>
-    <span class="efficiency-team-tab__label">SMP 감발 검토</span>
   </button>
 
   <!-- ARM ROLL BOX -->
@@ -15904,7 +15906,7 @@
 </script>
 
 <script
-  src="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v1"
+  src="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7"
   onload="window.__markMobileAppBootResourceV13?.('sharedScript',true)"
   onerror="window.__setMobileAppBootStageV13?.('shared-script-error','업무일지 프로그램을 불러오지 못했습니다.');window.__showMobileAppBootRecoveryV13?.('업무일지 프로그램을 불러오지 못했습니다. 다시 시도해 주세요.')"
 ></script>

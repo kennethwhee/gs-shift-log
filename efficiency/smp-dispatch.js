@@ -10,7 +10,7 @@
   const source = date => 'https://kpx.or.kr/smpInland.es?mid=a10404080100&device=pc&issue_date=' + encodeURIComponent(date);
   const SETTINGS_KEY = 'gs:smp-dispatch:settings:v3';
   let controller = null;
-  root.GSSmpDispatch = { selectView: view => controller?.selectView(view) };
+  root.GSSmpDispatch = { selectView: view => controller?.selectView(view), selectDate: date => controller?.selectDate(date) };
   function init() {
     const panel = document.getElementById('efficiencySmpDispatchView');
     const modal = document.getElementById('efficiencyTeamModal');
@@ -136,7 +136,7 @@
         throw new Error('선택한 날짜의 24시간 SMP 응답을 확인하지 못했습니다.');
       }
     }
-    async function load() {
+    async function load(refresh = false) {
       cancel(); resetData(); render();
       const date = $('date').value;
       panel.querySelectorAll('[data-smp-offset]').forEach(button => button.setAttribute('aria-pressed', String(date === M.shiftDate(today(), Number(button.dataset.smpOffset)))));
@@ -150,11 +150,15 @@
       let timedOut = false;
       const timer = root.setTimeout(() => { timedOut = true; request.abort(); }, 35000);
       try {
-        const response = await root.fetch('/api/smp-hourly?date=' + encodeURIComponent(date), {
-          method:'GET',headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:request.signal
-        });
-        const payload = await response.json();
-        if (!response.ok || payload?.ok !== true) throw new Error(payload?.message || 'SMP를 불러오지 못했습니다. 다시 조회를 눌러 주세요.');
+        let payload;
+        if (root.GSSmpToday) payload = await root.GSSmpToday.readDay(date, { refresh });
+        else {
+          const response = await root.fetch('/api/smp-hourly?date=' + encodeURIComponent(date), {
+            method:'GET',headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store',signal:request.signal
+          });
+          payload = await response.json();
+          if (!response.ok || payload?.ok !== true) throw new Error(payload?.message || 'SMP를 불러오지 못했습니다. 다시 조회를 눌러 주세요.');
+        }
         validate(payload,date);
         if (request.signal.aborted) throw new DOMException('Search cancelled','AbortError');
         if (state.sequence !== sequence || $('date').value !== date || !visible()) return;
@@ -176,7 +180,7 @@
       const button = event.target.closest('button');
       if (!button || !panel.contains(button)) return;
       if (button.hasAttribute('data-smp-offset')) { $('date').value = M.shiftDate(today(),Number(button.dataset.smpOffset)); void load(); }
-      else if (button.hasAttribute('data-smp-refresh')) void load();
+      else if (button.hasAttribute('data-smp-refresh')) void load(true);
       else if (button.hasAttribute('data-smp-reset')) {
         panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = M.DEFAULTS[input.dataset.smpParam]; }); updateConditions();
       }
@@ -189,9 +193,13 @@
         $('settings-note').textContent='입력한 조건은 이 브라우저에 저장됩니다. 현재 원가와 운전조건을 확인해 주세요.';
       }
       catch (_) { $('settings-note').textContent='입력값과 브라우저 저장 설정을 확인해 주세요. 올바른 조건을 입력하면 다시 계산됩니다.'; }
+      root.GSSmpToday?.setConditions(params());
     }
     panel.querySelectorAll('[data-smp-param]').forEach(input => input.addEventListener('input',updateConditions));
-    controller = { selectView(view) {
+    controller = { selectDate(date) {
+      if (!M.validDate(date) || $('date').value === date) return;
+      cancel(); $('date').value = date; resetData(); render();
+    }, selectView(view) {
       if (view !== 'smp-dispatch') {
         if (state.request) { cancel(); $('status').textContent = '조회를 중단했습니다. 메뉴를 열면 다시 분석합니다.'; }
         return;

@@ -111,7 +111,7 @@
   .smp-plans .smp-section-heading { flex-wrap: wrap; gap: 3px; }
 }
 @media (max-width: 768px) {
-  html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; order: 7 !important; min-width: 0 !important; min-height: 48px !important; height: auto !important; gap: 2px !important; padding: 5px !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; order: 3 !important; min-width: 0 !important; min-height: 48px !important; height: auto !important; gap: 2px !important; padding: 5px !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__label { font-size: 14px !important; white-space: nowrap !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__icon { width: 17px !important; height: 17px !important; }
   #efficiencySmpDispatchView.is-active { padding: 10px !important; overflow-x: hidden !important; }

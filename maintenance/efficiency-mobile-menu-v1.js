@@ -7,8 +7,8 @@
     settings: '/api/cofiring-calculation-settings'
   });
   const FUELS = [['coal', 'Coal'], ['bio', 'Bio'], ['organic', '유기성'], ['manure', '축분']];
-  const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyCofiringMonitorTab', 'efficiencySolidFuelTab',
-    'efficiencyAuxiliaryMaterialsTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab', 'efficiencySmpDispatchTab'];
+  const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyCofiringMonitorTab', 'efficiencySmpDispatchTab',
+    'efficiencySolidFuelTab', 'efficiencyAuxiliaryMaterialsTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab'];
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
     char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;

@@ -25,10 +25,10 @@
   }
   html body #efficiencyTeamModal #efficiencyLimestoneTab { order: 1 !important; }
   html body #efficiencyTeamModal #efficiencyCofiringMonitorTab { order: 2 !important; color: #3e648d !important; background: #eaf2fb !important; border: 1px solid #c5d9ef !important; }
-  html body #efficiencyTeamModal #efficiencySolidFuelTab { order: 3 !important; color: #527240 !important; background: #edf4e8 !important; border: 1px solid #cfdfc4 !important; }
-  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsTab { order: 4 !important; }
-  html body #efficiencyTeamModal #efficiencyBedAshDischargeTab { order: 5 !important; }
-  html body #efficiencyTeamModal #efficiencyArmRollTab { order: 6 !important; }
+  html body #efficiencyTeamModal #efficiencySolidFuelTab { order: 4 !important; color: #527240 !important; background: #edf4e8 !important; border: 1px solid #cfdfc4 !important; }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsTab { order: 5 !important; }
+  html body #efficiencyTeamModal #efficiencyBedAshDischargeTab { order: 6 !important; }
+  html body #efficiencyTeamModal #efficiencyArmRollTab { order: 7 !important; }
   html body #efficiencyTeamModal :is(#efficiencyCofiringMonitorTab, #efficiencySolidFuelTab)[aria-selected="true"] { border-color: currentColor !important; box-shadow: inset 0 0 0 1px currentColor !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs .efficiency-team-tab__label { min-width: 0 !important; font-size: 12px !important; line-height: 1.4 !important; white-space: nowrap !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs .efficiency-team-tab__icon,
