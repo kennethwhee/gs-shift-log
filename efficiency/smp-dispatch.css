@@ -17,12 +17,8 @@
 .smp-heading { margin-bottom: 18px; align-items: flex-start; }
 .smp-heading p, .smp-note { color: #5a6e84; font-size: 14px; }
 .smp-heading a { flex: 0 0 auto; color: #355f8c; font-size: 14px; padding: 6px 0; text-underline-offset: 3px; }
-.smp-source-modes { display: flex; gap: 7px; margin: 0 0 10px; }
-.smp-file-tools { padding: 12px; margin: 0 0 14px; border: 1px solid #cddfec; border-radius: 8px; background: #f3f8fc; }
-.smp-file-tools > div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
-.smp-file-tools [data-smp-file-status] { color: #3b5d7e; font-size: 14px; overflow-wrap: anywhere; }
-.smp-file-tools p { color: #5c7187; font-size: 14px; margin: 8px 0 0; }
 .smp-toolbar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.smp-toolbar > .smp-primary { min-height: 50px; }
 .smp-date-label { display: grid; gap: 5px; font-size: 14px; }
 .smp-dispatch input { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #c8d5e3; border-radius: 6px; color: #243e5d; background: #fff; font: inherit; font-size: 16px; }
 .smp-date-label input { min-height: 50px; width: 180px; }
@@ -38,6 +34,10 @@
 .smp-summary strong { display: block; font-size: 24px; color: #2c527a; font-weight: 650; font-variant-numeric: tabular-nums; }
 .smp-dispatch strong small { font-size: 12px; margin-left: 5px; font-weight: 400; color: #5a6f84; }
 .smp-settings { padding: 15px; border: 1px solid #d5e0ec; border-radius: 9px; margin-bottom: 16px; background: #fff; }
+.smp-settings > summary { cursor: pointer; color: #355878; font-size: 14px; }
+.smp-settings > summary > [data-smp-conditions] { margin-left: 8px; color: #4d637b; }
+.smp-settings-action { float: right; margin-left: 10px; color: #355f8c; text-decoration: underline; text-underline-offset: 3px; }
+.smp-settings[open] > summary { margin-bottom: 15px; }
 .smp-section-heading { margin-bottom: 10px; }
 .smp-section-heading > span { font-size: 12px; color: #5c7188; }
 .smp-inputs { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 10px; }
@@ -48,6 +48,9 @@
 .smp-settings .smp-note { margin-top: 10px; }
 .smp-message { padding: 14px; background: #f1f5fa; border-radius: 8px; color: #4f657e; margin: 12px 0 !important; }
 .smp-error { color: #9c382d; background: #fff0eb; }
+.smp-awaiting { padding: 20px; border: 1px solid #ccdcec; border-radius: 9px; margin-bottom: 16px; background: #f1f5fa; }
+.smp-awaiting > strong { color: #294b6d; font-size: 21px; }
+.smp-awaiting > p { color: #52677c; font-size: 15px; }
 .smp-verdict { display: flex; justify-content: space-between; gap: 20px; padding: 18px; border-radius: 9px; border: 1px solid #ccdcec; background: #eef4fa; margin-bottom: 16px; }
 .smp-verdict-positive { border-color: #bcd7c7; background: #eef7f1; }
 .smp-verdict strong { display: block; color: #294b6d; font-size: 23px; }
@@ -58,6 +61,9 @@
 .smp-plans { margin: 18px 0; }
 .smp-plan { padding: 14px 16px; margin-top: 10px; border: 1px solid #d8e2ed; border-radius: 9px; background: #fff; }
 .smp-plan.is-selected { border-left: 4px solid #6a9f80; }
+.smp-return-time { color: #316848; font-size: 16px; margin: 10px 0 !important; }
+.smp-hourly-section { margin-top: 15px; }
+.smp-hourly-section > summary { cursor: pointer; font-size: 16px; font-weight: 600; color: #355878; padding: 8px 0; }
 .smp-plan header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .smp-plan header strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .smp-plan header > span { font-size: 14px; color: #586e86; }
@@ -101,6 +107,7 @@
   .smp-heading a { font-size: 13px; }
   .smp-heading p { font-size: 14px; }
   .smp-toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+  .smp-toolbar > .smp-primary { grid-column: 1 / -1; min-height: 40px; }
   .smp-date-label input { width: 100%; }
   .smp-day-buttons { align-self: end; }
   .smp-day-buttons button { min-width: 48px; padding: 5px 8px; }
@@ -112,6 +119,7 @@
   .smp-summary strong { font-size: 21px; }
   .smp-summary strong small { display: block; margin: 0; }
   .smp-settings { padding: 12px; }
+  .smp-settings > summary > [data-smp-conditions] { display: block; margin: 5px 0 0; }
   .smp-inputs { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .smp-verdict { display: block; padding: 14px; }
   .smp-savings { text-align: left; margin-top: 12px; }
