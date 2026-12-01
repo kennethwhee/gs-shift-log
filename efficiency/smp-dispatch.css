@@ -1,6 +1,6 @@
 /* SMP-only layout: controls, decision, schedule, then the always-visible hourly table. */
 #efficiencySmpDispatchView[hidden] { display: none !important; }
-#efficiencySmpDispatchView.is-active { display: block !important; padding: 16px; overflow: auto; }
+#efficiencySmpDispatchView.is-active { display: block !important; padding: 0 16px 16px; overflow: auto; }
 #efficiencyTeamModal #efficiencySmpDispatchTab { color: #334ac0; background: #eef2ff; border: 1px solid #c7d2fe; }
 .smp-dispatch { --smp-ink: #1e293b; --smp-muted: #53627b; --smp-line: #e0e6ee; --smp-blue: #3d56c6; --smp-green: #087566; max-width: 1200px; margin: 0 auto; color: var(--smp-ink); font-family: Pretendard, 'Noto Sans KR', sans-serif; font-size: 16px; line-height: 1.5; }
 .smp-dispatch *, .smp-dispatch *::before, .smp-dispatch *::after { box-sizing: border-box; }
@@ -15,7 +15,7 @@
 .smp-dispatch button.smp-primary { background: var(--smp-blue); color: #fff; border-color: var(--smp-blue); }
 .smp-dispatch button.smp-primary:hover { background: #3048b4; }
 .smp-heading, .smp-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.smp-heading { margin-bottom: 9px; }
+.smp-heading { margin-bottom: 9px; padding-top: 16px; }
 .smp-heading p { margin-top: 2px; color: var(--smp-muted); font-size: 14px; }
 .smp-heading a { flex: 0 0 auto; color: #4a5e9d; font-size: 14px; text-underline-offset: 3px; }
 .smp-controls { position: sticky; top: 0; z-index: 5; padding-top: 3px; background: #fff; }
@@ -39,6 +39,10 @@
 .smp-input-unit { position: relative; display: block; }
 .smp-input-unit input { padding-right: 50px; }
 .smp-input-unit > span { position: absolute; top: 10px; right: 8px; color: #60718b; font-size: 12px; pointer-events: none; }
+.smp-inputs > label.smp-phase-down { color: #9a4b0c; font-weight: 650; }
+.smp-inputs > label.smp-phase-up { color: #1d4ed8; font-weight: 650; }
+.smp-inputs > .smp-phase-down input { border-color: #e4b57b; background: #fffcf7; color: #9a4b0c; }
+.smp-inputs > .smp-phase-up input { border-color: #9eb9ec; background: #f8fbff; color: #1d4ed8; }
 .smp-note { color: var(--smp-muted); font-size: 13px; }
 .smp-settings .smp-note { margin-top: 7px; }
 .smp-status { min-height: 26px; padding: 5px 0 7px; color: var(--smp-muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -64,6 +68,11 @@
 .smp-schedule td::before { display: none; }
 .smp-schedule th:last-child, .smp-schedule td:last-child { text-align: right; }
 .smp-schedule td.smp-plan-profit { color: #087566; }
+.smp-schedule th.smp-phase-down, .smp-schedule td.smp-phase-down { background: #fff6e8; color: #9a4b0c; }
+.smp-schedule th.smp-phase-up, .smp-schedule td.smp-phase-up { background: #eef5ff; color: #1d4ed8; }
+.smp-schedule td.smp-phase-down::before { color: #9a4b0c; }
+.smp-schedule td.smp-phase-up::before { color: #1d4ed8; }
+
 .smp-return-time { display: block; margin-top: 2px; color: var(--smp-muted); font-size: 14px; font-weight: 450; }
 .smp-calculation, .smp-method, .smp-chart-details { margin: 8px 0; color: var(--smp-muted); font-size: 14px; }
 .smp-calculation > summary, .smp-method > summary, .smp-chart-details > summary { cursor: pointer; padding: 4px 0; }
@@ -106,7 +115,7 @@
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__label { font-size: 14px !important; white-space: nowrap !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__icon { width: 17px !important; height: 17px !important; }
   #efficiencySmpDispatchView.is-active { padding: 10px !important; overflow-x: hidden !important; }
-  .smp-heading { gap: 8px; align-items: start; }
+  .smp-heading { gap: 8px; align-items: start; padding-top: 0; }
   .smp-dispatch h3 { font-size: 21px; }
   .smp-heading p { max-width: 25em; }
   .smp-controls { position: static; }

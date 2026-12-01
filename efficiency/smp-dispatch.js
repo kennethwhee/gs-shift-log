@@ -28,7 +28,7 @@
         <div class="smp-inputs">${[
           ['cost','생산원가','원/kWh','0.01',0,10000], ['fullOutput','정상 발전출력','MW','0.01',0.01,10000],
           ['loadPercent','감발 부하','%','0.1',0.1,99.9], ['downMinutes','감발 소요시간','분',1,1,120], ['upMinutes','증발 소요시간','분',1,1,120]
-        ].map(([key,label,unit,step,min,max]) => `<label>${label}<span class="smp-input-unit"><input type="number" inputmode="decimal" data-smp-param="${key}" value="${M.DEFAULTS[key]}" step="${step}" min="${min}" max="${max}" aria-label="${label} (${unit})"><span>${unit}</span></span></label>`).join('')}</div>
+        ].map(([key,label,unit,step,min,max]) => `<label${key === 'downMinutes' ? ' class="smp-phase-down"' : key === 'upMinutes' ? ' class="smp-phase-up"' : ''}>${label}<span class="smp-input-unit"><input type="number" inputmode="decimal" data-smp-param="${key}" value="${M.DEFAULTS[key]}" step="${step}" min="${min}" max="${max}" aria-label="${label} (${unit})"><span>${unit}</span></span></label>`).join('')}</div>
         <p class="smp-note" data-smp-settings-note>입력한 조건은 이 브라우저에 저장됩니다. 현재 원가와 운전조건을 확인해 주세요.</p>
       </details>
       <p class="smp-status" data-smp-status role="status" aria-live="polite">날짜별 SMP를 자동으로 불러옵니다.</p>
@@ -38,7 +38,7 @@
         <div class="smp-hourly-grid">${[0,12].map(start => `<div class="smp-hourly-scroll"><table class="smp-hourly"><caption class="smp-sr-only">${start===0?'00:00~12:00':'12:00~24:00'} SMP와 생산원가 비교</caption><thead><tr><th scope="col">적용 시간</th><th scope="col">SMP</th><th scope="col">원가 차이</th></tr></thead><tbody data-smp-hours="${start}"></tbody></table></div>`).join('')}</div>
         <p class="smp-note">원가 차이 = SMP − 생산원가. 원가 미만 시간대는 주황색으로 표시합니다.</p>
       </section>
-      <details class="smp-chart-details"><summary>SMP 그래프</summary><div data-smp-chart></div></details>
+      <details class="smp-chart-details" open><summary>SMP 그래프</summary><div data-smp-chart></div></details>
       <details class="smp-method"><summary>계산 기준</summary><p>시간별 SMP와 생산원가, 감발·증발 소요시간을 비교해 정상운전 대비 예상 이익이 가장 큰 구간을 찾습니다. 원가 미만이어도 부하변동 손실이 더 크면 정상운전 유지로 표시합니다.</p>
         <p>당일 00:00과 24:00은 정상출력으로 두고 시작 시각을 1분 단위로 비교합니다. 여러 감발 구간은 운전시간이 겹치지 않도록 선택합니다.</p>
         <p>예상 이익은 발전출력 차이 기준입니다. 소내전력 변화, 열판매, REC, 재기동 비용은 포함하지 않습니다.</p><p>공식 단가는 전력거래소가 공개한 24시간 자료만 사용합니다. 미공개 자료나 빈 값을 0원으로 계산하지 않습니다.</p></details>
@@ -110,9 +110,9 @@
         const c = calculation, selected = c.blocks.filter(b => b.selected);
         $('result').innerHTML = `<section class="smp-verdict${selected.length ? ' smp-verdict-positive' : ''}" aria-label="감발 판단과 예상 이익"><div><span>감발 판단</span><strong>${selected.length ? '계산상 감발 유리' : '정상운전 유지'}</strong><p>${selected.length ? '부하변동 손실을 반영한 결과입니다.' : c.belowCostHours ? '부하변동 손실을 반영하면 감발 이익이 없습니다. 감발 운전시간 없음.' : '생산원가보다 낮은 시간대가 없습니다. 감발 운전시간 없음.'}</p></div><div class="smp-savings"><span>정상운전 대비 예상 이익</span><strong>${format(c.savings,0)}<small>원</small></strong><p>${selected.length > 1 ? selected.length+'개 구간 합계' : '부하변동 손실 차감 후'}</p></div></section>
           ${selected.length ? `<section class="smp-plans"><div class="smp-section-heading"><h4>${escape(state.loadedDate)} 감발 운전 시간</h4><span>정상 ${format(p.fullOutput)}MW, 감발 ${format(c.reducedOutput)}MW</span></div>
-            <div class="smp-schedule-scroll"><table class="smp-schedule"><caption class="smp-sr-only">감발 진행, 감발 부하 유지, 증발과 정상출력 복귀, 구간별 예상 이익</caption><thead><tr><th scope="col">감발 진행</th><th scope="col">감발 부하 유지</th><th scope="col">증발 진행</th><th scope="col">정상출력 복귀</th><th scope="col">예상 이익</th></tr></thead><tbody>${selected.map(block=>{
+            <div class="smp-schedule-scroll"><table class="smp-schedule"><caption class="smp-sr-only">감발 진행, 감발 부하 유지, 증발과 정상출력 복귀, 구간별 예상 이익</caption><thead><tr><th scope="col" class="smp-phase-down">감발 진행</th><th scope="col">감발 부하 유지</th><th scope="col" class="smp-phase-up">증발 진행</th><th scope="col" class="smp-phase-up">정상출력 복귀</th><th scope="col">예상 이익</th></tr></thead><tbody>${selected.map(block=>{
               const plan=block.selected;
-              return `<tr><td data-label="감발 진행">${M.clock(plan.downStart)}~${M.clock(plan.downEnd)}</td><td data-label="감발 부하 유지">${plan.upStart===plan.downEnd?'별도 유지 구간 없음':M.clock(plan.downEnd)+'~'+M.clock(plan.upStart)}</td><td data-label="증발 진행">${M.clock(plan.upStart)}~${M.clock(plan.upEnd)}</td><td data-label="정상출력 복귀" aria-label="${M.clock(plan.upEnd)} 정상출력 복귀">${M.clock(plan.upEnd)}</td><td data-label="예상 이익" class="smp-plan-profit">${format(plan.savings,0)}원</td></tr>`;
+              return `<tr><td data-label="감발 진행" class="smp-phase-down">${M.clock(plan.downStart)}~${M.clock(plan.downEnd)}</td><td data-label="감발 부하 유지">${plan.upStart===plan.downEnd?'별도 유지 구간 없음':M.clock(plan.downEnd)+'~'+M.clock(plan.upStart)}</td><td data-label="증발 진행" class="smp-phase-up">${M.clock(plan.upStart)}~${M.clock(plan.upEnd)}</td><td data-label="정상출력 복귀" class="smp-phase-up" aria-label="${M.clock(plan.upEnd)} 정상출력 복귀">${M.clock(plan.upEnd)}</td><td data-label="예상 이익" class="smp-plan-profit">${format(plan.savings,0)}원</td></tr>`;
             }).join('')}</tbody></table></div>
             <details class="smp-calculation"><summary>이익 계산 내역</summary><div class="smp-schedule-scroll"><table class="smp-calculation-table"><thead><tr><th scope="col">운전 구간</th><th scope="col">이론 이익</th><th scope="col">부하변동 손실</th><th scope="col">예상 이익</th></tr></thead><tbody>${selected.map(block=>`<tr><th scope="row">${M.clock(block.selected.downStart)}~${M.clock(block.selected.upEnd)}</th><td>${format(block.theoreticalSavings,0)}원</td><td>${format(block.selected.transitionLoss,0)}원</td><td>${format(block.selected.savings,0)}원</td></tr>`).join('')}</tbody></table></div></details>
           </section>` : ''}
