@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
-import { parseKpxPage, onRequestGet, validDate } from '../functions/api/smp-hourly.js';
+import { parseKpxPage, parseEpsisDay, onRequestGet, validDate } from '../functions/api/smp-hourly.js';
 const require = createRequire(import.meta.url);
 const M = require('../efficiency/smp-dispatch-model.js');
 const read = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const D = '2026-12-01';
 const approx = (actual, expected, tolerance = 0.0001) => assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`);
+const epsisDayText=read('tests/fixtures/smp-epsis-day-20261201.txt');
+const epsisEmptyText=read('tests/fixtures/smp-epsis-empty.txt');
 
 function page(date, columns) {
   const heads = columns.map((_,index) => M.shiftDate(date,index-columns.length+1));
@@ -142,4 +144,42 @@ test('the actual desktop and mobile routing activate SMP and leave existing view
       assert.equal(notified.at(-1),item);
     }
   }
+});
+
+test('the observed EPSIS response provides the exact requested 24-hour day and weighted summary',()=>{
+  const day=parseEpsisDay(epsisDayText,D,D);
+  assert.equal(day.sourceDate,D);assert.equal(day.state,'available');assert.equal(day.hourly.length,24);
+  assert.equal(day.hourly[0],105.17);assert.equal(day.hourly[12],90.33);assert.equal(day.hourly[23],121.9);
+  assert.equal(day.maximum,184.31);assert.equal(day.minimum,90.33);assert.equal(day.weightedAverage,143.35);
+});
+test('EPSIS empty results have no fabricated source date or zero prices',()=>{
+  const day=parseEpsisDay(epsisEmptyText,'2026-12-03',D);
+  assert.equal(day.sourceDate,null);assert.equal(day.state,'unpublished');assert.equal(day.availableHours,0);assert.ok(day.hourly.every(v=>v===null));
+  for(const text of [epsisDayText.replace('2026/12/01','2026/12/02'),epsisDayText+'\nc1 = textFormmat("1", count);','<html>Login</html>',epsisDayText.replace('c24 = textFormmat','missing24 = textFormmat')]) assert.throws(()=>parseEpsisDay(text,D,D));
+});
+test('a complete EPSIS result uses the existing session+POST contract without calling the homepage',async()=>{
+  const original=globalThis.fetch,calls=[];
+  try {
+    globalThis.fetch=async(url,options)=>{
+      calls.push({url:String(url),options});
+      if(calls.length===1)return new Response('EPSIS page',{headers:{'set-cookie':'JSESSIONID=fixture; Path=/; HttpOnly'}});
+      return new Response(epsisDayText);
+    };
+    const response=await onRequestGet({request:new Request('https://local/api/smp-hourly?date='+D)});
+    const payload=await response.json();assert.equal(response.status,200);assert.equal(payload.sourceKind,'epsis');assert.equal(payload.item.hourly.length,24);assert.equal(calls.length,2);
+    assert.equal(calls[1].options.method,'POST');assert.equal(calls[1].options.headers.Cookie,'JSESSIONID=fixture');
+    assert.equal(new URLSearchParams(calls[1].options.body).get('beginDate'),'20261201');assert.equal(new URLSearchParams(calls[1].options.body).get('selKind'),'land');
+  } finally {globalThis.fetch=original;}
+});
+test('EPSIS absence checks the homepage, and homepage failure does not fabricate publication',async()=>{
+  const original=globalThis.fetch;
+  try {
+    for(const homepageOk of [true,false]) {
+      globalThis.fetch=async(url,options)=>String(url).includes('selectEkmaSmpShdChart')?new Response('EPSIS page'):
+        options.method==='POST'?new Response(epsisEmptyText):homepageOk?new Response(page('2026-12-03',[Array(24).fill(100)])):new Response('unavailable',{status:503});
+      const r=await onRequestGet({request:new Request('https://local/api/smp-hourly?date=2026-12-03')});
+      const p=await r.json();assert.equal(r.status,200);assert.equal(p.sourceKind,homepageOk?'kpx':'epsis');assert.equal(p.item.state,homepageOk?'available':'unpublished');
+      if(!homepageOk){assert.equal(p.item.sourceDate,null);assert.match(p.message,/EPSIS/);assert.ok(p.item.hourly.every(v=>v===null));}
+    }
+  } finally {globalThis.fetch=original;}
 });

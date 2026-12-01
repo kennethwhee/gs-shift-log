@@ -17,6 +17,11 @@
 .smp-heading { margin-bottom: 18px; align-items: flex-start; }
 .smp-heading p, .smp-note { color: #5a6e84; font-size: 14px; }
 .smp-heading a { flex: 0 0 auto; color: #355f8c; font-size: 14px; padding: 6px 0; text-underline-offset: 3px; }
+.smp-source-modes { display: flex; gap: 7px; margin: 0 0 10px; }
+.smp-file-tools { padding: 12px; margin: 0 0 14px; border: 1px solid #cddfec; border-radius: 8px; background: #f3f8fc; }
+.smp-file-tools > div { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.smp-file-tools [data-smp-file-status] { color: #3b5d7e; font-size: 14px; overflow-wrap: anywhere; }
+.smp-file-tools p { color: #5c7187; font-size: 14px; margin: 8px 0 0; }
 .smp-toolbar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .smp-date-label { display: grid; gap: 5px; font-size: 14px; }
 .smp-dispatch input { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #c8d5e3; border-radius: 6px; color: #243e5d; background: #fff; font: inherit; font-size: 16px; }
