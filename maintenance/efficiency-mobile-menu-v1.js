@@ -8,7 +8,7 @@
   });
   const FUELS = [['coal', 'Coal'], ['bio', 'Bio'], ['organic', '유기성'], ['manure', '축분']];
   const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyCofiringMonitorTab', 'efficiencySolidFuelTab',
-    'efficiencyAuxiliaryMaterialsTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab'];
+    'efficiencyAuxiliaryMaterialsTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab', 'efficiencySmpDispatchTab'];
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
     char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -246,7 +246,7 @@
       const buttons = MENU_IDS.map(id => document.getElementById(id));
       const index = buttons.indexOf(event.target); if (index < 0) return;
       const steps = {ArrowRight:1, ArrowLeft:-1, ArrowDown:3, ArrowUp:-3};
-      const next = event.key === 'Home' ? 0 : event.key === 'End' ? 5 : (index + steps[event.key] + 6) % 6;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + steps[event.key] + buttons.length) % buttons.length;
       event.preventDefault(); buttons[next].click(); buttons[next].focus();
     });
     function modeChanged() {

@@ -12,7 +12,7 @@
     grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     gap: 6px !important; padding: 4px !important;
   }
-  html body #efficiencyTeamModal .efficiency-team-tabs > :not(#efficiencyLimestoneTab):not(#efficiencyCofiringMonitorTab):not(#efficiencySolidFuelTab):not(#efficiencyAuxiliaryMaterialsTab):not(#efficiencyBedAshDischargeTab):not(#efficiencyArmRollTab) { display: none !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs > :not(#efficiencyLimestoneTab):not(#efficiencyCofiringMonitorTab):not(#efficiencySolidFuelTab):not(#efficiencyAuxiliaryMaterialsTab):not(#efficiencyBedAshDischargeTab):not(#efficiencyArmRollTab):not(#efficiencySmpDispatchTab) { display: none !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyAuxiliaryMaterialsTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab) {
     box-sizing: border-box !important; display: flex !important;
     align-items: center !important; justify-content: center !important;
