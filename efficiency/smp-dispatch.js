@@ -17,13 +17,14 @@
     if (!panel || !modal || panel.dataset.smpBound === 'true') return;
     panel.dataset.smpBound = 'true';
     panel.innerHTML = `<div class="smp-dispatch">
-      <header class="smp-heading"><div><h3>SMP 감발 검토</h3><p>날짜를 고르면 단가와 감발 여부, 운전시간, 예상 이익을 자동으로 분석합니다.</p></div>
+      <header class="smp-heading"><div><h3>SMP 감발 검토</h3><p>공식 SMP로 감발 시간과 예상 이익을 자동 분석합니다.</p></div>
         <a data-smp-source href="${source(today())}" target="_blank" rel="noopener noreferrer">단가 출처</a></header>
       <div class="smp-toolbar"><label class="smp-date-label">분석 날짜<input data-smp-date type="date" value="${today()}" min="2000-01-01" max="${M.shiftDate(today(),31)}"></label>
         <div class="smp-day-buttons">${[[0,'오늘'],[1,'내일'],[2,'모레']].map(([n,label]) => `<button type="button" data-smp-offset="${n}" aria-pressed="${n===0}">${label}<small>${M.shiftDate(today(),n).slice(5).replace('-','/')}</small></button>`).join('')}</div>
         <button type="button" class="smp-primary" data-smp-refresh>다시 조회</button>
       </div>
       <p class="smp-status" data-smp-status role="status" aria-live="polite">날짜별 SMP를 자동으로 불러옵니다.</p>
+      <div class="smp-workspace"><div class="smp-analysis">
       <div data-smp-result></div>
       <details class="smp-settings"><summary>운전조건 <span data-smp-conditions></span><span class="smp-settings-action">조건 변경</span></summary>
         <div class="smp-section-heading"><h4>감발 계산 조건</h4><button type="button" data-smp-reset>기본값</button></div>
@@ -33,11 +34,14 @@
         ].map(([key,label,unit,step,min,max]) => `<label>${label}<span class="smp-input-unit"><input type="number" inputmode="decimal" data-smp-param="${key}" value="${M.DEFAULTS[key]}" step="${step}" min="${min}" max="${max}" aria-label="${label} (${unit})"><span>${unit}</span></span></label>`).join('')}</div>
         <p class="smp-note" data-smp-settings-note>입력한 조건은 이 브라우저에 저장됩니다. 현재 원가와 운전조건을 확인해 주세요.</p>
       </details>
+      </div><div class="smp-prices">
       <div class="smp-summary" data-smp-summary></div>
+      <section class="smp-hourly-section" aria-labelledby="smp-hourly-title"><div class="smp-section-heading"><h4 id="smp-hourly-title">24시간 SMP</h4><span>원/kWh</span></div>
+        <div class="smp-hourly-grid">${[0,12].map(start => `<div class="smp-hourly-scroll"><table class="smp-hourly"><caption class="smp-sr-only">${start===0?'00:00~12:00':'12:00~24:00'} SMP와 생산원가 비교</caption><thead><tr><th scope="col">적용 시간</th><th scope="col">SMP</th><th scope="col">원가 차이</th><th scope="col">원가 비교</th></tr></thead><tbody data-smp-hours="${start}"></tbody></table></div>`).join('')}</div>
+        <p class="smp-note">원가 차이 = SMP − 생산원가. 원가 미만 시간대는 주황색으로 표시합니다.</p>
+      </section>
       <div data-smp-chart></div>
-      <details class="smp-hourly-section"><summary>24시간 단가 펼쳐보기</summary><p class="smp-note">01h = 00:00~01:00, 단위 원/kWh</p>
-        <div class="smp-hourly-scroll"><table class="smp-hourly"><caption class="smp-sr-only">분석 날짜의 24시간 SMP와 생산원가 비교</caption><thead><tr><th scope="col">적용 시간</th><th scope="col">SMP</th><th scope="col">SMP − 원가</th><th scope="col">원가 비교</th></tr></thead><tbody data-smp-hours></tbody></table></div>
-      </details>
+      </div></div>
       <details class="smp-method"><summary>계산 기준</summary><p>시간별 SMP와 생산원가, 감발·증발 소요시간을 비교해 정상운전 대비 예상 이익이 가장 큰 구간을 찾습니다. 원가 미만이어도 부하변동 손실이 더 크면 정상운전 유지로 표시합니다.</p>
         <p>당일 00:00과 24:00은 정상출력으로 두고 시작 시각을 1분 단위로 비교합니다. 여러 감발 구간은 운전시간이 겹치지 않도록 선택합니다.</p>
         <p>예상 이익은 발전출력 차이 기준입니다. 소내전력 변화, 열판매, REC, 재기동 비용은 포함하지 않습니다.</p><p>공식 단가는 전력거래소가 공개한 24시간 자료만 사용합니다. 미공개 자료나 빈 값을 0원으로 계산하지 않습니다.</p></details>
@@ -69,13 +73,16 @@
     function renderHours(calculation) {
       const item = state.data?.item;
       const p = calculation?.parameters;
-      $('hours').innerHTML = Array.from({ length: 24 }, (_, index) => {
-        const price = item?.hourly[index];
-        const valid = typeof price === 'number' && Number.isFinite(price);
-        const difference = valid && p ? price - p.cost : null;
-        const low = difference !== null && difference < 0;
-        return `<tr${low ? ' class="smp-low"' : ''}><th scope="row">${M.clock(index * 60)}~${M.clock((index + 1) * 60)} <small>${String(index + 1).padStart(2,'0')}h</small></th><td>${valid ? format(price) : '—'}</td><td>${difference === null ? '—' : (difference > 0 ? '+' : '') + format(difference)}</td><td>${difference === null ? '판단 대기' : low ? '<span class="smp-low-label">원가 미만</span>' : '원가 이상'}</td></tr>`;
-      }).join('');
+      panel.querySelectorAll('[data-smp-hours]').forEach(body => {
+        const start = Number(body.dataset.smpHours);
+        body.innerHTML = Array.from({ length: 12 }, (_, offset) => {
+          const index = start + offset, price = item?.hourly[index];
+          const valid = typeof price === 'number' && Number.isFinite(price);
+          const difference = valid && p ? price - p.cost : null;
+          const low = difference !== null && difference < 0;
+          return `<tr${low ? ' class="smp-low"' : ''}><th scope="row">${M.clock(index * 60)}~${M.clock((index + 1) * 60)}</th><td class="smp-price">${valid ? format(price) : '—'}</td><td${low ? ' class="smp-difference-low"' : ''}>${difference === null ? '—' : (difference > 0 ? '+' : '') + format(difference)}</td><td>${difference === null ? '<span class="smp-wait-label">대기</span>' : low ? '<span class="smp-low-label">원가 미만</span>' : '<span class="smp-normal-label">원가 이상</span>'}</td></tr>`;
+        }).join('');
+      });
     }
     function renderChart(calculation) {
       const item = state.data?.item;
@@ -83,8 +90,8 @@
       const cost = calculation?.parameters.cost;
       const low = Math.min(0, ...item.hourly), high = Math.max(1, ...item.hourly, cost ?? 0) * 1.12;
       const y = value => 155 - (value - low) / (high - low) * 130;
-      const bars = item.hourly.map((price, index) => `<rect x="${48 + index * 36}" y="${Math.min(y(price), y(0)).toFixed(2)}" width="25" height="${Math.max(1, Math.abs(y(0) - y(price))).toFixed(2)}" rx="2" fill="${cost !== undefined && price < cost ? '#c07420' : '#477aaf'}"><title>${index + 1}h ${format(price)}원/kWh</title></rect>`).join('');
-      $('chart').innerHTML = `<figure class="smp-chart"><figcaption>시간별 가격${cost !== undefined ? '<span>청색 SMP, 주황색 원가 미만, 점선 생산원가</span>' : ''}</figcaption><svg viewBox="0 0 940 195" role="img" aria-label="${escape($('date').value)} 24시간 SMP와 생산원가 비교"><line x1="42" x2="918" y1="${y(0)}" y2="${y(0)}" stroke="#c9d5e2"/>${bars}${cost === undefined ? '' : `<line x1="42" x2="918" y1="${y(cost)}" y2="${y(cost)}" stroke="#a84737" stroke-width="1.5" stroke-dasharray="6 4"/><text x="45" y="${Math.max(14,y(cost) - 7)}" fill="#8d4032">원가 ${format(cost)}</text>`}${[0,6,12,18,24].map(hour => `<text x="${42 + hour * 36}" y="180" text-anchor="middle" fill="#586d85">${String(hour).padStart(2,'0')}시</text>`).join('')}</svg></figure>`;
+      const bars = item.hourly.map((price, index) => `<rect x="${48 + index * 36}" y="${Math.min(y(price), y(0)).toFixed(2)}" width="25" height="${Math.max(1, Math.abs(y(0) - y(price))).toFixed(2)}" rx="2" fill="${cost !== undefined && price < cost ? '#d97706' : '#4f6fea'}"><title>${index + 1}h ${format(price)}원/kWh</title></rect>`).join('');
+      $('chart').innerHTML = `<figure class="smp-chart"><figcaption><strong>단가 흐름</strong>${cost !== undefined ? `<span>점선 원가 ${format(cost)}원/kWh</span>` : ''}</figcaption><svg viewBox="0 0 940 165" preserveAspectRatio="none" role="img" aria-label="${escape($('date').value)} 24시간 SMP와 생산원가 비교"><line x1="42" x2="918" y1="${y(0)}" y2="${y(0)}" stroke="#cbd5e1" vector-effect="non-scaling-stroke"/>${bars}${cost === undefined ? '' : `<line x1="42" x2="918" y1="${y(cost)}" y2="${y(cost)}" stroke="#b45309" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}</svg><div class="smp-chart-labels" aria-hidden="true">${[0,6,12,18,24].map(hour=>`<span>${String(hour).padStart(2,'0')}시</span>`).join('')}</div></figure>`;
     }
     function render() {
       const item = state.data?.item;
