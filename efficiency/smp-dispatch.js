@@ -29,7 +29,8 @@
           ['cost','생산원가','원/kWh','0.01',0,10000], ['fullOutput','정상 발전출력','MW','0.01',0.01,10000],
           ['loadPercent','감발 부하','%','0.1',0.1,99.9], ['downMinutes','감발 소요시간','분',1,1,120], ['upMinutes','증발 소요시간','분',1,1,120]
         ].map(([key,label,unit,step,min,max]) => `<label${key === 'downMinutes' ? ' class="smp-phase-down"' : key === 'upMinutes' ? ' class="smp-phase-up"' : ''}>${label}<span class="smp-input-unit"><input type="number" inputmode="decimal" data-smp-param="${key}" value="${M.DEFAULTS[key]}" step="${step}" min="${min}" max="${max}" aria-label="${label} (${unit})"><span>${unit}</span></span></label>`).join('')}</div>
-        <p class="smp-note" data-smp-settings-note>입력한 조건은 이 브라우저에 저장됩니다. 현재 원가와 운전조건을 확인해 주세요.</p>
+        <div class="smp-save-row"><div class="smp-save-feedback"><strong data-smp-save-state role="status" aria-live="polite"></strong><p class="smp-note" data-smp-settings-note></p></div>
+          <div class="smp-save-buttons"><button type="button" data-smp-cancel>변경 취소</button><button type="button" class="smp-primary" data-smp-save>조건 저장</button></div></div>
       </details>
       <p class="smp-status" data-smp-status role="status" aria-live="polite">날짜별 SMP를 자동으로 불러옵니다.</p>
       </div>
@@ -44,12 +45,15 @@
         <p>예상 이익은 발전출력 차이 기준입니다. 소내전력 변화, 열판매, REC, 재기동 비용은 포함하지 않습니다.</p><p>공식 단가는 전력거래소가 공개한 24시간 자료만 사용합니다. 미공개 자료나 빈 값을 0원으로 계산하지 않습니다.</p></details>
     </div>`;
     const $ = name => panel.querySelector('[data-smp-' + name + ']');
-    const state = { data: null, request: null, sequence: 0, loadedDate: '', loadedAt: 0 };
+    const state = { data: null, request: null, sequence: 0, loadedDate: '', loadedAt: 0,
+      applied: { ...M.DEFAULTS }, hasSaved: false, savedAt: '' };
     try {
       const saved = root.localStorage?.getItem(SETTINGS_KEY);
       if (saved) {
-        const restored = M.parameters(JSON.parse(saved));
-        panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = restored[input.dataset.smpParam]; });
+        const stored = JSON.parse(saved);
+        state.applied = M.parameters(stored); state.hasSaved = true;
+        if (typeof stored.savedAt === 'string' && Number.isFinite(Date.parse(stored.savedAt))) state.savedAt = stored.savedAt;
+        panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = state.applied[input.dataset.smpParam]; });
       }
     } catch (_) { /* A blocked or invalid saved preference keeps the reviewed defaults. */ }
     const visible = () => modal.classList.contains('is-open') && !panel.hidden;
@@ -93,7 +97,7 @@
     function render() {
       const item = state.data?.item;
       let p, calculation;
-      try { p = M.parameters(params()); } catch (error) {
+      try { p = M.parameters(state.applied); } catch (error) {
         $('result').innerHTML = `<p class="smp-message smp-error" role="alert">${escape(error.message)}</p>`;
       }
       $('conditions').textContent = p ? `원가 ${format(p.cost)}원/kWh, 정상 ${format(p.fullOutput)}MW, 감발 ${format(p.loadPercent,1)}%` : '입력값 확인 필요';
@@ -184,16 +188,48 @@
       else if (button.hasAttribute('data-smp-reset')) {
         panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = M.DEFAULTS[input.dataset.smpParam]; }); updateConditions();
       }
+      else if (button.hasAttribute('data-smp-save')) saveConditions();
+      else if (button.hasAttribute('data-smp-cancel')) {
+        panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = state.applied[input.dataset.smpParam]; }); updateConditions();
+      }
     });
     $('date').addEventListener('change',() => { void load(); });
+    function settingsFeedback(label, note, kind) {
+      $('save-state').textContent = label; $('save-state').dataset.state = kind;
+      $('settings-note').textContent = note;
+    }
     function updateConditions() {
-      render();
-      try {
-        root.localStorage?.setItem(SETTINGS_KEY,JSON.stringify(M.parameters(params())));
-        $('settings-note').textContent='입력한 조건은 이 브라우저에 저장됩니다. 현재 원가와 운전조건을 확인해 주세요.';
+      let draft;
+      try { draft = M.parameters(params()); } catch (error) {
+        $('save').disabled = false; $('cancel').disabled = false;
+        settingsFeedback('입력값 확인 필요', error.message + ' 저장 전까지 기존 조건을 적용합니다.', 'error'); return;
       }
-      catch (_) { $('settings-note').textContent='입력값과 브라우저 저장 설정을 확인해 주세요. 올바른 조건을 입력하면 다시 계산됩니다.'; }
-      root.GSSmpToday?.setConditions(params());
+      const dirty = Object.keys(M.DEFAULTS).some(key => draft[key] !== state.applied[key]);
+      $('cancel').disabled = !dirty; $('save').disabled = !dirty && Boolean(state.savedAt);
+      if (dirty) settingsFeedback('변경사항 있음 · 저장 전', '조건 저장을 누르면 분석과 금일 감발 알림에 적용됩니다.', 'dirty');
+      else if (state.hasSaved) {
+        const time = state.savedAt ? new Date(state.savedAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false }) : '';
+        settingsFeedback('저장된 조건 사용 중', '이 브라우저에서 다음 접속에도 유지됩니다.' + (time ? ' 저장 ' + time : ''), 'saved');
+      } else settingsFeedback('기본 조건 사용 중', '조건을 변경한 뒤 저장하세요. 저장한 조건은 이 브라우저에 유지됩니다.', 'default');
+    }
+    function saveConditions() {
+      let p;
+      try { p = M.parameters(params()); } catch (error) {
+        settingsFeedback('저장하지 못했습니다', error.message, 'error'); return;
+      }
+      const savedAt = new Date().toISOString();
+      const serialized = JSON.stringify({ ...p, savedAt });
+      try {
+        const storage = root.localStorage;
+        if (!storage) throw new Error('Storage unavailable');
+        storage.setItem(SETTINGS_KEY, serialized);
+        if (storage.getItem(SETTINGS_KEY) !== serialized) throw new Error('Stored value was not confirmed');
+      } catch (_) {
+        settingsFeedback('저장 실패 · 기존 조건 유지', '브라우저 저장 설정을 확인한 뒤 조건 저장을 다시 눌러 주세요.', 'error'); return;
+      }
+      state.applied = p; state.hasSaved = true; state.savedAt = savedAt;
+      render(); updateConditions(); root.GSSmpToday?.setConditions(p);
+      settingsFeedback('조건 저장 완료', '분석과 금일 감발 알림에 적용했습니다. 이 브라우저에서 다음 접속에도 유지됩니다.', 'saved');
     }
     panel.querySelectorAll('[data-smp-param]').forEach(input => input.addEventListener('input',updateConditions));
     controller = { selectDate(date) {
@@ -209,7 +245,7 @@
     new MutationObserver(() => {
       if (!visible() && state.request) { cancel(); $('status').textContent = '조회를 중단했습니다. 메뉴를 열면 다시 분석합니다.'; }
     }).observe(modal,{attributes:true,attributeFilter:['class']});
-    render();
+    render(); updateConditions();
     if (visible()) void load();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded',init,{once:true});

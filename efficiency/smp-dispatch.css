@@ -45,6 +45,15 @@
 .smp-inputs > .smp-phase-up input { border-color: #9eb9ec; background: #f8fbff; color: #1d4ed8; }
 .smp-note { color: var(--smp-muted); font-size: 13px; }
 .smp-settings .smp-note { margin-top: 7px; }
+.smp-save-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.smp-save-feedback { min-width: 0; }
+.smp-save-feedback > strong { display: block; color: #53627b; font-size: 14px; font-weight: 650; }
+.smp-save-feedback > strong[data-state="saved"] { color: #087566; }
+.smp-save-feedback > strong[data-state="dirty"] { color: #9a4b0c; }
+.smp-save-feedback > strong[data-state="error"] { color: #b42318; }
+.smp-settings .smp-save-feedback .smp-note { margin-top: 2px; }
+.smp-save-buttons { display: flex; flex: 0 0 auto; gap: 6px; }
+.smp-dispatch .smp-save-buttons button:disabled { cursor: default; opacity: .55; }
 .smp-status { min-height: 26px; padding: 5px 0 7px; color: var(--smp-muted); font-size: 13px; overflow-wrap: anywhere; }
 .smp-verdict { display: grid; grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); align-items: center; gap: 20px; margin: 5px 0 14px; padding: 10px 14px; border: 1px solid #e0e6ef; border-left: 3px solid #6679b4; border-radius: 6px; background: #f8fafc; }
 .smp-verdict-positive { background: #f3faf7; border-left-color: var(--smp-green); }
@@ -111,6 +120,9 @@
   .smp-plans .smp-section-heading { flex-wrap: wrap; gap: 3px; }
 }
 @media (max-width: 768px) {
+  .smp-save-row { align-items: stretch; flex-direction: column; gap: 9px; }
+  .smp-save-buttons { justify-content: flex-end; }
+  .smp-save-buttons button { min-height: 42px; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab { display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important; order: 3 !important; min-width: 0 !important; min-height: 48px !important; height: auto !important; gap: 2px !important; padding: 5px !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__label { font-size: 14px !important; white-space: nowrap !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__icon { width: 17px !important; height: 17px !important; }

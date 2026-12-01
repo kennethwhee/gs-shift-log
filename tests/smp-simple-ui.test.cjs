@@ -98,15 +98,65 @@ test('wrong-date and HTTP failures clear old prices, plans and savings',async()=
   assert.equal(a.node('status').textContent,'공식 자료 조회 실패');
   assert.doesNotMatch(a.node('result').innerHTML,/계산상 감발 유리|2,120,505/);
 });
-test('operating conditions persist, recalculate without fetching, and blanks never become zero',async()=>{
+test('conditions apply only after verified save, persist on reload, and update the main alert without fetching',async()=>{
   const key='gs:smp-dispatch:settings:v3',storage=new Map([[key,JSON.stringify({...M.DEFAULTS,cost:70})]]);
   const a=app(storage);a.show();a.calls[0].resolve(payload(D));await settle();
+  const notifications=[];a.host.GSSmpToday={setConditions:value=>notifications.push(value)};
   assert.match(a.node('conditions').textContent,/원가 70.00/);
-  a.change('cost','');assert.match(a.node('result').innerHTML,/모두 입력/);
-  assert.doesNotMatch(a.node('result').innerHTML,/계산상 감발 유리/);
-  a.change('cost','46.98');assert.match(a.node('result').innerHTML,/2,120,505/);
+  const previous=a.node('result').innerHTML;
+  a.change('cost','');assert.equal(a.node('result').innerHTML,previous);
+  a.click(a.node('save'));assert.match(a.node('settings-note').textContent,/모두 입력/);
+  assert.equal(JSON.parse(storage.get(key)).cost,70);assert.equal(notifications.length,0);
+  a.change('cost','46.98');assert.equal(a.node('result').innerHTML,previous);
+  assert.match(a.node('save-state').textContent,/저장 전/);assert.equal(JSON.parse(storage.get(key)).cost,70);
+  a.click(a.node('save'));assert.match(a.node('result').innerHTML,/2,120,505/);
   assert.equal(a.calls.length,1);assert.equal(JSON.parse(storage.get(key)).cost,46.98);
+  assert.equal(notifications.length,1);assert.equal(notifications[0].cost,46.98);
+  assert.match(a.node('save-state').textContent,/저장 완료/);assert.equal(a.node('save').disabled,true);
   const b=app(storage);assert.match(b.node('conditions').textContent,/원가 46.98/);
+  assert.match(b.node('save-state').textContent,/저장된 조건/);assert.equal(b.node('save').disabled,true);
+});
+test('unsaved edits, restoring defaults and cancelling never silently replace saved conditions',()=>{
+  const key='gs:smp-dispatch:settings:v3',storage=new Map([[key,JSON.stringify({...M.DEFAULTS,cost:53.89})]]);
+  const a=app(storage);a.change('cost','100');
+  assert.match(a.node('conditions').textContent,/53.89/);assert.equal(JSON.parse(storage.get(key)).cost,53.89);
+  a.click(a.node('reset'));assert.equal(a.nodes.find(n=>n.dataset.smpParam==='cost').value,46.98);
+  assert.match(a.node('conditions').textContent,/53.89/);assert.match(a.node('save-state').textContent,/저장 전/);
+  a.click(a.node('cancel'));assert.equal(a.nodes.find(n=>n.dataset.smpParam==='cost').value,53.89);
+  assert.match(a.node('save-state').textContent,/저장된 조건/);assert.equal(a.node('cancel').disabled,true);
+  const b=app(storage);assert.match(b.node('conditions').textContent,/53.89/);
+});
+test('all five conditions survive explicit save and a fresh page instance',()=>{
+  const storage=new Map(),a=app(storage),expected={cost:53.89,fullOutput:180.5,loadPercent:55,downMinutes:40,upMinutes:70};
+  for(const [key,value] of Object.entries(expected))a.change(key,String(value));
+  a.click(a.node('save'));const b=app(storage);
+  for(const [key,value] of Object.entries(expected))assert.equal(Number(b.nodes.find(n=>n.dataset.smpParam===key).value),value);
+  assert.match(a.node('save-state').textContent,/조건 저장 완료/);
+});
+test('invalid ranges cannot be saved or sent to the main notification',()=>{
+  for(const [key,value] of [['cost','-1'],['cost',''],['fullOutput','0'],['loadPercent','100'],['downMinutes','1.5'],['upMinutes','121']]){
+    const a=app(),notifications=[];a.host.GSSmpToday={setConditions:p=>notifications.push(p)};
+    a.change(key,value);a.click(a.node('save'));assert.equal(a.storage.size,0);assert.equal(notifications.length,0);
+    assert.match(a.node('save-state').textContent,/저장하지 못했습니다/);
+    assert.match(a.node('conditions').textContent,/원가 46.98/);
+  }
+});
+test('blocked, absent or unverified browser storage never reports save success or applies draft conditions',async()=>{
+  for(const mode of ['blocked','absent','silent']){
+    const a=app();a.show();a.calls[0].resolve(payload(D));await settle();const old=a.node('result').innerHTML;
+    const notifications=[];a.host.GSSmpToday={setConditions:p=>notifications.push(p)};
+    a.host.localStorage=mode==='absent'?undefined:{getItem:()=>null,setItem:()=>{if(mode==='blocked')throw new Error('quota exceeded');}};
+    a.change('cost','100');a.click(a.node('save'));
+    assert.match(a.node('save-state').textContent,/저장 실패/);assert.doesNotMatch(a.node('save-state').textContent,/완료/);
+    assert.equal(a.node('result').innerHTML,old);assert.equal(notifications.length,0);assert.equal(a.node('save').disabled,false);
+  }
+});
+test('saving conditions while tomorrow is unpublished preserves the analysis wait and makes no new request',async()=>{
+  const a=app();a.show();a.calls[0].resolve(payload(D));await settle();
+  a.date('2026-12-02');a.calls[1].resolve(payload('2026-12-02',null));await settle();
+  a.change('cost','100');a.click(a.node('save'));assert.match(a.node('result').innerHTML,/공식 단가 공개 대기/);
+  assert.doesNotMatch(a.node('result').innerHTML,/계산상 감발 유리/);assert.equal(a.calls.length,2);
+  assert.equal(JSON.parse(a.storage.get('gs:smp-dispatch:settings:v3')).cost,100);
 });
 test('closing the view cancels the request and reopening retries without accepting the late response',async()=>{
   const a=app();a.show();a.hide();assert.equal(a.calls[0].options.signal.aborted,true);
