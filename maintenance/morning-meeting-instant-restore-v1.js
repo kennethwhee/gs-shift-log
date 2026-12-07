@@ -17,7 +17,7 @@
 (function installMorningMeetingInstantRestore(root) {
   "use strict";
 
-  const VERSION = "20261014-limestone-date-sync-v1";
+  const VERSION = "20261206-focus-preserve-v1";
   const STORAGE_KEY = "gsShiftLog.morningMeetingDisplaySnapshot.v1";
   const PREVIEW_ID = "efficiencyMorningMeetingAutoPreview";
   const PANEL_ID = "efficiencyMorningMeetingWaterPanel";
@@ -379,9 +379,12 @@
   function activate(date = targetDate()) {
     const nextDate = text(date);
     if (!dateValid(nextDate)) return false;
-    if (nextDate === activeDate && activeEntry) {
-      guardRestore();
-      return true;
+    if (nextDate === activeDate) {
+      // A partially populated date may intentionally have no generic snapshot.
+      // Window activation must not hide that existing view or restart its timer.
+      if (activeEntry) guardRestore();
+      maybeReleaseCold();
+      return Boolean(activeEntry);
     }
 
     activeDate = nextDate;
