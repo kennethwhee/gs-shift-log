@@ -229,3 +229,32 @@
   background: #e1edf8;
   border-color: #b6cee5;
 }
+
+/* COFIRING_UNIT_USAGE_ONE_ROW_V1: only the two unit usage fieldsets. */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 6px 8px;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit > label {
+  min-width: 0;
+  grid-column: auto;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit > label > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit > label > .cfv13-manual-input-unit {
+  min-width: 0;
+  gap: 3px;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit > label > .cfv13-manual-input-unit > .cfv5-manual-input {
+  min-width: 0;
+  width: 100%;
+  padding-inline: 5px;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv52-manual-panel.cfv-usage-v1 .cfv52-manual-grid > .cfv52-manual-unit > label > .cfv13-manual-input-unit > small {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
