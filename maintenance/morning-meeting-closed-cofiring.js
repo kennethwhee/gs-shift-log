@@ -932,7 +932,10 @@ value === null ? '해당 시각의 확인된 계측값이 없습니다.' : date 
         relevant.includes(node.id) || relevant.some(id => node.querySelector?.('#' + id))))) scheduleSync();
     });
     if (doc.body) observer.observe(doc.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-morning-meeting-auto-base-date']});
-    doc.addEventListener('efficiencyMorningMeetingSteamStatusLoaded', scheduleSync);
+    // Steam completion owns only the Steam card. A restored display may have
+    // no in-memory closing yet; notifying here would erase organic/co-firing
+    // values with that unrelated idle state. Date/reset/closing events below
+    // remain responsible for updating these cards.
     doc.addEventListener('morningMeetingSelectedDateResetStateChanged', onReset);
     doc.addEventListener('morningMeetingResetStateChanged', onReset);
     root.addEventListener('cofiring:closed-history-changed', onClosedChange);

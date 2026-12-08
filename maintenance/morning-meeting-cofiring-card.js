@@ -39,6 +39,7 @@
   const boundObservers = new Map();
   let currentSettings = null;
   let currentTargetDate = "";
+  let watchedTargetDate = "";
 
   function getAuthHeaders(jsonRequest = false) {
     const baseHeaders =
@@ -264,6 +265,7 @@
   }
 
   function setCardDate(targetDate) {
+    watchedTargetDate = targetDate;
     const dateElement = document.getElementById("efficiencyMorningMeetingCofiringDate");
 
     if (dateElement instanceof HTMLElement) {
@@ -1060,6 +1062,11 @@
       currentObserver?.observer.disconnect();
 
       const observer = new MutationObserver(() => {
+        // A Steam query changes its date caption/status without moving the
+        // selected day. Only a real canonical date change belongs to this card.
+        const targetDate = getTargetDate();
+        if (targetDate === watchedTargetDate) return;
+        watchedTargetDate = targetDate;
         scheduleRefresh(220);
       });
 
@@ -1116,6 +1123,7 @@
   }
 
   function initialize() {
+    watchedTargetDate = getTargetDate();
     document.addEventListener(
       "click",
       handleCofiringRefreshClick
