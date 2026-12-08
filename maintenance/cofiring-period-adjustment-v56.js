@@ -38,19 +38,19 @@
     const coal=unit.coal?.quantity,bio=unit.bio?.quantity,organic=unit.organic?.quantity,manure=unit.manure?.quantity;
     const coalHv=Number(cals.coal?.calorific),bioHv=Number(cals.bio?.calorific),orgHv=Number(cals.organic?.calorific),manHv=Number(cals.manure?.calorific);
     if(![coal,bio,organic,manure,coalHv,bioHv,orgHv,manHv].every(Number.isFinite))return null;
-    h.coal=coal*coalHv/1000;h.bio=bio*bioHv/1000;h.organic=organic*orgHv/1000;h.manure=manure*manHv/1000;h.total=h.coal+h.bio+h.organic+h.manure;
+    h.coal=coal*coalHv/1000;h.bio=bio*bioHv/1000;h.organic=organic*orgHv/1000;h.manure=manure*manHv/1000;h.forest=h.forest??0;h.total=h.forest+h.coal+h.bio+h.organic+h.manure;
     const bioRatio=h.total>0?h.bio/h.total*100:null,orgRatio=h.total>0?h.organic/h.total*100:null,manRatio=h.total>0?h.manure/h.total*100:null;
-    unit.ratios={bio:bioRatio,organic:h.total>0?(h.organic+h.manure)/h.total*100:null,total:h.total>0?(h.bio+h.organic+h.manure)/h.total*100:null};
-    unit.fuelRatios={bio:bioRatio,organic:orgRatio,manure:manRatio,organicGroup:h.total>0?(h.organic+h.manure)/h.total*100:null,total:unit.ratios.total};
+    unit.ratios={bio:bioRatio,organic:h.total>0?(h.organic+h.manure+h.forest)/h.total*100:null,total:h.total>0?(h.bio+h.organic+h.manure+h.forest)/h.total*100:null};
+    unit.fuelRatios={bio:bioRatio,organic:orgRatio,manure:manRatio,organicGroup:h.total>0?(h.organic+h.manure+h.forest)/h.total*100:null,total:unit.ratios.total};
     if(unit.coal)unit.coal.averageTonPerHour=durationHours>0?unit.coal.quantity/durationHours:null;
     if(unit.bio)unit.bio.averageTonPerHour=durationHours>0?unit.bio.quantity/durationHours:null;
     return unit;
   }
   function recalcCombined(result){
     const one=result?.units?.unit1,two=result?.units?.unit2;if(!one||!two)return result;
-    const heats={};for(const f of ['coal','bio','organic','manure','total']){const a=one.heats?.[f],b=two.heats?.[f];heats[f]=finite(a)&&finite(b)?a+b:null;}
-    const total=heats.total;const ratios={bio:total>0?heats.bio/total*100:null,organic:total>0?(heats.organic+heats.manure)/total*100:null,total:total>0?(heats.bio+heats.organic+heats.manure)/total*100:null};
-    result.combined={heats,ratios,fuelRatios:{bio:ratios.bio,organic:total>0?heats.organic/total*100:null,manure:total>0?heats.manure/total*100:null,organicGroup:total>0?(heats.organic+heats.manure)/total*100:null,total:ratios.total}};return result;
+    const heats={};for(const f of ['coal','bio','organic','manure','forest','total']){const a=one.heats?.[f],b=two.heats?.[f];heats[f]=finite(a)&&finite(b)?a+b:null;}
+    const total=heats.total;const ratios={bio:total>0?heats.bio/total*100:null,organic:total>0?(heats.organic+heats.manure+(heats.forest||0))/total*100:null,total:total>0?(heats.bio+heats.organic+heats.manure+(heats.forest||0))/total*100:null};
+    result.combined={heats,ratios,fuelRatios:{bio:ratios.bio,organic:total>0?heats.organic/total*100:null,manure:total>0?heats.manure/total*100:null,organicGroup:total>0?(heats.organic+heats.manure+(heats.forest||0))/total*100:null,total:ratios.total}};return result;
   }
   // COFIRING_ZERO_BIO_CONFIRM_V1: UI requires explicit confirmation for Bio=0 units.
   // A confirmed adjustment reallocates measured total Bio; it cannot create Bio
@@ -125,7 +125,7 @@
       values['finalCoalUnit'+number]=Math.max(0,coal);
     }else{
       if(!(one.heats.total>0))return {ok:false,message:'총 투입열량이 0이어서 혼소율을 수정할 수 없습니다. 연료 사용량을 먼저 입력해 주세요.'};
-      const organicHeat=one.heats.organic+one.heats.manure,nonCoalHeat=one.heats.bio+organicHeat;
+      const organicHeat=one.heats.organic+one.heats.manure+(one.heats.forest||0),nonCoalHeat=one.heats.bio+organicHeat;
       const numerator=key==='bioRatio'?one.heats.bio:key==='organicRatio'?organicHeat:nonCoalHeat;
       if(numerator===0){
         if(value!==0)return {ok:false,message:'해당 연료 사용량이 0이므로 0%만 가능합니다. 연료 사용량을 먼저 확인해 주세요.'};

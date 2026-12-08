@@ -1483,3 +1483,6 @@ small {
   .cfv56-adjust-modal .cfv56-zero-bio-confirm-card h4{font-size:17px}
   .cfv56-adjust-modal .cfv56-zero-bio-confirm-card [data-cfv56-zero-confirm-message]{font-size:14px}
 }
+
+.cofiring-period-v5 .cfv52-card .cfv52-fuel-grid.cfv10-fuel-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.cofiring-period-v5 .cfv10-fuel-grid > [data-cfv10-fuel="bio"] { grid-column-start: 1; }

@@ -12,8 +12,8 @@
   const adjustmentApi=root.CofiringPeriodAdjustmentV56||(typeof require==='function'?require('./cofiring-period-adjustment-v56.js'):null);
   const deadlineTargetApi=root.CofiringDeadlineTargetV1||(typeof require==='function'?require('./cofiring-deadline-target-v1.js'):null);
   const bioTonnageApi=root.CofiringBioTonnageV1;
-  const FUEL_LABEL={coal:'Coal',bio:'Bio',organic:'유기성',manure:'축분'};
-  const FUEL_KEYS=['coal','bio','organic','manure'];
+  const FUEL_LABEL={coal:'Coal',bio:'Bio',organic:'유기성',manure:'축분',forest:'미이용산림'};
+  const FUEL_KEYS=['coal','organic','bio','manure','forest'];
   const UNITS=['unit1','unit2'];
   const escapeHtml=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const num=(v,p=2)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('ko-KR',{minimumFractionDigits:p,maximumFractionDigits:p}):'—';
@@ -147,10 +147,10 @@
       <div class="cfv52-manual-panel">
         <div class="cfv52-manual-head">
           <div><strong>유기성 고형연료 · 축분 입고량·사용량</strong><span data-cfv15-organic-usage>선택기간 누적량 · 빈칸=0t로 계산 · 유기성 자동사용량 대기</span></div>
-          <div class="cfv52-manual-actions"><div class="cfv14-receipt-inline" aria-label="입고량 입력"><strong>입고량</strong><span class="cfv14-receipt-auto" data-cfv14-receipt-source>입고기록 자동</span><label><span class="cfv14-receipt-label">유기성</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="organic" placeholder="0"><small>ton</small></span></label><label><span class="cfv14-receipt-label">축분</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="manure" placeholder="0"><small>ton</small></span></label></div><span data-cfv5-manual-state>저장값 없음</span><button type="button" data-cfv5-manual-edit aria-pressed="false" title="입고량 2개와 1·2호기 사용량 4개를 수정합니다.">수정</button><button type="button" data-cfv5-manual-revert disabled title="저장 전 변경을 취소하고 수정 직전 값으로 되돌립니다.">원복</button><button type="button" data-cfv5-manual-save title="유기성 고형연료와 축분의 입고량·사용량을 함께 저장합니다.">저장</button></div>
+          <div class="cfv52-manual-actions"><div class="cfv14-receipt-inline" aria-label="입고량 입력"><strong>입고량</strong><span class="cfv14-receipt-auto" data-cfv14-receipt-source>입고기록 자동</span><label><span class="cfv14-receipt-label">유기성</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="organic" placeholder="0"><small>ton</small></span></label><label><span class="cfv14-receipt-label">축분</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="manure" placeholder="0"><small>ton</small></span></label></div><span data-cfv5-manual-state>저장값 없음</span><button type="button" data-cfv5-manual-edit aria-pressed="false" title="입고량 2개와 1·2호기 사용량 6개를 수정합니다.">수정</button><button type="button" data-cfv5-manual-revert disabled title="저장 전 변경을 취소하고 수정 직전 값으로 되돌립니다.">원복</button><button type="button" data-cfv5-manual-save title="유기성 고형연료와 축분의 입고량·사용량을 함께 저장합니다.">저장</button></div>
         </div>
         <div class="cfv52-manual-grid">
-          ${UNITS.map((unit,i)=>`<fieldset class="cfv52-manual-unit"><legend><span class="cfv52-unit-dot" aria-hidden="true"></span>${i+1}호기</legend><label><span>유기성</span><div class="cfv13-manual-input-unit">${manualInput(unit,'organic',null,false)}<small>ton</small></div></label><label><span>축분</span><div class="cfv13-manual-input-unit">${manualInput(unit,'manure',null,false)}<small>ton</small></div></label></fieldset>`).join('')}
+          ${UNITS.map((unit,i)=>`<fieldset class="cfv52-manual-unit"><legend><span class="cfv52-unit-dot" aria-hidden="true"></span>${i+1}호기</legend><label><span>유기성</span><div class="cfv13-manual-input-unit">${manualInput(unit,'organic',null,false)}<small>ton</small></div></label><label><span>축분</span><div class="cfv13-manual-input-unit">${manualInput(unit,'manure',null,false)}<small>ton</small></div></label><label><span>미이용산림</span><div class="cfv13-manual-input-unit">${manualInput(unit,'forest',null,false)}<small>ton</small></div></label></fieldset>`).join('')}
         </div>
       </div>
 
@@ -218,10 +218,10 @@
   function summaryPlaceholder(targetPercent=25){
     const cards=UNITS.map((unit,i)=>`<article class="cfv52-card" data-cfv52-unit="${unit}"><header><div class="cfv52-unit-title"><span class="cfv52-unit-number" aria-hidden="true">0${i+1}</span><div><strong>${i+1}호기</strong></div></div><span class="cfv52-card-status is-waiting">조회 전</span></header><div class="cfv52-metrics">
       ${summaryMetric('바이오 혼소율',null,{ratio:true})}
-      ${summaryMetric('유기성 · 축분 혼소율',null,{ratio:true})}
+      ${summaryMetric('유기성 · 축분 · 미이용산림 혼소율',null,{ratio:true})}
       ${summaryMetric('종합 혼소율',null,{ratio:true,emphasis:true})}
       </div>${fuelUsageMarkup(null)}${targetReferenceMarkup({targetPercent},{unit})}</article>`);
-    cards.push(`<article class="cfv52-card cfv52-card-total"><header><strong>1·2호기 종합 혼소율</strong><span>열량 가중 기준</span></header><div class="cfv52-total-ratios">${summaryMetric('바이오 혼소율',null,{ratio:true})}${summaryMetric('유기성 · 축분 혼소율',null,{ratio:true})}${summaryMetric('종합 혼소율',null,{ratio:true,emphasis:true})}</div></article>`);
+    cards.push(`<article class="cfv52-card cfv52-card-total"><header><strong>1·2호기 종합 혼소율</strong><span>열량 가중 기준</span></header><div class="cfv52-total-ratios">${summaryMetric('바이오 혼소율',null,{ratio:true})}${summaryMetric('유기성 · 축분 · 미이용산림 혼소율',null,{ratio:true})}${summaryMetric('종합 혼소율',null,{ratio:true,emphasis:true})}</div></article>`);
     return cards.join('');
   }
   function targetReferenceMarkup(reference,{open=false,unit='unit1'}={}){
@@ -244,13 +244,13 @@
   }
   function rowsPlaceholder(count,cols){return Array.from({length:count},(_,i)=>`<tr><th>${i<2?i+1+'호기':'계'}</th>${Array.from({length:cols-1},()=>'<td>—</td>').join('')}</tr>`).join('');}
   function manualRowsPlaceholder(){return `<tr data-cfv5-manual-row="unit1"><th>1호기</th>${Array.from({length:14},()=>'<td>—</td>').join('')}</tr><tr data-cfv5-manual-row="unit2"><th>2호기</th>${Array.from({length:14},()=>'<td>—</td>').join('')}</tr><tr data-cfv5-manual-row="sum"><th>계</th>${Array.from({length:14},()=>'<td>—</td>').join('')}</tr>`;}
-  function readSettings(container){const output={unit1:{},unit2:{}};for(const fuel of FUEL_KEYS){const c=Number(container.querySelector(`[data-cfv5-calorific="unit1:${fuel}"]`)?.value),f=Number(container.querySelector(`[data-cfv5-coefficient="unit1:${fuel}"]`)?.value);if(!Number.isFinite(c)||c<=0||c>50000||!Number.isFinite(f)||f<=0||f>100)throw new Error(`${FUEL_LABEL[fuel]} 발열량·보정계수를 확인해 주세요.`);output.unit1[fuel]={calorific:c,coefficient:f};output.unit2[fuel]={calorific:c,coefficient:f};}return output;}
-  function writeSettings(container,settings){if(!settings)return;for(const fuel of FUEL_KEYS){const s=settings?.unit1?.[fuel]||settings?.unit2?.[fuel];if(!s)continue;for(const unit of UNITS){const c=container.querySelector(`[data-cfv5-calorific="${unit}:${fuel}"]`),f=container.querySelector(`[data-cfv5-coefficient="${unit}:${fuel}"]`);if(c)c.value=String(s.calorific);if(f)f.value=Number(s.coefficient).toFixed(2);}}}
+  function readSettings(container){const output={unit1:{},unit2:{}};for(const fuel of FUEL_KEYS){const c=Number(container.querySelector(`[data-cfv5-calorific="unit1:${fuel}"]`)?.value),f=Number(container.querySelector(`[data-cfv5-coefficient="unit1:${fuel}"]`)?.value);if(fuel==='forest'&&!c)continue;if(!Number.isFinite(c)||c<=0||c>50000||!Number.isFinite(f)||f<=0||f>100)throw new Error(`${FUEL_LABEL[fuel]} 발열량·보정계수를 확인해 주세요.`);output.unit1[fuel]={calorific:c,coefficient:f};output.unit2[fuel]={calorific:c,coefficient:f};}return output;}
+  function writeSettings(container,settings){if(!settings)return;for(const fuel of FUEL_KEYS){const s=settings?.unit1?.[fuel]||settings?.unit2?.[fuel];for(const unit of UNITS){const c=container.querySelector(`[data-cfv5-calorific="${unit}:${fuel}"]`),f=container.querySelector(`[data-cfv5-coefficient="${unit}:${fuel}"]`);if(c)c.value=s?String(s.calorific):'';if(f)f.value=Number(s?.coefficient??1).toFixed(2);}}}
   function readManual(container){
     const out={unit1:{},unit2:{},receipts:{organic:null,manure:null}};
     if(container.dataset.cfvUsageInputMode==='manual')out.inputMode='manual';
     for(const unit of UNITS){
-      for(const fuel of ['organic','manure']){
+      for(const fuel of ['organic','manure','forest']){
         out[unit][fuel]=manualApi.parseValue(container.querySelector(`[data-cfv5-manual="${unit}:${fuel}"]`)?.value??'');
       }
     }
@@ -272,12 +272,12 @@
     }
     return out;
   }
-  function manualForCalculation(values){const out={unit1:{},unit2:{}};for(const unit of UNITS)for(const fuel of ['organic','manure']){const value=values?.[unit]?.[fuel];out[unit][fuel]=typeof value==='number'&&Number.isFinite(value)?value:0;}return out;}
+  function manualForCalculation(values){const out={unit1:{},unit2:{}};for(const unit of UNITS)for(const fuel of ['organic','manure','forest']){if(fuel==='forest' && !Object.hasOwn(values?.[unit]??{},fuel))continue;const value=values?.[unit]?.[fuel];out[unit][fuel]=typeof value==='number'&&Number.isFinite(value)?value:0;}return out;}
   function writeManual(container,values){
     container.dataset.cfvUsageInputMode=values?.inputMode==='manual'?'manual':'auto';
     if(values?.inputMode==='manual')for(const input of container.querySelectorAll('[data-cfv5-receipt]'))delete input.dataset.cfv14Auto;
     for(const unit of UNITS){
-      for(const fuel of ['organic','manure']){
+      for(const fuel of ['organic','manure','forest']){
         const input=container.querySelector(`[data-cfv5-manual="${unit}:${fuel}"]`);
         if(input)input.value=tonInput2(values?.[unit]?.[fuel]);
       }
@@ -336,13 +336,13 @@
       const unitGap=!isHypothesis&&calculationBasis?.affected?.some(row=>row.unit===unit);
       cards.push(`<article class="cfv52-card${isHypothesis?' cfv17-hypothesis-card':''}${unitGap?' cfv-quality-gap-card':''}" data-cfv52-unit="${unit}"><header><div class="cfv52-unit-title"><span class="cfv52-unit-number" aria-hidden="true">0${i+1}</span><div><strong>${i+1}호기</strong></div></div><span class="cfv52-card-status${manualComplete&&bioReady&&!provisional?'':' is-waiting'}${unitGap?' cfv-quality-gap-status':''}"${unitGap?' title="'+escapeHtml(calculationBasis.calculationLabel)+'"':''}>${isHypothesis?(pendingHypothesis?'추정 계산 보류':'추정 계산 · 미확정'):result.organicUsage?.provisional?'추정 재고 · 임시 계산':provisional?'유기성 0t 임시 표시':manualComplete&&bioReady?(unitGap?'<span class="cfv-basis-chip">누적계 계산</span><span class="cfv-quality-chip">품질 공백</span>':calculationBasis?.calculationLabel||'계산 완료'):bioReady&&result?.organicUsage?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED'?'Coal·Bio 완료 · 유기성 미확인':bioReady?'종합 계산 대기':u?.coal?.complete&&u?.bio?.complete?'사용량 확인 · 재고 보완 필요':'조회값 확인'}</span></header><div class="cfv52-metrics">
         ${summaryMetric('바이오 혼소율',coalBioRatio(u),{ratio:true})}
-        ${summaryMetric('유기성 · 축분 혼소율',u?.fuelRatios?.organicGroup,{ratio:true})}
+        ${summaryMetric('유기성 · 축분 · 미이용산림 혼소율',u?.fuelRatios?.organicGroup,{ratio:true})}
         ${summaryMetric('종합 혼소율',u?.fuelRatios?.total,{ratio:true,emphasis:true})}
       </div>${fuelUsageMarkup(u,result.organicUsage?.scenario,isHypothesis&&!pendingHypothesis,isHypothesis?null:calculationBasis,unit)}${targetReferenceMarkup(targetError?{status:'invalid_input',ready:false,message:targetError,targetPercent}:deadlineTargetApi?{...deadlineTargetApi.forUnit(u,result.period,{targetPercent}),ratioPercent:coalBioRatio(u)}:{targetPercent},{unit,open:host.querySelector?.('[data-cfv52-unit="'+unit+'"]')?.querySelector?.('[data-cfv10-target-details]')?.open===true})}</article>`);
     }
     cards.push(`<article class="cfv52-card cfv52-card-total${isHypothesis?' cfv17-hypothesis-card':''}"><header><strong>1·2호기 종합 혼소율</strong><span>${isHypothesis?'추정 계산 · 미확정':'열량 가중 기준'}</span></header><div class="cfv52-total-ratios">
       ${summaryMetric('바이오 혼소율',combinedCoalBio(result).ratio,{ratio:true})}
-      ${summaryMetric('유기성 · 축분 혼소율',result?.combined?.fuelRatios?.organicGroup,{ratio:true})}
+      ${summaryMetric('유기성 · 축분 · 미이용산림 혼소율',result?.combined?.fuelRatios?.organicGroup,{ratio:true})}
       ${summaryMetric('종합 혼소율',result?.combined?.ratios?.total,{ratio:true,emphasis:true})}
     </div></article>`);
     host.innerHTML=cards.join('');
@@ -1286,11 +1286,11 @@
       const restored={
         unit1:{
           organic:closedQuantity('unit1','organic'),
-          manure:closedQuantity('unit1','manure')
+          forest:closedQuantity('unit1','forest'), manure:closedQuantity('unit1','manure')
         },
         unit2:{
           organic:closedQuantity('unit2','organic'),
-          manure:closedQuantity('unit2','manure')
+          forest:closedQuantity('unit2','forest'), manure:closedQuantity('unit2','manure')
         }
       };
 
@@ -1510,7 +1510,7 @@
       else if(item?.saved&&reference)setStatus(container,qualityGapSaved?'DataPARC 중간 품질 공백이 있어도 시작·종료 누적 경계가 정상인 사용량은 표시합니다. [자료 확인 내용]에서 품질 공백 시간을 확인해 주세요.':lastResult?.warnings?.length?'저장값으로 혼소율을 계산했습니다. 빈칸 축분은 0t로 계산하며 자료 품질 경고는 [자료 확인 내용]에서 확인해 주세요.':'저장된 DataPARC 결과를 불러와 혼소율 계산까지 완료했습니다. 빈칸 축분은 0t로 계산됩니다.','success');
       else if(!item?.saved)setStatus(container,'저장된 결과가 없습니다. [계산하기]를 누르면 현재 표시 기간으로 조회합니다.','');
     }
-    function analyze(){if(!reference)return null;const p=periodSpec(container),setting=readSettings(container),mv=manualForCalculation(readManual(container)),calorifics={unit1:{},unit2:{}},coefficients={unit1:{},unit2:{}};for(const u of UNITS){mv[u].organic=organicUsageState?.ok?organicUsageState.allocation[u]:null;if(organicUsageState?.scenario||organicUsageState?.sharedScenarioPending)mv[u].organic=null;for(const fuel of FUEL_KEYS){calorifics[u][fuel]=setting[u][fuel].calorific;coefficients[u][fuel]=setting[u][fuel].coefficient;}}const result=core.analyzePeriodSummary(reference,{startLocal:p.startLocal,endLocal:p.endLocal,calorifics,coefficients,organic:{start:p.start,end:p.end,unit1:mv.unit1.organic,unit2:mv.unit2.organic},manure:{start:p.start,end:p.end,unit1:mv.unit1.manure,unit2:mv.unit2.manure}});result.organicUsage=organicUsageState;if(!organicUsageState?.ok||organicUsageState.provisionalZero||organicUsageState.provisional)result.warnings.push(organicUsageState?.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':organicUsageState?.message||'유기성 재고 확인 필요');return result;}
+    function analyze(){if(!reference)return null;const p=periodSpec(container),setting=readSettings(container),mv=manualForCalculation(readManual(container)),calorifics={unit1:{},unit2:{}},coefficients={unit1:{},unit2:{}};for(const u of UNITS){mv[u].organic=organicUsageState?.ok?organicUsageState.allocation[u]:null;if(organicUsageState?.scenario||organicUsageState?.sharedScenarioPending)mv[u].organic=null;for(const fuel of FUEL_KEYS){if(!setting[u][fuel])continue;calorifics[u][fuel]=setting[u][fuel].calorific;coefficients[u][fuel]=setting[u][fuel].coefficient;}}const result=core.analyzePeriodSummary(reference,{startLocal:p.startLocal,endLocal:p.endLocal,calorifics,coefficients,organic:{start:p.start,end:p.end,unit1:mv.unit1.organic,unit2:mv.unit2.organic},forest:{start:p.start,end:p.end,unit1:mv.unit1.forest,unit2:mv.unit2.forest},manure:{start:p.start,end:p.end,unit1:mv.unit1.manure,unit2:mv.unit2.manure}});result.organicUsage=organicUsageState;if(!organicUsageState?.ok||organicUsageState.provisionalZero||organicUsageState.provisional)result.warnings.push(organicUsageState?.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':organicUsageState?.message||'유기성 재고 확인 필요');return result;}
     function calculate(){
       try{
         estimatedSnapshot=null;updateOrganicInventoryUsage();lastResult=analyze();if(!lastResult)return null;deadlineInputError='';
@@ -1599,7 +1599,14 @@
     });
     container.querySelector('[data-cfv5-manual-save]').addEventListener('click',async()=>{
       try{
-        clearInputRecalc();updateOrganicInventoryUsage();
+        clearInputRecalc();
+        if (usageEditSnapshot?.mode === 'auto') {
+          const changed = usageEditSnapshot.fields.filter(field => container.querySelector(field.selector)?.value !== field.value);
+          if (changed.length && changed.every(field => field.selector.endsWith(':forest"]'))) {
+            container.dataset.cfvUsageInputMode = 'auto';
+          }
+        }
+        updateOrganicInventoryUsage();
         const values=readManual(container);validateOrganicAllocationBeforeSave(values);
         const ok=await manual.save(values);
         if(ok){usageEditSnapshot=null;manualDirty=false;manualTouched=false;paintManual(true);if(reference)calculate();}

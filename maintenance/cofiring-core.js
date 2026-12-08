@@ -231,7 +231,7 @@
   function manualFuel(input, unit, period, coefficient, fuelName) {
     const issues = [];
     let value = null;
-    const label = fuelName === 'manure' ? 'manure' : 'organic';
+    const label = fuelName;
     if (!input || input[unit] == null || input[unit] === '') issues.push(label + '_not_entered');
     else {
       let matchingPeriod = false;
@@ -275,7 +275,12 @@
   function heatResult(quantities, calorifics) {
     const heats = {};
     FUELS.forEach(function (fuel) { heats[fuel] = quantities[fuel] === null ? null : quantities[fuel] * calorifics[fuel] / 1000; });
-    heats.total = sumKnown(FUELS.map(function (fuel) { return heats[fuel]; }));
+    const keys = [...FUELS];
+    if (Object.hasOwn(quantities, 'forest')) {
+      heats.forest = quantities.forest === 0 ? 0 : quantities.forest * calorifics.forest / 1000;
+      keys.push('forest');
+    }
+    heats.total = sumKnown(keys.map(fuel => heats[fuel]));
     // Keep the legacy ratios keys stable. `organic` now means the organic group
     // (organic solid fuel + manure), while detailed shares are exposed separately.
     const ratios = { bio: null, organic: null, total: null };
@@ -284,8 +289,8 @@
       fuelRatios.bio = heats.bio / heats.total * 100;
       fuelRatios.organic = heats.organic / heats.total * 100;
       fuelRatios.manure = heats.manure / heats.total * 100;
-      fuelRatios.organicGroup = (heats.organic + heats.manure) / heats.total * 100;
-      fuelRatios.total = (heats.bio + heats.organic + heats.manure) / heats.total * 100;
+      fuelRatios.organicGroup = (heats.organic + heats.manure + (heats.forest || 0)) / heats.total * 100;
+      fuelRatios.total = (heats.bio + heats.organic + heats.manure + (heats.forest || 0)) / heats.total * 100;
       ratios.bio = fuelRatios.bio;
       ratios.organic = fuelRatios.organicGroup;
       ratios.total = fuelRatios.total;
@@ -516,22 +521,25 @@
       const bio=aggregateFuel(counters.filter(function(item){return item.id===unit+'Bio';}),coefficients.bio,period.durationHours);
       const organic=manualFuel(options.organic,unit,period,coefficients.organic,'organic');
       const manure=manualFuel(options.manure,unit,period,coefficients.manure,'manure');
-      const result=heatResult({coal:coal.quantity,bio:bio.quantity,organic:organic.quantity,manure:manure.quantity},calorifics);
-      units[unit]={coal,bio,organic,manure,calorifics,heats:result.heats,ratios:result.ratios,fuelRatios:result.fuelRatios,complete:coal.complete&&bio.complete&&organic.complete&&manure.complete,referenceOnly:true};
+      const forest = options.forest ? manualFuel(options.forest,unit,period,1,'forest') : implicitZeroFuel(period,1);
+      if (!forest.complete) throw new Error('미이용산림 사용량을 확인해 주세요.');
+      if (forest.quantity > 0 || options.calorifics?.[unit]?.forest) calorifics.forest = positiveSetting(options.calorifics,reference.calorifics,unit,'forest','미이용산림 발열량');
+      const result=heatResult({forest:forest.quantity,coal:coal.quantity,bio:bio.quantity,organic:organic.quantity,manure:manure.quantity},calorifics);
+      units[unit]={coal,bio,organic,manure,forest,calorifics,heats:result.heats,ratios:result.ratios,fuelRatios:result.fuelRatios,complete:coal.complete&&bio.complete&&organic.complete&&manure.complete,referenceOnly:true};
       if(!coal.complete)warnings.push((index+1)+'호기 석탄: 기간 경계/품질/누적값 검증을 통과하지 못했습니다.');
       if(!bio.complete)warnings.push((index+1)+'호기 바이오: 기간 경계/품질/누적값 검증을 통과하지 못했습니다.');
       if(!organic.complete)warnings.push((index+1)+'호기 유기성 고형연료: 선택 기간 사용량 입력이 필요합니다.');
       if(!manure.complete)warnings.push((index+1)+'호기 축분: 선택 기간 사용량 입력이 필요합니다.');
     });
     const combinedHeats={};
-    FUELS.concat(['total']).forEach(function(fuel){combinedHeats[fuel]=sumKnown(UNIT_IDS.map(function(unit){return units[unit].heats[fuel];}));});
+    FUELS.concat(['forest','total']).forEach(function(fuel){combinedHeats[fuel]=sumKnown(UNIT_IDS.map(function(unit){return units[unit].heats[fuel];}));});
     const combinedRatios={bio:null,organic:null,total:null},combinedFuelRatios={bio:null,organic:null,manure:null,organicGroup:null,total:null};
     if(combinedHeats.total!==null&&combinedHeats.total>0){
       combinedFuelRatios.bio=combinedHeats.bio/combinedHeats.total*100;
       combinedFuelRatios.organic=combinedHeats.organic/combinedHeats.total*100;
       combinedFuelRatios.manure=combinedHeats.manure/combinedHeats.total*100;
-      combinedFuelRatios.organicGroup=(combinedHeats.organic+combinedHeats.manure)/combinedHeats.total*100;
-      combinedFuelRatios.total=(combinedHeats.bio+combinedHeats.organic+combinedHeats.manure)/combinedHeats.total*100;
+      combinedFuelRatios.organicGroup=(combinedHeats.organic+combinedHeats.manure+combinedHeats.forest)/combinedHeats.total*100;
+      combinedFuelRatios.total=(combinedHeats.bio+combinedHeats.organic+combinedHeats.manure+combinedHeats.forest)/combinedHeats.total*100;
       combinedRatios.bio=combinedFuelRatios.bio;combinedRatios.organic=combinedFuelRatios.organicGroup;combinedRatios.total=combinedFuelRatios.total;
     }
     const qualityVerified=counters.every(function(c){return c.qualityVerified;});

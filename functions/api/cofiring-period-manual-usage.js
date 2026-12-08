@@ -40,13 +40,13 @@ function normalizeValues(input,fallbackReceipts=null){
       !row||
       Array.isArray(row)||
       typeof row!=='object'||
-      Object.keys(row).some(k=>!['organic','manure'].includes(k))||
+      Object.keys(row).some(k=>!['organic','manure','forest'].includes(k))||
       !['organic','manure'].every(k=>Object.hasOwn(row,k))
     )return null;
 
     out[unit]={};
 
-    for(const fuel of ['organic','manure']){
+    for(const fuel of Object.keys(row)){
       const v=parseTons(row[fuel]);
       if(v===undefined)return null;
       out[unit][fuel]=v;

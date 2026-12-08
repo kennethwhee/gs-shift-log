@@ -80,7 +80,7 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
   const settings = {}, manual = { receipts: {} }, calorifics = {}, coefficients = {};
   for (const unit of UNITS) {
     settings[unit] = {}; manual[unit] = {}; calorifics[unit] = {}; coefficients[unit] = {};
-    for (const fuel of FUELS) {
+    for (const fuel of [...FUELS, ...(snapshot.settings?.[unit]?.forest ? ['forest'] : [])]) {
       const entry = snapshot.settings?.[unit]?.[fuel];
       if (!object(entry) || !finite(entry.calorific) || entry.calorific <= 0 || entry.calorific > 50000 ||
           !finite(entry.coefficient) || entry.coefficient <= 0 || entry.coefficient > 100) {
@@ -89,8 +89,8 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
       settings[unit][fuel] = { calorific: entry.calorific, coefficient: entry.coefficient };
       calorifics[unit][fuel] = entry.calorific; coefficients[unit][fuel] = entry.coefficient;
     }
-    for (const fuel of ['organic', 'manure']) {
-      const value = snapshot.manual?.[unit]?.[fuel];
+    for (const fuel of ['organic', 'manure','forest']) {
+      const value = fuel==='forest' ? snapshot.manual?.[unit]?.forest ?? 0 : snapshot.manual?.[unit]?.[fuel];
       if (value !== null && (!finite(value) || value < 0 || value > 1000000)) {
         fail('마감 계산에 사용한 유기성·축분 수량이 올바르지 않습니다.');
       }
@@ -129,7 +129,7 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
     unit1: manual.unit1[fuel] ?? 0, unit2: manual.unit2[fuel] ?? 0 });
   let result = core.analyzePeriodSummary(saved.report.reference, {
     startLocal: spec.startLocal, endLocal: spec.endLocal, calorifics, coefficients,
-    organic: manualInput('organic'), manure: manualInput('manure')
+    forest: manualInput('forest'), organic: manualInput('organic'), manure: manualInput('manure')
   });
   if (!UNITS.every(unit => result.units[unit].coal.complete && result.units[unit].bio.complete)) {
     fail('석탄·바이오 원본 경계값을 확정하지 못해 마감하지 않았습니다.');

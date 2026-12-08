@@ -6,7 +6,8 @@
     ['coal','Coal'],
     ['bio','Bio'],
     ['organic','유기성'],
-    ['manure','축분']
+    ['manure','축분'],
+    ['forest','미이용산림']
   ];
 
   function authHeaders(){
