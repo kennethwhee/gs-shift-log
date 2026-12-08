@@ -341,7 +341,7 @@
           <div class="morning-meeting-cofiring-table__head" aria-hidden="true">
             <span></span>
             <span>유기성 투입량</span>
-            <span>유기성·축분 혼소율</span>
+            <span>유기성 · 축분 · 미이용산림</span>
             <span>종합 혼소율</span>
           </div>
           <div class="morning-meeting-cofiring-table__row">
