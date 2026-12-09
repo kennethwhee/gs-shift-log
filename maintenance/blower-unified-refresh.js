@@ -87,19 +87,27 @@ DP_TAGS.add("203HRJ01AN602");
   // A zero uncertainty window proves the duration without inventing a clock.
   // Link the server certificate to the exact current measurement and source;
   // an old certificate, equal hours or a bare success flag cannot clear review.
+  function reviewedCompletionWindowCase(a) {
+    if (a?.tagNumber === '204HHL60AP631' && a.blowerType === 'fbhe') return {
+      origin:'2026-09-16T00:00:00+09:00',start:'2026-09-16T09:23:00+09:00',end:'2026-09-17T00:00:00+09:00',range:'2026-09-16T09:30:00+09:00'};
+    if (a?.tagNumber === '204HHL10AN611' && a.blowerType === 'seal_pot') return {
+      origin:'2026-12-04T00:00:00+09:00',start:'2026-12-04T09:30:00+09:00',end:'2026-12-05T00:00:00+09:00',range:'2026-12-05T00:00:00+09:00'};
+    return null;
+  }
   function verifiedCompletionWindow(a) {
+    const windowCase = reviewedCompletionWindowCase(a);
     const p = a?.completionWindowProof, evidence = a?.runtimeCoverageEvidence;
     const basis = a?.dataParcRuntimeBasis, runtime = a?.runRuntime, automatic = a?.replacementAutoCycle;
     const hours = a?.cycleElapsedHours ?? a?.runtimeHours;
-    if (a?.tagNumber !== '204HHL60AP631' || a.blowerType !== 'fbhe' || a.enabled === false || a.enabled === 0 ||
-        a.dataParcTag !== 'GSPOGE.ABB_DCS.204HHL60AP631XB04' || a.measurementRequired === true || a.cycleSourceReview ||
+    if (!windowCase || a.enabled === false || a.enabled === 0 ||
+        a.dataParcTag !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` || a.measurementRequired === true || a.cycleSourceReview ||
         p?.version !== 1 || p.kind !== 'completion_window_zero' || p.durationVerified !== true || p.completionClockKnown !== false ||
         p.certificateOnly !== true || p.dataParcTag !== a.dataParcTag || p.cycleStartRevision !== a.cycleStartRevision ||
         ![p.certificateEventId,p.requestId,p.runtimeRequestId,p.runtimeRevision,p.baseEventId,p.sourceLogId].every(value=>typeof value==='string'&&value.trim()) ||
         !/^[a-f0-9]{64}$/.test(String(p.sourceSnapshotSha256 || '')) || p.runtimeRevision !== a.cycleRuntimeRevision ||
-        time(p.windowStartAt) !== time('2026-09-16T09:23:00+09:00') ||
-        time(p.windowEndAt) !== time('2026-09-17T00:00:00+09:00') ||
-        time(a.lastReplacementAt) !== time('2026-09-16T00:00:00+09:00') || a.actualLastReplacementAt ||
+        time(p.windowStartAt) !== time(windowCase.start) ||
+        time(p.windowEndAt) !== time(windowCase.end) ||
+        time(a.lastReplacementAt) !== time(windowCase.origin) || a.actualLastReplacementAt ||
         automatic?.clockKnown !== false || automatic.completionClockConflict === true || automatic.rolePrioritySourceRevoked === true ||
         automatic.sourceLogId !== p.sourceLogId || automatic.sourceSnapshotSha256 !== p.sourceSnapshotSha256 ||
         evidence?.version !== 1 || evidence.source !== 'dataparc' || evidence.measurementVerified !== true ||
@@ -110,7 +118,7 @@ DP_TAGS.add("203HRJ01AN602");
         typeof evidence.hours !== 'number' || !Number.isFinite(basis.runtimeHours) || !Number.isFinite(evidence.hours) ||
         Math.abs(hours-basis.runtimeHours)>0.000001 || Math.abs(hours-evidence.hours)>0.000001 ||
         basis.dataParcTag !== a.dataParcTag || basis.requestId !== p.runtimeRequestId || evidence.requestId !== p.runtimeRequestId ||
-        time(basis.startAt) !== time('2026-09-16T09:30:00+09:00') ||
+        time(basis.startAt) !== time(windowCase.range) ||
         time(evidence.startAt) !== time(basis.startAt) || time(basis.observedAt) < time(p.windowEndAt) ||
         time(evidence.observedAt) !== time(basis.observedAt) || time(runtime.measuredAt) !== time(basis.observedAt) ||
         time(a.cycleRuntimeAnchorAt) !== time(basis.observedAt)) return null;
@@ -511,7 +519,8 @@ DP_TAGS.add("203HRJ01AN602");
     const pendingRole = a?.tagNumber === '103HRJ01AN601' && a.blowerType === 'limestone' &&
       a.cycleStartState === 'pending' && automatic?.rolePriorityRecoveryEligible === true &&
       !String(a.cycleStoredStartedAt ?? a.cycleStartedAt ?? '').trim();
-    const pendingWindow = a?.tagNumber === '204HHL60AP631' && a.blowerType === 'fbhe' &&
+    const windowCase = reviewedCompletionWindowCase(a);
+    const pendingWindow = !!windowCase &&
       a.cycleStartState === 'pending' && a.completionWindowRecovery?.eligible === true &&
       !String(a.cycleStoredStartedAt ?? a.cycleStartedAt ?? '').trim();
     if (!a || !DP_TAGS.has(a.tagNumber) || a.enabled === false || a.enabled === 0 ||
@@ -553,7 +562,7 @@ DP_TAGS.add("203HRJ01AN602");
           !Number.isFinite(clock) || clock % 60000 !== 0 || !(clock < time(base.startAt)) ||
           clock !== time(basis.requiredStartAt) || clock !== time(a.lastReplacementAt) || clock !== time(a.actualLastReplacementAt)) return null;
       recoveryMode = 'confirmed_gap'; startAt = automatic.confirmedReplacementAt;
-    } else if (/^204HHL10AN(?:611|631)$/.test(a.tagNumber) && a.blowerType === 'seal_pot') {
+    } else if (!pendingWindow && /^204HHL10AN(?:611|631)$/.test(a.tagNumber) && a.blowerType === 'seal_pot') {
       const origin = time('2026-05-11T00:00:00+09:00');
       if (a.cycleStartState !== 'legacy' || time(a.lastReplacementAt) !== origin || time(basis.requiredStartAt) !== origin ||
           time(base.startAt) < origin || signal !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` ||
@@ -564,13 +573,13 @@ DP_TAGS.add("203HRJ01AN602");
     } else if (pendingWindow) {
       const candidate = a.completionWindowRecovery;
       if (verifiedCompletionWindow(a) || candidate.version !== 1 || candidate.dataParcTag !== signal ||
-          signal !== 'GSPOGE.ABB_DCS.204HHL60AP631XB04' ||
-          time(a.lastReplacementAt) !== time('2026-09-16T00:00:00+09:00') ||
-          time(candidate.startAt) !== time('2026-09-16T09:23:00+09:00') ||
+          signal !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` ||
+          time(a.lastReplacementAt) !== time(windowCase.origin) ||
+          time(candidate.startAt) !== time(windowCase.start) ||
           time(candidate.windowStartAt) !== time(candidate.startAt) ||
-          time(candidate.endAt) !== time('2026-09-17T00:00:00+09:00') ||
+          time(candidate.endAt) !== time(windowCase.end) ||
           time(candidate.windowEndAt) !== time(candidate.endAt) ||
-          time(base.startAt) !== time('2026-09-16T09:30:00+09:00') ||
+          time(base.startAt) !== time(windowCase.range) ||
           time(base.observedAt) < time(candidate.endAt) || automatic?.clockKnown !== false ||
           automatic.completionClockConflict === true) return null;
       recoveryMode = 'completion_window_zero'; startAt = candidate.startAt; endAt = candidate.endAt;

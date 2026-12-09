@@ -10,7 +10,7 @@ import { ROLE_RECOVERY_PREFIX, loadRolePriorityRecoveryProof, validateRoleRecove
 import { COVERAGE_RECOVERY_PREFIX, ensureCoverageRecoverySchema, loadCoverageRecoveryProof,
   validateCoverageRecoveryView, coverageRecoveryQueueStatements, validCoverageRecoveryReuse } from "../_shared/blower-coverage-recovery-v1.js";
 import { COMPLETION_WINDOW_PREFIX, ensureCompletionWindowSchema, loadCompletionWindowRecoveryProof,
-  validateCompletionWindowRecoveryView, completionWindowQueueStatements, validCompletionWindowReuse } from "../_shared/blower-completion-window-v1.js";
+  validateCompletionWindowRecoveryView, completionWindowQueueStatements, validCompletionWindowReuse, SEAL2A_WINDOW_TAG } from "../_shared/blower-completion-window-router-v2.js";
 import { scheduledRuntimeRecoveryMetadata } from "../_shared/blower-scheduled-recovery-v1.js";
 import { BOUNDARY_RECOVERY_PREFIX, ensureBoundaryRecoverySchema, loadBoundaryRecoveryProof,
   validateBoundaryRecoveryView, boundaryRecoveryQueueStatements, validBoundaryRecoveryReuse,
@@ -18848,8 +18848,8 @@ async function findCompleteBlowerRuntimeProbeRequest(
 function isFreshCompletionWindowProbe(requestItem, now = new Date()) {
   const recovery = requestItem?.probe?.runtimeRecovery;
   if (recovery?.version !== 1 || recovery.mode !== 'completion_window_zero' ||
-      recovery.requestId !== requestItem.id || recovery.assetTag !== '204HHL60AP631' ||
-      recovery.dataParcTag !== 'GSPOGE.ABB_DCS.204HHL60AP631XB04' ||
+      recovery.requestId !== requestItem.id || !['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(recovery.assetTag) ||
+      recovery.dataParcTag !== `GSPOGE.ABB_DCS.${recovery.assetTag}XB04` ||
       recovery.startAt !== requestItem.probe.startAt || recovery.endAt !== requestItem.probe.endAt) return false;
   const current = now instanceof Date ? now.getTime() : Date.parse(now);
   const created = Date.parse(requestItem.requestedAt);
@@ -20619,7 +20619,7 @@ function isUnifiedRuntimeRecoveryItem(item) {
       (item.limestoneTrackingOnly !== undefined && item.limestoneTrackingOnly !== false)) return false;
   if (item.rolePriorityRecovery === true) return item.assetTag === '103HRJ01AN601';
   if (item.confirmedGapRecovery === true) return item.assetTag === '104ETG30AN602';
-  if (item.completionWindowRecovery === true) return item.assetTag === '204HHL60AP631';
+  if (item.completionWindowRecovery === true) return ['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(item.assetTag);
   if (item.registeredRangeRecovery === true) return item.assetTag === '204HHL10AN631';
   if (item.appendBoundaryRecovery === true) return item.assetTag === '204SDF01AN002' &&
     typeof item.boundaryFailureRequestId === 'string' && !!item.boundaryFailureRequestId.trim() && item.boundaryFailureRequestId.length <= 200;

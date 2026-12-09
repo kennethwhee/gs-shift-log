@@ -17,7 +17,8 @@ import { inspectVbeltAnnotations, annotationControlsFragment } from '../_shared/
 import { reconcileCurrentRuntimeRecoveryV4 } from "../_shared/blower-normalize-recovery-v4.js";
 import { ROLE_RECOVERY_PREFIX, rolePriorityRecoveryProof, applyRolePriorityRecovery } from "../_shared/blower-role-recovery-v1.js";
 import { COMPLETION_WINDOW_PREFIX, COMPLETION_WINDOW_TAG, completionWindowRecoveryCandidate, loadCompletionWindowProjection,
-  loadCompletionWindowRecoveryReview, persistCompletionWindowRecoveryReview, applyCompletionWindowRecovery } from "../_shared/blower-completion-window-v1.js";
+  loadCompletionWindowRecoveryReview, persistCompletionWindowRecoveryReview, applyCompletionWindowRecovery,
+  SEAL2A_WINDOW_TAG, loadReviewedSeal2aWindowCandidate } from "../_shared/blower-completion-window-router-v2.js";
 import { COVERAGE_RECOVERY_PREFIX, loadCoverageRecoveryIntent, validateCoverageRecoveryApply } from "../_shared/blower-coverage-recovery-v1.js";
 import { BOUNDARY_RECOVERY_PREFIX, loadBoundaryRecoveryIntent, validateBoundaryRecoveryApply } from "../_shared/blower-boundary-recovery-v1.js";
 import { REPLACEMENT_ANALYSIS_VERSION, REPLACEMENT_NORMALIZE_ANALYSIS_VERSION, REPLACEMENT_ROLE_PRIORITY_ANALYSIS_VERSION, loadApprovedReplacementPage, storeReplacementLogReceipts, replacementSourceGuard, replacementRoleContextRows, replacementSourceHashes } from "../_shared/blower-replacement-log-source-v3.js";
@@ -2014,6 +2015,11 @@ async function loadAssetStates(database, settings, options = {}) {
     ? await loadCompletionWindowProjection(database,completionWindowAsset,runtimeByTag.get(COMPLETION_WINDOW_TAG) || [],{now}) : null;
   const completionWindowReview = completionWindowAsset && !completionWindowProjection
     ? await loadCompletionWindowRecoveryReview(database,completionWindowAsset,runtimeByTag.get(COMPLETION_WINDOW_TAG) || [],{now}) : null;
+  const sealWindowAsset = assets.find(asset => asset.tag_number === SEAL2A_WINDOW_TAG);
+  const sealWindowRows = runtimeByTag.get(SEAL2A_WINDOW_TAG) || [];
+  const sealWindowProjection = sealWindowAsset ? await loadCompletionWindowProjection(database,sealWindowAsset,sealWindowRows,{now}) : null;
+  const sealWindowReview = sealWindowAsset && !sealWindowProjection ? await loadCompletionWindowRecoveryReview(database,sealWindowAsset,sealWindowRows,{now}) : null;
+  const sealWindowCandidate = sealWindowAsset && !sealWindowProjection ? await loadReviewedSeal2aWindowCandidate(database,sealWindowAsset,sealWindowRows,sealWindowReview,{now}) : null;
   const siloRecoveredAsset=assets.find(asset=>asset.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX));
   const siloRecoveredProof=siloRecoveredAsset?await loadAppendBase(database,siloRecoveredAsset,SILO_BASIS_SIGNAL):null;
   const limestone2aRecoveredAsset=assets.find(isLimestone2aRecoveredAsset);
@@ -2034,7 +2040,7 @@ async function loadAssetStates(database, settings, options = {}) {
 
   return assets.map(asset => {
     const runtimeRows = runtimeByTag.get(asset.tag_number) || [];
-    const completionWindowProof = asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowProjection : null;
+    const completionWindowProof = asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowProjection : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowProjection : null;
     const replacementAt = asset.last_replacement_at ? new Date(asset.last_replacement_at) : null;
     const latestProblemRow = problemRows.find(row => {
       if (row.tag_number !== asset.tag_number) return false;
@@ -2222,6 +2228,7 @@ async function loadAssetStates(database, settings, options = {}) {
         cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
     }
     const completionWindowRecovery = completionWindowProof || fbhe2cStandbyProof ? null
+      : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowCandidate
       : completionWindowRecoveryCandidate(asset,runtimeRows,replacementAutoCycle,
         asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowReview : null);
     return { ...buildAssetState(
@@ -2250,6 +2257,7 @@ async function loadAssetStates(database, settings, options = {}) {
       ...(completionWindowRecovery ? {completionWindowRecovery} : {}),
       ...(asset.tag_number === COMPLETION_WINDOW_TAG && completionWindowReview && !fbhe2cStandbyProof
         ? {completionWindowRecoveryReview:completionWindowReview} : {}),
+      ...(asset.tag_number === SEAL2A_WINDOW_TAG && sealWindowReview ? {completionWindowRecoveryReview:sealWindowReview} : {}),
       ...(replacementAutoCycle ? { replacementAutoCycle } : {}),
       ...(cycleSourceReview ? { cycleSourceReview, actualLastReplacementAt: cycleSourceReview.cycleBasisConfirmed === true ? confirmedReplacementAt : "",
         cycleBasisKind: cycleSourceReview.cycleBasisConfirmed === true ? "replacement"
@@ -8336,7 +8344,7 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
   // A fully validated negative window is durable evidence for this source and
   // predecessor chain. Retain it before a normal append advances that chain;
   // it never changes the stored total or invents a replacement completion time.
-  if (appendIntent && asset.tag_number === COMPLETION_WINDOW_TAG) {
+  if (appendIntent && (asset.tag_number === COMPLETION_WINDOW_TAG || asset.tag_number === SEAL2A_WINDOW_TAG)) {
     try {
       await persistCompletionWindowRecoveryReview(database,asset,undefined,{now:runtimeOptions.now});
     } catch (error) {

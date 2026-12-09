@@ -33,8 +33,8 @@ export function scheduledRuntimeRecoveryMetadata(row) {
   } else if (key.startsWith(COVERAGE + 'seal_registered_range:') && revision.startsWith(COVERAGE) &&
       descriptor.assetTag === '204HHL10AN631') {
     mode = 'seal_registered_range'; prefix = COVERAGE; signal = 'GSPOGE.ABB_DCS.204HHL10AN631XB04';
-  } else if (key.startsWith(WINDOW) && revision.startsWith(WINDOW) && descriptor.assetTag === '204HHL60AP631') {
-    mode = 'completion_window_zero'; prefix = WINDOW; signal = 'GSPOGE.ABB_DCS.204HHL60AP631XB04';
+  } else if (key.startsWith(WINDOW) && revision.startsWith(WINDOW) && ['204HHL60AP631','204HHL10AN611'].includes(descriptor.assetTag)) {
+    mode = 'completion_window_zero'; prefix = WINDOW; signal = `GSPOGE.ABB_DCS.${descriptor.assetTag}XB04`;
   } else if (key.startsWith(BOUNDARY) && revision.startsWith(BOUNDARY) && descriptor.assetTag === '204SDF01AN002') {
     mode = 'append_boundary_full'; prefix = BOUNDARY; signal = 'GSPOGE.ABB_DCS.204SDF01AN002XB04';
   } else return invalid();
