@@ -1133,6 +1133,7 @@ DP_TAGS.add("203HRJ01AN602");
       startAt: String(item.probe?.startAt || task.queryStartAt || task.startAt || ''),
       endAt: String(item.probe?.endAt || cause?.boundaryRecovery?.endAt || task.endAt || ''),
       completedAt: String(item.completedAt || ''),
+      ...(task.completionFollowupInitialRequestId ? {completionFollowupInitialRequestId:task.completionFollowupInitialRequestId} : {}),
       ...(cause ? {errorCode:String(cause.code || 'REQUEST_FAILED'),failureStage} : {})
     });
     const acceptedIdFor = task => String(resume?.createdBatch?.results?.find(row => row.assetTag === task.snapshot.tagNumber)?.item?.id || '');
@@ -1471,6 +1472,108 @@ DP_TAGS.add("203HRJ01AN602");
     });
   }
 
+  // One bounded second wave. The normal executor still owns every request,
+  // receipt, authorization check and apply. Never retry an uncertain create.
+  function completionFollowupCandidates(tasks, results, checkpoint) {
+    if (!Array.isArray(tasks) || !Array.isArray(results) || results.some(row => row.status === 'waiting') ||
+        checkpoint?.boundaryCreateUnconfirmed || !Array.isArray(checkpoint?.createdBatch?.results)) return [];
+    return tasks.flatMap(task => {
+      if (task?.kind !== 'dataparc' || task.replacementAutoFresh !== true || task.replacementAutoRange !== true ||
+          task.incremental !== false || task.previewOnly === true || !task.snapshot?.tagNumber) return [];
+      const tag = task.snapshot.tagNumber;
+      const result = results.filter(row => row.tagNumber === tag);
+      const accepted = checkpoint.createdBatch.results.filter(row => row.assetTag === tag);
+      if (result.length !== 1 || accepted.length !== 1) return [];
+      const row = result[0], id = accepted[0]?.item?.id;
+      if (row.status !== 'complete' || row.unchanged === true || row.previewOnly === true || row.recoveryMode ||
+          typeof id !== 'string' || !id || row.requestId !== id || row.dataParcTag !== task.dataParcTag ||
+          !sameCycle(row.cycleSnapshot, task.snapshot)) return [];
+      return [{ task, row, requestId: id }];
+    });
+  }
+
+  function selectCompletionFollowupTasks(candidates, freshPlan) {
+    if (!Array.isArray(freshPlan?.tasks)) throw error('보완 조회 계획을 확인할 수 없습니다.', 'INVALID_REFRESH_STATE');
+    const selected = [];
+    for (const candidate of candidates) {
+      const old = candidate.task.snapshot;
+      const matches = freshPlan.tasks.filter(task => task.snapshot?.tagNumber === old.tagNumber);
+      if (matches.length !== 1) continue;
+      const task = matches[0], next = task.snapshot, proof = task.recoveryProof;
+      // The initial apply changes the runtime revision. The physical cycle,
+      // measured receipt, signal and measured-range start must still match.
+      if (task.kind !== 'dataparc_repair' || task.recoveryMode !== 'completion_window_zero' ||
+          task.incremental !== false || task.previewOnly === true || !proof ||
+          ['tagNumber','lastReplacementAt','cycleStartState','cycleStartedAt','cycleStartRevision'].some(key => old[key] !== next[key]) ||
+          next.cycleRuntimeRevision === old.cycleRuntimeRevision || !next.cycleRuntimeRevision ||
+          task.dataParcTag !== candidate.task.dataParcTag ||
+          proof.dataParcRuntimeBasis?.requestId !== candidate.requestId ||
+          proof.dataParcRuntimeBasis?.dataParcTag !== candidate.task.dataParcTag ||
+          time(proof.dataParcRuntimeBasis?.startAt) !== time(candidate.task.startAt) ||
+          !Number.isFinite(time(task.endAt)) || !Number.isFinite(time(proof.dataParcRuntimeBasis?.observedAt)) ||
+          time(proof.dataParcRuntimeBasis.observedAt) < time(task.endAt)) continue;
+      selected.push({...task, completionFollowupInitialRequestId:candidate.requestId});
+    }
+    return selected;
+  }
+
+  function mergeCompletionFollowupCheckpoint(first, results, second) {
+    const nextTags = new Set(second.tasks.map(task => task.snapshot.tagNumber));
+    return {...first,
+      tasks:first.tasks.map(task => second.tasks.find(next => next.snapshot.tagNumber === task.snapshot.tagNumber) || task),
+      createdBatch:{...first.createdBatch,results:first.createdBatch.results.map(row =>
+        second.createdBatch.results.find(next => next.assetTag === row.assetTag) || row)},
+      outcomes:[...results.filter(row => !nextTags.has(row.tagNumber) && ['complete','failed'].includes(row.status)),
+        ...(second.outcomes || [])]};
+  }
+
+  async function executeDataParcBatchWithCompletionWindow(tasks, io, readPlan, runBatch = executeDataParcBatch) {
+    let firstCheckpoint = io.runtimeResume || null;
+    const results = await runBatch(tasks, {...io, runtimeCheckpoint(value) {
+      if (value) firstCheckpoint = value;
+      io.runtimeCheckpoint?.(value);
+    }});
+    const candidates = completionFollowupCandidates(tasks, results, firstCheckpoint);
+    if (!candidates.length) return results;
+    let selected = [];
+    const accessError = cause => [401,403].includes(Number(cause?.status)) || cause?.code === 'WRITE_ACCESS_CHANGED';
+    const failed = (row, cause) => ({...row,status:'failed',failureStage:'apply',
+      errorCode:cause?.code || 'COMPLETION_FOLLOWUP_FAILED',
+      message:`기본 RUN 저장 완료 · 교체 구간 자동 검증 미완료 (${errorLabel(cause)}) · 저장값 유지`});
+    try {
+      io.assertWritable?.();
+      io.progress?.(`신규 교체 ${candidates.length}대 · 저장된 RUN 기준 재확인 중`);
+      selected = selectCompletionFollowupTasks(candidates, await readPlan());
+      io.assertWritable?.();
+    } catch (cause) {
+      if (accessError(cause)) throw cause;
+      const tags = new Set(candidates.map(item => item.row.tagNumber));
+      return results.map(row => tags.has(row.tagNumber) ? failed(row,cause) : row);
+    }
+    if (!selected.length) return results;
+    const selectedTags = new Set(selected.map(task => task.snapshot.tagNumber));
+    io.progress?.(`교체 작업 정지 구간 자동 보완 ${selected.length}대 · 다른 설비 재조회 없음`);
+    let next;
+    try {
+      // A second accepted wave replaces only its own tags in the existing
+      // checkpoint. It is not a new whole-refresh and cannot recurse.
+      next = await runBatch(selected,{...io,runtimeResume:null,allowBoundaryRecovery:false,
+        runtimeCheckpoint(value) {
+          io.runtimeCheckpoint?.(value ? mergeCompletionFollowupCheckpoint(firstCheckpoint,results,value) : null);
+        }});
+    } catch (cause) {
+      if (accessError(cause) || cause?.code === 'CREATE_RESULT_UNCONFIRMED') throw cause;
+      return results.map(row => selectedTags.has(row.tagNumber) ? failed(row,cause) : row);
+    }
+    return results.map(row => {
+      if (!selectedTags.has(row.tagNumber)) return row;
+      const outcome = next.find(item => item.tagNumber === row.tagNumber);
+      if (!outcome) return failed(row,error('보완 조회 결과 누락','REQUEST_MISSING'));
+      return {...outcome, completionFollowupInitialRequestId:row.requestId,
+        message:`기본 RUN 저장 완료 · ${outcome.message || '교체 구간 검증 결과 확인'}`};
+    });
+  }
+
   async function executeDataParc(task, io) {
     const results = await executeDataParcBatch([task], io);
     const result = results[0];
@@ -1730,7 +1833,7 @@ DP_TAGS.add("203HRJ01AN602");
   }
 
   return { fbheSealRunAsset, fbheSealRunView, freshReplacementQuery, replacementRangeTracking, rolePriorityReview, runReviewStatus, verifiedCompletionWindow, verifiedLimestone2aFirstRun, verifiedLimestone1bFirstRun, verifiedFbhe1bStandby, verifiedFbhe2cStandby, verifiedFbhe1aRuntime,
-    runtimeRecoveryPlan, recognizedRuntimeRecovery, plan, intermittent, snapshot, sameCycle, day, waitRequests, executeDataParc, executeDataParcBatch, executeOis, oisBody,
+    runtimeRecoveryPlan, recognizedRuntimeRecovery, plan, intermittent, snapshot, sameCycle, day, waitRequests, executeDataParc, executeDataParcBatch, executeDataParcBatchWithCompletionWindow, executeOis, oisBody,
     refreshLogs, refreshLogsForRuntime, readWithRetry, errorLabel,
     register(kind, fn) { if (!['fbhe','seal_pot'].includes(kind) || typeof fn !== 'function') throw new Error('Invalid OIS bridge'); bridges[kind] = fn; } };
 });

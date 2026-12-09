@@ -2755,7 +2755,7 @@
       if (reflected || !results.length) parts.push(`반영 ${reflected}대`);
       if (counts.kept) parts.push(`유지 ${counts.kept}대`);
       if (counts.preview) parts.push(`RUN 확인 ${counts.preview}대`);
-      if (counts.certificate) parts.push(`근거 검증 ${counts.certificate}대 · 반영 시각 유지`);
+      if (counts.certificate) parts.push(`근거 검증 ${counts.certificate}대${results.some(item => item.status === 'complete' && item.completionFollowupInitialRequestId) ? " · 기본 RUN 반영 후 검증 포함" : " · 반영 시각 유지"}`);
       if (counts.waiting) parts.push(`대기 ${counts.waiting}대`);
       if (counts.failed) parts.push(`실패 ${counts.failed}대`);
       if (counts.skipped) parts.push(`보류 ${counts.skipped}대`);
@@ -12238,6 +12238,7 @@
     const waiting = results.filter(x => x.status === "waiting").length;
     const previews = results.filter(x => x.status === 'complete' && x.previewOnly === true).length;
     const certificates = results.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero').length;
+    const combinedCertificates = results.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero' && x.completionFollowupInitialRequestId).length;
     const recovered = results.filter(x => x.status === 'complete' && x.recoveryApplied === true &&
       ['role_priority', 'confirmed_gap', 'seal_first_run', 'seal_registered_range', 'completion_window_zero', 'append_boundary_full'].includes(x.recoveryMode)).length;
     const partialContinued = window.BlowerRuntimeAssessment && Array.isArray(state.data?.assets)
@@ -12245,7 +12246,7 @@
           allOverviewRuntimeAssessment(asset)?.requiresReview === true).length
       : results.filter(x => x.status === 'complete' && x.partialRange === true).length;
     const unchanged = results.filter(x => x.status === "complete" && (typeof inlineRefreshKeptResult === "function" ? inlineRefreshKeptResult(x) : x.unchanged === true) && x.previewOnly !== true && x.recoveryMode !== 'completion_window_zero').length;
-    elements.unifiedRefreshSummary.textContent = `통합조회 결과 · 반영 ${complete - unchanged - previews - certificates}대${recovered ? ` · 보완 반영 ${recovered}대` : ""}${certificates ? ` · 근거 검증 ${certificates}대(누적값·반영 시각 유지)` : ""}${previews ? ` · RUN 확인(누적 미반영) ${previews}대` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""}${partialContinued ? ` · 기준·구간 확인 ${partialContinued}대` : ""}${waiting ? ` · 확인 대기 ${waiting}대` : ""}${skipped || partialContinued ? ` · 조회 보류 ${skipped}대` : ""}${failed ? ` · 실패 ${failed}대` : ""}`;
+    elements.unifiedRefreshSummary.textContent = `통합조회 결과 · 반영 ${complete - unchanged - previews - certificates + combinedCertificates}대${recovered ? ` · 보완 반영 ${recovered}대` : ""}${certificates ? ` · 근거 검증 ${certificates}대${combinedCertificates ? `(${combinedCertificates}대 기본 RUN 반영 후 검증)` : "(누적값·반영 시각 유지)"}` : ""}${previews ? ` · RUN 확인(누적 미반영) ${previews}대` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""}${partialContinued ? ` · 기준·구간 확인 ${partialContinued}대` : ""}${waiting ? ` · 확인 대기 ${waiting}대` : ""}${skipped || partialContinued ? ` · 조회 보류 ${skipped}대` : ""}${failed ? ` · 실패 ${failed}대` : ""}`;
     // Presentation only: keep the original result array, requests, and receipts intact.
     // Surface true failures above protected skipped assets, with stable order inside groups.
     const priority = { failed: 0, waiting: 1, skipped: 2, complete: 3 };
@@ -12396,7 +12397,9 @@
           const initialCount = planned.tasks.length - incrementalCount - repairCount;
           progress(`이어조회 ${incrementalCount}대${repairCount ? ` · 기준·구간 보완 ${repairCount}대` : ""}${initialCount ? ` · 최초 조회 ${initialCount}대` : ""} 요청 일괄 전달 · 검증 완료 전 기존 저장값 유지`);
           try {
-            const batchResults = await core.executeDataParcBatch(planned.tasks, io);
+            const batchResults = await (core.executeDataParcBatchWithCompletionWindow
+              ? core.executeDataParcBatchWithCompletionWindow(planned.tasks, io, () => readUnifiedRefreshPlan(core, io))
+              : core.executeDataParcBatch(planned.tasks, io));
             state.unifiedRefreshResults.push(...batchResults);
             for (const result of batchResults) {
               if (result.previewOnly === true && result.status === 'complete') {
@@ -12437,8 +12440,9 @@
         const issueSummary = [skippedCount ? `조회 보류 ${skippedCount}대` : "", failedCount ? `실패 ${failedCount}대` : "", missingCount ? `미확인 ${missingCount}대` : ""].filter(Boolean).join(" · ");
         const previewCount = counts.filter(x => x.status === 'complete' && x.previewOnly === true).length;
         const certificateCount = counts.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero').length;
+        const combinedCertificateCount = counts.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero' && x.completionFollowupInitialRequestId).length;
         const unchanged = counts.filter(x => x.status === "complete" && inlineRefreshKeptResult(x) && x.previewOnly !== true).length;
-        const completion = `${formatKstDateTimeDisplay(currentServerDate().toISOString())} · 반영 ${counts.filter(x => x.status === "complete").length - unchanged - previewCount - certificateCount}대${certificateCount ? ` · 근거 검증 ${certificateCount}대(누적값·반영 시각 유지)` : ""}${previewCount ? ` · RUN 확인 ${previewCount}대(누적 미반영)` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""} / 전체 ${planned.targetCount}대`;
+        const completion = `${formatKstDateTimeDisplay(currentServerDate().toISOString())} · 반영 ${counts.filter(x => x.status === "complete").length - unchanged - previewCount - certificateCount + combinedCertificateCount}대${certificateCount ? ` · 근거 검증 ${certificateCount}대${combinedCertificateCount ? `(${combinedCertificateCount}대 기본 RUN 반영 후 검증)` : "(누적값·반영 시각 유지)"}` : ""}${previewCount ? ` · RUN 확인 ${previewCount}대(누적 미반영)` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""} / 전체 ${planned.targetCount}대`;
         partial = partial || failures > 0;
         setOverviewRefreshProcessed(counts.filter(x => x.status !== "waiting").length, planned.targetCount, waitingCount ? "조회 결과 확인 대기" : partial ? "부분 완료 · 결과 확인" : "통합조회 완료");
         renderUnifiedRefreshProgress(`${partial ? "부분 통합조회" : "통합조회 완료"} · ${completion} · ${logNote}${issueSummary ? ` · ${issueSummary}` : ""}`);
