@@ -944,36 +944,33 @@
   // Acknowledgment is separate from the raw overdue severity and RUN proof.
   function activeMechanicalCheck(asset) {
     const p=asset?.mechanicalCheck;
-    return asset?.severity==='overdue' && !asset.measurementRequired && !asset.cycleSourceReview && p?.version===1 && p.active===true && p.decision==='confirm' && /^\d{4}-\d{2}-\d{2}$/.test(p.recheckDay||'') && p.recheckDay>formatKstDateInput(currentServerDate());
+    const eligible=asset?.severity==='overdue' && !asset.measurementRequired && !asset.cycleSourceReview && p?.version===1 && p.active===true && p.decision==='confirm';
+    if(!eligible)return false;
+    if(p.mode==='recorded')return !p.recheckDay && Number.isFinite(Date.parse(p.checkedAt));
+    // Existing dated V1 approvals keep their original expiry, even across a mixed deployment.
+    return /^\d{4}-\d{2}-\d{2}$/.test(p.recheckDay||'') && p.recheckDay>formatKstDateInput(currentServerDate());
   }
   function mechanicalCheckCard(asset) {
     if (!asset || !['overdue','deferred'].includes(displaySeverity(asset))) return '';
     const active=activeMechanicalCheck(asset), p=asset.mechanicalCheck;
     const canWrite=hasAuthenticatedWriteAccess()&&!isMobileMonitoringView()&&Boolean(asset.cycleStartRevision)&&Boolean(asset.lastReplacementAt);
-    const today=formatKstDateInput(currentServerDate()), tomorrow=formatKstDateInput(new Date(currentServerDate().getTime()+86400000));
     const tag=escapeHtml(asset.tagNumber);
     const stamp=p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'';
-    const who=p?.registeredBy?` · 등록 ${escapeHtml(p.registeredBy)}`:'';
-    const last=active?`<small>점검 등록 ${escapeHtml(stamp)}${who} · 재점검 ${escapeHtml(p.recheckDay)}</small>`:p?.decision==='confirm'&&p.recheckDay<=today?`<small>재점검 예정일 도래 · ${escapeHtml(p.recheckDay)}</small>`:'';
-    if(!canWrite)return active?`<div class="mechanical-check is-deferred"><strong>✓ 기계팀 확인 · 교체 유예</strong>${last}</div>`:'';
-    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}">
-      ${!active?`<label class="mechanical-recheck-date">재점검일 <input type="date" data-mechanical-date min="${escapeHtml(tomorrow)}" aria-label="${tag} 재점검 예정일" ${state.busy?'disabled':''}></label>`:''}
-      <label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" ${active?'checked':''} ${state.busy?'disabled':''}><strong>${active?'기계팀 확인 · 교체 유예':'기계팀 V-Belt 상태 양호 확인'}</strong></label>${last}
-    </div>`;
+    const detail=active?`${stamp} 점검 완료${p?.registeredBy?` · 등록 ${p.registeredBy}`:''}${p?.recheckDay?` · 기존 유예 기한 ${p.recheckDay}`:''}`:'V-Belt 교체주기 초과 · 실제 기계팀 점검 및 계속 사용 확인 후 체크';
+    const status=active?`${stamp.slice(5).replace('-','/')} 점검 완료`:'주기 초과';
+    if(!canWrite)return active?`<div class="mechanical-check is-deferred" title="${escapeHtml(detail)}"><strong>✓ 기계팀 확인</strong><small>${escapeHtml(status)}</small></div>`:'';
+    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label><small>${escapeHtml(status)}</small></div>`;
   }
   async function changeMechanicalCheck(input) {
     const tag=input.dataset.mechanicalCheck, asset=findAsset(tag), checked=input.checked, wasActive=activeMechanicalCheck(asset);
     // Revert the transient input immediately: no optimistic alarm suppression.
     input.checked=wasActive;
     if (!asset||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView()||checked===wasActive) return;
-    const due=checked?input.closest('[data-mechanical-panel]')?.querySelector('[data-mechanical-date]')?.value||'':'';
-    if(checked&&(!due||due<=formatKstDateInput(currentServerDate()))){showToast('기계팀과 협의한 미래 재점검일을 먼저 선택해 주세요.','warning');return;}
-    if(!window.confirm(checked?`${asset.displayName}\n기계팀에서 실제 V-Belt 상태 양호 및 추가 사용을 확인했습니까?\n재점검일 ${due}부터 알림이 복원됩니다.`:`${asset.displayName}\n교체 유예를 해제하고 교체 알림을 복원할까요?`))return;
     const setting=state.data?.settings?.[asset.blowerType];
     if(!setting){showToast('교체주기 설정을 확인하지 못했습니다.','warning');return;}
     input.disabled=true;setBusy(true);
     try{
-      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,recheckDay:due,expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
+      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
       if(result?.ok!==true)throw Error(result?.message||'점검 등록 결과를 확인하지 못했습니다.');
       await loadData({silent:true,syncOperations:false,strict:true});
       showToast(result.message);

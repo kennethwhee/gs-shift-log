@@ -10,8 +10,12 @@ export function isOverdue(asset) {
 }
 export function projectMechanicalCheck(asset, setting, row, now=new Date(), authenticated=false) {
   if (!row || row.tag_number!==asset?.tagNumber || row.cycle_revision!==asset.cycleStartRevision || row.replacement_at!==asset.lastReplacementAt) return null;
-  const active = row.decision==='confirm' && isOverdue(asset) && row.setting_updated_at===(setting?.updatedAt||'') && Number(row.cycle_days)===setting?.cycleDays && validDay(row.recheck_day) && row.recheck_day>kstDay(now);
-  return {version:1,active,decision:row.decision,checkedAt:row.checked_at,recheckDay:row.recheck_day||'', ...(authenticated?{recordId:row.id,registeredBy:row.actor_name}:{}),
+  // Empty recheck_day is the explicit V2 recorded-inspection mode. Existing V1 dated rows retain their original limit.
+  const recorded = row.recheck_day === '';
+  const legacyActive = validDay(row.recheck_day) && row.recheck_day>kstDay(now);
+  const checkedAt = Date.parse(row.checked_at);
+  const active = row.decision==='confirm' && isOverdue(asset) && row.setting_updated_at===(setting?.updatedAt||'') && Number(row.cycle_days)===setting?.cycleDays && Number.isFinite(checkedAt) && checkedAt<=now.getTime() && (recorded || legacyActive);
+  return {version:1,mode:recorded?'recorded':'legacy_timed',active,decision:row.decision,checkedAt:row.checked_at,recheckDay:row.recheck_day||'', ...(authenticated?{recordId:row.id,registeredBy:row.actor_name}:{}),
     expired:row.decision==='confirm' && validDay(row.recheck_day) && row.recheck_day<=kstDay(now)};
 }
 export async function ensureMechanicalCheckSchema(db) {
@@ -41,8 +45,12 @@ export async function saveMechanicalCheck(db,user,body,adapters,now=new Date()) 
   if(!text(user?.employeeNo))return response(false,'로그인이 필요합니다.',401);
   const allowed=['action','tagNumber','checked','recheckDay','expectedCycleRevision','expectedReplacementAt','expectedRecordId','expectedSettingUpdatedAt'];
   if(!body||Object.keys(body).some(k=>!allowed.includes(k))||typeof body.checked!=='boolean'||!text(body.tagNumber)||body.tagNumber.length>100||typeof body.expectedRecordId!=='string'||typeof body.expectedSettingUpdatedAt!=='string'||!text(body.expectedCycleRevision)||!text(body.expectedReplacementAt))return response(false,'점검 등록 요청을 확인해 주세요.',400);
-  const tag=body.tagNumber,checked=body.checked,due=checked?body.recheckDay:'';
-  if(checked&&(!validDay(due)||due<=kstDay(now)))return response(false,'기계팀이 지정한 미래 재점검일을 선택해 주세요.',400);
+  const tag=body.tagNumber,checked=body.checked;
+  // New card omits recheckDay. A cached V1 client may still submit an explicit future date.
+  // Retain V1 validation and semantics rather than silently turning a dated approval into an indefinite one.
+  const legacyRequest=checked&&Object.hasOwn(body,'recheckDay');
+  const due=legacyRequest?body.recheckDay:'';
+  if(legacyRequest&&(!validDay(due)||due<=kstDay(now)))return response(false,'기계팀이 지정한 미래 재점검일을 선택해 주세요.',400);
   const raw=await adapters.findAsset(db,tag);
   if(!raw)return response(false,'활성 설비를 찾을 수 없습니다.',404);
   const settings=await adapters.loadSettings(db),setting=settings[raw.blower_type];
