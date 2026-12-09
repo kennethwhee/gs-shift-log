@@ -678,3 +678,57 @@ button.all-overview-card[data-severity="overdue"]:hover { border-left-color: var
   .overview-fact-row > small { font-size: 9px; line-height: 12px; }
   .overview-fact-row > em { position: absolute; right: 0; top: 0; }
 }
+
+/* Overview compact V4 */
+/* Only real overview cards; detailed asset cards, history and dialogs are unchanged. */
+.all-overview-card-shell[data-overview-layout="compact"] {
+  box-sizing:border-box; display:flex; flex-direction:column; min-width:0; height:100%;
+  border:1px solid #cbd8e4; border-left:2px solid #cbd8e4; border-radius:6px; background:#fff;
+}
+.all-overview-card-shell[data-overview-layout="compact"][data-runtime-review="true"] {border-left-color:#cda55b;}
+.all-overview-card-shell[data-overview-layout="compact"][data-severity="warning"] {border-left-color:var(--warning);}
+.all-overview-card-shell[data-overview-layout="compact"][data-severity="critical"] {border-left-color:var(--critical);}
+.all-overview-card-shell[data-overview-layout="compact"][data-severity="overdue"] {border-left-color:var(--overdue);}
+.all-overview-card-shell[data-overview-layout="compact"][data-severity="deferred"] {border-left-color:#a9c9b8;}
+.all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card,
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card.is-assessed {
+  flex:1; width:100%; min-width:0; min-height:0; margin:0; padding:7px; border:0;
+  border-radius:5px 5px 0 0; background:#fff; box-shadow:none;
+}
+.all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card:hover,
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card.is-assessed:hover {background:#f8fbff;box-shadow:none;}
+.all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card.is-assessed {
+  grid-template-rows:29px 16px 25px 16px 31px minmax(min-content,1fr);gap:2px;
+}
+.all-overview-card-shell[data-overview-layout="compact"] .overview-card-note {min-height:15px;padding-top:2px;}
+.overview-card-footer {
+  box-sizing:border-box; display:flex; align-items:center; flex-wrap:wrap; gap:2px 5px;
+  min-width:0; min-height:29px; padding:2px 6px; border-top:1px solid #e2e8f0;
+  border-radius:0 0 5px 5px; background:#f8fafc;
+}
+.overview-card-footer > .mechanical-check {
+  display:inline-flex; align-items:center; justify-content:flex-start; flex-wrap:wrap; gap:3px;
+  flex:0 1 auto; min-width:0; padding:0; border:0; background:transparent; line-height:1.2;
+}
+.overview-card-footer .mechanical-check-label {gap:3px;}
+.overview-card-footer .mechanical-check-label strong,.overview-card-footer .mechanical-check > strong {font-size:10px;}
+.overview-card-footer .mechanical-check-label input {width:12px;height:12px;flex-basis:12px;}
+.overview-card-footer .mechanical-date-edit,.overview-card-footer .mechanical-check small {font-size:10px;white-space:nowrap;padding:0;}
+.overview-card-footer .mechanical-date-editor {max-width:100%;flex-wrap:wrap;}
+.overview-card-footer .mechanical-date-editor input {max-width:100%;}
+.all-overview-card-shell[data-overview-layout="compact"] .overview-card-footer > .overview-next-action {
+  display:flex; flex:1 0 auto; justify-content:space-between; align-items:center; width:auto; min-height:24px;
+  gap:3px; margin:0; padding:2px 0; border:0; border-radius:3px; background:transparent;
+  font-size:10.5px; color:#456780; box-shadow:none; white-space:nowrap;
+}
+.all-overview-card-shell[data-overview-layout="compact"] .overview-card-footer > .mechanical-check + .overview-next-action {justify-content:flex-end;margin-left:auto;}
+.all-overview-card-shell[data-overview-layout="compact"] .overview-card-footer > .overview-next-action:hover {background:#eef5fc;color:#245e91;}
+.all-overview-card-shell[data-overview-layout="compact"][data-runtime-review="true"] .overview-card-footer > .overview-next-action {color:#806024;}
+@media (max-width:700px), (max-width:1024px) and (hover:none) and (pointer:coarse) {
+ .overview-card-footer {min-height:32px;}
+ .all-overview-card-shell[data-overview-layout="compact"] .overview-card-footer > .overview-next-action {min-height:28px;}
+}
+/* Restore the existing narrow phone timestamp stacking; never truncate dates to fit. */
+@media (max-width:380px) {
+ .all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card.is-assessed {grid-template-rows:46px 32px 24px 28px 58px minmax(min-content,1fr);}
+}

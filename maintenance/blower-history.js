@@ -950,16 +950,16 @@
     // Existing dated V1 approvals keep their original expiry, even across a mixed deployment.
     return /^\d{4}-\d{2}-\d{2}$/.test(p.recheckDay||'') && p.recheckDay>formatKstDateInput(currentServerDate());
   }
-  function mechanicalCheckCard(asset) {
+  function mechanicalCheckCard(asset, compact = false) {
     if (!asset || !['overdue','deferred'].includes(displaySeverity(asset))) return '';
     const active=activeMechanicalCheck(asset), p=asset.mechanicalCheck;
     const canWrite=hasAuthenticatedWriteAccess()&&!isMobileMonitoringView()&&Boolean(asset.cycleStartRevision)&&Boolean(asset.lastReplacementAt);
     const tag=escapeHtml(asset.tagNumber);
     const stamp=p?.inspectionDay|| (p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'');
     const detail=active?`${stamp} 점검 완료${p?.registeredBy?` · 등록 ${p.registeredBy}`:''}${p?.recheckDay?` · 기존 유예 기한 ${p.recheckDay}`:''}`:'V-Belt 교체주기 초과 · 실제 기계팀 점검 및 계속 사용 확인 후 체크';
-    const status=active?`${stamp.slice(5).replace('-','/')} 점검 완료`:'주기 초과';
+    const status=active?`${stamp.slice(5).replace('-','/')}${compact?'':' 점검 완료'}`:'주기 초과';
     if(!canWrite)return active?`<div class="mechanical-check is-deferred" title="${escapeHtml(detail)}"><strong>✓ 기계팀 확인</strong><small>${escapeHtml(status)}</small></div>`:'';
-    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label>${active?`<button type="button" class="mechanical-date-edit" data-mechanical-edit="${tag}" aria-label="${tag} 실제 점검일 변경" title="클릭하여 실제 점검일 변경" ${state.busy||state.unifiedRefreshBusy?'disabled':''}>${escapeHtml(status)} <span aria-hidden="true">✎</span></button>`:`<small>${escapeHtml(status)}</small>`}</div>`;
+    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label>${active?`<button type="button" class="mechanical-date-edit" data-mechanical-edit="${tag}" aria-label="${tag} 실제 점검일 변경" title="클릭하여 실제 점검일 변경" ${state.busy||state.unifiedRefreshBusy?'disabled':''}>${escapeHtml(status)} <span aria-hidden="true">✎</span></button>`:compact?'':`<small>${escapeHtml(status)}</small>`}</div>`;
   }
   function openMechanicalDateEditor(button) {
     const tag=button.dataset.mechanicalEdit,asset=findAsset(tag);
@@ -2279,7 +2279,7 @@
       ["freshness"].includes(resolutionGuide?.kind) || ["seal_registered_range", "append_boundary_full"].includes(resolutionGuide?.recoveryMode);
     const actionLabel = resolutionAction ? queryResult ? "조회 결과 보기" : resolutionGuide?.kind === "freshness" ? "반영 시각 확인" : "확인 방법"
       : assessment.nextActionKey === "history" && !assessment.requiresReview ? "이력 보기" : assessment.nextActionLabel;
-    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
+    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
       <button type="button" class="all-overview-card is-assessed" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-operation-mode="${operation.intermittent ? "intermittent" : "standard"}"
         ${disputedLimestone ? 'data-limestone-display="previous-checkpoint"' : ''} aria-label="${escapeHtml(`${position} 상세 이력 보기`)}">
@@ -2298,9 +2298,11 @@
         </span>
         <span class="overview-card-note"${assessment.requiresReview ? ` data-run-coverage="partial" data-run-basis-status="${escapeHtml(assessment.reasonKey)}"` : ""}${queryResult ? ` data-query-result="${escapeHtml(queryResult.status)}"` : ""} title="${escapeHtml(noteTitle)}">${note ? escapeHtml(note) : '<span aria-hidden="true">&nbsp;</span>'}${separateRunNote ? `<small class="overview-run-asof"${separateRunAttributes}>${escapeHtml(separateRunNote)}</small>` : ""}</span>
       </button>
-      ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : ""}
+      <div class="overview-card-footer">
+      ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : ""}
       <button type="button" class="overview-next-action" data-asset-action="overview_review" data-tag="${escapeHtml(asset.tagNumber)}" data-overview-next="${escapeHtml(assessment.nextActionKey)}"
         aria-label="${escapeHtml(`${position} ${actionLabel}`)}"><span>${escapeHtml(actionLabel)}</span><span aria-hidden="true">→</span></button>
+      </div>
     </article>`;
   }
 
@@ -2511,8 +2513,8 @@
         /(?:Z|[+-]\d{2}:\d{2})$/.test(preview.previewObservedAt) && Number.isFinite(Date.parse(preview.previewObservedAt))
         ? preview : null
     });
-    const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : "";
-    return `${checkCard ? '<article class="all-overview-card-shell">' : ""}
+    const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : "";
+    return `<article class="all-overview-card-shell" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
       <button type="button" class="all-overview-card" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}
         aria-label="${escapeHtml(`${position} 이력 보기`)}">
@@ -2536,7 +2538,9 @@
         ${coverageStatus ? `<span class="all-overview-query-period" data-run-coverage="partial" data-run-basis-status="${escapeHtml(coverageStatus.key)}" title="${escapeHtml([partialCoverage.warning, gap].filter(Boolean).join(' · '))}"><strong>${escapeHtml(coverageStatus.label)}</strong></span>` : ""}
         ${trackingLine}
         ${previewLine}
-      </button>${checkCard ? checkCard + "</article>" : ""}`;
+      </button>
+      <div class="overview-card-footer">${checkCard}<button type="button" class="overview-next-action" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}" aria-label="${escapeHtml(`${position} 이력 보기`)}"><span>이력 보기</span><span aria-hidden="true">→</span></button></div>
+    </article>`;
   }
 
   function renderAllOverviewMissingCard(slot) {
