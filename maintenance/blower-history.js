@@ -2279,7 +2279,7 @@
       ["freshness"].includes(resolutionGuide?.kind) || ["seal_registered_range", "append_boundary_full"].includes(resolutionGuide?.recoveryMode);
     const actionLabel = resolutionAction ? queryResult ? "조회 결과 보기" : resolutionGuide?.kind === "freshness" ? "반영 시각 확인" : "확인 방법"
       : assessment.nextActionKey === "history" && !assessment.requiresReview ? "이력 보기" : assessment.nextActionLabel;
-    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
+    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}${operation.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
       <button type="button" class="all-overview-card is-assessed" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-operation-mode="${operation.intermittent ? "intermittent" : "standard"}"
         ${disputedLimestone ? 'data-limestone-display="previous-checkpoint"' : ''} aria-label="${escapeHtml(`${position} 상세 이력 보기`)}">
@@ -2514,7 +2514,7 @@
         ? preview : null
     });
     const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : "";
-    return `<article class="all-overview-card-shell${view.state === "stopped" ? " is-stopped" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
+    return `<article class="all-overview-card-shell${view.state === "stopped" ? " is-stopped" : ""}${view.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
       <button type="button" class="all-overview-card" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}
         aria-label="${escapeHtml(`${position} 이력 보기`)}">

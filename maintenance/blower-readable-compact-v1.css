@@ -733,6 +733,23 @@ button.all-overview-card[data-severity="overdue"]:hover { border-left-color: var
  .all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card.is-assessed {grid-template-rows:46px 32px 24px 28px 58px minmax(min-content,1fr);}
 }
 
+/* Overview V6: running tint only; retain V5 stopped tint and all geometry. */
+.all-overview-card-shell[data-overview-layout="compact"].is-running {
+  background:#f0f8f2;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-running > .all-overview-card,
+.all-overview-card-shell[data-overview-layout="compact"].is-running > .all-overview-card.is-assessed,
+.all-overview-card-shell[data-overview-layout="compact"].is-running > .overview-card-footer {
+  background:#f0f8f2;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-running > .all-overview-card:hover,
+.all-overview-card-shell[data-overview-layout="compact"].is-running > .all-overview-card.is-assessed:hover {
+  background:#e4f3e9;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-running .overview-card-footer > .overview-next-action:hover {
+  background:#e4f3e9;
+}
+
 /* Overview V5: restore the pre-V4 stopped tint without altering card tracks,
    alert edges, operating-mode counts, or the integrated action footer. */
 .all-overview-card-shell[data-overview-layout="compact"].is-stopped {
