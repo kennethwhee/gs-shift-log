@@ -2940,3 +2940,9 @@ button.all-overview-card:hover { border-color: #9db8cf; box-shadow: 0 3px 10px r
 .mechanical-check.is-deferred small {color:inherit;}
 .all-overview-card[data-severity="deferred"], .asset-card[data-severity="deferred"] {border-color:#a9c9b8;}
 .status-pill.deferred,.status-filter.deferred {color:#17643a;background:#edf7f1;}
+
+.mechanical-date-edit { border:0; background:transparent; color:inherit; font:inherit; font-size:10px; padding:0; white-space:nowrap; cursor:pointer; }
+.mechanical-date-edit:hover { text-decoration:underline; }
+.mechanical-date-editor { display:inline-flex; align-items:center; gap:3px; max-width:100%; }
+.mechanical-date-editor input { font:inherit; font-size:10px; width:108px; min-width:0; padding:1px 2px; border:1px solid #cbd5e1; border-radius:3px; background:#fff; color:#334155; }
+.mechanical-date-editor button { font:inherit; font-size:10px; padding:2px 3px; border:1px solid #cbd5e1; border-radius:3px; background:#fff; color:#334155; cursor:pointer; }

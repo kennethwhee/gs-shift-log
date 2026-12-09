@@ -14,8 +14,9 @@ export function projectMechanicalCheck(asset, setting, row, now=new Date(), auth
   const recorded = row.recheck_day === '';
   const legacyActive = validDay(row.recheck_day) && row.recheck_day>kstDay(now);
   const checkedAt = Date.parse(row.checked_at);
-  const active = row.decision==='confirm' && isOverdue(asset) && row.setting_updated_at===(setting?.updatedAt||'') && Number(row.cycle_days)===setting?.cycleDays && Number.isFinite(checkedAt) && checkedAt<=now.getTime() && (recorded || legacyActive);
-  return {version:1,mode:recorded?'recorded':'legacy_timed',active,decision:row.decision,checkedAt:row.checked_at,recheckDay:row.recheck_day||'', ...(authenticated?{recordId:row.id,registeredBy:row.actor_name}:{}),
+  const inspectionDay = row.inspection_day || (Number.isFinite(checkedAt) ? kstDay(new Date(checkedAt)) : '');
+  const active = validDay(inspectionDay) && inspectionDay<=kstDay(now) && row.decision==='confirm' && isOverdue(asset) && row.setting_updated_at===(setting?.updatedAt||'') && Number(row.cycle_days)===setting?.cycleDays && Number.isFinite(checkedAt) && checkedAt<=now.getTime() && (recorded || legacyActive);
+  return {version:1,mode:recorded?'recorded':'legacy_timed',active,decision:row.decision,checkedAt:row.checked_at,inspectionDay,recheckDay:row.recheck_day||'', ...(authenticated?{recordId:row.id,registeredBy:row.actor_name}:{}),
     expired:row.decision==='confirm' && validDay(row.recheck_day) && row.recheck_day<=kstDay(now)};
 }
 export async function ensureMechanicalCheckSchema(db) {
@@ -24,7 +25,12 @@ export async function ensureMechanicalCheckSchema(db) {
     cycle_revision TEXT NOT NULL,replacement_at TEXT NOT NULL,setting_updated_at TEXT NOT NULL,cycle_days REAL NOT NULL,
     decision TEXT NOT NULL CHECK(decision IN ('confirm','cancel')),recheck_day TEXT NOT NULL,
     checked_at TEXT NOT NULL,actor_id TEXT NOT NULL,actor_name TEXT NOT NULL,
-    runtime_hours REAL NOT NULL,prior_id TEXT NOT NULL)`).run();
+    runtime_hours REAL NOT NULL,prior_id TEXT NOT NULL,inspection_day TEXT NOT NULL DEFAULT '')`).run();
+  const hasDay=async()=>((await db.prepare(`PRAGMA table_info(${TABLE})`).all()).results||[]).some(c=>c.name==='inspection_day');
+  if(!await hasDay()){
+    try{await db.prepare(`ALTER TABLE ${TABLE} ADD COLUMN inspection_day TEXT NOT NULL DEFAULT ''`).run();}
+    catch(error){if(!await hasDay())throw error;}
+  }
   await db.prepare(`CREATE INDEX IF NOT EXISTS blower_mechanical_check_tag_seq_v1 ON ${TABLE}(tag_number,seq DESC)`).run();
 }
 async function latest(db,tag) {
@@ -43,13 +49,17 @@ export async function attachMechanicalChecks(db,assets,settings,user,now=new Dat
 const response=(ok,message,status=200,extra={})=>Response.json({ok,message,...extra},{status,headers:{'Cache-Control':'no-store'}});
 export async function saveMechanicalCheck(db,user,body,adapters,now=new Date()) {
   if(!text(user?.employeeNo))return response(false,'로그인이 필요합니다.',401);
-  const allowed=['action','tagNumber','checked','recheckDay','expectedCycleRevision','expectedReplacementAt','expectedRecordId','expectedSettingUpdatedAt'];
+  const allowed=['action','tagNumber','checked','recheckDay','expectedCycleRevision','expectedReplacementAt','expectedRecordId','expectedSettingUpdatedAt','inspectionDay','editInspectionDay'];
   if(!body||Object.keys(body).some(k=>!allowed.includes(k))||typeof body.checked!=='boolean'||!text(body.tagNumber)||body.tagNumber.length>100||typeof body.expectedRecordId!=='string'||typeof body.expectedSettingUpdatedAt!=='string'||!text(body.expectedCycleRevision)||!text(body.expectedReplacementAt))return response(false,'점검 등록 요청을 확인해 주세요.',400);
   const tag=body.tagNumber,checked=body.checked;
+  const edit=body.editInspectionDay===true;
+  if((Object.hasOwn(body,'editInspectionDay') && !edit) || (edit && (!checked || !Object.hasOwn(body,'inspectionDay') || Object.hasOwn(body,'recheckDay'))) || (!edit && Object.hasOwn(body,'inspectionDay')))return response(false,'점검일 정정 요청을 확인해 주세요.',400);
+  const inspectionDay=edit?body.inspectionDay:kstDay(now);
+  if(!validDay(inspectionDay)||inspectionDay>kstDay(now))return response(false,'실제 점검일은 오늘 또는 과거 날짜만 선택할 수 있습니다.',400);
   // New card omits recheckDay. A cached V1 client may still submit an explicit future date.
   // Retain V1 validation and semantics rather than silently turning a dated approval into an indefinite one.
   const legacyRequest=checked&&Object.hasOwn(body,'recheckDay');
-  const due=legacyRequest?body.recheckDay:'';
+  let due=legacyRequest?body.recheckDay:'';
   if(legacyRequest&&(!validDay(due)||due<=kstDay(now)))return response(false,'기계팀이 지정한 미래 재점검일을 선택해 주세요.',400);
   const raw=await adapters.findAsset(db,tag);
   if(!raw)return response(false,'활성 설비를 찾을 수 없습니다.',404);
@@ -62,15 +72,21 @@ export async function saveMechanicalCheck(db,user,body,adapters,now=new Date()) 
   const prior=await latest(db,tag);
   const current=projectMechanicalCheck(asset,setting,prior,now,true);
   if((current?.recordId||'')!==body.expectedRecordId)return response(false,'다른 사용자가 점검 상태를 변경했습니다. 새로고침 후 확인해 주세요.',409);
-  if(checked&&current?.active)return response(false,'이미 유예 중입니다. 기존 유예를 해제한 후 다시 등록해 주세요.',409);
+  if(edit){
+    if(!current?.active)return response(false,'현재 확인된 점검만 정정할 수 있습니다.',409);
+    const anchor=Date.parse(asset.lastReplacementAt);
+    if(!Number.isFinite(anchor)||inspectionDay<kstDay(new Date(anchor)))return response(false,'현재 교체 기준일 이후의 점검일만 선택할 수 있습니다.',400);
+    if(inspectionDay===current.inspectionDay)return response(false,'기존 점검일과 같습니다.',409);
+    due=prior.recheck_day; // Preserve the original V1 limit, if present.
+  }else if(checked&&current?.active)return response(false,'이미 유예 중입니다. 기존 유예를 해제한 후 다시 등록해 주세요.',409);
   if(!checked&&!current?.active)return response(false,'현재 유예 중인 점검이 없습니다.',409);
   const id=crypto.randomUUID(),stamp=now.toISOString();
   // Single SQL write with an atomic owner/settings/prior-record compare-and-swap.
-  const result=await db.prepare(`INSERT INTO ${TABLE}(id,tag_number,cycle_revision,replacement_at,setting_updated_at,cycle_days,decision,recheck_day,checked_at,actor_id,actor_name,runtime_hours,prior_id)
-    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM blower_history_assets WHERE tag_number=? AND enabled=1 AND cycle_start_revision IS ? AND last_replacement_at IS ? AND cycle_runtime_revision IS ? AND blower_type IS ?)
+  const result=await db.prepare(`INSERT INTO ${TABLE}(id,tag_number,cycle_revision,replacement_at,setting_updated_at,cycle_days,decision,recheck_day,checked_at,actor_id,actor_name,runtime_hours,prior_id,inspection_day)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM blower_history_assets WHERE tag_number=? AND enabled=1 AND cycle_start_revision IS ? AND last_replacement_at IS ? AND cycle_runtime_revision IS ? AND blower_type IS ?)
     AND EXISTS (SELECT 1 FROM blower_history_settings WHERE blower_type=? AND updated_at IS ? AND cycle_days IS ?)
     AND COALESCE((SELECT id FROM ${TABLE} WHERE tag_number=? ORDER BY seq DESC LIMIT 1),'')=?`)
-    .bind(id,tag,raw.cycle_start_revision,raw.last_replacement_at,setting.updatedAt,setting.cycleDays,checked?'confirm':'cancel',due,stamp,user.employeeNo,text(user.name)||user.employeeNo,Number(asset.cycleElapsedHours),prior?.id||'',tag,raw.cycle_start_revision,raw.last_replacement_at,raw.cycle_runtime_revision,raw.blower_type,raw.blower_type,setting.updatedAt,setting.cycleDays,tag,prior?.id||'').run();
+    .bind(id,tag,raw.cycle_start_revision,raw.last_replacement_at,setting.updatedAt,setting.cycleDays,checked?'confirm':'cancel',due,stamp,user.employeeNo,text(user.name)||user.employeeNo,edit?Number(prior.runtime_hours):Number(asset.cycleElapsedHours),prior?.id||'',checked?inspectionDay:'',tag,raw.cycle_start_revision,raw.last_replacement_at,raw.cycle_runtime_revision,raw.blower_type,raw.blower_type,setting.updatedAt,setting.cycleDays,tag,prior?.id||'').run();
   if(result?.meta?.changes!==1)return response(false,'조회 기준 또는 점검 상태가 변경됐습니다. 자동 재등록하지 않았습니다.',409);
-  return response(true,checked?'기계팀 확인 · 교체 알림 유예를 등록했습니다.':'교체 알림 유예를 해제했습니다.',200,{recordId:id});
+  return response(true,edit?'기계팀 실제 점검일을 정정했습니다.':checked?'기계팀 확인 · 교체 알림 유예를 등록했습니다.':'교체 알림 유예를 해제했습니다.',200,{recordId:id});
 }

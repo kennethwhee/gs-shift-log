@@ -955,22 +955,40 @@
     const active=activeMechanicalCheck(asset), p=asset.mechanicalCheck;
     const canWrite=hasAuthenticatedWriteAccess()&&!isMobileMonitoringView()&&Boolean(asset.cycleStartRevision)&&Boolean(asset.lastReplacementAt);
     const tag=escapeHtml(asset.tagNumber);
-    const stamp=p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'';
+    const stamp=p?.inspectionDay|| (p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'');
     const detail=active?`${stamp} 점검 완료${p?.registeredBy?` · 등록 ${p.registeredBy}`:''}${p?.recheckDay?` · 기존 유예 기한 ${p.recheckDay}`:''}`:'V-Belt 교체주기 초과 · 실제 기계팀 점검 및 계속 사용 확인 후 체크';
     const status=active?`${stamp.slice(5).replace('-','/')} 점검 완료`:'주기 초과';
     if(!canWrite)return active?`<div class="mechanical-check is-deferred" title="${escapeHtml(detail)}"><strong>✓ 기계팀 확인</strong><small>${escapeHtml(status)}</small></div>`:'';
-    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label><small>${escapeHtml(status)}</small></div>`;
+    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label>${active?`<button type="button" class="mechanical-date-edit" data-mechanical-edit="${tag}" aria-label="${tag} 실제 점검일 변경" title="클릭하여 실제 점검일 변경" ${state.busy||state.unifiedRefreshBusy?'disabled':''}>${escapeHtml(status)} <span aria-hidden="true">✎</span></button>`:`<small>${escapeHtml(status)}</small>`}</div>`;
   }
-  async function changeMechanicalCheck(input) {
-    const tag=input.dataset.mechanicalCheck, asset=findAsset(tag), checked=input.checked, wasActive=activeMechanicalCheck(asset);
+  function openMechanicalDateEditor(button) {
+    const tag=button.dataset.mechanicalEdit,asset=findAsset(tag);
+    if(!asset||!activeMechanicalCheck(asset)||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView())return;
+    const panel=button.closest('[data-mechanical-panel]');
+    if(!panel)return;
+    const day=asset.mechanicalCheck.inspectionDay||formatKstDateTimeDisplay(asset.mechanicalCheck.checkedAt).slice(0,10);
+    const anchor=Date.parse(asset.lastReplacementAt);
+    const min=Number.isFinite(anchor)?formatKstDateInput(new Date(anchor)):'';
+    const wrapper=document.createElement('span');wrapper.className='mechanical-date-editor';
+    wrapper.innerHTML=`<input type="date" data-mechanical-inspection-date aria-label="실제 점검일" value="${escapeHtml(day)}" min="${escapeHtml(min)}" max="${escapeHtml(formatKstDateInput(currentServerDate()))}"><button type="button" data-mechanical-save="${escapeHtml(tag)}">저장</button><button type="button" data-mechanical-cancel aria-label="점검일 변경 취소">×</button>`;
+    button.replaceWith(wrapper);wrapper.querySelector('input')?.focus();
+  }
+  async function changeMechanicalCheck(input, inspectionDay) {
+    const edit=inspectionDay!==undefined;
+    const tag=input.dataset.mechanicalCheck||input.dataset.mechanicalSave, asset=findAsset(tag), checked=edit?true:input.checked, wasActive=activeMechanicalCheck(asset);
     // Revert the transient input immediately: no optimistic alarm suppression.
-    input.checked=wasActive;
-    if (!asset||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView()||checked===wasActive) return;
+    if(!edit)input.checked=wasActive;
+    if (!asset||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView()||(edit?!wasActive:checked===wasActive)) return;
+    if(edit){
+      const anchor=Date.parse(asset.lastReplacementAt),today=formatKstDateInput(currentServerDate());
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(inspectionDay)||inspectionDay>today||!Number.isFinite(anchor)||inspectionDay<formatKstDateInput(new Date(anchor))){showToast('현재 교체 기준일 이후, 오늘까지의 실제 점검일을 선택해 주세요.','warning');return;}
+      if(inspectionDay===(asset.mechanicalCheck.inspectionDay||formatKstDateTimeDisplay(asset.mechanicalCheck.checkedAt).slice(0,10))){renderAll();return;}
+    }
     const setting=state.data?.settings?.[asset.blowerType];
     if(!setting){showToast('교체주기 설정을 확인하지 못했습니다.','warning');return;}
     input.disabled=true;setBusy(true);
     try{
-      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
+      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,...(edit?{inspectionDay,editInspectionDay:true}:{}),expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
       if(result?.ok!==true)throw Error(result?.message||'점검 등록 결과를 확인하지 못했습니다.');
       await loadData({silent:true,syncOperations:false,strict:true});
       showToast(result.message);
@@ -12653,6 +12671,11 @@
       },60000);
     }
     elements.assetGroups.addEventListener("click", event => {
+      const edit=event.target.closest?.('[data-mechanical-edit]');
+      if(edit){openMechanicalDateEditor(edit);return;}
+      const save=event.target.closest?.('[data-mechanical-save]');
+      if(save){const date=save.closest('.mechanical-date-editor')?.querySelector('[data-mechanical-inspection-date]');if(date?.reportValidity())void changeMechanicalCheck(save,date.value);return;}
+      if(event.target.closest?.('[data-mechanical-cancel]')){renderAll();return;}
       const resolutionAction = event.target.closest("[data-resolution-action]");
       if (resolutionAction) {
         const action = resolutionAction.dataset.resolutionAction;
