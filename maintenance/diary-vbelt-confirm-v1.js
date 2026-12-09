@@ -28,8 +28,9 @@ function copyNormalizedAnnotation(sourceEntry, normalizedEntry) {
 }
 
 function legacyInputAnnotation(entry, content) {
-  return hasAnnotation(entry) ? copyAnnotation(entry, content)
-    : (isReplacementCandidate(content) ? unchecked(content) : undefined);
+  // Untouched native entries keep the approved-text analysis route. Existing
+  // author-controlled or copied entries retain their explicit protection.
+  return hasAnnotation(entry) ? copyAnnotation(entry, content) : undefined;
 }
 
 function resetCopiedAnnotation(entry, content = entry?.content) {
@@ -45,8 +46,9 @@ function badgeHtml(entry) {
 
 function editorHtml() {
   return `<div class="diary-vbelt-confirm" hidden>
-    <label class="diary-vbelt-confirm__check"><input type="checkbox" name="diaryVBeltConfirmed" class="diary-vbelt-confirm__checkbox"> V-belt 교체 완료</label>
+    <label class="diary-vbelt-confirm__check"><input type="checkbox" name="diaryVBeltConfirmed" class="diary-vbelt-confirm__checkbox"> V-belt 교체 완료 (수동 확인)</label>
     <p class="diary-vbelt-confirm__notice" role="status" hidden></p>
+    <p class="diary-vbelt-confirm__notice" data-vbelt-auto-default role="status" hidden></p>
     <p class="diary-vbelt-confirm__notice" data-vbelt-context-clock role="status" hidden></p>
     <div class="diary-vbelt-confirm__details" hidden>
       <div class="diary-vbelt-confirm__targets"></div>
@@ -141,6 +143,9 @@ function syncVisibility(state) {
   const clock = candidate ? replacementContextClock(state.getRawContent(), state.getStoredContextClock()) : null;
   hint.hidden = !clock;
   hint.textContent = clock ? `관련 교체운전 시각: ${clock} (참고용). V-Belt 실제 완료시각이 동일하다고 확인된 경우에만 완료 시각 칸에 직접 입력하세요.` : '';
+  const autoNotice = state.root.querySelector('[data-vbelt-auto-default]');
+  autoNotice.hidden = !candidate || state.hadAnnotation || state.checkbox.checked;
+  autoNotice.textContent = autoNotice.hidden ? '' : '체크하지 않아도 결재완료 후 기존 자동 문장 분석 대상으로 처리합니다. 수동 확인은 필요한 경우만 사용하세요.';
   if (!candidate) state.checkbox.checked = false;
 }
 
@@ -252,7 +257,7 @@ function readEditor(editor, content, previousEntry = null) {
     syncVisibility(state);
   }
   if (!state.checkbox.checked || !isReplacementCandidate(content)) {
-    return { ok: true, annotation: state.hadAnnotation || isReplacementCandidate(content) ? unchecked(content) : undefined };
+    return { ok: true, annotation: state.hadAnnotation ? unchecked(content) : undefined };
   }
   if (state.loading || !state.assets.length) {
     showError(state, '설비 목록을 불러온 뒤 교체한 설비를 선택해 주세요.');
