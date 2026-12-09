@@ -100,6 +100,41 @@ export function isReplacementCandidate(value) {
   return false;
 }
 
+// Context clocks are advisory only. Never turn a changeover into a confirmed
+// belt completion or use a clock from a different numbered work item.
+export function replacementContextClock(value, entryClock = '') {
+  const content = normalizeContent(value);
+  if (!content || content.length > 100000) return null;
+  const lines = content.split('\n').filter(line => line.trim());
+  // One editor entry may carry its clock in a separate field. Only accept it
+  // when the body is a single work item; the editor binds it to unchanged text.
+  const hasNumbered = lines.some(line => /^\s*\d+[.)]\s+/.test(line));
+  const tasks = content.split(/\n(?=\s*\d+[.)]\s)/).filter(task => task.trim());
+  const clock = /^(?:\s*\d+[.)]\s+)?\s*((?:[01]\d|2[0-3]):[0-5]\d)(?!\d)\s*/;
+  const clockAnywhere = /(?:^|[^\d])(?:[01]\d|2[0-3]):[0-5]\d(?!\d)/;
+  const completed = /(?:V\s*[-/]?\s*BELTS?|V\s*\/\s*B|(?:V|브이)\s*[-/]?\s*(?:벨트|밸트)|벨트|밸트)\s*(?:전량\s*|전체\s*|신품\s*|전수\s*)?(?:교체|교환)\s*(?:작업\s*)?완료/i;
+  const changeover = /(?:교체|교환|대체)\s*운전|\b(?:CHANGE|SWITCH)[\s-]*OVER\b/i;
+  const reject = /(?:예정|요청|보류|취소|미\s*완료|미\s*교체|진행\s*중|교체\s*안|교체하지\s*않|확인\s*필요|점검\s*필요)/;
+  const candidates = [];
+  let completedItems = 0;
+  for (const task of tasks) {
+    const parts = task.split('\n').filter(line => line.trim());
+    if (!parts.some(line => completed.test(line))) continue;
+    completedItems++;
+    const heading = parts[0] || '';
+    const child = parts.slice(1);
+    const match = heading.match(clock);
+    const separate = !match && !hasNumbered && tasks.length === 1 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(entryClock) ? entryClock : '';
+    const time = match?.[1] || separate;
+    if (!time || !BLOWER.test(heading) || !changeover.test(heading) || completed.test(heading) || reject.test(heading)) continue;
+    if (clockAnywhere.test(match ? heading.slice(match[0].length) : heading)) continue;
+    // Only direct, explicit bullet continuations, not a later operation or another machine.
+    if (child.length !== 1 || !/^\s*[-–•]\s*/.test(child[0]) || !completed.test(child[0]) || reject.test(child[0]) || NOT_DONE.test(child[0]) || OTHER_PART.test(child[0]) || OTHER_MACHINE.test(child[0]) || BLOWER.test(child[0]) || clockAnywhere.test(child[0])) continue;
+    candidates.push(time);
+  }
+  return completedItems === 1 && candidates.length === 1 ? candidates[0] : null;
+}
+
 function validDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const stamp = Date.parse(value + 'T00:00:00Z');

@@ -1,4 +1,4 @@
-import { normalizeContent, isReplacementCandidate, normalizeAnnotation } from './diary-vbelt-core-v1.js?keywords=20261111-v2';
+import { normalizeContent, isReplacementCandidate, normalizeAnnotation, replacementContextClock } from './diary-vbelt-core-v1.js?keywords=20261111-v2&clockHint=20261209-v1';
 
 const editorStates = new WeakMap();
 let assetRequest = null;
@@ -47,6 +47,7 @@ function editorHtml() {
   return `<div class="diary-vbelt-confirm" hidden>
     <label class="diary-vbelt-confirm__check"><input type="checkbox" name="diaryVBeltConfirmed" class="diary-vbelt-confirm__checkbox"> V-belt 교체 완료</label>
     <p class="diary-vbelt-confirm__notice" role="status" hidden></p>
+    <p class="diary-vbelt-confirm__notice" data-vbelt-context-clock role="status" hidden></p>
     <div class="diary-vbelt-confirm__details" hidden>
       <div class="diary-vbelt-confirm__targets"></div>
       <button type="button" class="diary-vbelt-confirm__add" aria-label="교체 설비 추가" title="교체 설비 추가">＋</button>
@@ -136,6 +137,10 @@ function syncVisibility(state) {
   const notice = state.root.querySelector('.diary-vbelt-confirm__notice');
   notice.hidden = !state.invalidated;
   notice.textContent = state.invalidated ? '내용이 변경되어 교체 완료 확인을 다시 해주세요.' : '';
+  const hint = state.root.querySelector('[data-vbelt-context-clock]');
+  const clock = candidate ? replacementContextClock(state.getRawContent(), state.getStoredContextClock()) : null;
+  hint.hidden = !clock;
+  hint.textContent = clock ? `관련 교체운전 시각: ${clock} (참고용). V-Belt 실제 완료시각이 동일하다고 확인된 경우에만 완료 시각 칸에 직접 입력하세요.` : '';
   if (!candidate) state.checkbox.checked = false;
 }
 
@@ -173,10 +178,14 @@ function mountEditor(editor, previousEntry = null, inputSelector = '.section-con
   if (quickSave) quickRow.insertBefore(root, quickSave);
   const getContent = () => readContent(input.value);
   const initialContent = getContent();
+  const initialRawContent = normalizeContent(input.value);
   const annotation = copyAnnotation(previousEntry, initialContent);
   const raw = previousEntry?.vBeltReplacement;
   const state = {
-    editor, root, getContent, checkbox: root.querySelector('.diary-vbelt-confirm__checkbox'),
+    editor, root, getContent,
+    getRawContent: () => input.value,
+    getStoredContextClock: () => normalizeContent(getContent()) === normalizeContent(initialContent) && normalizeContent(input.value) === initialRawContent ? String(previousEntry?.time || '').trim() : '',
+    checkbox: root.querySelector('.diary-vbelt-confirm__checkbox'),
     hadAnnotation: hasAnnotation(previousEntry),
     content: normalizeContent(initialContent),
     invalidated: hasAnnotation(previousEntry) && !normalizeAnnotation(raw, initialContent),
