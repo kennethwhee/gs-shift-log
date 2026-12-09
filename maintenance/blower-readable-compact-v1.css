@@ -732,3 +732,21 @@ button.all-overview-card[data-severity="overdue"]:hover { border-left-color: var
 @media (max-width:380px) {
  .all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card.is-assessed {grid-template-rows:46px 32px 24px 28px 58px minmax(min-content,1fr);}
 }
+
+/* Overview V5: restore the pre-V4 stopped tint without altering card tracks,
+   alert edges, operating-mode counts, or the integrated action footer. */
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped {
+  background:#fff1f1;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card,
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card.is-assessed,
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .overview-card-footer {
+  background:#fff1f1;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card:hover,
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped > .all-overview-card.is-assessed:hover {
+  background:#ffe7e7;
+}
+.all-overview-card-shell[data-overview-layout="compact"].is-stopped .overview-card-footer > .overview-next-action:hover {
+  background:#ffe7e7;
+}

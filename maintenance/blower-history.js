@@ -2514,7 +2514,7 @@
         ? preview : null
     });
     const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : "";
-    return `<article class="all-overview-card-shell" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
+    return `<article class="all-overview-card-shell${view.state === "stopped" ? " is-stopped" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
       <button type="button" class="all-overview-card" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}
         aria-label="${escapeHtml(`${position} 이력 보기`)}">
