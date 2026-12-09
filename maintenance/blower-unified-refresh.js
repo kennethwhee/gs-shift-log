@@ -88,6 +88,14 @@ DP_TAGS.add("203HRJ01AN602");
   // Link the server certificate to the exact current measurement and source;
   // an old certificate, equal hours or a bare success flag cannot clear review.
   function reviewedCompletionWindowCase(a) {
+    const descriptor=a?.completionWindowProof?.policyVersion===2?a.completionWindowProof:a?.completionWindowRecovery;
+    if(descriptor?.policyVersion===2){
+      const o=time(descriptor.originAt),s=time(descriptor.windowStartAt),e=time(descriptor.windowEndAt),r=time(descriptor.rangeStartAt);
+      if(!DP_TAGS.has(a.tagNumber)||descriptor.tagNumber!==a.tagNumber||descriptor.dataParcTag!==a.dataParcTag||
+        ![o,s,e,r].every(Number.isFinite)||time(a.lastReplacementAt)!==o||![DAY,2*DAY].includes(e-o)||
+        !(o<=s&&s<e&&s<=r&&r<=e)||time(a.dataParcRuntimeBasis?.startAt)!==r)return null;
+      return {origin:descriptor.originAt,start:descriptor.windowStartAt,end:descriptor.windowEndAt,range:descriptor.rangeStartAt,signal:descriptor.dataParcTag,policyVersion:2};
+    }
     if (a?.tagNumber === '204HHL60AP631' && a.blowerType === 'fbhe') return {
       origin:'2026-09-16T00:00:00+09:00',start:'2026-09-16T09:23:00+09:00',end:'2026-09-17T00:00:00+09:00',range:'2026-09-16T09:30:00+09:00'};
     if (a?.tagNumber === '204HHL10AN611' && a.blowerType === 'seal_pot') return {
@@ -100,7 +108,7 @@ DP_TAGS.add("203HRJ01AN602");
     const basis = a?.dataParcRuntimeBasis, runtime = a?.runRuntime, automatic = a?.replacementAutoCycle;
     const hours = a?.cycleElapsedHours ?? a?.runtimeHours;
     if (!windowCase || a.enabled === false || a.enabled === 0 ||
-        a.dataParcTag !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` || a.measurementRequired === true || a.cycleSourceReview ||
+        a.dataParcTag !== (windowCase.signal || `GSPOGE.ABB_DCS.${a.tagNumber}XB04`) || a.measurementRequired === true || a.cycleSourceReview ||
         p?.version !== 1 || p.kind !== 'completion_window_zero' || p.durationVerified !== true || p.completionClockKnown !== false ||
         p.certificateOnly !== true || p.dataParcTag !== a.dataParcTag || p.cycleStartRevision !== a.cycleStartRevision ||
         ![p.certificateEventId,p.requestId,p.runtimeRequestId,p.runtimeRevision,p.baseEventId,p.sourceLogId].every(value=>typeof value==='string'&&value.trim()) ||
@@ -528,7 +536,7 @@ DP_TAGS.add("203HRJ01AN602");
         (!['legacy', 'started'].includes(a.cycleStartState) && !pendingRole && !pendingWindow) || automatic?.requiresRunRefresh === true ||
         ![a.cycleStartRevision, a.cycleRuntimeRevision].every(value => typeof value === 'string' && value.trim()) ||
         typeof signal !== 'string' || !/^GSPOGE\.ABB_DCS\.[A-Z0-9][A-Z0-9._-]*$/.test(signal) ||
-        signal.length > 200 || signal === SIGNAL || !Number.isFinite(end) ||
+        signal.length > 200 || (signal === SIGNAL && !pendingWindow) || !Number.isFinite(end) ||
         typeof stored !== 'number' || !Number.isFinite(stored) || stored < 0) return null;
     const base = partialAppendBase(a, basis, signal, end);
     if (!base || !base.requestId.trim() || Math.abs(stored - base.runtimeHours) > 0.000001 ||
@@ -542,7 +550,7 @@ DP_TAGS.add("203HRJ01AN602");
         time(evidence.startAt) !== time(base.startAt) || time(evidence.observedAt) !== time(base.observedAt))) return null;
 
     let recoveryMode = '', startAt = '', endAt = '';
-    if (a.tagNumber === '103HRJ01AN601' && a.blowerType === 'limestone') {
+    if (!pendingWindow && a.tagNumber === '103HRJ01AN601' && a.blowerType === 'limestone') {
       const selected = rolePriorityReview(a)?.selected;
       const selectedAt = time(selected?.selectedCompletionAt), replacement = time(a.lastReplacementAt);
       if (automatic?.rolePriorityRecoveryEligible !== true || automatic.rolePrioritySourceRevoked === true ||
@@ -551,7 +559,7 @@ DP_TAGS.add("203HRJ01AN602");
           signal !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` || !Number.isFinite(selectedAt) || selectedAt % 60000 !== 0 ||
           !(replacement < selectedAt && selectedAt < time(base.observedAt)) || time(base.startAt) !== replacement) return null;
       recoveryMode = 'role_priority'; startAt = selected.selectedCompletionAt;
-    } else if (a.tagNumber === '104ETG30AN602' && a.blowerType === 'flyash_bag') {
+    } else if (!pendingWindow && a.tagNumber === '104ETG30AN602' && a.blowerType === 'flyash_bag') {
       const clock = time(automatic?.confirmedReplacementAt);
       const eventId = automatic?.confirmedClockEventId || automatic?.eventId;
       const sourceHash = automatic?.confirmedClockSourceSnapshotSha256 || automatic?.sourceSnapshotSha256;
@@ -573,7 +581,7 @@ DP_TAGS.add("203HRJ01AN602");
     } else if (pendingWindow) {
       const candidate = a.completionWindowRecovery;
       if (verifiedCompletionWindow(a) || candidate.version !== 1 || candidate.dataParcTag !== signal ||
-          signal !== `GSPOGE.ABB_DCS.${a.tagNumber}XB04` ||
+          signal !== (windowCase.signal || `GSPOGE.ABB_DCS.${a.tagNumber}XB04`) ||
           time(a.lastReplacementAt) !== time(windowCase.origin) ||
           time(candidate.startAt) !== time(windowCase.start) ||
           time(candidate.windowStartAt) !== time(candidate.startAt) ||
@@ -608,7 +616,7 @@ DP_TAGS.add("203HRJ01AN602");
       'rolePriorityRecoveryEligible', 'rolePrioritySourceRevoked', 'timePrecision', 'clockKnown', 'completionClockConflict',
       'confirmedReplacementAt', 'confirmedClockEventId', 'eventId', 'confirmedClockSourceSnapshotSha256', 'sourceSnapshotSha256']);
     if (a.completionWindowRecovery) proof.completionWindowRecovery = pick(a.completionWindowRecovery,
-      ['version','eligible','startAt','endAt','windowStartAt','windowEndAt','dataParcTag']);
+      ['version','policyVersion','tagNumber','originAt','rangeStartAt','eligible','startAt','endAt','windowStartAt','windowEndAt','dataParcTag']);
     if (proof.replacementAutoCycle) proof.replacementAutoCycle.rolePrioritySelection = pick(a.replacementAutoCycle.rolePrioritySelection,
       ['version', 'selectedRole', 'timePrecision', 'selectedSourceLogId', 'selectedSourceKey', 'selectedSourceSnapshotSha256',
         'selectedWorkDate', 'selectedShift', 'registeredReplacementAt', 'selectedCompletionAt', 'requiredRebuild']);
@@ -993,7 +1001,7 @@ DP_TAGS.add("203HRJ01AN602");
       ...(task.recoveryMode === 'seal_registered_range' ? { registeredRangeRecovery: true } : {}),
       ...(task.recoveryMode === 'append_boundary_full' ? { appendBoundaryRecovery: true,
         boundaryFailureRequestId: task.boundaryFailureRequestId } : {}),
-      ...(task.recoveryMode === 'completion_window_zero' ? { completionWindowRecovery: true, endAt:task.endAt } : {}),
+      ...(task.recoveryMode === 'completion_window_zero' ? { completionWindowRecovery: true, endAt:task.endAt, ...(task.recoveryProof?.completionWindowRecovery?.policyVersion===2?{completionWindowPolicyVersion:2}:{}) } : {}),
       ...(task.replacementAutoRange === true ? { replacementAutoRange: true, partialTracking: true } : {}),
       ...(task.previewOnly === true ? { limestoneTrackingOnly: true } : {}),
       requireIncrementalAppend: task.incremental === true, assetTag: s.tagNumber,

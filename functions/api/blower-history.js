@@ -18,7 +18,7 @@ import { reconcileCurrentRuntimeRecoveryV4 } from "../_shared/blower-normalize-r
 import { ROLE_RECOVERY_PREFIX, rolePriorityRecoveryProof, applyRolePriorityRecovery } from "../_shared/blower-role-recovery-v1.js";
 import { COMPLETION_WINDOW_PREFIX, COMPLETION_WINDOW_TAG, completionWindowRecoveryCandidate, loadCompletionWindowProjection,
   loadCompletionWindowRecoveryReview, persistCompletionWindowRecoveryReview, applyCompletionWindowRecovery,
-  SEAL2A_WINDOW_TAG, loadReviewedSeal2aWindowCandidate } from "../_shared/blower-completion-window-router-v2.js";
+  SEAL2A_WINDOW_TAG, loadReviewedSeal2aWindowCandidate, COMMON_WINDOW_PREFIX, supportedWindowAsset, loadCommonWindowState } from "../_shared/blower-completion-window-router-v2.js";
 import { COVERAGE_RECOVERY_PREFIX, loadCoverageRecoveryIntent, validateCoverageRecoveryApply } from "../_shared/blower-coverage-recovery-v1.js";
 import { BOUNDARY_RECOVERY_PREFIX, loadBoundaryRecoveryIntent, validateBoundaryRecoveryApply } from "../_shared/blower-boundary-recovery-v1.js";
 import { REPLACEMENT_ANALYSIS_VERSION, REPLACEMENT_NORMALIZE_ANALYSIS_VERSION, REPLACEMENT_ROLE_PRIORITY_ANALYSIS_VERSION, loadApprovedReplacementPage, storeReplacementLogReceipts, replacementSourceGuard, replacementRoleContextRows, replacementSourceHashes } from "../_shared/blower-replacement-log-source-v3.js";
@@ -2020,6 +2020,12 @@ async function loadAssetStates(database, settings, options = {}) {
   const sealWindowProjection = sealWindowAsset ? await loadCompletionWindowProjection(database,sealWindowAsset,sealWindowRows,{now}) : null;
   const sealWindowReview = sealWindowAsset && !sealWindowProjection ? await loadCompletionWindowRecoveryReview(database,sealWindowAsset,sealWindowRows,{now}) : null;
   const sealWindowCandidate = sealWindowAsset && !sealWindowProjection ? await loadReviewedSeal2aWindowCandidate(database,sealWindowAsset,sealWindowRows,sealWindowReview,{now}) : null;
+  const commonWindowStates=new Map();
+  for(const asset of assets){
+    const rows=runtimeByTag.get(asset.tag_number)||[];
+    const result=await loadCommonWindowState(database,asset,rows,{now});
+    if(result)commonWindowStates.set(asset.tag_number,result);
+  }
   const siloRecoveredAsset=assets.find(asset=>asset.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX));
   const siloRecoveredProof=siloRecoveredAsset?await loadAppendBase(database,siloRecoveredAsset,SILO_BASIS_SIGNAL):null;
   const limestone2aRecoveredAsset=assets.find(isLimestone2aRecoveredAsset);
@@ -2040,7 +2046,8 @@ async function loadAssetStates(database, settings, options = {}) {
 
   return assets.map(asset => {
     const runtimeRows = runtimeByTag.get(asset.tag_number) || [];
-    const completionWindowProof = asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowProjection : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowProjection : null;
+    const commonWindow=commonWindowStates.get(asset.tag_number);
+    const completionWindowProof = (asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowProjection : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowProjection : null) || commonWindow?.projection || null;
     const replacementAt = asset.last_replacement_at ? new Date(asset.last_replacement_at) : null;
     const latestProblemRow = problemRows.find(row => {
       if (row.tag_number !== asset.tag_number) return false;
@@ -2094,10 +2101,10 @@ async function loadAssetStates(database, settings, options = {}) {
       coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
       completionClockKnown:false,cycleBasisConfirmed:false,fbhe2cStandby:fbhe2cStandbyProof};
     const durationEquivalentProof=fbhe1aRuntimeProof||firstRunDurationProof||fbhe1bStandbyProof||fbhe2cStandbyProof;
-    const runRuntime = durationEquivalentProof&&runtimeBasis
+    const runRuntime = (durationEquivalentProof||completionWindowProof?.policyVersion===2)&&runtimeBasis
       ?{version:1,source:'dataparc',verified:true,needsQuery:false,signalConfigured:true,
         measuredAt:runtimeBasis.observedAt,state:asset.cycle_runtime_state,
-        legacyStoredHours:Number(asset.cycle_runtime_hours),reason:fbhe1aRuntimeProof?'verified_fbhe1a_runtime':fbhe2cStandbyProof?'verified_fbhe2c_standby':fbhe1bStandbyProof?'verified_fbhe1b_standby':limestone1bFirstRunProof?'verified_limestone1b_first_run':'verified_limestone2a_first_run'}
+        legacyStoredHours:Number(asset.cycle_runtime_hours),reason:completionWindowProof?.policyVersion===2?'verified_completion_window_common':fbhe1aRuntimeProof?'verified_fbhe1a_runtime':fbhe2cStandbyProof?'verified_fbhe2c_standby':fbhe1bStandbyProof?'verified_fbhe1b_standby':limestone1bFirstRunProof?'verified_limestone1b_first_run':'verified_limestone2a_first_run'}
       :fbheSealRunProvenance(asset, runtimeRows, now);
     let manualMeasurement = null;
     if (runRuntime) {
@@ -2227,10 +2234,10 @@ async function loadAssetStates(database, settings, options = {}) {
         coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
         cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
     }
-    const completionWindowRecovery = completionWindowProof || fbhe2cStandbyProof ? null
-      : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowCandidate
+    const completionWindowRecovery = completionWindowProof || durationEquivalentProof ? null
+      : commonWindow?.candidate || (asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowCandidate
       : completionWindowRecoveryCandidate(asset,runtimeRows,replacementAutoCycle,
-        asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowReview : null);
+        asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowReview : null));
     return { ...buildAssetState(
       asset,
       settings[asset.blower_type],
@@ -2258,6 +2265,7 @@ async function loadAssetStates(database, settings, options = {}) {
       ...(asset.tag_number === COMPLETION_WINDOW_TAG && completionWindowReview && !fbhe2cStandbyProof
         ? {completionWindowRecoveryReview:completionWindowReview} : {}),
       ...(asset.tag_number === SEAL2A_WINDOW_TAG && sealWindowReview ? {completionWindowRecoveryReview:sealWindowReview} : {}),
+      ...(commonWindow?.review && !durationEquivalentProof ? {completionWindowRecoveryReview:commonWindow.review} : {}),
       ...(replacementAutoCycle ? { replacementAutoCycle } : {}),
       ...(cycleSourceReview ? { cycleSourceReview, actualLastReplacementAt: cycleSourceReview.cycleBasisConfirmed === true ? confirmedReplacementAt : "",
         cycleBasisKind: cycleSourceReview.cycleBasisConfirmed === true ? "replacement"
@@ -8077,7 +8085,8 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
       message:'선택 교체시각 보완 조회는 근거와 누적값을 함께 검증하는 전용 반영 작업이 필요합니다. 기존 값을 유지합니다.'},409);
   }
   if (String(intent.reuse_key || '').startsWith(COMPLETION_WINDOW_PREFIX) ||
-      String(intent.expected_cycle_runtime_revision || '').startsWith(COMPLETION_WINDOW_PREFIX)) {
+      String(intent.expected_cycle_runtime_revision || '').startsWith(COMPLETION_WINDOW_PREFIX) ||
+      String(intent.reuse_key || '').startsWith(COMMON_WINDOW_PREFIX) || String(intent.expected_cycle_runtime_revision || '').startsWith(COMMON_WINDOW_PREFIX)) {
     return jsonResponse({ok:false,code:'BLOWER_COMPLETION_WINDOW_APPLY_REQUIRED',
       message:'교체 작업 구간 조회는 정지 구간 검증 전용 작업으로 반영해야 합니다. 기존 누적값은 유지합니다.'},409);
   }
@@ -8344,7 +8353,7 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
   // A fully validated negative window is durable evidence for this source and
   // predecessor chain. Retain it before a normal append advances that chain;
   // it never changes the stored total or invents a replacement completion time.
-  if (appendIntent && (asset.tag_number === COMPLETION_WINDOW_TAG || asset.tag_number === SEAL2A_WINDOW_TAG)) {
+  if (appendIntent && (asset.tag_number === COMPLETION_WINDOW_TAG || asset.tag_number === SEAL2A_WINDOW_TAG || (supportedWindowAsset(asset.tag_number) && asset.cycle_start_state === 'pending' && String(asset.cycle_start_revision || '').startsWith('replacement-auto-v3:')))) {
     try {
       await persistCompletionWindowRecoveryReview(database,asset,undefined,{now:runtimeOptions.now});
     } catch (error) {

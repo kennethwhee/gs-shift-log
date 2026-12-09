@@ -1,3 +1,4 @@
+import { COMMON_WINDOW_PREFIX, commonIntentShape } from './blower-common-window-policy-v1.js';
 /* Read-only routing metadata for an accepted Blower runtime request.
  * This is derived from the saved intent, never from a browser flag. The
  * dedicated apply actions still validate the immutable recovery snapshot,
@@ -35,6 +36,8 @@ export function scheduledRuntimeRecoveryMetadata(row) {
     mode = 'seal_registered_range'; prefix = COVERAGE; signal = 'GSPOGE.ABB_DCS.204HHL10AN631XB04';
   } else if (key.startsWith(WINDOW) && revision.startsWith(WINDOW) && ['204HHL60AP631','204HHL10AN611'].includes(descriptor.assetTag)) {
     mode = 'completion_window_zero'; prefix = WINDOW; signal = `GSPOGE.ABB_DCS.${descriptor.assetTag}XB04`;
+  } else if (key.startsWith(COMMON_WINDOW_PREFIX) && revision.startsWith(COMMON_WINDOW_PREFIX) && commonIntentShape(row)) {
+    mode = 'completion_window_zero'; prefix = COMMON_WINDOW_PREFIX; signal = descriptor.dataParcTag;
   } else if (key.startsWith(BOUNDARY) && revision.startsWith(BOUNDARY) && descriptor.assetTag === '204SDF01AN002') {
     mode = 'append_boundary_full'; prefix = BOUNDARY; signal = 'GSPOGE.ABB_DCS.204SDF01AN002XB04';
   } else return invalid();
@@ -53,5 +56,5 @@ export function scheduledRuntimeRecoveryMetadata(row) {
       ['append_boundary_full','seal_registered_range'].includes(mode) && signalOnly ||
       !Number.isFinite(start) || !Number.isFinite(end) || !Number.isFinite(owner) ||
       start < owner || end <= start || end - start > 366 * DAY) return invalid();
-  return { runtimeRecovery: { ...descriptor, mode } };
+  return { runtimeRecovery: { ...descriptor, mode, ...(prefix===COMMON_WINDOW_PREFIX?{windowPolicyVersion:2}:{}) } };
 }

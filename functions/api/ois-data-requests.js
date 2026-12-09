@@ -10,7 +10,7 @@ import { ROLE_RECOVERY_PREFIX, loadRolePriorityRecoveryProof, validateRoleRecove
 import { COVERAGE_RECOVERY_PREFIX, ensureCoverageRecoverySchema, loadCoverageRecoveryProof,
   validateCoverageRecoveryView, coverageRecoveryQueueStatements, validCoverageRecoveryReuse } from "../_shared/blower-coverage-recovery-v1.js";
 import { COMPLETION_WINDOW_PREFIX, ensureCompletionWindowSchema, loadCompletionWindowRecoveryProof,
-  validateCompletionWindowRecoveryView, completionWindowQueueStatements, validCompletionWindowReuse, SEAL2A_WINDOW_TAG } from "../_shared/blower-completion-window-router-v2.js";
+  validateCompletionWindowRecoveryView, completionWindowQueueStatements, validCompletionWindowReuse, SEAL2A_WINDOW_TAG, COMMON_WINDOW_PREFIX, supportedWindowAsset, validWindowSignal } from "../_shared/blower-completion-window-router-v2.js";
 import { scheduledRuntimeRecoveryMetadata } from "../_shared/blower-scheduled-recovery-v1.js";
 import { BOUNDARY_RECOVERY_PREFIX, ensureBoundaryRecoverySchema, loadBoundaryRecoveryProof,
   validateBoundaryRecoveryView, boundaryRecoveryQueueStatements, validBoundaryRecoveryReuse,
@@ -18848,8 +18848,9 @@ async function findCompleteBlowerRuntimeProbeRequest(
 function isFreshCompletionWindowProbe(requestItem, now = new Date()) {
   const recovery = requestItem?.probe?.runtimeRecovery;
   if (recovery?.version !== 1 || recovery.mode !== 'completion_window_zero' ||
-      recovery.requestId !== requestItem.id || !['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(recovery.assetTag) ||
-      recovery.dataParcTag !== `GSPOGE.ABB_DCS.${recovery.assetTag}XB04` ||
+      recovery.requestId !== requestItem.id || (recovery.windowPolicyVersion === 2
+        ? !validWindowSignal(recovery.assetTag,recovery.dataParcTag)
+        : !['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(recovery.assetTag) || recovery.dataParcTag !== `GSPOGE.ABB_DCS.${recovery.assetTag}XB04`) ||
       recovery.startAt !== requestItem.probe.startAt || recovery.endAt !== requestItem.probe.endAt) return false;
   const current = now instanceof Date ? now.getTime() : Date.parse(now);
   const created = Date.parse(requestItem.requestedAt);
@@ -19689,7 +19690,7 @@ async function createBlowerRuntimeProbeRequest(
     (r7Evidence ? R7_EVIDENCE_PREFIX + r7Evidence.mode + ':' : '') +
     (roleRecovery ? ROLE_RECOVERY_PREFIX : '') +
     (coverageRecovery ? COVERAGE_RECOVERY_PREFIX + coverageRecoveryMode + ':' : '') +
-    (completionRecovery ? COMPLETION_WINDOW_PREFIX : '') +
+    (completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) : '') +
     (boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX : '') +
     (limestoneTrackingOnly ? 'limestone-run-ledger-v1:' : '') +
     (appendBase ? "append-v1:" : "") +
@@ -19799,7 +19800,7 @@ async function createBlowerRuntimeProbeRequest(
       probeExpectedCycleRuntimeRevision:
         r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
         roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
-        completionRecovery ? COMPLETION_WINDOW_PREFIX + expectedCycleRuntimeRevision :
+        completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
         boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
         coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision : appendBase
           ? `append-v1:${expectedCycleRuntimeRevision}`
@@ -19933,7 +19934,7 @@ async function createBlowerRuntimeProbeRequest(
       probeExpectedCycleRuntimeRevision:
         r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
         roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
-        completionRecovery ? COMPLETION_WINDOW_PREFIX + expectedCycleRuntimeRevision :
+        completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
         boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
         coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision : appendBase
           ? `append-v1:${expectedCycleRuntimeRevision}`
@@ -20055,7 +20056,7 @@ async function createBlowerRuntimeProbeRequest(
           // than mistake a delta for a full-cycle total. The Agent just echoes it.
           r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
         roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
-            completionRecovery ? COMPLETION_WINDOW_PREFIX + expectedCycleRuntimeRevision :
+            completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
         boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
             coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
               r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision : appendBase ? `append-v1:${expectedCycleRuntimeRevision}` : expectedCycleRuntimeRevision,
@@ -20619,7 +20620,7 @@ function isUnifiedRuntimeRecoveryItem(item) {
       (item.limestoneTrackingOnly !== undefined && item.limestoneTrackingOnly !== false)) return false;
   if (item.rolePriorityRecovery === true) return item.assetTag === '103HRJ01AN601';
   if (item.confirmedGapRecovery === true) return item.assetTag === '104ETG30AN602';
-  if (item.completionWindowRecovery === true) return ['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(item.assetTag);
+  if (item.completionWindowRecovery === true) return item.completionWindowPolicyVersion === 2 ? supportedWindowAsset(item.assetTag) : ['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(item.assetTag);
   if (item.registeredRangeRecovery === true) return item.assetTag === '204HHL10AN631';
   if (item.appendBoundaryRecovery === true) return item.assetTag === '204SDF01AN002' &&
     typeof item.boundaryFailureRequestId === 'string' && !!item.boundaryFailureRequestId.trim() && item.boundaryFailureRequestId.length <= 200;
