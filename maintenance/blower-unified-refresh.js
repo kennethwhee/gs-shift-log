@@ -787,7 +787,10 @@ DP_TAGS.add("203HRJ01AN602");
         skip('교체 후 RUN 근거 불일치 · 기존 조회값 보호 · 전체 재조회하지 않음'); continue;
       }
       const standbyProof = verifiedFbhe1bStandby(a) || verifiedFbhe2cStandby(a) || verifiedFbhe1aRuntime(a);
-      const priority = standbyProof ? null : rolePriorityReview(a);
+      // A current, fully linked zero-window certificate already resolves the
+      // duration uncertainty. Keep the raw partial RUN basis and all append
+      // guards intact; the actual replacement completion clock stays unknown.
+      const priority = standbyProof || verifiedCompletionWindow(a) ? null : rolePriorityReview(a);
       if (priority && a.cycleSourceReview?.measuredRangeMayContinue !== true) {
         skip(`${priority.label} · 기존 조회값 보존`); continue;
       }
