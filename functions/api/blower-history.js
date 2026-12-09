@@ -1,3 +1,4 @@
+import { attachMechanicalChecks, saveMechanicalCheck } from '../_shared/blower-mechanical-check-v1.js';
 import { handleBlowerSchedule } from "../_shared/blower-schedule-v1.js";
 import { incrementalEvidence, verifiedAppendBase, loadAppendBase, loadAppendIntent, combineAppendProbe, cycleRuntimeCoverage, SILO_BASIS_CYCLE_PREFIX, SILO_BASIS_SIGNAL } from "../_shared/blower-incremental.js";
 import { siloBasisResponse } from "../_shared/blower-silo-basis-v1.js";
@@ -2473,10 +2474,11 @@ async function buildFullData(database, user) {
     loadEvents(database, 10000),
     authenticated ? loadBlowerStopMaintenance(database, assets, row => readStopMaintenanceDiary(row, catalog)) : null
   ]);
+  const inspectedAssets = await attachMechanicalChecks(database,assets,settings,user);
   const responseAssets = authenticated
-    ? assets.map(asset => stopMaintenance.has(asset.tagNumber)
+    ? inspectedAssets.map(asset => stopMaintenance.has(asset.tagNumber)
       ? { ...asset, stopMaintenance: stopMaintenance.get(asset.tagNumber) } : asset)
-    : sanitizeAssetsForAnonymous(assets);
+    : sanitizeAssetsForAnonymous(inspectedAssets);
   const candidates = authenticated
     ? await loadCandidates(database, "pending", 300)
     : [];
@@ -2529,7 +2531,7 @@ function buildSummaryFromAssets(assets) {
   };
 
   const alerts = assets
-    .filter(asset => ["overdue", "critical", "warning"].includes(asset.severity))
+    .filter(asset => ["overdue", "critical", "warning"].includes(asset.severity) && !(asset.severity === "overdue" && asset.mechanicalCheck?.active === true))
     .sort((a, b) => {
       const rankDiff = severityRank[b.severity] - severityRank[a.severity];
       if (rankDiff !== 0) return rankDiff;
@@ -2557,6 +2559,7 @@ function buildSummaryFromAssets(assets) {
   return {
     counts,
     alertCount: alerts.length,
+    deferredCount: assets.filter(asset=>asset.severity==="overdue"&&asset.mechanicalCheck?.active===true).length,
     strongestSeverity: alerts[0]?.severity || "normal",
     alerts: alerts.slice(0, 12)
   };
@@ -5174,9 +5177,10 @@ async function handleGet(context, user) {
 
   const settings = await loadSettings(database);
   const assets = await loadAssetStates(database, settings);
+  const inspectedAssets = action === "summary" ? await attachMechanicalChecks(database,assets,settings,user) : assets;
   const responseAssets = user
-    ? assets
-    : sanitizeAssetsForAnonymous(assets);
+    ? inspectedAssets
+    : sanitizeAssetsForAnonymous(inspectedAssets);
 
   if (action === "vibration_shadow") {
     if (!user) {
@@ -16036,6 +16040,10 @@ async function handlePost(context, user, body) {
 
   if (action === "initialize_manure_run") {
     return initializeManureInitialRun(database, user, body);
+  }
+
+  if (action === "mechanical_check") {
+    return saveMechanicalCheck(database,user,body,{findAsset,loadSettings,loadAssetStates});
   }
 
   if (action === "settings") {

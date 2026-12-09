@@ -2929,3 +2929,13 @@ button.all-overview-card:hover { border-color: #9db8cf; box-shadow: 0 3px 10px r
   .overview-refresh-button.is-spinning .overview-refresh-icon { animation-duration: 1.8s; }
   .overview-refresh-progress-track > span { transition: none; }
 }
+
+/* V-Belt mechanical inspection acknowledgment (not a runtime/replacement reset). */
+.mechanical-check { display:grid; gap:4px; padding:6px 8px; border-top:1px solid #e2e8f0; background:#fff8ed; color:#854d0e; font-size:11px; min-width:0; }
+.mechanical-check.is-deferred { background:#edf7f1; color:#17643a; }
+.mechanical-check-label,.mechanical-recheck-date {display:flex;align-items:center;gap:5px;flex-wrap:wrap;cursor:pointer;}
+.mechanical-check-label input {margin:0;flex:0 0 auto;accent-color:#22764d;}
+.mechanical-recheck-date input {font:inherit;max-width:100%;min-width:0;padding:2px;border:1px solid #cbd5e1;border-radius:4px;background:white;color:#334155;}
+.mechanical-check small {font-size:10px;overflow-wrap:anywhere;}
+.all-overview-card[data-severity="deferred"], .asset-card[data-severity="deferred"] {border-color:#a9c9b8;}
+.status-pill.deferred,.status-filter.deferred {color:#17643a;background:#edf7f1;}

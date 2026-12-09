@@ -933,6 +933,7 @@
       warning: "교체 예정",
       critical: "교체 임박",
       overdue: "교체주기 초과",
+      deferred: "기계팀 확인 · 교체 유예",
       startup_pending: "기동 대기",
       runtime_unknown: "기준·구간 확인",
       unset: "교체주기 미설정",
@@ -940,10 +941,54 @@
     }[severity] || "확인 필요";
   }
 
+  // Acknowledgment is separate from the raw overdue severity and RUN proof.
+  function activeMechanicalCheck(asset) {
+    const p=asset?.mechanicalCheck;
+    return asset?.severity==='overdue' && !asset.measurementRequired && !asset.cycleSourceReview && p?.version===1 && p.active===true && p.decision==='confirm' && /^\d{4}-\d{2}-\d{2}$/.test(p.recheckDay||'') && p.recheckDay>formatKstDateInput(currentServerDate());
+  }
+  function mechanicalCheckCard(asset) {
+    if (!asset || !['overdue','deferred'].includes(displaySeverity(asset))) return '';
+    const active=activeMechanicalCheck(asset), p=asset.mechanicalCheck;
+    const canWrite=hasAuthenticatedWriteAccess()&&!isMobileMonitoringView()&&Boolean(asset.cycleStartRevision)&&Boolean(asset.lastReplacementAt);
+    const today=formatKstDateInput(currentServerDate()), tomorrow=formatKstDateInput(new Date(currentServerDate().getTime()+86400000));
+    const tag=escapeHtml(asset.tagNumber);
+    const stamp=p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'';
+    const who=p?.registeredBy?` · 등록 ${escapeHtml(p.registeredBy)}`:'';
+    const last=active?`<small>점검 등록 ${escapeHtml(stamp)}${who} · 재점검 ${escapeHtml(p.recheckDay)}</small>`:p?.decision==='confirm'&&p.recheckDay<=today?`<small>재점검 예정일 도래 · ${escapeHtml(p.recheckDay)}</small>`:'';
+    if(!canWrite)return active?`<div class="mechanical-check is-deferred"><strong>✓ 기계팀 확인 · 교체 유예</strong>${last}</div>`:'';
+    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}">
+      ${!active?`<label class="mechanical-recheck-date">재점검일 <input type="date" data-mechanical-date min="${escapeHtml(tomorrow)}" aria-label="${tag} 재점검 예정일" ${state.busy?'disabled':''}></label>`:''}
+      <label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" ${active?'checked':''} ${state.busy?'disabled':''}><strong>${active?'기계팀 확인 · 교체 유예':'기계팀 V-Belt 상태 양호 확인'}</strong></label>${last}
+    </div>`;
+  }
+  async function changeMechanicalCheck(input) {
+    const tag=input.dataset.mechanicalCheck, asset=findAsset(tag), checked=input.checked, wasActive=activeMechanicalCheck(asset);
+    // Revert the transient input immediately: no optimistic alarm suppression.
+    input.checked=wasActive;
+    if (!asset||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView()||checked===wasActive) return;
+    const due=checked?input.closest('[data-mechanical-panel]')?.querySelector('[data-mechanical-date]')?.value||'':'';
+    if(checked&&(!due||due<=formatKstDateInput(currentServerDate()))){showToast('기계팀과 협의한 미래 재점검일을 먼저 선택해 주세요.','warning');return;}
+    if(!window.confirm(checked?`${asset.displayName}\n기계팀에서 실제 V-Belt 상태 양호 및 추가 사용을 확인했습니까?\n재점검일 ${due}부터 알림이 복원됩니다.`:`${asset.displayName}\n교체 유예를 해제하고 교체 알림을 복원할까요?`))return;
+    const setting=state.data?.settings?.[asset.blowerType];
+    if(!setting){showToast('교체주기 설정을 확인하지 못했습니다.','warning');return;}
+    input.disabled=true;setBusy(true);
+    try{
+      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,recheckDay:due,expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
+      if(result?.ok!==true)throw Error(result?.message||'점검 등록 결과를 확인하지 못했습니다.');
+      await loadData({silent:true,syncOperations:false,strict:true});
+      showToast(result.message);
+    }catch(error){
+      // A lost response may follow a successful write. Read back, never retry the write.
+      try{await loadData({silent:true,syncOperations:false,strict:true});}catch(_){}
+      showToast(error.message||'점검 저장 결과를 확인하지 못했습니다. 다시 조회해 주세요.','error');
+    }finally{setBusy(false);input.disabled=false;renderAll();}
+  }
+
   function displaySeverity(asset) {
     if (typeof commonRunCoverage === "function" && commonRunCoverage(asset)) return "runtime_unknown";
     if (!asset?.lastReplacementAt) return "unknown";
     if (isAssetAwaitingBackfill(asset)) return "unknown";
+    if (typeof activeMechanicalCheck === "function" && activeMechanicalCheck(asset)) return "deferred";
     return ["normal", "warning", "critical", "overdue", "startup_pending", "runtime_unknown", "unset"].includes(asset.severity)
       ? asset.severity
       : "normal";
@@ -1054,6 +1099,7 @@
       ["warning", "교체 예정", counts.warning || 0],
       ["critical", "교체 임박", counts.critical || 0],
       ["overdue", "주기 초과", counts.overdue || 0],
+      ["deferred", "교체 유예", counts.deferred || 0],
       ["startup_pending", "기동 대기", counts.startup_pending || 0],
       ["runtime_unknown", "기준·구간 확인", counts.runtime_unknown || 0],
       ["unknown", "교체일 미확인", counts.unknown || 0],
@@ -1745,6 +1791,7 @@
           </div>
         `}
 
+        ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : ""}
         <div class="asset-actions">
           <button type="button" class="asset-action ${confirmed ? "" : "primary"}" data-mobile-write data-asset-action="replacement" data-tag="${escapeHtml(asset.tagNumber)}">V-Belt 교체 등록</button>
           <button type="button" class="asset-action" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}" aria-label="${escapeHtml(`${cardPosition} 이력 보기`)}">이력 보기</button>
@@ -2173,6 +2220,7 @@
     if (filter === "behind") return assessment.freshness.state === "behind";
     if (filter === "running" || filter === "stopped") return !assessment.operation.intermittent && assessment.operation.state === filter;
     if (filter === "intermittent") return assessment.operation.intermittent;
+    if (filter === "deferred") return displaySeverity(asset) === "deferred";
     if (filter === "alerts") return ["warning", "critical", "overdue"].includes(displaySeverity(asset));
     return true;
   }
@@ -2235,6 +2283,7 @@
         </span>
         <span class="overview-card-note"${assessment.requiresReview ? ` data-run-coverage="partial" data-run-basis-status="${escapeHtml(assessment.reasonKey)}"` : ""}${queryResult ? ` data-query-result="${escapeHtml(queryResult.status)}"` : ""} title="${escapeHtml(noteTitle)}">${note ? escapeHtml(note) : '<span aria-hidden="true">&nbsp;</span>'}${separateRunNote ? `<small class="overview-run-asof"${separateRunAttributes}>${escapeHtml(separateRunNote)}</small>` : ""}</span>
       </button>
+      ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : ""}
       <button type="button" class="overview-next-action" data-asset-action="overview_review" data-tag="${escapeHtml(asset.tagNumber)}" data-overview-next="${escapeHtml(assessment.nextActionKey)}"
         aria-label="${escapeHtml(`${position} ${actionLabel}`)}"><span>${escapeHtml(actionLabel)}</span><span aria-hidden="true">→</span></button>
     </article>`;
@@ -2447,7 +2496,8 @@
         /(?:Z|[+-]\d{2}:\d{2})$/.test(preview.previewObservedAt) && Number.isFinite(Date.parse(preview.previewObservedAt))
         ? preview : null
     });
-    return `
+    const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : "";
+    return `${checkCard ? '<article class="all-overview-card-shell">' : ""}
       <button type="button" class="all-overview-card" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}
         aria-label="${escapeHtml(`${position} 이력 보기`)}">
@@ -2471,7 +2521,7 @@
         ${coverageStatus ? `<span class="all-overview-query-period" data-run-coverage="partial" data-run-basis-status="${escapeHtml(coverageStatus.key)}" title="${escapeHtml([partialCoverage.warning, gap].filter(Boolean).join(' · '))}"><strong>${escapeHtml(coverageStatus.label)}</strong></span>` : ""}
         ${trackingLine}
         ${previewLine}
-      </button>`;
+      </button>${checkCard ? checkCard + "</article>" : ""}`;
   }
 
   function renderAllOverviewMissingCard(slot) {
@@ -2509,6 +2559,7 @@
     ).length + missingSlots.length;
     const intermittentCount = assets.filter(asset => asset.blowerType === "organic_fuel" || asset.assetGroup === "manure").length;
     const replacementAlerts = assets.filter(asset => ["warning", "critical", "overdue"].includes(displaySeverity(asset))).length;
+    const deferredCount = assets.filter(asset => displaySeverity(asset) === "deferred").length;
     let summary = `
       <section class="all-overview-summary" aria-label="전체 Blower 요약">
         <div><span>전체</span><strong>${(assets.length + missingSlots.length).toLocaleString("ko-KR")}대</strong></div>
@@ -2516,7 +2567,7 @@
         <div><span>현재 정지</span><strong>${stopped.toLocaleString("ko-KR")}대</strong></div>
         <div title="유기성 고형연료 및 축분 Blower처럼 운전 특성상 기동·정지를 반복하는 설비입니다. 간헐운전 대상은 현재 기동/정지 표시와 집계에서 제외합니다."><span>간헐운전 대상</span><strong>${intermittentCount.toLocaleString("ko-KR")}대</strong></div>
         <div><span>확인 필요</span><strong>${needsCheck.toLocaleString("ko-KR")}대</strong></div>
-        <div><span>교체 알림</span><strong>${replacementAlerts.toLocaleString("ko-KR")}대</strong></div>
+        <div><span>교체 알림</span><strong>${replacementAlerts.toLocaleString("ko-KR")}대</strong>${deferredCount ? `<small>교체 유예 ${deferredCount}대</small>` : ""}</div>
       </section>`;
     if (assessmentEnabled) {
       const counts = window.BlowerRuntimeAssessment.summarize([...assessments.values()]);
@@ -2524,7 +2575,7 @@
       const filter = state.overviewFilter || "all";
       const summaryButton = (key, label, count, title = "") => `<button type="button" class="overview-count-filter${filter === key && !state.overviewFilterType ? " is-active" : ""}"
         data-overview-filter="${escapeHtml(key)}" aria-pressed="${filter === key && !state.overviewFilterType ? "true" : "false"}"${title ? ` title="${escapeHtml(title)}"` : ""}><span>${escapeHtml(label)}</span><strong>${count.toLocaleString("ko-KR")}대</strong></button>`;
-      const reviewButtons = [["basis", "교체 기준", counts.basisReview], ["range", "조회 구간", counts.rangeReview],
+      const reviewButtons = [["deferred", "교체 유예", deferredCount], ["basis", "교체 기준", counts.basisReview], ["range", "조회 구간", counts.rangeReview],
         ["measurement", "조회 필요", counts.measurementReview + missingSlots.length], ["query", "조회 결과 확인", queryCount],
         ["behind", "조회 시각 차이", counts.behind]]
         .filter(([key, , count]) => count > 0 || filter === key)
@@ -12591,6 +12642,19 @@
       button.addEventListener("click", () => switchSubview(button.dataset.subview));
     });
 
+    elements.assetGroups.addEventListener("change", event => {
+      const input=event.target.closest?.("[data-mechanical-check]");
+      if(input)void changeMechanicalCheck(input);
+    });
+    // Re-enable alerts at the KST date boundary without RUN queries or writes.
+    // Isolated read-only render/event adapters may not provide browser timers.
+    if (typeof window.setInterval === "function") {
+      let mechanicalDisplayDay=formatKstDateInput(currentServerDate());
+      window.setInterval(()=>{
+        const today=formatKstDateInput(currentServerDate());
+        if(today!==mechanicalDisplayDay&&!state.busy&&state.data){mechanicalDisplayDay=today;renderAll();}
+      },60000);
+    }
     elements.assetGroups.addEventListener("click", event => {
       const resolutionAction = event.target.closest("[data-resolution-action]");
       if (resolutionAction) {
@@ -12605,7 +12669,7 @@
       const overviewFilter = event.target.closest("[data-overview-filter]");
       if (overviewFilter?.dataset.overviewFilter) {
         const filter = overviewFilter.dataset.overviewFilter;
-        if (!["all", "running", "stopped", "intermittent", "review", "alerts", "basis", "range", "measurement", "query", "behind"].includes(filter)) return;
+        if (!["all", "running", "stopped", "intermittent", "review", "alerts", "deferred", "basis", "range", "measurement", "query", "behind"].includes(filter)) return;
         state.overviewFilter = filter;
         state.overviewFilterType = overviewFilter.dataset.overviewFilterType || "";
         state.statusFilter = "all";
