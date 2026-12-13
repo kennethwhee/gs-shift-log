@@ -1,3 +1,5 @@
+import { calculateLimestoneUsage, limestoneNumber, truncateLimestoneTons } from "../_shared/limestone-usage.js";
+
 "use strict";
 
 
@@ -822,24 +824,6 @@ function convertReceiptRow(
   - calculation_mode = manual 은 자동 덮어쓰기 금지
 ========================================================= */
 
-function normalizeReceiptLinkedUsageNumber(value) {
-  const numericValue = Number(value);
-
-  if (!Number.isFinite(numericValue)) {
-    return null;
-  }
-
-  const correction =
-    Math.sign(numericValue) * 0.000000001;
-
-  return (
-    Math.trunc(
-      (numericValue + correction) * 100
-    ) / 100
-  );
-}
-
-
 async function synchronizeStoredLimestoneUsageAfterReceiptChange(
   database,
   receiptDate,
@@ -919,10 +903,10 @@ async function synchronizeStoredLimestoneUsageAfterReceiptChange(
     }
 
     const startStock =
-      Number(usageRow.start_stock);
+      limestoneNumber(usageRow.start_stock);
 
     const endStock =
-      Number(usageRow.end_stock);
+      limestoneNumber(usageRow.end_stock);
 
     if (
       !Number.isFinite(startStock) ||
@@ -957,16 +941,10 @@ async function synchronizeStoredLimestoneUsageAfterReceiptChange(
         .first();
 
     const receiptQuantity =
-      normalizeReceiptLinkedUsageNumber(
-        receiptRow?.total_quantity || 0
-      );
+      truncateLimestoneTons(receiptRow?.total_quantity ?? 0);
 
     const usageQuantity =
-      normalizeReceiptLinkedUsageNumber(
-        startStock +
-        receiptQuantity -
-        endStock
-      );
+      calculateLimestoneUsage(startStock, receiptQuantity, endStock);
 
     if (
       receiptQuantity === null ||

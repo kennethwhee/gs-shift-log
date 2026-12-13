@@ -1,7 +1,6 @@
 "use strict";
 
 // Definition only. The original main-script call site owns initialization.
-// The installer body is retained byte-for-byte (LF) from the reviewed V15 R2 source.
 window.GSLimestoneUsageCalculator = Object.freeze({
   install: function installLimestoneUsageCalculatorFeature() {
   if (
@@ -230,16 +229,6 @@ window.GSLimestoneUsageCalculator = Object.freeze({
       totalUsage:
         document.getElementById(
           "limestoneUsageTotalSummary"
-        ),
-
-      unitOneRow:
-        document.querySelector(
-          '[data-limestone-usage-unit="1"]'
-        ),
-
-      unitTwoRow:
-        document.querySelector(
-          '[data-limestone-usage-unit="2"]'
         )
     };
   }
@@ -565,11 +554,9 @@ function formatLimestoneUsageNumber(
     }
 
 
-    return (
-      startStock +
-      receiptQuantity -
-      endStock
-    );
+    // Clip this unit before summing so a stock increase cannot offset the other unit.
+    const usage = startStock + receiptQuantity - endStock;
+    return Number.isFinite(usage) ? Math.max(0, usage) : null;
   }
 
 
@@ -585,9 +572,7 @@ function renderLimestoneUsageCalculation() {
     unitTwoUsage,
     unitOneSummary,
     unitTwoSummary,
-    totalUsage,
-    unitOneRow,
-    unitTwoRow
+    totalUsage
   } =
     getLimestoneUsageElements();
 
@@ -699,19 +684,6 @@ function renderLimestoneUsageCalculation() {
         : "-";
   }
 
-  unitOneRow?.classList.toggle(
-    "is-negative",
-    unitOneUsageValue !==
-      null &&
-    unitOneUsageValue < 0
-  );
-
-  unitTwoRow?.classList.toggle(
-    "is-negative",
-    unitTwoUsageValue !==
-      null &&
-    unitTwoUsageValue < 0
-  );
 }
 
   /* =====================================================
@@ -1840,7 +1812,7 @@ function createLimestoneUsageFeatureHtml() {
               </h4>
 
               <p>
-                시작 재고 + 당일 입고량 - 종료 재고로 계산합니다.
+                시작 재고 + 당일 입고량 - 종료 재고로 계산하며, 음수이면 0톤으로 반영합니다.
               </p>
 
             </div>
@@ -2276,7 +2248,7 @@ function createLimestoneUsageFeatureHtml() {
 
 
             <p class="limestone-usage-formula-help">
-              사용량 = 시작 재고 + 당일 입고량 - 종료 재고
+              사용량 = 시작 재고 + 당일 입고량 - 종료 재고 · 호기별 계산값이 음수이면 0톤으로 반영합니다.
             </p>
 
           </section>

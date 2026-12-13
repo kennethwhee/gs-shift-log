@@ -156,3 +156,16 @@ test('an active selected-date reset continues to mask saved limestone values', (
   assert.equal(data.unitTwoUsage, null);
   assert.equal(h.elements.limestoneStatus.textContent, '계산 대기');
 });
+
+test('the morning card floors negative usage only and keeps the original status and inputs', () => {
+  const h = harness('warning');
+  h.elements.limestoneUnitOneUsage.textContent = '-4.5';
+  const data = h.render();
+  assert.equal(data.unitOneUsage, 0);
+  assert.equal(h.elements.limestoneUsageUnitOne.textContent, '0.00 t');
+  assert.equal(h.elements.limestoneUsageUnitTwo.textContent, '40.63 t');
+  assert.equal(data.unitOneStart, 365.89);
+  assert.equal(data.unitOneEnd, 382.50);
+  assert.equal(data.unitOneReceipt, 61.24);
+  assert.equal(h.elements.limestoneStatus.textContent, '조회 확인 필요');
+});

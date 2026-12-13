@@ -1,3 +1,4 @@
+import { calculateLimestoneUsage, limestoneNumber, nonnegativeLimestoneUsage, truncateLimestoneTons } from "../_shared/limestone-usage.js";
 import dailyOperationQueryContract from "../../daily-operation/daily-operation-query-contract.js";
 import { prepareScheduledBatch, scheduledBatchStatements, isScheduledBatchConflict } from "../_shared/blower-schedule-v1.js";
 import { loadAppendBase, verifiedAppendBase, ensureAppendSchema, appendIntentStatement, BLOWER_LIMESTONE_INCREMENTAL_VERSION,
@@ -1966,59 +1967,12 @@ function normalizeBedAshLevelResult(
   };
 }
 
-/* =========================================================
-  석회석 사용량 숫자 정리
-
-  규칙:
-  - 반올림하지 않음
-  - 소수점 둘째 자리 아래 절삭
-  - 부동소수점 오차 보정
-
-  예:
-  38.70400000000001 → 38.70
-  33.89699999999999 → 33.89
-========================================================= */
-
-function normalizeLimestoneUsageNumber(
-  value
-) {
-  const numericValue =
-    Number(
-      value
-    );
-
-
-  if (
-    !Number.isFinite(
-      numericValue
-    )
-  ) {
-    return null;
-  }
-
-
-  /*
-    33.89가 내부적으로
-    33.889999999999처럼 표현되는 문제를 보정한다.
-  */
-  const floatingPointCorrection =
-    Math.sign(
-      numericValue
-    ) *
-    0.000000001;
-
-
-  return (
-    Math.trunc(
-      (
-        numericValue +
-        floatingPointCorrection
-      ) *
-      100
-    ) /
-    100
-  );
+// Missing limestone inputs must stay missing, even though Number(null) is 0.
+function normalizeLimestoneOisNumber(value) {
+  const number = limestoneNumber(value);
+  return number === null ? null : normalizeOisNumber(number);
 }
+
 
 /* =========================================================
   사용량 DB 행 → API 응답
@@ -2051,24 +2005,23 @@ function convertLimestoneUsageRow(
       ),
 
     startStock:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.start_stock
       ),
 
     receiptQuantity:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.receipt_quantity
       ),
 
     endStock:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.end_stock
       ),
 
+    // Older rows can hold a negative balance. Normalize per unit before totals.
     usageQuantity:
-      normalizeOisNumber(
-        row.usage_quantity
-      ),
+      nonnegativeLimestoneUsage(normalizeLimestoneOisNumber(row.usage_quantity)),
 
     oisTag:
       normalizeText(
@@ -2247,7 +2200,7 @@ async function loadLimestoneReceiptQuantitiesByUnit(
 
 
       const quantity =
-        normalizeLimestoneUsageNumber(
+        truncateLimestoneTons(
           row.total_quantity
         );
 
@@ -2279,10 +2232,7 @@ async function loadLimestoneReceiptQuantitiesByUnit(
   OIS 석회석 재고 결과 → 사용량 자동 계산·저장
 
   계산식:
-  사용량 =
-    전일 재고
-    + 당일 입고량
-    - 24시 재고
+  호기별 사용량 = max(0, 전일 재고 + 당일 입고량 - 24시 재고)
 
   같은 날짜·호기가 이미 있으면:
   신규 행을 만들지 않고 최신 값으로 갱신한다.
@@ -2432,7 +2382,7 @@ async function saveLimestoneUsageRecords(
 
 
     const startStock =
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         unitDefinition
           .result
           .startStock
@@ -2440,7 +2390,7 @@ async function saveLimestoneUsageRecords(
 
 
     const endStock =
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         unitDefinition
           .result
           .endStock
@@ -2448,7 +2398,7 @@ async function saveLimestoneUsageRecords(
 
 
     const receiptQuantity =
-      normalizeLimestoneUsageNumber(
+      truncateLimestoneTons(
         receiptByUnit[
           unitNo
         ] ||
@@ -2470,16 +2420,8 @@ async function saveLimestoneUsageRecords(
     }
 
 
-    /*
-      사용량 =
-      전일 재고 + 당일 입고량 - 24시 재고
-    */
     const usageQuantity =
-      normalizeLimestoneUsageNumber(
-        startStock +
-        receiptQuantity -
-        endStock
-      );
+      calculateLimestoneUsage(startStock, receiptQuantity, endStock);
 
 
     if (
@@ -2787,25 +2729,25 @@ function normalizeLimestoneStockResult(
 
 
   const unitOneStartStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitOne.startStock
     );
 
 
   const unitOneEndStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitOne.endStock
     );
 
 
   const unitTwoStartStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitTwo.startStock
     );
 
 
   const unitTwoEndStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitTwo.endStock
     );
 
@@ -4582,16 +4524,8 @@ async function handleLimestoneUsageRecordsGet(
     null;
 
 
-  const unitOneUsage =
-    Number(
-      unitOne?.usageQuantity
-    );
-
-
-  const unitTwoUsage =
-    Number(
-      unitTwo?.usageQuantity
-    );
+  const unitOneUsage = unitOne?.usageQuantity ?? null;
+  const unitTwoUsage = unitTwo?.usageQuantity ?? null;
 
 
   const hasCompleteResult =
@@ -4730,27 +4664,6 @@ async function handleLimestoneUsageBatchGet(
     ...progress
   });
 }
-
-/* =========================================================
-  석회석 사용량 숫자 확인
-========================================================= */
-
-function normalizeLimestoneUsageHistoryNumber(
-  value
-) {
-  const numericValue =
-    Number(
-      value
-    );
-
-
-  return Number.isFinite(
-    numericValue
-  )
-    ? numericValue
-    : null;
-}
-
 
 /* =========================================================
   저장된 석회석 사용량 기간 조회
@@ -5003,20 +4916,8 @@ async function handleLimestoneUsageHistoryGet(
   ]
     .map(
       dailyItem => {
-        const unitOneUsage =
-          normalizeLimestoneUsageHistoryNumber(
-            dailyItem
-              .unitOne
-              ?.usageQuantity
-          );
-
-
-        const unitTwoUsage =
-          normalizeLimestoneUsageHistoryNumber(
-            dailyItem
-              .unitTwo
-              ?.usageQuantity
-          );
+        const unitOneUsage = dailyItem.unitOne?.usageQuantity ?? null;
+        const unitTwoUsage = dailyItem.unitTwo?.usageQuantity ?? null;
 
 
         const hasUnitOne =
@@ -5700,9 +5601,7 @@ function convertAuxiliaryMaterialRow(
       ),
 
     limestoneUsageTpd:
-      normalizeAuxiliaryMaterialNumber(
-        row.limestone_usage_tpd
-      ),
+      nonnegativeLimestoneUsage(normalizeAuxiliaryMaterialNumber(row.limestone_usage_tpd)),
 
     limeSlurryFlowM3h:
       normalizeAuxiliaryMaterialNumber(
@@ -5954,18 +5853,7 @@ async function saveAuxiliaryMaterialDailyRecords(
 
 
     const limestoneUsage =
-      startStock !==
-        null &&
-      endStock !==
-        null &&
-      receiptQuantity !==
-        null
-        ? normalizeLimestoneUsageNumber(
-            startStock +
-            receiptQuantity -
-            endStock
-          )
-        : null;
+      calculateLimestoneUsage(startStock, receiptQuantity, endStock);
 
 
     const totalSlurryFlow =

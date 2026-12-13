@@ -45,6 +45,7 @@ function isLimestoneUsageMobileMonitorMode() {
     선택일 00:00 시작 재고
     + 선택일 입고량
     - 다음 날 00:00 종료 재고
+    호기별 계산값이 음수이면 0톤으로 반영한 후 합산
 
   입고량:
   기존 /api/limestone-receipts 조회
@@ -154881,16 +154882,12 @@ function applyMorningMeetingLimestoneValues(
     사용량
   ====================================================== */
 
-  const unitOneUsage =
-    toOptionalNumber(
-      source.unitOneUsage
-    );
-
-
-  const unitTwoUsage =
-    toOptionalNumber(
-      source.unitTwoUsage
-    );
+  const toUsage = value => {
+    const tons = toOptionalNumber(value);
+    return tons === null ? null : Math.max(0, tons);
+  };
+  const unitOneUsage = toUsage(source.unitOneUsage);
+  const unitTwoUsage = toUsage(source.unitTwoUsage);
 
 
   /* =====================================================
@@ -183570,15 +183567,10 @@ async function loadSavedLimestoneUsageRecords(
     if (!loadButton.disabled) loadButton.textContent = "석회석 사용량 계산";
   }
 
-  const unitOneUsage = Number(
-    unitOne.usageQuantity ??
-      unitOne.usage_quantity
-  );
-
-  const unitTwoUsage = Number(
-    unitTwo.usageQuantity ??
-      unitTwo.usage_quantity
-  );
+  // The records were validated above. Older responses can still contain negatives.
+  const savedUsage = item => Math.max(0, Number(item.usageQuantity ?? item.usage_quantity));
+  const unitOneUsage = savedUsage(unitOne);
+  const unitTwoUsage = savedUsage(unitTwo);
 
   const formatSavedUsage = value => {
     if (!Number.isFinite(value)) {
@@ -183638,9 +183630,7 @@ async function loadSavedLimestoneUsageRecords(
         unitOneReceiptQuantity,
 
       usageQuantity:
-        unitOneUsage,
-
-      unitNo: 1
+        unitOneUsage
     },
 
     {
@@ -183657,9 +183647,7 @@ async function loadSavedLimestoneUsageRecords(
         unitTwoReceiptQuantity,
 
       usageQuantity:
-        unitTwoUsage,
-
-      unitNo: 2
+        unitTwoUsage
     }
   ];
 
@@ -183677,11 +183665,6 @@ async function loadSavedLimestoneUsageRecords(
     const summaryElement =
       document.getElementById(
         item.summaryId
-      );
-
-    const usageRow =
-      document.querySelector(
-        `[data-limestone-usage-unit="${item.unitNo}"]`
       );
 
     if (receiptElement) {
@@ -183713,13 +183696,6 @@ async function loadSavedLimestoneUsageRecords(
         );
     }
 
-    usageRow?.classList.toggle(
-      "is-negative",
-      Number.isFinite(
-        item.usageQuantity
-      ) &&
-        item.usageQuantity < 0
-    );
   });
 
   const totalUsageElement =
@@ -184389,7 +184365,7 @@ async function loadSavedLimestoneUsageRecords(
 
 
     loadButton.title =
-      "시작 재고 + 당일 입고량 - 종료 재고로 석회석 사용량을 계산·저장합니다.";
+      "시작 재고 + 당일 입고량 - 종료 재고로 계산하고, 음수이면 0톤으로 저장합니다.";
 
 
     loadButton.addEventListener(
@@ -198356,12 +198332,12 @@ function getLimestoneData() {
     );
 
 
-  const unitOneUsage =
-    parseNumber(
-      elements
-        .limestoneUnitOneUsage
-        ?.textContent
-    );
+  // Preserve missing values when an earlier calculator has populated the card.
+  const readUsage = element => {
+    const tons = parseNumber(element?.textContent);
+    return tons === null ? null : Math.max(0, tons);
+  };
+  const unitOneUsage = readUsage(elements.limestoneUnitOneUsage);
 
 
   const unitTwoStart =
@@ -198388,12 +198364,7 @@ function getLimestoneData() {
     );
 
 
-  const unitTwoUsage =
-    parseNumber(
-      elements
-        .limestoneUnitTwoUsage
-        ?.textContent
-    );
+  const unitTwoUsage = readUsage(elements.limestoneUnitTwoUsage);
 
 
   const rawStatus =
