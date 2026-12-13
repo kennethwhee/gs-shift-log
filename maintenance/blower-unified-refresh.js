@@ -1050,6 +1050,46 @@ DP_TAGS.add("203HRJ01AN602");
       startAt: probe.startAt, observedAt: result.observedAt };
   }
 
+  function checkBatchCoverage(source, currentFor, resume) {
+    const acceptedIdFor = task => String(resume?.createdBatch?.results?.find(row => row.assetTag === task.snapshot.tagNumber)?.item?.id || '');
+    for (const task of source) {
+      const repair = runtimeRecoveryMarker(task);
+      const accepted = resume?.createdBatch?.results?.find(row => row.assetTag === task.snapshot.tagNumber);
+      if (repair && !validRuntimeRecoveryTask(task) ||
+          resume && resume.runtimeRecoveryVersion !== undefined && resume.runtimeRecoveryVersion !== 1 ||
+          resume && repair && (resume.runtimeRecoveryVersion !== 1 || accepted?.recoveryMode !== task.recoveryMode) ||
+          resume && !repair && accepted?.recoveryMode !== undefined && accepted.recoveryMode !== null ||
+          resume?.runtimeRecoveryVersion === 1 && accepted?.recoveryMode === undefined) {
+        throw error('접수된 누적 보완 조회의 종류 또는 근거가 변경됐습니다. 일반 조회로 전환하지 않았습니다.', 'BLOWER_RUNTIME_RECOVERY_INVALID');
+      }
+    }
+    const partialTags = new Set(source.filter(task => {
+      const current = currentFor(task);
+      if (runtimeRecoveryMarker(task)) return !recognizedRuntimeRecovery(task, current, acceptedIdFor(task));
+      return (task.partialRange === true || task.asset?.dataParcRuntimeBasis?.coverageComplete === false ||
+        current?.dataParcRuntimeBasis?.coverageComplete === false || task.asset?.cycleSourceReview || current?.cycleSourceReview) &&
+        !recognizedPartialAppend(task, current, acceptedIdFor(task)) && !recognizedFreshRange(task, current, acceptedIdFor(task));
+    }).map(task => task.snapshot.tagNumber));
+    if (!resume && partialTags.size) {
+      const recoveryChanged = source.some(task => runtimeRecoveryMarker(task) && partialTags.has(task.snapshot.tagNumber));
+      throw error(recoveryChanged ? '누적 보완 조회의 현재 근거 또는 저장값이 변경됐습니다. 기존 값을 유지합니다.'
+        : '일부 기간 RUN 누적 · 교체 기준 확인 필요 · 기존 조회값을 유지합니다.',
+      recoveryChanged ? 'BLOWER_RUNTIME_RECOVERY_CHANGED' : 'BLOWER_CYCLE_COVERAGE_INCOMPLETE');
+    }
+    return partialTags;
+  }
+
+  // Serialize only the small validated intents for the server's durable plan.
+  function scheduledRequests(tasks) {
+    checkBatchCoverage(tasks, task => task.asset?.dataParcRuntimeBasis ? task.asset : undefined, null);
+    return tasks.map(task => {
+      const body = dataParcCreateBody(task);
+      // Batch admission revalidates the stored append base, including the
+      // initial case without any previously measured interval.
+      return task.limestoneAutoRebuild ? { ...body, incrementalRefresh: true } : body;
+    });
+  }
+
   async function executeDataParcBatch(tasks, io) {
     // BLOWER_LOADING_RECOVERY_V4: an accepted batch is resumed by its original
     // IDs. A long-running job is never recreated just because its UI wait ends.
@@ -1139,31 +1179,7 @@ DP_TAGS.add("203HRJ01AN602");
       ...(task.completionFollowupInitialRequestId ? {completionFollowupInitialRequestId:task.completionFollowupInitialRequestId} : {}),
       ...(cause ? {errorCode:String(cause.code || 'REQUEST_FAILED'),failureStage} : {})
     });
-    const acceptedIdFor = task => String(resume?.createdBatch?.results?.find(row => row.assetTag === task.snapshot.tagNumber)?.item?.id || '');
-    for (const task of source) {
-      const repair = runtimeRecoveryMarker(task);
-      const accepted = resume?.createdBatch?.results?.find(row => row.assetTag === task.snapshot.tagNumber);
-      if (repair && !validRuntimeRecoveryTask(task) ||
-          resume && resume.runtimeRecoveryVersion !== undefined && resume.runtimeRecoveryVersion !== 1 ||
-          resume && repair && (resume.runtimeRecoveryVersion !== 1 || accepted?.recoveryMode !== task.recoveryMode) ||
-          resume && !repair && accepted?.recoveryMode !== undefined && accepted.recoveryMode !== null ||
-          resume?.runtimeRecoveryVersion === 1 && accepted?.recoveryMode === undefined) {
-        throw error('접수된 누적 보완 조회의 종류 또는 근거가 변경됐습니다. 일반 조회로 전환하지 않았습니다.', 'BLOWER_RUNTIME_RECOVERY_INVALID');
-      }
-    }
-    const partialTags = new Set(source.filter(task => {
-      const current = currentFor(task);
-      if (runtimeRecoveryMarker(task)) return !recognizedRuntimeRecovery(task, current, acceptedIdFor(task));
-      return (task.partialRange === true || task.asset?.dataParcRuntimeBasis?.coverageComplete === false ||
-        current?.dataParcRuntimeBasis?.coverageComplete === false || task.asset?.cycleSourceReview || current?.cycleSourceReview) &&
-        !recognizedPartialAppend(task, current, acceptedIdFor(task)) && !recognizedFreshRange(task, current, acceptedIdFor(task));
-    }).map(task => task.snapshot.tagNumber));
-    if (!resume && partialTags.size) {
-      const recoveryChanged = source.some(task => runtimeRecoveryMarker(task) && partialTags.has(task.snapshot.tagNumber));
-      throw error(recoveryChanged ? '누적 보완 조회의 현재 근거 또는 저장값이 변경됐습니다. 기존 값을 유지합니다.'
-        : '일부 기간 RUN 누적 · 교체 기준 확인 필요 · 기존 조회값을 유지합니다.',
-      recoveryChanged ? 'BLOWER_RUNTIME_RECOVERY_CHANGED' : 'BLOWER_CYCLE_COVERAGE_INCOMPLETE');
-    }
+    const partialTags = checkBatchCoverage(source, currentFor, resume);
     io.assertWritable?.();
     io.progress?.(resume ? `${source.length}대 이전 조회 결과 확인 중` : `${source.length}대 증분 조회 요청 등록 중`);
 
@@ -1837,6 +1853,6 @@ DP_TAGS.add("203HRJ01AN602");
 
   return { fbheSealRunAsset, fbheSealRunView, freshReplacementQuery, replacementRangeTracking, rolePriorityReview, runReviewStatus, verifiedCompletionWindow, verifiedLimestone2aFirstRun, verifiedLimestone1bFirstRun, verifiedFbhe1bStandby, verifiedFbhe2cStandby, verifiedFbhe1aRuntime,
     runtimeRecoveryPlan, recognizedRuntimeRecovery, plan, intermittent, snapshot, sameCycle, day, waitRequests, executeDataParc, executeDataParcBatch, executeDataParcBatchWithCompletionWindow, executeOis, oisBody,
-    refreshLogs, refreshLogsForRuntime, readWithRetry, errorLabel,
+    refreshLogs, refreshLogsForRuntime, readWithRetry, errorLabel, scheduledRequests,
     register(kind, fn) { if (!['fbhe','seal_pot'].includes(kind) || typeof fn !== 'function') throw new Error('Invalid OIS bridge'); bridges[kind] = fn; } };
 });

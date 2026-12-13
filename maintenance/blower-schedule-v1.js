@@ -89,11 +89,13 @@
   // A reloaded schedule has its original server receipt, not the foreground
   // plan. Recover the apply route from the authenticated saved intent detail;
   // an equipment tag or a revision prefix alone cannot authorize a repair.
-  function scheduledRecoveryPlan(expected, item) {
+  function scheduledRecoveryPlan(expected, item, validWindowSignal) {
     const probe = item?.probe, recovery = probe?.runtimeRecovery;
     const marker = value => typeof value === 'string' &&
       ['role-priority-recovery-', 'coverage-recovery-', 'completion-window-recovery-', 'append-boundary-recovery-'].some(prefix => value.startsWith(prefix));
     if (!recovery && !marker(probe?.expectedCycleRuntimeRevision)) return null;
+    const commonWindow = recovery?.mode === 'completion_window_zero' && recovery.windowPolicyVersion === 2 &&
+      validWindowSignal?.(expected.assetTag, probe.dataParcTag) === true;
     const routes = {
       role_priority: { prefix: 'role-priority-recovery-v1:', tags: ['103HRJ01AN601'],
         signal: 'GSPOGE.ABB_DCS.103HRJ01AN601XB04', action: 'apply_role_priority_runtime_recovery' },
@@ -103,8 +105,9 @@
         action: 'dataparc_runtime_sync', requireFirstRunStart: true },
       seal_registered_range: { prefix: 'coverage-recovery-v1:', tags: ['204HHL10AN631'],
         action: 'dataparc_runtime_sync', registeredRangeRecovery: true },
-      completion_window_zero: { prefix: 'completion-window-recovery-v1:', tags: ['204HHL60AP631'],
-        signal: 'GSPOGE.ABB_DCS.204HHL60AP631XB04', action: 'apply_completion_window_runtime_recovery' },
+      completion_window_zero: { prefix: commonWindow ? 'completion-window-recovery-v2:' : 'completion-window-recovery-v1:',
+        tags: commonWindow ? [expected.assetTag] : ['204HHL60AP631', '204HHL10AN611'],
+        signal: commonWindow ? probe.dataParcTag : undefined, action: 'apply_completion_window_runtime_recovery' },
       append_boundary_full: { prefix: 'append-boundary-recovery-v1:', tags: ['204SDF01AN002'],
         signal: 'GSPOGE.ABB_DCS.204SDF01AN002XB04', action: 'dataparc_runtime_sync', appendBoundaryRecovery: true }
     };
@@ -146,6 +149,41 @@
           : applied.dataParcTag !== repair.dataParcTag)) {
       throw fail('SCHEDULE_RECOVERY_APPLY_UNCONFIRMED', '보완 결과 저장을 확인하지 못했습니다. 같은 요청으로 다시 확인합니다.', 503);
     }
+  }
+
+  // The Agent scheduler plans the same validated assets, two at a time.
+  async function planScheduleAssets(core, data, readLedger) {
+    const candidate = asset => asset.blowerType === 'limestone' && LIMESTONE_AUTO_TAGS.includes(asset.tagNumber);
+    const automatic = asset => candidate(asset) && asset.limestoneAutoApply === true;
+    const preview = asset => candidate(asset) && !automatic(asset) &&
+      (typeof asset.limestoneRunDisputed === 'boolean' ? asset.limestoneRunDisputed : asset.limestoneBasisConfirmed !== true);
+    let tracked = new Map(), ledgerWarning = '';
+    if (data.assets.some(preview)) {
+      try {
+        const ledger = await readLedger();
+        if (ledger?.ok !== true || ledger.version !== 'limestone-run-ledger-v1' ||
+            !Array.isArray(ledger.items) || ledger.items.length > 3 ||
+            ledger.items.some(item => !item || !LIMESTONE_AUTO_TAGS.includes(item.tagNumber)) ||
+            new Set(ledger.items.map(item => item.tagNumber)).size !== ledger.items.length)
+          throw fail('SCHEDULE_LEDGER_INVALID', '저장된 Limestone RUN 추적 기준을 확인할 수 없습니다.');
+        tracked = new Map(ledger.items.map(item => [item.tagNumber, item]));
+      } catch (error) {
+        if ([401, 403].includes(Number(error.status)) || error.code === 'WRITE_ACCESS_CHANGED' ||
+            error.code === 'READ_DEADLINE') throw error;
+        ledgerWarning = 'RUN 추적 저장 기준 확인 실패 · 기존 누적시간 유지 · 이번 조회 보류';
+      }
+    }
+    const blocked = asset => (asset.hasUnverifiedDataParcHistory && !preview(asset) && !automatic(asset)) ||
+      (ledgerWarning && preview(asset));
+    const plan = core.plan(data.assets.filter(asset => !blocked(asset)), new Date(data.generatedAt),
+      () => null, tag => tracked.get(tag) || null);
+    const held = data.assets.filter(blocked);
+    plan.skipped.push(...held.map(asset => ({ tagNumber: asset.tagNumber,
+      displayName: asset.displayName || asset.tagNumber, status: 'skipped',
+      message: ledgerWarning && preview(asset) ? ledgerWarning
+        : '기존 조회값 보호 · 증분 이어조회 기준 확인 필요 · 전체 재조회하지 않음' })));
+    plan.targetCount += held.length;
+    return plan;
   }
 
   function createController(options) {
@@ -253,6 +291,7 @@
       return data;
     }
     function updateStatus(data) {
+      if (data.agentDriven === true) data = { ...data, dueSlotAt: data.agentDueSlotAt };
       const server = time(data.serverNow), mono = monotonicNow();
       let timing;
       try { timing = normalizeTiming(data.timing, true); } catch (_) {}
@@ -273,6 +312,7 @@
       status = { version: VERSION, serverNow: data.serverNow, enabled: data.enabled,
         thisDevice: data.thisDevice, revision: data.revision, nextSlotAt: data.nextSlotAt,
         timing, latestSlot: data.latestSlot || null,
+        ...(data.agentDriven === true ? { agentDriven: true } : {}),
         ...(own(data, 'dueSlotAt') ? { dueSlotAt: data.dueSlotAt } : {}) };
       anchor = { server, mono }; lastStatusMono = mono;
       nextStatusRetryMono = -Infinity; statusFailures = 0;
@@ -475,39 +515,9 @@
     }
     async function readSchedulePlan(io) {
       const data = await readScheduleAssets(io);
-      const candidate = asset => asset.blowerType === 'limestone' && LIMESTONE_AUTO_TAGS.includes(asset.tagNumber);
-      const automatic = asset => candidate(asset) && asset.limestoneAutoApply === true;
-      const preview = asset => candidate(asset) && !automatic(asset) &&
-        (typeof asset.limestoneRunDisputed === 'boolean' ? asset.limestoneRunDisputed : asset.limestoneBasisConfirmed !== true);
-      let tracked = new Map(), ledgerWarning = '';
-      if (data.assets.some(preview)) {
-        try {
-          const ledger = await core.readWithRetry(() => io.api({
-            url: '/api/blower-history?action=limestone_run_tracking', timeoutMs: 20000
-          }), io, '저장된 Limestone RUN 추적 기준 확인', { clock: monotonicNow, sleep });
-          if (ledger?.ok !== true || ledger.version !== 'limestone-run-ledger-v1' ||
-              !Array.isArray(ledger.items) || ledger.items.length > 3 ||
-              ledger.items.some(item => !item || !LIMESTONE_AUTO_TAGS.includes(item.tagNumber)) ||
-              new Set(ledger.items.map(item => item.tagNumber)).size !== ledger.items.length)
-            throw fail('SCHEDULE_LEDGER_INVALID', '저장된 Limestone RUN 추적 기준을 확인할 수 없습니다.');
-          tracked = new Map(ledger.items.map(item => [item.tagNumber, item]));
-        } catch (error) {
-          if ([401, 403].includes(Number(error.status)) || error.code === 'WRITE_ACCESS_CHANGED' ||
-              error.code === 'READ_DEADLINE') throw error;
-          ledgerWarning = 'RUN 추적 저장 기준 확인 실패 · 기존 누적시간 유지 · 이번 조회 보류';
-        }
-      }
-      const blocked = asset => (asset.hasUnverifiedDataParcHistory && !preview(asset) && !automatic(asset)) ||
-        (ledgerWarning && preview(asset));
-      const plan = core.plan(data.assets.filter(asset => !blocked(asset)), new Date(data.generatedAt),
-        () => null, tag => tracked.get(tag) || null);
-      const held = data.assets.filter(blocked);
-      plan.skipped.push(...held.map(asset => ({ tagNumber: asset.tagNumber,
-        displayName: asset.displayName || asset.tagNumber, status: 'skipped',
-        message: ledgerWarning && preview(asset) ? ledgerWarning
-          : '기존 조회값 보호 · 증분 이어조회 기준 확인 필요 · 전체 재조회하지 않음' })));
-      plan.targetCount += held.length;
-      return plan;
+      return planScheduleAssets(core, data, () => core.readWithRetry(() => io.api({
+        url: '/api/blower-history?action=limestone_run_tracking', timeoutMs: 20000
+      }), io, '저장된 Limestone RUN 추적 기준 확인', { clock: monotonicNow, sleep }));
     }
     async function applyReceipt(ctx, item, receipt, completion = null) {
       const validated = validateBatchReceipt(receipt), io = ioFor(ctx, item, { createAttempted: true });
@@ -726,7 +736,8 @@
       let due = continuous && finite(previous.server) && finite(candidate) && candidate > previous.server &&
         beforeRefresh - candidate < SLOT_WINDOW ? iso(candidate) : '';
       const serverDue = status && own(status, 'dueSlotAt');
-      const retryDue = serverDue && status.dueSlotAt !== null && mono >= nextClaimAttemptMono;
+      const retryDue = serverDue && (status.dueSlotAt !== null ||
+        status.agentDriven && status.latestSlot?.state === 'running') && mono >= nextClaimAttemptMono;
       const crossedSlot = serverDue && finite(candidate) && Number.isFinite(time(status.serverNow)) &&
         candidate !== slotAt(time(status.serverNow), status.timing);
       // Read current timing at every crossed boundary. Revision is also sent to
@@ -742,7 +753,13 @@
       if (due && (!previous || monotonicNow() - previous.mono > MAX_TICK_GAP ||
           !finite(serverNow()) || serverNow() - Date.parse(due) >= SLOT_WINDOW)) due = '';
       lastTick = { mono: monotonicNow(), wall: clock(), server: serverNow() };
+      if (status?.agentDriven && (refreshed || mono >= nextClaimAttemptMono)) {
+        nextClaimAttemptMono = monotonicNow() + RETRY_INTERVAL;
+      }
       if (!getDevice() || !status?.enabled || status.thisDevice !== true) { emit('disabled'); return snapshot(); }
+      // Recover an already-owned browser receipt above, but leave all new
+      // reservations to the server. Closing this tab cannot strand the job.
+      if (status.agentDriven) { emit('ready'); return snapshot(); }
       if (own(status, 'dueSlotAt')) {
         // Server-owned due state survives login, suspension and a busy lock.
         // Recheck on a bounded cadence until one canonical slot is claimed;
@@ -773,5 +790,6 @@
     }
     return { tick, refreshStatus, register, configure, disable, snapshot, stop };
   }
-  return { VERSION, DEVICE_KEY, RECEIPT_KEY, LOCK_NAME, INTERVAL_HOURS, DEFAULT_TIMING, normalizeTiming, slotAt, readReceipt, validateBatchReceipt, createController };
+  return { VERSION, DEVICE_KEY, RECEIPT_KEY, LOCK_NAME, INTERVAL_HOURS, DEFAULT_TIMING, normalizeTiming, slotAt, readReceipt, validateBatchReceipt, createController,
+    planScheduleAssets, scheduledRecoveryPlan, verifyRecoveryApplied };
 });

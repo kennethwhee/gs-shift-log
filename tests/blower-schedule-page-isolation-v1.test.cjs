@@ -143,6 +143,7 @@ test('entry HTML scopes only scheduling drivers to Blower and retains the shared
   assert.match(blower, /<script[^>]+seal-pot-ois-shadow\.js/);
   assert.match(blower, /data-shift-log-page="blower-history"/);
   assert.match(blower, /blower-schedule-browser-v1\.js[^"']*pageOnly=20261115-v1/);
-  assert.match(blower, /Blower 화면이 보이는 동안에만/);
-  assert.match(blower, /업무일지·혼소율 화면에서는 실행하지 않습니다/);
+  assert.match(blower, /회사 PC Agent.*브라우저를 닫아도/);
+  assert.doesNotMatch(blower, /Blower 화면이 보이는 동안에만/);
+  assert.equal((blower.match(/agentSchedule=20261214-v1/g) || []).length, 3);
 });

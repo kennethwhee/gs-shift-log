@@ -1,5 +1,7 @@
 import { calculateLimestoneUsage, limestoneNumber, nonnegativeLimestoneUsage, truncateLimestoneTons } from "../_shared/limestone-usage.js";
 import dailyOperationQueryContract from "../../daily-operation/daily-operation-query-contract.js";
+import { runBlowerScheduleStep } from "../_shared/blower-agent-schedule-v1.js";
+import { blowerScheduleOperations } from "./blower-history.js";
 import { prepareScheduledBatch, scheduledBatchStatements, isScheduledBatchConflict } from "../_shared/blower-schedule-v1.js";
 import { loadAppendBase, verifiedAppendBase, ensureAppendSchema, appendIntentStatement, BLOWER_LIMESTONE_INCREMENTAL_VERSION,
   SILO_BASIS_TAG, SILO_BASIS_CYCLE_PREFIX, LIMESTONE2A_FIRST_RUN_TAG, LIMESTONE2A_FIRST_RUN_CYCLE_PREFIX,
@@ -12179,6 +12181,20 @@ async function handleAgentNextLaneRequests(
     excelRequestTypeResult
       .requestTypes;
 
+  // Only an authenticated batch-capable Agent can advance the clock. Never
+  // hold up a lane response or feed incoming query parameters to the planner.
+  if (excelRequestTypes.includes(BLOWER_RUNTIME_PROBE_REQUEST_TYPE) &&
+      typeof context.waitUntil === "function") {
+    const database = context.env.DB;
+    context.waitUntil(runBlowerScheduleStep(database, {
+      ...blowerScheduleOperations,
+      detail: findRequestById,
+      create(user, guard, requests) {
+        return createAuthorizedBlowerBatch({ env: { DB: database } },
+          { action: "create_blower_runtime_probe_batch", requests }, { user }, guard);
+      }
+    }).catch(() => console.error("Blower 예약 처리 일시 중단, 다음 Agent 연결에서 재확인")));
+  }
 
   await ensureOisQueuePerformanceIndexes(
     context.env.DB
@@ -20518,6 +20534,12 @@ function isUnifiedRuntimeRecoveryItem(item) {
 async function createBlowerRuntimeProbeBatchRequest(context, body) {
   const authentication = await getAuthenticatedUser(context);
   if (authentication.error) return authentication.error;
+  return createAuthorizedBlowerBatch(context, body, authentication, null);
+}
+
+// scheduledGuard is derived exclusively from a server-owned D1 claim, or from
+// the existing authenticated browser flow below. HTTP cannot supply this arg.
+async function createAuthorizedBlowerBatch(context, body, authentication, scheduledGuard) {
   let bodyBytes = Infinity;
   try { bodyBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength; } catch {}
   const requests = Array.isArray(body.requests) ? body.requests : [];
@@ -20555,7 +20577,6 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
 
   const database = context.env.DB;
   const requestedById = normalizeEmployeeNo(authentication.user.employeeNo);
-  let scheduledGuard = null;
   if (Object.prototype.hasOwnProperty.call(body, "scheduledRefresh")) {
     if (String(context.request.headers.get("X-GS-Client-Mode") || "").trim().toLowerCase() === "mobile-monitoring") {
       return jsonResponse({ok:false,code:"SCHEDULE_DESKTOP_REQUIRED",message:"자동조회는 지정한 BCO1 PC에서만 실행합니다."}, 403);

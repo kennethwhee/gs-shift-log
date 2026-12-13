@@ -44,15 +44,15 @@ test('late login/wake advertises and claims the current missed midnight once, wi
   const f = await fixture(t);
   const before = f.raw.prepare('SELECT * FROM blower_schedule_config_v1').get();
   const status = await f.call('status');
-  assert.equal(status.body.dueSlotAt, SLOT); assert.equal(status.body.nextSlotAt, '2026-11-02T15:00:00.000Z');
+  assert.equal(status.body.dueSlotAt, null); assert.equal(status.body.agentDueSlotAt, SLOT); assert.equal(status.body.nextSlotAt, '2026-11-02T15:00:00.000Z');
   assert.deepEqual(f.raw.prepare('SELECT * FROM blower_schedule_config_v1').get(), before);
   assert.equal((await f.claim()).body.acquired, true);
-  assert.equal((await f.call('status')).body.dueSlotAt, null);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, null);
   assert.equal((await f.claim({ runToken: 'd'.repeat(64) })).body.acquired, false);
   const finished = await f.call('finish', { slotKey: SLOT, runToken: NONCE, status: 'complete',
     targetCount: 0, completedCount: 0, failedCount: 0 });
   assert.equal(finished.status, 200);
-  assert.equal((await f.call('status')).body.dueSlotAt, null, 'a terminal current slot is not made due again');
+  assert.equal((await f.call('status')).body.agentDueSlotAt, null, 'a terminal current slot is not made due again');
   assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM blower_schedule_slots_v1').get().n, 1);
   assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM ois_data_requests').get().n, 0);
   assert.equal(f.raw.prepare('SELECT value FROM preserved').get().value, 'unchanged');
@@ -61,7 +61,7 @@ test('late login/wake advertises and claims the current missed midnight once, wi
 test('several missed days coalesce to only the newest canonical current interval', async t => {
   const f = await fixture(t, { now: '2026-11-05T03:00:00Z' });
   const due = '2026-11-04T15:00:00.000Z';
-  assert.equal((await f.call('status')).body.dueSlotAt, due);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, due);
   assert.equal((await f.claim()).body.code, 'outside_slot_window');
   assert.equal((await f.claim({ slotKey: '2026-11-03T15:00:00.000Z' })).body.code, 'outside_slot_window');
   assert.equal((await f.claim({ slotKey: due })).body.acquired, true);
@@ -70,15 +70,15 @@ test('several missed days coalesce to only the newest canonical current interval
 
 test('fresh registration and timing changes take effect only for slots at or after their saved effective time', async t => {
   const f = await fixture(t, { registerAt: '2026-11-02T01:00:00Z', now: '2026-11-02T01:01:00Z' });
-  assert.equal((await f.call('status')).body.dueSlotAt, null);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, null);
   assert.equal((await f.claim()).body.code, 'outside_slot_window');
   f.set('2026-11-02T15:01:00Z');
-  assert.equal((await f.call('status')).body.dueSlotAt, '2026-11-02T15:00:00.000Z');
+  assert.equal((await f.call('status')).body.agentDueSlotAt, '2026-11-02T15:00:00.000Z');
   const configured = await f.call('configure', { expectedRevision: 1, timing: { intervalHours: 1, startTime: '00:00' } });
-  assert.equal(configured.status, 200); assert.equal(configured.body.dueSlotAt, null);
+  assert.equal(configured.status, 200); assert.equal(configured.body.agentDueSlotAt, null);
   assert.equal((await f.claim({ slotKey: '2026-11-02T15:00:00.000Z' })).body.code, 'outside_slot_window');
   f.set('2026-11-02T16:10:00Z');
-  assert.equal((await f.call('status')).body.dueSlotAt, '2026-11-02T16:00:00.000Z');
+  assert.equal((await f.call('status')).body.agentDueSlotAt, '2026-11-02T16:00:00.000Z');
   assert.equal((await f.claim({ slotKey: '2026-11-02T16:00:00.000Z' })).body.acquired, true);
 });
 
@@ -86,7 +86,7 @@ test('live queue contention keeps the same slot due and permits a later retry af
   const f = await fixture(t);
   f.raw.prepare('INSERT INTO ois_data_requests VALUES(?,?,?,?)').run('live', 'blower_runtime_probe', 'processing', '2026-11-02T14:00:00Z');
   assert.equal((await f.claim()).body.code, 'blower_busy');
-  assert.equal((await f.call('status')).body.dueSlotAt, SLOT);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, SLOT);
   assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM blower_schedule_slots_v1').get().n, 0);
   f.raw.prepare("UPDATE ois_data_requests SET status='complete' WHERE id='live'").run();
   f.set(NativeDate.parse(SLOT) + 7 * 3600000);
@@ -111,12 +111,12 @@ test('only provably expired queue rows are ignored; null, invalid, and exact-now
 
 test('disabled, foreign-device and anonymous clients cannot claim or receive an actionable due slot', async t => {
   const f = await fixture(t);
-  assert.equal((await f.call('status', { deviceKey: OTHER })).body.dueSlotAt, null);
+  assert.equal((await f.call('status', { deviceKey: OTHER })).body.agentDueSlotAt, null);
   assert.equal((await f.claim({ deviceKey: OTHER })).status, 403);
   assert.equal((await f.claim({}, null)).status, 401);
   assert.equal((await f.call('status', {}, null)).status, 401);
   await f.call('disable', { expectedRevision: 1 });
-  assert.equal((await f.call('status')).body.dueSlotAt, null);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, undefined);
   assert.equal((await f.claim()).status, 403);
   assert.equal(f.raw.prepare('SELECT COUNT(*) n FROM blower_schedule_slots_v1').get().n, 0);
 });
@@ -127,7 +127,7 @@ test('concurrent late retries create one owner and do not take over an old claim
   assert.equal(results.filter(r => r.body.acquired === true).length, 1);
   const before = f.raw.prepare('SELECT * FROM blower_schedule_slots_v1').get();
   f.set(NativeDate.parse(SLOT) + 12 * 3600000);
-  assert.equal((await f.call('status')).body.dueSlotAt, null);
+  assert.equal((await f.call('status')).body.agentDueSlotAt, null);
   assert.equal((await f.claim({ runToken: NONCE })).body.acquired, false);
   assert.deepEqual(f.raw.prepare('SELECT * FROM blower_schedule_slots_v1').get(), before);
 });

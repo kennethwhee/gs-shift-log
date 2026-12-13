@@ -16180,6 +16180,23 @@ async function handlePost(context, user, body) {
   return jsonResponse({ ok: false, message: "지원하지 않는 요청입니다." }, 400);
 }
 
+// Internal operations only. No browser login, request body, or general
+// management action is passed through by the Agent poll.
+export const blowerScheduleOperations = Object.freeze({
+  logs: latestLogsStep,
+  page: buildRefreshStatePage,
+  tracking: readLimestoneRunTracking,
+  apply(database, user, body) {
+    switch (body.action) {
+      case 'dataparc_runtime_sync': return applyDataParcRuntimeSync(database, user, body);
+      case 'limestone_run_track_apply': return applyLimestoneRunTrack(database, user, body);
+      case 'apply_role_priority_runtime_recovery': return applyRolePriorityRuntimeRecovery(database, user, body);
+      case 'apply_completion_window_runtime_recovery': return applyCompletionWindowRuntimeRecovery(database, user, body);
+      default: throw new Error('Unsupported scheduled Blower result');
+    }
+  }
+});
+
 export async function onRequestGet(context) {
   try {
     const readAction = new URL(context.request.url).searchParams.get('action');

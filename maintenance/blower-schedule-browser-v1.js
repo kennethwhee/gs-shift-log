@@ -116,7 +116,7 @@
     if (document?.documentElement?.dataset?.shiftLogPage !== 'blower-history') return;
     if (root.__blowerScheduleBrowserV1) return;
     root.__blowerScheduleBrowserV1 = true;
-    let controller, timer, blockedToken = '', lastBusy = false, paused = false;
+    let controller, timer, blockedToken = '', lastBusy = false, lastAgentResult = '', paused = false;
     let draftOwner = '', draftDirty = false, settingsPending = false, settingsNotice = '';
     let draft = {...DEFAULT_TIMING};
     const readIdentity = () => identity(root, blockedToken);
@@ -162,11 +162,13 @@
         !ready ? '현재 설정을 확인 중입니다.' : status.thisDevice === true ? '저장한 설정은 다음 예약부터 적용됩니다.' :
           status.revision === 0 ? '주기와 시각을 선택한 뒤 BCO1 지정을 눌러 주세요.' : '시간 설정은 지정된 BCO1 브라우저에서 변경할 수 있습니다.'));
       const errorText = snapshot.error ? snapshot.message || (typeof snapshot.error === 'string' ? snapshot.error : snapshot.error?.message) || '' : '';
-      text('blowerScheduleState', !loggedIn ? '로그인 후 설정' : here ?
-        snapshot.busy ? '자동조회 진행 중' : errorText ? '자동조회 확인 필요' : '이 PC 자동조회 예약 켜짐' :
+      const agentRunning = status.agentDriven && status.latestSlot?.state === 'running';
+      text('blowerScheduleState', !loggedIn ? '로그인 후 설정' : agentRunning ? 'Agent 자동조회 진행 중' : here ?
+        snapshot.busy ? '자동조회 진행 중' : errorText ? '자동조회 확인 필요' : status.agentDriven ? '회사 PC Agent 자동조회 켜짐' : '이 PC 자동조회 예약 켜짐' :
         status.enabled ? '다른 브라우저가 BCO1으로 지정됨' : '자동조회 꺼짐');
-      text('blowerScheduleNext', here ? (status.dueSlotAt ? '미처리 예약 재시도 · ' + formatKst(status.dueSlotAt) :
-        '다음 예약 · ' + formatKst(status.nextSlotAt)) : 'BCO1 PC에서 한 번 지정해 주세요.');
+      text('blowerScheduleNext', here && status.dueSlotAt
+        ? (status.agentDriven ? 'Agent 작업 확인 대기 ' : '미처리 예약 재시도 · ') + formatKst(status.dueSlotAt)
+        : here || status.agentDriven ? '다음 예약 · ' + formatKst(status.nextSlotAt) : 'BCO1 PC에서 한 번 지정해 주세요.');
       text('blowerScheduleProgress', errorText || snapshot.message || (snapshot.busy ? '자동조회 진행 중' : ''));
       const latest = status.latestSlot;
       const names = {running:'진행 중', complete:'완료', partial:'부분 완료', failed:'실패', interrupted:'중단'};
@@ -184,7 +186,10 @@
         menu.textContent = snapshot.busy ? '자동조회 진행 중' : errorText ? '자동조회 확인 필요' : here ?
           '자동조회 예약 · ' + formatKst(status.nextSlotAt) : 'BCO1 자동조회 사용 중';
       }
-      if (lastBusy && !snapshot.busy) changed();
+      const agentResult = status.agentDriven && latest ? latest.slotKey + '/' + latest.state : '';
+      const agentFinished = lastAgentResult && agentResult && lastAgentResult !== agentResult && latest.state !== 'running';
+      lastAgentResult = agentResult;
+      if ((lastBusy && !snapshot.busy) || agentFinished) changed();
       lastBusy = Boolean(snapshot.busy);
     }
     function showError(error) {
@@ -237,7 +242,7 @@
         if (!readIdentity() || !controller || snapshot.busy || settingsPending || status.version !== VERSION) return;
         const selected = readDraft();
         if (!selected || (!register && status.thisDevice !== true)) return;
-        if (register && !root.confirm(`지금 사용 중인 컴퓨터가 BCO1 PC인가요?\n${timingText(selected).summary}\n${timingText(selected).preview}\n이 브라우저를 자동조회용으로 지정합니다. 기존 지정은 해제됩니다.`)) return;
+        if (register && !root.confirm(`지금 사용 중인 컴퓨터가 BCO1 PC인가요?\n${timingText(selected).summary}\n${timingText(selected).preview}\n이 브라우저에서 예약을 관리합니다. 회사 PC Agent가 연결되면 브라우저를 닫아도 실행됩니다. 기존 지정은 해제됩니다.`)) return;
         const owner = draftOwner;
         settingsPending = true; settingsNotice = '자동조회 설정을 저장 중입니다.';
         render(snapshot);

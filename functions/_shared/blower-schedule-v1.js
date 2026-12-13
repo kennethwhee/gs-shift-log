@@ -1,6 +1,6 @@
 /* BLOWER_SCHEDULE_V2
- * A browser explicitly designated as the physical BCO1 PC may claim one KST
- * configured slot (daily midnight by default). Receipts survive logout, replacement and disable/re-enable.
+ * BCO1 configures the KST cadence. The Agent heartbeat drives new slots.
+ * Existing browser-owned receipts retain the original recovery contract.
  * This module never creates or changes a DataPARC request or a Blower result.
  */
 const VERSION = 'blower-schedule-v2';
@@ -167,22 +167,44 @@ export function scheduledBatchStatements(database, guard, receipt, now = Date.no
     AND EXISTS (SELECT 1 FROM blower_schedule_config_v1 AS config WHERE singleton = 1
       AND enabled = 1 AND config.device_hash = blower_schedule_slots_v1.device_hash
       AND revision = blower_schedule_slots_v1.config_revision)`;
+  const agentCheck = guard.lease ? `
+    AND EXISTS (SELECT 1 FROM blower_schedule_agent_progress_v1 AS progress
+      JOIN users AS u ON u.employee_no = blower_schedule_slots_v1.owner_id AND u.is_active = 1
+      WHERE progress.slot_key = blower_schedule_slots_v1.slot_key AND progress.lease = ?)
+    AND NOT EXISTS (SELECT 1 FROM ois_data_requests
+      WHERE request_type = 'blower_runtime_probe' AND status IN ('pending', 'processing')
+        AND (expires_at IS NULL OR julianday(expires_at) IS NULL OR julianday(expires_at) >= julianday(?)))` : '';
   const bindings = [guard.slotKey, guard.owner, guard.deviceHash, guard.runHash, guard.revision,
-    guard.claimedAt, earliestClaim, timestamp];
+    guard.claimedAt, earliestClaim, timestamp, ...(guard.lease ? [guard.lease, timestamp] : [])];
   return [
     // Valid batches insert zero rows; an invalid guard violates NOT NULL and
     // aborts the entire transaction before any request or receipt mutation.
     database.prepare(`/* BLOWER_SCHEDULE_BATCH_CAS_V1 */
       INSERT INTO blower_schedule_assertions_v1 (required)
-      SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM blower_schedule_slots_v1 WHERE ${predicate})`).bind(...bindings),
+      SELECT NULL WHERE NOT EXISTS (SELECT 1 FROM blower_schedule_slots_v1 WHERE ${predicate}${agentCheck})`).bind(...bindings),
     database.prepare(`UPDATE blower_schedule_slots_v1 SET batch_receipt = ?, updated_at = ?
-      WHERE ${predicate}`).bind(value, timestamp, ...bindings)
+      WHERE ${predicate}${agentCheck}`).bind(value, timestamp, ...bindings)
   ];
 }
 
 export function isScheduledBatchConflict(cause) {
   return /NOT NULL constraint failed:\s*blower_schedule_assertions_v1\.required/i.test(String(cause?.message || cause));
 }
+// Both runners share the same busy-queue barrier and unique KST slot.
+export function claimScheduleSlot(db, slotKey, deviceHash, owner, runHash, serverNow, revision) {
+  return db.prepare(`INSERT INTO blower_schedule_slots_v1
+    (slot_key, device_hash, owner_id, run_hash, config_revision, state, claimed_at, updated_at)
+    SELECT ?, ?, ?, ?, revision, 'running', ?, ? FROM blower_schedule_config_v1
+    WHERE singleton = 1 AND enabled = 1 AND device_hash = ? AND revision = ?
+      AND NOT EXISTS (SELECT 1 FROM ois_data_requests
+        WHERE request_type = 'blower_runtime_probe' AND status IN ('pending', 'processing')
+          AND (expires_at IS NULL OR julianday(expires_at) IS NULL OR julianday(expires_at) >= julianday(?)))
+    ON CONFLICT(slot_key) DO NOTHING`)
+    .bind(slotKey, deviceHash, owner, runHash, serverNow, serverNow, deviceHash, revision, serverNow).run();
+}
+
+export { slotStart, timingFor, readReceipt, CREATE_WINDOW_MS, RESUME_WINDOW_MS };
+
 async function statusData(db, config, deviceHash, now) {
   const timing = timingFor(config);
   const latest = await db.prepare('SELECT * FROM blower_schedule_slots_v1 ORDER BY slot_key DESC LIMIT 1').first();
@@ -194,9 +216,12 @@ async function statusData(db, config, deviceHash, now) {
   const current = eligible ? await loadSlot(db, currentKey) : null;
   return {
     enabled: config?.enabled === 1, revision: config?.revision || 0,
+    ...(config?.enabled === 1 ? { agentDriven: true, agentDueSlotAt: eligible && !current ? currentKey : null } : {}),
     thisDevice: sameDevice(config, deviceHash),
     timing, nextSlotAt: new Date(currentStart + timing.intervalHours * 60 * 60 * 1000).toISOString(),
-    dueSlotAt: eligible && !current ? currentKey : null,
+    // Returning null here keeps cached V3Q tabs from consuming a new slot
+    // just before a user closes the tab. Old owned receipts can still finish.
+    dueSlotAt: null,
     latestSlot: slotSummary(latest)
   };
 }
@@ -323,15 +348,7 @@ export async function handleBlowerSchedule(context, user, body) {
       // A single SQL statement checks the current designation, revision, main
       // request queue and durable slot uniqueness at the insertion boundary.
       // Missing/inaccessible request storage is an error, never an idle queue.
-      const result = await db.prepare(`INSERT INTO blower_schedule_slots_v1
-        (slot_key, device_hash, owner_id, run_hash, config_revision, state, claimed_at, updated_at)
-        SELECT ?, ?, ?, ?, revision, 'running', ?, ? FROM blower_schedule_config_v1
-        WHERE singleton = 1 AND enabled = 1 AND device_hash = ? AND revision = ?
-          AND NOT EXISTS (SELECT 1 FROM ois_data_requests
-            WHERE request_type = 'blower_runtime_probe' AND status IN ('pending', 'processing')
-              AND (expires_at IS NULL OR julianday(expires_at) IS NULL OR julianday(expires_at) >= julianday(?)))
-        ON CONFLICT(slot_key) DO NOTHING`)
-        .bind(body.slotKey, deviceHash, owner, runHash, serverNow, serverNow, deviceHash, config.revision, serverNow).run();
+      const result = await claimScheduleSlot(db, body.slotKey, deviceHash, owner, runHash, serverNow, config.revision);
       if (changes(result) === 1) return reply({ ok: true, acquired: true, slotKey: body.slotKey, claimedAt: serverNow });
       const current = await loadConfig(db);
       if (!current?.enabled || !sameDevice(current, deviceHash) || current.revision !== config.revision) {
