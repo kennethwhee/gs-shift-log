@@ -1030,7 +1030,7 @@
   <link
     rel="preload"
     as="style"
-    href="/maintenance/maintenance-header.css?v=20260828-navigation-public-v1"
+    href="/maintenance/maintenance-header.css?v=20260828-navigation-public-v1&amp;tmHint=20261216-v1"
     onload="this.onload=null;this.rel='stylesheet';window.__markMobileAppBootResourceV13?.('maintenanceCss',true)"
     onerror="window.__markMobileAppBootResourceV13?.('maintenanceCss',false)"
   >
@@ -1053,7 +1053,7 @@
     >
     <link
       rel="stylesheet"
-      href="/maintenance/maintenance-header.css?v=20260828-navigation-public-v1"
+      href="/maintenance/maintenance-header.css?v=20260828-navigation-public-v1&amp;tmHint=20261216-v1"
     >
     <link
       rel="stylesheet"
@@ -1720,9 +1720,9 @@
             data-shift-log-target="/maintenance/silo-calculator/"
             rel="noopener"
             role="menuitem"
-            title="SILO 재고 계산"
+            title="Silo 재고계산"
           >
-            <span class="header-more-item__label">SILO 재고 계산</span>
+            <span class="header-more-item__label">Silo 재고계산</span>
           </a>
 
           <a
@@ -1837,10 +1837,14 @@
             rel="noopener"
             role="menuitem"
             aria-label="회사 서버, TM 발행 사이트 열기"
+            aria-describedby="tmIssueLoginHint"
             title="TM 발행"
             onclick="if (window.closeHeaderMoreMenu) window.closeHeaderMoreMenu();"
           >
-            <span class="header-more-item__label">TM 발행</span>
+            <span class="header-more-item__label">
+              TM 발행
+              <small id="tmIssueLoginHint">(운영정보 로그인 되있을 경우)</small>
+            </span>
             <span
               class="header-menu-kind-badge header-menu-kind-badge--internal"
               aria-hidden="true"
