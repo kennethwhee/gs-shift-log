@@ -144,3 +144,48 @@ test('a saved snapshot loading before a new calculation cannot overtake its prog
   assert.equal(h.status(), 'loading'); assert.equal(h.node('limestoneUsageUnitOneStartStock').value, '');
   h.changeDate('2026-09-24'); create.resolve({item:item('pending')}); await run;
 });
+
+test('old negative usage is zero on restore, without changing stocks, receipts or status', async () => {
+  for (const mobile of [false, true]) {
+    const rows = records();
+    Object.assign(rows[0], { startStock: 300, receiptQuantity: 2.5, endStock: 307, usageQuantity: -4.5 });
+    const h = harness({ mobile, records: () => rows });
+    assert.equal(await h.restore({}), true);
+    assert.equal(h.node('limestoneUsageUnitOneUsage').textContent, '0.00 ton');
+    assert.equal(h.node('limestoneUsageUnitOneSummary').textContent, '0.00');
+    assert.equal(h.node('limestoneUsageUnitTwoSummary').textContent, '43.51');
+    assert.equal(h.node('limestoneUsageTotalSummary').textContent, '43.51');
+    assert.equal(h.node('limestoneUsageUnitOneReceipt').textContent, '2.50 ton');
+    assert.equal(h.node('limestoneUsageUnitOneEndStock').value, '307');
+    assert.equal(rows[0].usageQuantity, -4.5);
+    assert.equal(h.posts, 0);
+  }
+});
+
+test('morning Excel floors usage per unit and preserves blank cells and the AJ16 formula', () => {
+  const first = source.indexOf('function applyMorningMeetingLimestoneValues(');
+  const last = source.indexOf('\n}', first) + 2;
+  assert.ok(first > 0 && last > first);
+  const cells = {};
+  const ctx = vm.createContext({
+    MAIN_XML_NAMESPACE: 'test',
+    findMorningMeetingWorksheetCellByAddress: (_, key) => ({
+      removeAttribute() {}, appendChild(node) { cells[key] = node.textContent; }
+    }),
+    getMorningMeetingDirectXmlChildren: () => [],
+    setMorningMeetingDynamicCellText() {},
+    setMorningMeetingNumericCellValue: (_, key, tons) => { cells[key] = tons; return { found: true }; }
+  });
+  vm.runInContext(source.slice(first, last), ctx);
+  const write = (one, two) => ctx.applyMorningMeetingLimestoneValues({ createElementNS: () => ({}) },
+    { unitOneUsage: one, unitTwoUsage: two, unitOneReceipt: 2.5 });
+  const result = write('-4.5 ton', 43.51);
+  assert.equal(cells.AE15, 0);
+  assert.equal(cells.AE16, 43.51);
+  assert.equal(result.totalUsage, 43.51);
+  assert.equal(result.unitOneReceipt, 2.5);
+  assert.equal(cells.AJ16, 'IF(COUNT(AE15:AE16)=0,"",SUM(AE15:AE16))');
+  write('', -0.001);
+  assert.equal(cells.AE15, null);
+  assert.equal(cells.AE16, 0);
+});

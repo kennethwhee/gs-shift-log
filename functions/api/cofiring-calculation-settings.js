@@ -32,9 +32,9 @@ function normalizeSettings(input){
   const output={};
   for(const unit of UNITS){
     const group=input[unit];
-    if(!group||Array.isArray(group)||typeof group!=='object'||Object.keys(group).some(key=>!FUELS.includes(key))||!FUELS.every(fuel=>Object.hasOwn(group,fuel)))return null;
+    if(!group||Array.isArray(group)||typeof group!=='object'||Object.keys(group).some(key=>!FUELS.includes(key)&&key!=='forest')||!FUELS.every(fuel=>Object.hasOwn(group,fuel)))return null;
     output[unit]={};
-    for(const fuel of FUELS){
+    for(const fuel of Object.keys(group)){
       const setting=group[fuel];
       if(!setting||Array.isArray(setting)||typeof setting!=='object'||Object.keys(setting).some(key=>!['calorific','coefficient'].includes(key))||
         !finiteIn(setting.calorific,1,50000)||!finiteIn(setting.coefficient,0.000001,100))return null;

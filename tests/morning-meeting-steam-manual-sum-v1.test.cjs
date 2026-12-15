@@ -65,7 +65,7 @@ class Element {
 }
 
 function fixture({source = {}, saved = null, display = {}} = {}) {
-  const documentElement = new Element('html'), listeners = new Map(), frames = [];
+  const documentElement = new Element('html'), listeners = new Map(), windowListeners = new Map(), frames = [];
   const elements = new Map(), rows = new Map(), requests = [], alerts = [], blocked = new Set();
   if (saved) rows.set(A, {cardKey: 'steam', revision: 1, active: true, values: {...saved}});
   const add = (tag, id, parent = documentElement) => {
@@ -94,7 +94,7 @@ function fixture({source = {}, saved = null, display = {}} = {}) {
     document, location: {origin: 'https://fixture.test'},
     console: {warn(){}, error(){}, log(){}},
     requestAnimationFrame: callback => {frames.push(callback); return frames.length;},
-    setTimeout: () => 1, addEventListener(){},
+    setTimeout: () => 1, addEventListener(type, listener) { if (!windowListeners.has(type)) windowListeners.set(type, []); windowListeners.get(type).push(listener); },
     getEfficiencyMorningMeetingSteamOisValues: () => ({sourceDate: panel.dataset.morningMeetingAutoBaseDate, ...source}),
     isMorningMeetingSelectedDateResetActive: date => blocked.has(date),
     showToast(){}, confirm: () => true, alert: message => alerts.push(message),
@@ -123,7 +123,7 @@ function fixture({source = {}, saved = null, display = {}} = {}) {
   };
   return {
     window, api:window.morningMeetingCardOverrides, document, elements, panel, card, source, rows, requests, alerts, blocked,
-    flush, input,
+    flush, input, focus() { for (const listener of windowListeners.get('focus') || []) listener({type:'focus'}); },
     display:key => elements.get(IDS[key]),
     click(action) { const button = card.querySelector(`[data-morning-card-override-action="${action}"]`); assert.ok(button, action); event('click', button); },
     type(key, value) { const element = input(key); assert.ok(element, key); element.value = value; event('input', element); },
@@ -140,6 +140,24 @@ test('typing the screenshot low/high pressure values immediately fills 108.08 to
   assert.equal(saved.steamSalesLowPressure, 64.11); assert.equal(saved.steamSalesHighPressure, 43.97); assert.equal(saved.steamSales, 108.08);
   assert.equal(f.display('steamSales').dataset.rawValue, '108.08');
   assert.equal(f.display('steamSales').dataset.morningCardOverride, 'true');
+});
+
+test('Alt+Tab return keeps loaded card values and unsaved editor inputs without another saved-value request', async () => {
+  const f = fixture({source:{steamSalesLowPressure:64.11,steamSalesHighPressure:43.97}}); await f.flush();
+  const count = f.requests.length; f.click('edit'); f.type('steamSalesLowPressure','70.25');
+  for (let i=0;i<3;i++) {
+    f.document.hidden=true; f.document.dispatchEvent({type:'visibilitychange'});
+    f.focus(); f.document.hidden=false; f.document.dispatchEvent({type:'visibilitychange'}); await f.flush();
+  }
+  assert.equal(f.requests.length,count); assert.equal(f.input('steamSalesLowPressure').value,'70.25');
+  assert.equal(f.input('steamSalesLowPressure').hidden,false); assert.equal(f.requests.some(r=>r.method==='POST'),false);
+});
+
+test('explicit card refresh and date-reset invalidation still contact the saved-value provider', async () => {
+  const f = fixture(); await f.flush(); const count=f.requests.length;
+  await f.api.refresh(true); assert.equal(f.requests.length,count+1);
+  f.document.dispatchEvent({type:'morningMeetingSelectedDateResetStateChanged',detail:{targetDate:A,active:true}}); await f.flush();
+  assert.equal(f.requests.length,count+2);
 });
 
 test('zero components form a valid zero total and are saved without a missing value', async () => {

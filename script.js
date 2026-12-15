@@ -45,6 +45,7 @@ function isLimestoneUsageMobileMonitorMode() {
     선택일 00:00 시작 재고
     + 선택일 입고량
     - 다음 날 00:00 종료 재고
+    호기별 계산값이 음수이면 0톤으로 반영한 후 합산
 
   입고량:
   기존 /api/limestone-receipts 조회
@@ -1756,6 +1757,17 @@ function renderEmployeeManagementUsers(
               )
             );
 
+          const positionLabel =
+            escapeEmployeeManagementHtml(
+              String(
+                user.position ||
+                user.jobPosition ||
+                user.job_position ||
+                user.duty ||
+                ""
+              ).trim() || "미지정"
+            );
+
           const isActive =
             user.isActive === true ||
             Number(
@@ -1780,6 +1792,15 @@ function renderEmployeeManagementUsers(
                 </span>
 
               </div>
+
+
+              <span
+                class="employee-management-position-badge"
+                title="보직: ${positionLabel}"
+                aria-label="보직: ${positionLabel}"
+              >
+                ${positionLabel}
+              </span>
 
 
               <span
@@ -14033,6 +14054,7 @@ async function loadPreviousShiftHandoverEntriesForCurrentEditor() {
           tag,
 
           content,
+          vBeltReplacement: window.GSDiaryVBeltConfirm?.resetCopiedAnnotation(entry, content),
 
           attachmentName:
             String(
@@ -19567,6 +19589,9 @@ function createMemberImportedEntry(
         entry?.content ||
         ""
       ).trim(),
+    vBeltReplacement: window.GSDiaryVBeltConfirm
+      ? window.GSDiaryVBeltConfirm.copyAnnotation(entry)
+      : entry?.vBeltReplacement,
 
     importedFromRole:
       normalizedRole,
@@ -29250,6 +29275,13 @@ bindClick(
         return;
       }
 
+      if (
+        event.target instanceof Element &&
+        event.target.closest("#logEditorModal .section-context-entry-editor")
+      ) {
+        return;
+      }
+
 
       if (
         elements
@@ -29266,7 +29298,8 @@ bindClick(
 
       if (
         appState
-          .editingEntryIndex >= 0
+          .editingEntryIndex >= 0 &&
+        !diaryContextEntryDrafts?.hasPending()
       ) {
         cancelLogEntryEdit();
 
@@ -29292,7 +29325,19 @@ bindClick(
             "is-open"
           )
       ) {
-        closeLogEditor();
+        if (diaryContextEntryDrafts?.hasPending()) {
+          if (
+            !event.isComposing &&
+            event.keyCode !== 229 &&
+            !document.querySelector(
+              ".modal-backdrop.is-open:not(#logEditorModal), .compact-confirm-backdrop"
+            )
+          ) {
+            requestCloseLogEditor();
+          }
+        } else {
+          closeLogEditor();
+        }
       }
     }
   );
@@ -32257,6 +32302,8 @@ function updateShiftMemberCardStates() {
 
 let logEditorSavedSnapshot =
   "";
+let diaryContextEntryDrafts = null;
+let logEditorClosePending = false;
 
 
 /* =========================================================
@@ -32287,6 +32334,10 @@ function createLogEditorSnapshot() {
     )
     .forEach(
       (field) => {
+        if (field.closest(".section-context-entry-editor")) {
+          return;
+        }
+
         /*
           파일 입력은 파일명만 저장한다.
         */
@@ -32381,6 +32432,7 @@ function markLogEditorAsSaved() {
 
 function hasUnsavedLogEditorChanges() {
   return (
+    diaryContextEntryDrafts?.hasPending() ||
     createLogEditorSnapshot() !==
     logEditorSavedSnapshot
   );
@@ -32399,6 +32451,7 @@ function hasUnsavedLogEditorChanges() {
 
 async function requestCloseLogEditor() {
   if (
+    logEditorClosePending ||
     !elements.logEditorModal
       ?.classList
       .contains(
@@ -32418,30 +32471,22 @@ async function requestCloseLogEditor() {
   }
 
 
-  const shouldClose =
-    await showCompactConfirm({
-      title:
-        "입력 중단",
-
-      message:
-        "아직 저장하지 않은 내용이 있습니다. 입력을 중단하시겠습니까?",
-
-      confirmText:
-        "중단",
-
-      cancelText:
-        "계속 작성"
+  logEditorClosePending = true;
+  try {
+    const shouldClose = await showCompactConfirm({
+      title: "입력 중단",
+      message: diaryContextEntryDrafts?.hasPending()
+        ? "목록에 추가하거나 수정 완료하지 않은 항목이 있습니다. 입력을 중단하시겠습니까?"
+        : "아직 저장하지 않은 내용이 있습니다. 입력을 중단하시겠습니까?",
+      confirmText: "중단",
+      cancelText: "계속 작성"
     });
-
-
-  if (
-    !shouldClose
-  ) {
-    return;
+    if (shouldClose) {
+      closeLogEditor();
+    }
+  } finally {
+    logEditorClosePending = false;
   }
-
-
-  closeLogEditor();
 }
 
 
@@ -32451,7 +32496,12 @@ async function requestCloseLogEditor() {
   확인 절차 없이 모달만 닫는다.
 ========================================================= */
 
-function closeLogEditor() {
+function closeLogEditor({ afterSave = false } = {}) {
+  if (afterSave && diaryContextEntryDrafts?.hasPending()) {
+    return;
+  }
+  diaryContextEntryDrafts?.clear();
+
   closeModal(
     elements.logEditorModal
   );
@@ -32465,6 +32515,8 @@ function closeLogEditor() {
 }
 
 function resetLogEditor() {
+  diaryContextEntryDrafts?.clear();
+
   elements.logEditorForm.reset();
 
   setEditorDateFromSelectedDate();
@@ -33383,6 +33435,9 @@ function fillLogEditor(
           normalizedEntry?.content ||
           ""
         ).trim(),
+      vBeltReplacement: window.GSDiaryVBeltConfirm
+        ? window.GSDiaryVBeltConfirm.copyNormalizedAnnotation(entry, normalizedEntry)
+        : normalizedEntry?.vBeltReplacement,
 
       attachmentName:
         String(
@@ -33896,7 +33951,7 @@ function parseLeadingLogTimeExpression(
     800
   */
   const timeTokenPattern =
-    "(?:(?:[01]?\\d|2[0-3]):[0-5]\\d|\\d{3,4})";
+    "(?:(?:[01]?\\d|2[0-3]):[0-5]\\d|(?:[01]\\d|2[0-3]|\\d)[0-5]\\d)";
 
 
   /*
@@ -33926,7 +33981,7 @@ function parseLeadingLogTimeExpression(
       "(?:" +
       separatorPattern +
       timeTokenPattern +
-      ")*)"
+      ")*)(?=$|\\s|[,/·:](?!\\d))"
     );
 
 
@@ -35066,7 +35121,9 @@ function addOrUpdateLogEntry() {
 
 
     content,
-
+    vBeltReplacement: window.GSDiaryVBeltConfirm
+      ? window.GSDiaryVBeltConfirm.legacyInputAnnotation(previousEntryData, content)
+      : previousEntryData?.vBeltReplacement,
 
     importedFromRole:
       finalSourceRole,
@@ -37818,7 +37875,7 @@ const category =
       <div
         class="log-entry-document-body"
       >
-        ${categoryBadgeHtml}${timeHtml}${contentHtml}${tagHtml}
+        ${categoryBadgeHtml}${timeHtml}${contentHtml}${tagHtml}${window.GSDiaryVBeltConfirm?.badgeHtml(entry) || ""}
 
       </div>
 
@@ -39725,6 +39782,9 @@ const resolvedImportedFromRole =
                 entry?.content ||
                 ""
               ).trim(),
+            vBeltReplacement: window.GSDiaryVBeltConfirm
+              ? window.GSDiaryVBeltConfirm.copyAnnotation(entry)
+              : entry?.vBeltReplacement,
 
             attachmentName:
               String(
@@ -40558,7 +40618,7 @@ if (
     */
     window.setTimeout(
       () => {
-        closeLogEditor();
+        closeLogEditor({ afterSave: true });
       },
       120
     );
@@ -43545,6 +43605,9 @@ function collectLogEntriesForDisplay(
 
         const finalEntry = {
           ...normalizedEntry,
+          vBeltReplacement: window.GSDiaryVBeltConfirm
+            ? window.GSDiaryVBeltConfirm.copyNormalizedAnnotation(sourceEntry, normalizedEntry)
+            : normalizedEntry?.vBeltReplacement,
 
           importedFromRole:
             sourceRole
@@ -45197,59 +45260,56 @@ const roleEntries =
       )}"
     >
       <td
-        class="log-row__role"
+        class="log-row__metadata-cell"
       >
-        ${escapeHtml(
-          log?.role || "-"
-        )}
-      </td>
-
-
-      <td
-        class="log-row__author-cell"
-      >
-        <div
-          class="log-row__author-wrap"
-        >
-          <strong
-            class="log-row__author"
-          >
+        <div class="log-row__metadata-stack">
+          <div class="log-row__role">
+            <span class="log-row__metadata-label">보직: </span>
             ${escapeHtml(
-              log?.author || "-"
+              log?.role || "-"
             )}
-          </strong>
+          </div>
 
-          ${
-            log?.isSubstitute ===
-            true
-              ? `
-                <span
-                  class="substitute-work-badge"
-                >
-                  대근
-                </span>
-              `
-              : ""
-          }
+          <div class="log-row__author-cell">
+            <div class="log-row__author-wrap">
+              <strong class="log-row__author">
+                <span class="log-row__metadata-label">작성자: </span>
+                ${escapeHtml(
+                  log?.author || "-"
+                )}
+              </strong>
+
+              ${
+                log?.isSubstitute ===
+                true
+                  ? `
+                    <span
+                      class="substitute-work-badge"
+                    >
+                      대근
+                    </span>
+                  `
+                  : ""
+              }
+            </div>
+          </div>
+
+          <div class="log-row__status-cell">
+            <span class="log-row__metadata-label">상태: </span>
+            <span
+              class="
+                status-badge
+                ${getStatusClass(
+                  log?.status
+                )}
+              "
+            >
+              ${escapeHtml(
+                log?.status || "-"
+              )}
+            </span>
+          </div>
         </div>
-      </td>
-
-
-      <td
-        class="log-row__status-cell"
-      >
-        <span
-          class="
-            status-badge
-            ${getStatusClass(
-              log?.status
-            )}
-          "
-        >
-          ${escapeHtml(
-            log?.status || "-"
-          )}
-        </span>
       </td>
 
 
@@ -46206,9 +46266,202 @@ function approveCurrentDetailLog() {
   첨부 이미지 팝업 상태
 ========================================================= */
 
+/* ATTACHMENT_IMAGE_ZOOM_V1_START */
+function createAttachmentImageZoomController(modal) {
+  const viewport = modal.querySelector("#attachmentPreviewViewport");
+  const image = modal.querySelector("#attachmentPreviewImage");
+  const zoomOut = modal.querySelector("#attachmentPreviewZoomOut");
+  const zoomIn = modal.querySelector("#attachmentPreviewZoomIn");
+  const fitButton = modal.querySelector("#attachmentPreviewZoomFit");
+  const zoomValue = modal.querySelector("#attachmentPreviewZoomValue");
+  const pointers = new Map();
+  let active = false, ready = false, zoom = 1, x = 0, y = 0;
+  let baseWidth = 0, baseHeight = 0, gesture = null;
+  const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+  const isOpen = () => active && modal.classList.contains("is-open");
+
+  function paint() {
+    const limitX = Math.max(0, (baseWidth * zoom - viewport.clientWidth) / 2);
+    const limitY = Math.max(0, (baseHeight * zoom - viewport.clientHeight) / 2);
+    x = clamp(x, -limitX, limitX);
+    y = clamp(y, -limitY, limitY);
+    image.style.width = `${baseWidth}px`;
+    image.style.height = `${baseHeight}px`;
+    image.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px) scale(${zoom})`;
+    zoomValue.textContent = `${Math.round(zoom * 100)}%`;
+    zoomOut.disabled = !ready || zoom <= 1;
+    zoomIn.disabled = !ready || zoom >= 8;
+    fitButton.disabled = !ready;
+    viewport.classList.toggle("is-zoomed", ready && zoom > 1);
+    viewport.classList.toggle("is-dragging", ready && zoom > 1 && pointers.size > 0);
+  }
+
+  function clearPointers() {
+    const ids = [...pointers.keys()];
+    pointers.clear();
+    gesture = null;
+    for (const id of ids) {
+      try {
+        if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
+      } catch (_) { /* The browser may already have released a cancelled pointer. */ }
+    }
+  }
+
+  function measure() {
+    if (!isOpen() || !ready) return;
+    const width = viewport.clientWidth, height = viewport.clientHeight;
+    if (width <= 32 || height <= 32 || !image.naturalWidth || !image.naturalHeight) return;
+    const fit = Math.min((width - 32) / image.naturalWidth,
+      (height - 32) / image.naturalHeight, 1);
+    const nextWidth = image.naturalWidth * fit;
+    if (baseWidth > 0) {
+      const ratio = nextWidth / baseWidth;
+      x *= ratio;
+      y *= ratio;
+    }
+    baseWidth = nextWidth;
+    baseHeight = image.naturalHeight * fit;
+    clearPointers();
+    paint();
+  }
+
+  function point(clientX, clientY) {
+    const rect = viewport.getBoundingClientRect();
+    return {x: clientX - rect.left - rect.width / 2,
+      y: clientY - rect.top - rect.height / 2};
+  }
+
+  function changeZoom(next, anchor = {x: 0, y: 0}, movedAnchor = anchor) {
+    if (!isOpen() || !ready || !Number.isFinite(next)) return;
+    const nextZoom = clamp(next, 1, 8);
+    x = movedAnchor.x - (anchor.x - x) * nextZoom / zoom;
+    y = movedAnchor.y - (anchor.y - y) * nextZoom / zoom;
+    zoom = nextZoom;
+    if (zoom === 1) x = y = 0;
+    paint();
+  }
+
+  function fit() {
+    if (!isOpen() || !ready) return;
+    clearPointers();
+    zoom = 1;
+    x = y = 0;
+    measure();
+  }
+
+  // Only the photo viewport consumes Ctrl/Meta + wheel; normal page zoom elsewhere is unchanged.
+  viewport.addEventListener("wheel", event => {
+    if (!isOpen() || !(event.ctrlKey || event.metaKey) || !event.cancelable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!ready || !Number.isFinite(event.deltaY)) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1;
+    const delta = clamp(event.deltaY * unit, -240, 240);
+    changeZoom(zoom * Math.exp(-delta * 0.002), point(event.clientX, event.clientY));
+  }, {passive: false});
+
+  zoomOut.addEventListener("click", () => changeZoom(zoom / 1.25));
+  zoomIn.addEventListener("click", () => changeZoom(zoom * 1.25));
+  fitButton.addEventListener("click", fit);
+  viewport.addEventListener("dblclick", event => {
+    if (!isOpen() || !ready) return;
+    event.preventDefault();
+    if (zoom > 1) fit();
+    else changeZoom(2, point(event.clientX, event.clientY));
+  });
+  image.draggable = false;
+  image.addEventListener("dragstart", event => event.preventDefault());
+
+  function currentGesture() {
+    const points = [...pointers.values()];
+    if (!points.length) return null;
+    if (points.length === 1) return {center: points[0], distance: 0};
+    return {center: {x: (points[0].x + points[1].x) / 2,
+      y: (points[0].y + points[1].y) / 2},
+      distance: Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y)};
+  }
+
+  viewport.addEventListener("pointerdown", event => {
+    if (!isOpen() || !ready || pointers.size >= 2 || event.button > 0) return;
+    if (event.pointerType !== "touch" && zoom <= 1) return;
+    event.preventDefault();
+    pointers.set(event.pointerId, point(event.clientX, event.clientY));
+    try { viewport.setPointerCapture(event.pointerId); } catch (_) { /* Optional in older browsers. */ }
+    gesture = currentGesture();
+    paint();
+  });
+
+  viewport.addEventListener("pointermove", event => {
+    if (!isOpen() || !ready || !pointers.has(event.pointerId)) return;
+    event.preventDefault();
+    pointers.set(event.pointerId, point(event.clientX, event.clientY));
+    const next = currentGesture();
+    const factor = gesture?.distance > 0 && next.distance > 0
+      ? next.distance / gesture.distance : 1;
+    if (gesture) changeZoom(zoom * factor, gesture.center, next.center);
+    gesture = next;
+  });
+
+  function endPointer(event) {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.delete(event.pointerId);
+    gesture = currentGesture();
+    try {
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+    } catch (_) { /* Capture may already have ended. */ }
+    paint();
+  }
+  for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    viewport.addEventListener(name, endPointer);
+  }
+
+  modal.addEventListener("keydown", event => {
+    if (!isOpen() || !ready || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target?.matches?.("input, textarea, select, [contenteditable='true']")) return;
+    if (!["+", "=", "-", "0"].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "0") fit();
+    else changeZoom(zoom * (event.key === "-" ? 1 / 1.25 : 1.25));
+  });
+
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+  }
+  window.addEventListener("resize", measure);
+
+  return {
+    reset() {
+      clearPointers();
+      active = true;
+      ready = false;
+      zoom = 1;
+      x = y = baseWidth = baseHeight = 0;
+      paint();
+    },
+    loaded() {
+      if (!isOpen() || !image.naturalWidth || !image.naturalHeight) return;
+      ready = true;
+      measure();
+    },
+    deactivate() {
+      clearPointers();
+      active = ready = false;
+      zoom = 1;
+      x = y = baseWidth = baseHeight = 0;
+      paint();
+    }
+  };
+}
+/* ATTACHMENT_IMAGE_ZOOM_V1_END */
+
 const attachmentPreviewState = {
   items: [],
-  currentIndex: 0
+  currentIndex: 0,
+  renderSequence: 0,
+  sourceTimer: null,
+  returnFocus: null
 };
 
 
@@ -46293,6 +46546,9 @@ function ensureAttachmentPreviewModal() {
   if (
     existingModal
   ) {
+    if (!existingModal.attachmentImageZoom) {
+      existingModal.attachmentImageZoom = createAttachmentImageZoomController(existingModal);
+    }
     return existingModal;
   }
 
@@ -46366,6 +46622,7 @@ function ensureAttachmentPreviewModal() {
       role="dialog"
       aria-modal="true"
       aria-label="첨부 이미지 보기"
+      class="attachment-image-dialog"
       style="
         position:relative;
         z-index:1;
@@ -46488,6 +46745,14 @@ function ensureAttachmentPreviewModal() {
 
       </header>
 
+      <div class="attachment-image-toolbar" role="group" aria-label="사진 확대 조절">
+        <button type="button" id="attachmentPreviewZoomOut" aria-label="사진 축소" title="사진 축소 (-)" disabled>−</button>
+        <output id="attachmentPreviewZoomValue" aria-label="화면 맞춤 대비 확대 비율">100%</output>
+        <button type="button" id="attachmentPreviewZoomIn" aria-label="사진 확대" title="사진 확대 (+)" disabled>+</button>
+        <button type="button" id="attachmentPreviewZoomFit" title="화면 맞춤 (0)" disabled>화면 맞춤</button>
+        <span id="attachmentPreviewZoomHelp">Ctrl + 휠로 확대 · 드래그로 이동</span>
+      </div>
+
 
       <div
         style="
@@ -46548,10 +46813,15 @@ function ensureAttachmentPreviewModal() {
 
 
         <div
+          id="attachmentPreviewViewport"
+          tabindex="0"
+          role="group"
+          aria-label="사진 확대 및 이동 영역"
+          aria-describedby="attachmentPreviewZoomHelp"
           style="
             position:relative;
 
-            display:flex;
+            display:block;
 
             width:100%;
             height:100%;
@@ -46562,7 +46832,8 @@ function ensureAttachmentPreviewModal() {
             align-items:center;
             justify-content:center;
 
-            padding:24px 80px;
+            padding:0;
+            overflow:hidden;
 
             box-sizing:border-box;
           "
@@ -46574,11 +46845,14 @@ function ensureAttachmentPreviewModal() {
             style="
               display:block;
 
-              max-width:100%;
-              max-height:100%;
-
-              width:auto;
-              height:auto;
+              max-width:none;
+              max-height:none;
+              position:absolute;
+              left:50%;
+              top:50%;
+              width:0;
+              height:0;
+              transform-origin:center;
 
               object-fit:contain;
 
@@ -46750,60 +47024,28 @@ function ensureAttachmentPreviewModal() {
     );
 
 
-  const previewImage =
-    document.getElementById(
-      "attachmentPreviewImage"
-    );
-
-
-  previewImage?.addEventListener(
-    "load",
-    () => {
-      const loadingElement =
-        document.getElementById(
-          "attachmentPreviewLoading"
-        );
-
-
-      if (
-        loadingElement
-      ) {
-        loadingElement.style.display =
-          "none";
-      }
-
-
-      previewImage.style.display =
-        "block";
+  modal.attachmentImageZoom = createAttachmentImageZoomController(modal);
+  modal.addEventListener("keydown", event => {
+    if (!modal.classList.contains("is-open")) return;
+    if (["Escape", "ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === "Escape") closeAttachmentPreview();
+      else moveAttachmentPreview(event.key === "ArrowLeft" ? -1 : 1);
+      return;
     }
-  );
-
-
-  previewImage?.addEventListener(
-    "error",
-    () => {
-      const loadingElement =
-        document.getElementById(
-          "attachmentPreviewLoading"
-        );
-
-
-      if (
-        loadingElement
-      ) {
-        loadingElement.style.display =
-          "block";
-
-        loadingElement.textContent =
-          "이미지를 불러오지 못했습니다.";
-      }
-
-
-      previewImage.style.display =
-        "none";
+    if (event.key !== "Tab") return;
+    const controls = [...modal.querySelectorAll("button, [tabindex='0']")]
+      .filter(node => !node.disabled && !node.hidden && node.style.display !== "none");
+    const first = controls[0], last = controls[controls.length - 1];
+    if (event.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+      event.preventDefault();
+      last?.focus();
+    } else if (!event.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+      event.preventDefault();
+      first?.focus();
     }
-  );
-
+  });
 
   return modal;
 }
@@ -46930,77 +47172,50 @@ function renderCurrentAttachmentPreview() {
   }
 
 
-  if (
-    previewImage
-  ) {
-    previewImage.hidden =
-      false;
+  const modal = document.getElementById("attachmentPreviewModal");
+  const sequence = ++attachmentPreviewState.renderSequence;
+  window.clearTimeout(attachmentPreviewState.sourceTimer);
+  attachmentPreviewState.sourceTimer = null;
+  modal?.attachmentImageZoom?.reset();
+  const isCurrent = () => attachmentPreviewState.renderSequence === sequence
+    && modal?.classList.contains("is-open")
+    && attachmentPreviewState.items[attachmentPreviewState.currentIndex] === currentItem;
 
-    previewImage.style.display =
-      "none";
-
-    previewImage.alt =
-      currentItem.name ||
-      "첨부 이미지";
-
-
-    previewImage.onload =
-      () => {
-        previewImage.hidden =
-          false;
-
-        previewImage.style.display =
-          "block";
-
-
-        if (
-          loadingElement
-        ) {
-          loadingElement.hidden =
-            true;
-
-          loadingElement.style.display =
-            "none";
-        }
-      };
-
-
-    previewImage.onerror =
-      () => {
-        previewImage.hidden =
-          true;
-
-        previewImage.style.display =
-          "none";
-
-
-        if (
-          loadingElement
-        ) {
-          loadingElement.hidden =
-            false;
-
-          loadingElement.style.display =
-            "block";
-
-          loadingElement.textContent =
-            "이미지를 불러오지 못했습니다.";
-        }
-      };
-
-
-    previewImage.removeAttribute(
-      "src"
-    );
-
-
-    window.setTimeout(
-      () => {
-        previewImage.src =
-          currentItem.url;
-      },
-      0
-    );
+  if (previewImage) {
+    previewImage.onload = null;
+    previewImage.onerror = null;
+    previewImage.hidden = false;
+    previewImage.style.display = "none";
+    previewImage.alt = currentItem.name || "첨부 이미지";
+    previewImage.removeAttribute("src");
+    previewImage.onload = () => {
+      if (!isCurrent() || previewImage.getAttribute("src") !== currentItem.url
+          || !previewImage.complete || !previewImage.naturalWidth) return;
+      previewImage.hidden = false;
+      previewImage.style.display = "block";
+      if (loadingElement) {
+        loadingElement.hidden = true;
+        loadingElement.style.display = "none";
+      }
+      modal?.attachmentImageZoom?.loaded();
+    };
+    previewImage.onerror = () => {
+      if (!isCurrent() || previewImage.getAttribute("src") !== currentItem.url
+          || !previewImage.complete || previewImage.naturalWidth > 0) return;
+      previewImage.hidden = true;
+      previewImage.style.display = "none";
+      modal?.attachmentImageZoom?.deactivate();
+      if (loadingElement) {
+        loadingElement.hidden = false;
+        loadingElement.style.display = "block";
+        loadingElement.textContent = "이미지를 불러오지 못했습니다.";
+      }
+    };
+    attachmentPreviewState.sourceTimer = window.setTimeout(() => {
+      if (!isCurrent()) return;
+      attachmentPreviewState.sourceTimer = null;
+      previewImage.src = currentItem.url;
+    }, 0);
   }
 
 
@@ -47091,6 +47306,9 @@ function openAttachmentPreview(
 
   const modal =
     ensureAttachmentPreviewModal();
+  if (!modal.classList.contains("is-open")) {
+    attachmentPreviewState.returnFocus = document.activeElement;
+  }
 
 
   /*
@@ -47125,6 +47343,7 @@ function openAttachmentPreview(
 
 
   renderCurrentAttachmentPreview();
+  modal.querySelector("button[data-attachment-preview-close]")?.focus({preventScroll: true});
 }
 
 
@@ -47179,6 +47398,11 @@ function closeAttachmentPreview() {
   }
 
 
+  ++attachmentPreviewState.renderSequence;
+  window.clearTimeout(attachmentPreviewState.sourceTimer);
+  attachmentPreviewState.sourceTimer = null;
+  modal.attachmentImageZoom?.deactivate();
+
   modal.classList.remove(
     "is-open"
   );
@@ -47211,6 +47435,8 @@ function closeAttachmentPreview() {
   if (
     previewImage
   ) {
+    previewImage.onload = null;
+    previewImage.onerror = null;
     previewImage.removeAttribute(
       "src"
     );
@@ -47226,6 +47452,10 @@ function closeAttachmentPreview() {
 
   attachmentPreviewState.currentIndex =
     0;
+
+  const returnFocus = attachmentPreviewState.returnFocus;
+  attachmentPreviewState.returnFocus = null;
+  if (returnFocus?.isConnected) returnFocus.focus({preventScroll: true});
 
 
   const hasOtherOpenModal =
@@ -49093,6 +49323,9 @@ function resolveDetailEntrySourceRole(entry, detailLog) {
 
           collected.push({
             ...normalizedEntry,
+            vBeltReplacement: window.GSDiaryVBeltConfirm
+              ? window.GSDiaryVBeltConfirm.copyNormalizedAnnotation(rawEntry, normalizedEntry)
+              : normalizedEntry?.vBeltReplacement,
 
             sourceRole,
 
@@ -50549,6 +50782,7 @@ function openLogDetail(
               ? continuationHtml
               : tagHtml
           }
+          ${window.GSDiaryVBeltConfirm?.badgeHtml(entry) || ""}
 
         </span>
 
@@ -51228,8 +51462,18 @@ const attachments =
   Array.isArray(
     log.attachments
   )
-    ? log.attachments
+    ? log.attachments.filter(Boolean)
     : [];
+
+
+const attachmentLoadIncomplete =
+  log.attachmentLoadStatus === "partial" ||
+  log.attachmentLoadError === true;
+
+const attachmentLoadWarningHtml =
+  attachmentLoadIncomplete
+    ? `<div class="detail-empty-message" role="status">첨부파일 정보를 모두 확인하지 못했습니다. 다시 조회해 주세요.</div>`
+    : "";
 
 
 const normalizedAttachments =
@@ -51262,8 +51506,11 @@ const attachmentHtml =
           )
           .join("")}
       </div>
+      ${attachmentLoadWarningHtml}
     `
-    : `
+    : attachmentLoadIncomplete
+      ? attachmentLoadWarningHtml
+      : `
       <div
         class="
           detail-empty-message
@@ -51558,7 +51805,7 @@ const attachmentHtml =
 
 
             <span class="shift-log-detail-count">
-              ${attachments.length}개
+              ${attachmentLoadIncomplete ? "확인 필요" : `${attachments.length}개`}
             </span>
 
           </div>
@@ -52536,7 +52783,7 @@ if (
       최신 날짜 우선
 
       같은 날짜:
-      D/S → N/S
+      N/S → D/S
 
       같은 근무:
       파트장 → TGO → BCO1 → BCO2 → TO → BO1 → BO2
@@ -52592,10 +52839,10 @@ if (
 
         const shiftOrder = {
           DS:
-            1,
+            2,
 
           NS:
-            2
+            1
         };
 
 
@@ -53198,40 +53445,42 @@ function renderSearchResults(
               title="업무일지 상세보기"
             >
 
-              <td class="search-log-date-cell">
-                ${escapeHtml(
-                  log.date ||
-                  "-"
-                )}
+              <td class="search-log-date-shift-cell search-log-meta-cell">
+                <div class="search-log-meta">
+                  <span class="search-log-meta__date">
+                    ${escapeHtml(
+                      log.date ||
+                      "-"
+                    )}
+                  </span>
+                  <span class="search-log-meta__divider" aria-hidden="true"></span>
+                  <span class="search-log-meta__shift">
+                    ${escapeHtml(
+                      getShiftDisplayName(
+                        log.shift
+                      )
+                    )}
+                  </span>
+                </div>
               </td>
 
 
-              <td class="search-log-shift-cell">
-                ${escapeHtml(
-                  getShiftDisplayName(
-                    log.shift
-                  )
-                )}
-              </td>
-
-
-              <td class="search-log-role-cell">
-                ${escapeHtml(
-                  log.role ||
-                  "-"
-                )}
-              </td>
-
-
-              <td class="search-log-author-cell">
-
-                <strong>
-                  ${escapeHtml(
-                    log.author ||
-                    "-"
-                  )}
-                </strong>
-
+              <td class="search-log-role-author-cell search-log-meta-cell">
+                <div class="search-log-meta">
+                  <span class="search-log-meta__role">
+                    ${escapeHtml(
+                      log.role ||
+                      "-"
+                    )}
+                  </span>
+                  <span class="search-log-meta__divider" aria-hidden="true"></span>
+                  <strong class="search-log-meta__author">
+                    ${escapeHtml(
+                      log.author ||
+                      "-"
+                    )}
+                  </strong>
+                </div>
               </td>
 
 
@@ -62070,7 +62319,7 @@ saveCurrentLog =
       if (
         closeAfterSave
       ) {
-        closeLogEditor();
+        closeLogEditor({ afterSave: true });
       }
 
 
@@ -81175,7 +81424,7 @@ async function handleMemberApprovalRequestClick(
 
 
   if (
-    !shouldRequest
+    !shouldRequest || diaryContextEntryDrafts?.blockSave()
   ) {
     return;
   }
@@ -82826,7 +83075,7 @@ function ensureLeaderFooterButtons() {
       });
 
     if (
-      !shouldComplete
+      !shouldComplete || diaryContextEntryDrafts?.blockSave()
     ) {
       return;
     }
@@ -86056,6 +86305,12 @@ function switchEfficiencyTeamView(
 
       "cofiring-draft",
 
+      "cofiring-monitor",
+
+      "solid-fuel",
+
+      "smp-dispatch",
+
       "limestone",
 
       "auxiliary-materials",
@@ -86292,6 +86547,9 @@ function switchEfficiencyTeamView(
       )
     );
   }
+  // GS_EFFICIENCY_MOBILE_MENU_V1: dedicated GET-only reader; lazy solid-fuel frame.
+  window.GSEfficiencyMobileV1?.selectView(selectedView);
+  window.GSSmpDispatch?.selectView(selectedView);
 }
 
 /* =====================================================
@@ -144115,25 +144373,22 @@ function cleanMorningMeetingSectionRows(
 function renderMorningMeetingOutsourcedWorkPreview(result) {
   const table = result?.teamKey === "mechanical" ? result.outsourcedWork : null;
   if (!table || !Array.isArray(table.headers) || table.headers.length !== 6 || !Array.isArray(table.rows)) return "";
-  const fallbackWidths = [8.377, 41.883, 12.565, 8.377, 12.341, 16.458];
-  const widths = Array.isArray(table.columnWidths) && table.columnWidths.length === 6 &&
-      table.columnWidths.every(width => Number.isFinite(Number(width)) && Number(width) > 0)
-    ? table.columnWidths.map(Number) : fallbackWidths;
-  const totalWidth = widths.reduce((sum, width) => sum + width, 0);
-  const cellStyle = "padding:3px 5px;border-bottom:1px dotted #9ca3af;text-align:center;vertical-align:middle;white-space:pre-line;overflow-wrap:anywhere;";
+  const widths = [7, 37, 13, 16, 14, 13];
+  const cellStyle = "padding:3px 4px!important;border-right:1px solid #d8e2ed;border-bottom:1px solid #d8e2ed;text-align:center;vertical-align:top;white-space:pre-line;overflow-wrap:anywhere;font-family:inherit;font-size:11px!important;line-height:1.4!important;";
   const rows = table.rows.length ? table.rows : [Array(6).fill("")];
   return `
-    <div class="efficiency-morning-meeting-preview-section" data-morning-meeting-outsourced-work="mechanical">
+    <div class="efficiency-morning-meeting-preview-section mechanical-outsourced-preview-v4" data-morning-meeting-outsourced-work="mechanical" style="grid-column:1/-1;min-width:0;">
       <div class="efficiency-morning-meeting-preview-section__title">
         <strong>◇ 외주공사</strong><span>${table.rows.length}건</span>
       </div>
-      <div style="overflow-x:auto;">
-        <table aria-label="기계팀 외주공사" style="width:100%;min-width:680px;border-collapse:collapse;table-layout:fixed;font-family:Arial,sans-serif;font-size:11pt;border:1px solid #374151;">
-          <colgroup>${widths.map(width => `<col style="width:${(width / totalWidth * 100).toFixed(4)}%;">`).join("")}</colgroup>
-          <thead><tr>${table.headers.map(header => `<th scope="col" style="${cellStyle}background:#9DC3E6;color:#111827;font-weight:normal;">${escapeMorningMeetingHtml(header)}</th>`).join("")}</tr></thead>
-          <tbody>${rows.map(row => `<tr>${Array.from({ length: 6 }, (_, column) => `<td style="${cellStyle}">${escapeMorningMeetingHtml(row[column] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>
+      <div class="mechanical-outsourced-preview-v4__scroll" role="region" aria-label="기계팀 외주공사 가로·세로 스크롤" tabindex="0" style="position:relative;width:100%;min-width:0;max-width:100%;max-height:300px;max-height:min(36vh,300px);overflow:auto!important;overscroll-behavior:contain;border:1px solid #ccd8e5;border-radius:5px;">
+        <table aria-label="기계팀 외주공사" style="width:100%!important;min-width:440px!important;margin:0!important;border-collapse:separate!important;border-spacing:0;table-layout:fixed;font-family:inherit;font-size:11px!important;line-height:1.4!important;border:0!important;">
+          <colgroup>${widths.map(width => `<col style="width:${width}%!important;">`).join("")}</colgroup>
+          <thead><tr>${table.headers.map(header => `<th scope="col" style="${cellStyle}position:sticky;top:0;z-index:1;vertical-align:middle;background:#9DC3E6;color:#111827;font-weight:700;">${escapeMorningMeetingHtml(header)}</th>`).join("")}</tr></thead>
+          <tbody>${rows.map(row => `<tr>${Array.from({ length: 6 }, (_, column) => `<td style="${cellStyle}${column === 1 || column === 5 ? "text-align:left;" : ""}">${escapeMorningMeetingHtml(row[column] ?? "")}</td>`).join("")}</tr>`).join("")}</tbody>
         </table>
       </div>
+      ${table.rows.length ? "" : '<p class="mechanical-outsourced-preview-v4__empty" role="status" style="margin:6px 0 0;color:#65809f;font-size:11px;line-height:1.4;">선택한 원본에 외주공사 내역이 없습니다.</p>'}
     </div>
   `;
 }
@@ -147146,6 +147401,11 @@ function updateMorningMeetingCreateButton() {
 
   const state =
     getMorningMeetingWorkbookState();
+
+  if (state.coalAttachmentExporting === true) {
+    if (elements.createButton) elements.createButton.disabled = true;
+    return;
+  }
 
 
   /* ===================================================
@@ -150193,6 +150453,33 @@ function findMorningMeetingContentRowRecord(
   기준 취합본에서 팀별 현재 위치와 서식 탐색
 ===================================================== */
 
+/* =====================================================
+  MORNING MEETING OPTIONAL DIARY ROWS V1
+
+  A previous export can legitimately contain empty optional sections.
+  Reuse their row styles without requiring yesterday's text to exist.
+  Fallbacks are detached, style-only clones: no old values or formulas
+  may enter a section whose source file was not supplied.
+===================================================== */
+
+function resolveMorningMeetingOptionalRowTemplate(record, ...fallbackRecords) {
+  if (record?.element) return record;
+
+  const fallback = fallbackRecords.find(candidate => candidate?.element);
+  if (!fallback) return null;
+
+  const element = cloneMorningMeetingDynamicRow(
+    fallback.element.ownerDocument, fallback.element, fallback.rowNumber, ""
+  );
+  getMorningMeetingDirectXmlChildren(element, "c").forEach(cell => {
+    while (cell.firstChild) cell.removeChild(cell.firstChild);
+    cell.removeAttribute("t");
+  });
+
+  return {...fallback, element, text: ""};
+}
+
+
 function inspectMorningMeetingDynamicLayout(
   worksheetDocument,
   sharedStrings
@@ -150390,64 +150677,79 @@ function inspectMorningMeetingDynamicLayout(
 
 
       const blankAfterTitleRecord =
-        findMorningMeetingBlankRowRecord(
-          rowRecords,
-          startRecord.rowNumber +
-            1,
-          previousHeadingRecord.rowNumber -
-            1
-        ) ||
-        rowRecords.find(
-          record => {
-            return (
-              record.rowNumber ===
-              startRecord.rowNumber +
-                1
-            );
-          }
+        resolveMorningMeetingOptionalRowTemplate(
+          findMorningMeetingBlankRowRecord(
+            rowRecords,
+            startRecord.rowNumber +
+              1,
+            previousHeadingRecord.rowNumber -
+              1
+          ) ||
+          rowRecords.find(
+            record => {
+              return (
+                record.rowNumber ===
+                startRecord.rowNumber +
+                  1
+              );
+            }
+          ),
+          startRecord
         );
 
 
       const previousContentRecord =
-        findMorningMeetingContentRowRecord(
-          rowRecords,
-          previousHeadingRecord.rowNumber +
-            1,
-          scheduleHeadingRecord.rowNumber -
-            1
+        resolveMorningMeetingOptionalRowTemplate(
+          findMorningMeetingContentRowRecord(
+            rowRecords,
+            previousHeadingRecord.rowNumber +
+              1,
+            scheduleHeadingRecord.rowNumber -
+              1
+          ),
+          findMorningMeetingBlankRowRecord(rowRecords, previousHeadingRecord.rowNumber + 1, scheduleHeadingRecord.rowNumber - 1), blankAfterTitleRecord, previousHeadingRecord
         );
 
 
       const separatorBlankRecord =
-        findMorningMeetingBlankRowRecord(
-          rowRecords,
-          previousHeadingRecord.rowNumber +
-            1,
-          scheduleHeadingRecord.rowNumber -
-            1,
-          true
-        ) ||
-        blankAfterTitleRecord;
+        resolveMorningMeetingOptionalRowTemplate(
+          findMorningMeetingBlankRowRecord(
+            rowRecords,
+            previousHeadingRecord.rowNumber +
+              1,
+            scheduleHeadingRecord.rowNumber -
+              1,
+            true
+          ) ||
+          blankAfterTitleRecord,
+          previousContentRecord, previousHeadingRecord
+        );
 
 
       const scheduleContentRecord =
-        findMorningMeetingContentRowRecord(
-          rowRecords,
-          scheduleHeadingRecord.rowNumber +
-            1,
-          sectionEndRow
+        resolveMorningMeetingOptionalRowTemplate(
+          findMorningMeetingContentRowRecord(
+            rowRecords,
+            scheduleHeadingRecord.rowNumber +
+              1,
+            sectionEndRow
+          ),
+          findMorningMeetingBlankRowRecord(rowRecords, scheduleHeadingRecord.rowNumber + 1, sectionEndRow), blankAfterTitleRecord, previousContentRecord, scheduleHeadingRecord
         );
 
 
       const finalBlankRecord =
-        findMorningMeetingBlankRowRecord(
-          rowRecords,
-          scheduleHeadingRecord.rowNumber +
-            1,
-          sectionEndRow,
-          true
-        ) ||
-        blankAfterTitleRecord;
+        resolveMorningMeetingOptionalRowTemplate(
+          findMorningMeetingBlankRowRecord(
+            rowRecords,
+            scheduleHeadingRecord.rowNumber +
+              1,
+            sectionEndRow,
+            true
+          ) ||
+          blankAfterTitleRecord,
+          scheduleContentRecord, scheduleHeadingRecord
+        );
 
 
       const requiredTemplates = {
@@ -152941,17 +153243,20 @@ function inspectMorningMeetingShiftPartLayout(
   */
 
   const contentTemplateRecord =
-    shiftAreaRecords.find(
-      record => {
-        return (
-          record.rowNumber >
-            shiftHeadingRecord.rowNumber &&
+    resolveMorningMeetingOptionalRowTemplate(
+      shiftAreaRecords.find(
+        record => {
+          return (
+            record.rowNumber >
+              shiftHeadingRecord.rowNumber &&
 
-          Boolean(
-            record.text
-          )
-        );
-      }
+            Boolean(
+              record.text
+            )
+          );
+        }
+      ),
+      shiftAreaRecords.find(record => record.rowNumber > shiftHeadingRecord.rowNumber && !record.text), shiftHeadingRecord
     );
 
 
@@ -152961,15 +153266,18 @@ function inspectMorningMeetingShiftPartLayout(
   */
 
   const blankTemplateRecord =
-    [
-      ...shiftAreaRecords
-    ]
-      .reverse()
-      .find(
-        record => {
-          return !record.text;
-        }
-      );
+    resolveMorningMeetingOptionalRowTemplate(
+      [
+        ...shiftAreaRecords
+      ]
+        .reverse()
+        .find(
+          record => {
+            return !record.text;
+          }
+        ),
+      contentTemplateRecord, shiftHeadingRecord
+    );
 
 
   if (
@@ -154574,16 +154882,12 @@ function applyMorningMeetingLimestoneValues(
     사용량
   ====================================================== */
 
-  const unitOneUsage =
-    toOptionalNumber(
-      source.unitOneUsage
-    );
-
-
-  const unitTwoUsage =
-    toOptionalNumber(
-      source.unitTwoUsage
-    );
+  const toUsage = value => {
+    const tons = toOptionalNumber(value);
+    return tons === null ? null : Math.max(0, tons);
+  };
+  const unitOneUsage = toUsage(source.unitOneUsage);
+  const unitTwoUsage = toUsage(source.unitTwoUsage);
 
 
   /* =====================================================
@@ -156643,31 +156947,37 @@ function inspectMorningMeetingFuelAreaLayout(
 
 
   const contentTemplateRecord =
-    fuelAreaRecords.find(
-      record => {
-        return (
-          record.rowNumber >
-            fuelHeadingRecord
-              .rowNumber &&
+    resolveMorningMeetingOptionalRowTemplate(
+      fuelAreaRecords.find(
+        record => {
+          return (
+            record.rowNumber >
+              fuelHeadingRecord
+                .rowNumber &&
 
-          Boolean(
-            record.text
-          )
-        );
-      }
+            Boolean(
+              record.text
+            )
+          );
+        }
+      ),
+      fuelAreaRecords.find(record => record.rowNumber > fuelHeadingRecord.rowNumber && !record.text), fuelHeadingRecord
     );
 
 
   const blankTemplateRecord =
-    [
-      ...fuelAreaRecords
-    ]
-      .reverse()
-      .find(
-        record => {
-          return !record.text;
-        }
-      );
+    resolveMorningMeetingOptionalRowTemplate(
+      [
+        ...fuelAreaRecords
+      ]
+        .reverse()
+        .find(
+          record => {
+            return !record.text;
+          }
+        ),
+      contentTemplateRecord, fuelHeadingRecord
+    );
 
 
   if (
@@ -157771,35 +158081,8 @@ function inspectMorningMeetingTmAreaLayout(
   ====================================================== */
 
   const operationContentRecord =
-    rowRecords.find(
-      record => {
-        return (
-          record.rowNumber >
-            operationHeadingRecord
-              .rowNumber &&
-
-          record.rowNumber <
-            fuelHeadingRecord
-              .rowNumber &&
-
-          Boolean(
-            record.text
-          )
-        );
-      }
-    );
-
-
-  /* =====================================================
-    설비 운영과 연료 설비 사이의 빈 행
-  ====================================================== */
-
-  const separatorBlankRecord =
-    [
-      ...rowRecords
-    ]
-      .reverse()
-      .find(
+    resolveMorningMeetingOptionalRowTemplate(
+      rowRecords.find(
         record => {
           return (
             record.rowNumber >
@@ -157810,10 +158093,43 @@ function inspectMorningMeetingTmAreaLayout(
               fuelHeadingRecord
                 .rowNumber &&
 
-            !record.text
+            Boolean(
+              record.text
+            )
           );
         }
-      );
+      ),
+      rowRecords.find(record => record.rowNumber > operationHeadingRecord.rowNumber && record.rowNumber < fuelHeadingRecord.rowNumber && !record.text), operationHeadingRecord
+    );
+
+
+  /* =====================================================
+    설비 운영과 연료 설비 사이의 빈 행
+  ====================================================== */
+
+  const separatorBlankRecord =
+    resolveMorningMeetingOptionalRowTemplate(
+      [
+        ...rowRecords
+      ]
+        .reverse()
+        .find(
+          record => {
+            return (
+              record.rowNumber >
+                operationHeadingRecord
+                  .rowNumber &&
+
+              record.rowNumber <
+                fuelHeadingRecord
+                  .rowNumber &&
+
+              !record.text
+            );
+          }
+        ),
+      operationContentRecord, operationHeadingRecord
+    );
 
 
   /* =====================================================
@@ -157821,21 +158137,24 @@ function inspectMorningMeetingTmAreaLayout(
   ====================================================== */
 
   const fuelContentRecord =
-    rowRecords.find(
-      record => {
-        return (
-          record.rowNumber >
-            fuelHeadingRecord
-              .rowNumber &&
+    resolveMorningMeetingOptionalRowTemplate(
+      rowRecords.find(
+        record => {
+          return (
+            record.rowNumber >
+              fuelHeadingRecord
+                .rowNumber &&
 
-          record.rowNumber <=
-            lastRowNumber &&
+            record.rowNumber <=
+              lastRowNumber &&
 
-          Boolean(
-            record.text
-          )
-        );
-      }
+            Boolean(
+              record.text
+            )
+          );
+        }
+      ),
+      rowRecords.find(record => record.rowNumber > fuelHeadingRecord.rowNumber && !record.text), operationContentRecord, fuelHeadingRecord
     );
 
 
@@ -157847,22 +158166,25 @@ function inspectMorningMeetingTmAreaLayout(
   ====================================================== */
 
   const finalBlankRecord =
-    [
-      ...rowRecords
-    ]
-      .reverse()
-      .find(
-        record => {
-          return (
-            record.rowNumber >
-              fuelHeadingRecord
-                .rowNumber &&
+    resolveMorningMeetingOptionalRowTemplate(
+      [
+        ...rowRecords
+      ]
+        .reverse()
+        .find(
+          record => {
+            return (
+              record.rowNumber >
+                fuelHeadingRecord
+                  .rowNumber &&
 
-            !record.text
-          );
-        }
-      ) ||
-    separatorBlankRecord;
+              !record.text
+            );
+          }
+        ) ||
+      separatorBlankRecord,
+      fuelContentRecord, fuelHeadingRecord
+    );
 
 
   if (
@@ -168938,6 +169260,11 @@ async function createMorningMeetingWorkbook() {
   const state =
     getMorningMeetingWorkbookState();
 
+  if (state.coalAttachmentExporting === true) {
+    if (elements.createButton) elements.createButton.disabled = true;
+    return;
+  }
+
 
   hideMorningMeetingWorkbookError();
 
@@ -169587,6 +169914,8 @@ const gearPinionForWorkbook =
   }
 
 
+  state.coalAttachmentExporting = true;
+  window.refreshEfficiencyMorningMeetingAttachmentFiles?.();
   try {
     // Freeze selected-date saved values before folder permission/template awaits.
     const finalWorkbookCurrentValueCollectorV9 = window.morningMeetingWorkbookCurrentValues;
@@ -169596,7 +169925,12 @@ const gearPinionForWorkbook =
     }
     let finalWorkbookCurrentValueBundleV9 =
       finalWorkbookCurrentValueCollectorV9.capture({targetDate: closedValuesTargetDate});
+    const workbookCoalRevision = Number(state.coalFilesRevision || 0);
     const assertWorkbookSelection = () => {
+      if (getMorningMeetingWorkbookState() !== state ||
+          Number(state.coalFilesRevision || 0) !== workbookCoalRevision) {
+        throw new Error("엑셀 생성 중 운탄일지 첨부가 바뀌었습니다. 다시 분석한 후 생성해 주세요.");
+      }
       if (finalWorkbookCurrentValueCollectorV9.targetDate() !== closedValuesTargetDate) {
         throw new Error("엑셀 생성 중 기준일이 바뀌었습니다. 선택일을 확인하고 다시 생성해 주세요.");
       }
@@ -170669,6 +171003,8 @@ if (
     }
 
 
+    state.coalAttachmentExporting = false;
+    window.refreshEfficiencyMorningMeetingAttachmentFiles?.();
     updateMorningMeetingCreateButton();
   }
 }
@@ -177231,6 +177567,9 @@ function resetShiftPart() {
 (function initializeEfficiencyMorningMeetingCoalLogUpload() {
   "use strict";
 
+  // Only current-session exclusions; original files are never deleted.
+  let removedCoalLogFiles = [];
+
 
   /* =====================================================
     상태
@@ -177538,6 +177877,7 @@ function resetShiftPart() {
         분석에는 문제가 없다.
       */
 
+      input.value = ""; // Never retain excluded files in a stale native FileList.
       console.warn(
         "운탄일지 input FileList 동기화 실패:",
         error
@@ -177556,12 +177896,15 @@ function resetShiftPart() {
   function resetCoalAnalysisState(
     state
   ) {
+    state.coalFilesRevision = Number(state.coalFilesRevision || 0) + 1;
+    state.coalAnalysisRunId = Number(state.coalAnalysisRunId || 0) + 1;
     state.coalSelection =
       null;
 
 
     state.coalAnalysisResults =
       [];
+    window.resetEfficiencyMorningMeetingCoalSelection?.();
   }
 
 
@@ -177786,6 +178129,9 @@ function resetShiftPart() {
       );
 
 
+    const incomingKeys = new Set(incomingFiles.map(createCoalLogFileKey));
+    removedCoalLogFiles = removedCoalLogFiles.filter(entry => !incomingKeys.has(createCoalLogFileKey(entry.file)));
+
     state.coalLogFiles =
       mergedFiles;
 
@@ -177859,6 +178205,7 @@ function resetShiftPart() {
   ====================================================== */
 
   function resetCoalLogFiles() {
+    removedCoalLogFiles = [];
     const elements =
       getElements();
 
@@ -178118,6 +178465,51 @@ function resetShiftPart() {
 
     다음 단계 복수 분석기에서 사용한다.
   ====================================================== */
+
+  function replaceActiveCoalLogFiles(files) {
+    const state = getState();
+    state.coalLogFiles = files;
+    state.coalLogFile = files[files.length - 1] || null;
+    resetCoalAnalysisState(state);
+    setInputFiles(getElements().input, files);
+    renderCoalLogUploadState();
+    refreshMorningMeetingState();
+    document.dispatchEvent(new CustomEvent("efficiencyMorningMeetingCoalFilesChanged", {
+      detail: {count: files.length, files: files.slice()}
+    }));
+  }
+
+  window.removeEfficiencyMorningMeetingCoalLogFile = function (file) {
+    const state = getState();
+    if (state.coalAttachmentExporting === true) return false;
+    const files = normalizeCoalLogFiles(state.coalLogFiles);
+    const index = files.indexOf(file);
+    if (index < 0) return false;
+    removedCoalLogFiles.push({file, index});
+    files.splice(index, 1);
+    replaceActiveCoalLogFiles(files);
+    return true;
+  };
+
+  window.undoEfficiencyMorningMeetingCoalLogFiles = function () {
+    const state = getState();
+    if (state.coalAttachmentExporting === true || !removedCoalLogFiles.length) return false;
+    const files = normalizeCoalLogFiles(state.coalLogFiles);
+    const keys = new Set(files.map(createCoalLogFileKey));
+    for (const entry of removedCoalLogFiles.slice().reverse()) {
+      const key = createCoalLogFileKey(entry.file);
+      if (keys.has(key)) continue;
+      files.splice(Math.min(entry.index, files.length), 0, entry.file);
+      keys.add(key);
+    }
+    removedCoalLogFiles = [];
+    replaceActiveCoalLogFiles(files);
+    return true;
+  };
+
+  window.getEfficiencyMorningMeetingRemovedCoalLogCount = () => removedCoalLogFiles.length;
+  window.isEfficiencyMorningMeetingCoalLogFileExcluded = file =>
+    removedCoalLogFiles.some(entry => createCoalLogFileKey(entry.file) === createCoalLogFileKey(file));
 
   window.getEfficiencyMorningMeetingCoalLogFiles =
     function getEfficiencyMorningMeetingCoalLogFiles() {
@@ -180726,6 +181118,14 @@ async function analyzeSingleCoalLogFile(
 async function analyzeCoalLogFile() {
   const state =
     getState();
+  const coalFilesRevision = Number(state.coalFilesRevision || 0);
+  const coalAnalysisRunId = Number(state.coalAnalysisRunId || 0) + 1;
+  state.coalAnalysisRunId = coalAnalysisRunId;
+  const isCurrentCoalAnalysis = () =>
+    window.efficiencyMorningMeetingUploadState === state &&
+    Number(state.coalFilesRevision || 0) === coalFilesRevision &&
+    state.coalAnalysisRunId === coalAnalysisRunId;
+
 
 
   const elements =
@@ -180953,6 +181353,7 @@ async function analyzeCoalLogFile() {
           );
 
 
+        if (!isCurrentCoalAnalysis()) return null;
         analysisResults.push(
           result
         );
@@ -181093,6 +181494,7 @@ async function analyzeCoalLogFile() {
       TM 복수 분석에서 다시 사용한다.
     ==================================================== */
 
+    if (!isCurrentCoalAnalysis()) return null;
     state.coalAnalysisResults =
       analysisResults;
 
@@ -181241,6 +181643,7 @@ async function analyzeCoalLogFile() {
   } catch (
     error
   ) {
+    if (!isCurrentCoalAnalysis()) return null;
     console.error(
       "운탄일지 복수 분석 실패",
       error
@@ -181511,16 +181914,7 @@ async function analyzeCoalLogFile() {
       );
 
 
-    elements.coalCard
-      ?.addEventListener(
-        "drop",
-        () => {
-          window.setTimeout(
-            resetSelection,
-            0
-          );
-        }
-      );
+    // Drag/drop is reset synchronously by resetCoalAnalysisState().
 
 
     updateSelectedState();
@@ -183173,15 +183567,10 @@ async function loadSavedLimestoneUsageRecords(
     if (!loadButton.disabled) loadButton.textContent = "석회석 사용량 계산";
   }
 
-  const unitOneUsage = Number(
-    unitOne.usageQuantity ??
-      unitOne.usage_quantity
-  );
-
-  const unitTwoUsage = Number(
-    unitTwo.usageQuantity ??
-      unitTwo.usage_quantity
-  );
+  // The records were validated above. Older responses can still contain negatives.
+  const savedUsage = item => Math.max(0, Number(item.usageQuantity ?? item.usage_quantity));
+  const unitOneUsage = savedUsage(unitOne);
+  const unitTwoUsage = savedUsage(unitTwo);
 
   const formatSavedUsage = value => {
     if (!Number.isFinite(value)) {
@@ -183241,9 +183630,7 @@ async function loadSavedLimestoneUsageRecords(
         unitOneReceiptQuantity,
 
       usageQuantity:
-        unitOneUsage,
-
-      unitNo: 1
+        unitOneUsage
     },
 
     {
@@ -183260,9 +183647,7 @@ async function loadSavedLimestoneUsageRecords(
         unitTwoReceiptQuantity,
 
       usageQuantity:
-        unitTwoUsage,
-
-      unitNo: 2
+        unitTwoUsage
     }
   ];
 
@@ -183280,11 +183665,6 @@ async function loadSavedLimestoneUsageRecords(
     const summaryElement =
       document.getElementById(
         item.summaryId
-      );
-
-    const usageRow =
-      document.querySelector(
-        `[data-limestone-usage-unit="${item.unitNo}"]`
       );
 
     if (receiptElement) {
@@ -183316,13 +183696,6 @@ async function loadSavedLimestoneUsageRecords(
         );
     }
 
-    usageRow?.classList.toggle(
-      "is-negative",
-      Number.isFinite(
-        item.usageQuantity
-      ) &&
-        item.usageQuantity < 0
-    );
   });
 
   const totalUsageElement =
@@ -183992,7 +184365,7 @@ async function loadSavedLimestoneUsageRecords(
 
 
     loadButton.title =
-      "시작 재고 + 당일 입고량 - 종료 재고로 석회석 사용량을 계산·저장합니다.";
+      "시작 재고 + 당일 입고량 - 종료 재고로 계산하고, 음수이면 0톤으로 저장합니다.";
 
 
     loadButton.addEventListener(
@@ -186223,7 +186596,8 @@ function updateSelectionState() {
 
   function waitForCoalAnalysis(
     timeoutMilliseconds =
-      15000
+      15000,
+    isCurrent = () => true
   ) {
     const startedAt =
       Date.now();
@@ -186233,6 +186607,7 @@ function updateSelectionState() {
       resolve => {
         const check =
           () => {
+            if (!isCurrent()) { resolve(false); return; }
             if (
               getSelection()
                 .analyzed ===
@@ -186293,12 +186668,18 @@ function updateSelectionState() {
   - TM이 없는 날짜는 0건으로 처리
 ====================================================== */
 
-async function refreshAfterAnalysis() {
+async function refreshAfterAnalysis(sourceRevision, analysisRunId) {
+  const sourceState = getState();
+  const isCurrent = () => window.efficiencyMorningMeetingUploadState === sourceState &&
+    Number(sourceState.coalFilesRevision || 0) === sourceRevision &&
+    Number(sourceState.coalAnalysisRunId || 0) === analysisRunId;
+  if (!isCurrent()) return;
   hideError();
 
 
   const completed =
-    await waitForCoalAnalysis();
+    await waitForCoalAnalysis(15000, isCurrent);
+  if (!isCurrent()) return;
 
 
   if (
@@ -186508,6 +186889,7 @@ async function refreshAfterAnalysis() {
         await extractCoalTmItems(
           sourceFile
         );
+      if (!isCurrent() || state.coalSelection !== selection) return;
 
 
       const workDate =
@@ -186704,6 +187086,7 @@ async function refreshAfterAnalysis() {
       5. 최종 TM 목록 저장
     ==================================================== */
 
+    if (!isCurrent() || state.coalSelection !== selection) return;
     selection.coalTmItems =
       combinedCoalTmItems;
 
@@ -186764,6 +187147,7 @@ async function refreshAfterAnalysis() {
   } catch (
     error
   ) {
+    if (!isCurrent()) return;
     console.error(
       "운탄일지 TM 분석 실패",
       error
@@ -187063,10 +187447,10 @@ function bindEvents() {
       "click",
 
       () => {
-        window.setTimeout(
-          refreshAfterAnalysis,
-          0
-        );
+        const state = getState();
+        const revision = Number(state.coalFilesRevision || 0);
+        const runId = Number(state.coalAnalysisRunId || 0);
+        window.setTimeout(() => refreshAfterAnalysis(revision, runId), 0);
       }
     );
 
@@ -187172,6 +187556,7 @@ function bindEvents() {
 
 
     bindEvents();
+    document.addEventListener("efficiencyMorningMeetingCoalFilesChanged", renderAll);
 
     renderAll();
   }
@@ -197947,12 +198332,12 @@ function getLimestoneData() {
     );
 
 
-  const unitOneUsage =
-    parseNumber(
-      elements
-        .limestoneUnitOneUsage
-        ?.textContent
-    );
+  // Preserve missing values when an earlier calculator has populated the card.
+  const readUsage = element => {
+    const tons = parseNumber(element?.textContent);
+    return tons === null ? null : Math.max(0, tons);
+  };
+  const unitOneUsage = readUsage(elements.limestoneUnitOneUsage);
 
 
   const unitTwoStart =
@@ -197979,12 +198364,7 @@ function getLimestoneData() {
     );
 
 
-  const unitTwoUsage =
-    parseNumber(
-      elements
-        .limestoneUnitTwoUsage
-        ?.textContent
-    );
+  const unitTwoUsage = readUsage(elements.limestoneUnitTwoUsage);
 
 
   const rawStatus =
@@ -198047,6 +198427,8 @@ function getLimestoneData() {
   if (
     rawStatus ===
       "error" ||
+    rawStatus ===
+      "warning" ||
     hasDateMismatch
   ) {
     status =
@@ -198074,6 +198456,10 @@ function getLimestoneData() {
 
   return {
     status,
+
+    // Saved values remain visible after an uncertain/failed requery, but
+    // their presence must not turn the request's warning into completion.
+    needsStatusCheck: rawStatus === "warning",
 
     isRestoringSaved,
 
@@ -198585,7 +198971,7 @@ function renderLimestonePreview(
     setBadge(
       elements.limestoneStatus,
       "error",
-      "조회 실패"
+      data.needsStatusCheck ? "조회 확인 필요" : "조회 실패"
     );
 
   } else {
@@ -206423,6 +206809,7 @@ document.addEventListener(
           </button>
 
         </div>
+        ${window.GSDiaryVBeltConfirm?.editorHtml() || ""}
 
       </div>
     `;
@@ -206437,7 +206824,7 @@ document.addEventListener(
       "afterend",
       editorRow
     );
-
+    window.GSDiaryVBeltConfirm?.mountEditor(editorRow, null, ".leader-role-quick-add-content");
 
     window.requestAnimationFrame(
       () => {
@@ -206544,6 +206931,9 @@ document.addEventListener(
       ).trim();
 
 
+    const vBeltConfirmation = window.GSDiaryVBeltConfirm?.readEditor(editorRow, content);
+    if (vBeltConfirmation?.ok === false) return;
+
     const newEntry = {
       id:
         typeof createId ===
@@ -206567,6 +206957,7 @@ document.addEventListener(
         "",
 
       content,
+      vBeltReplacement: vBeltConfirmation?.annotation,
 
       attachmentName:
         "",
@@ -209605,6 +209996,24 @@ if (
     }
 
 
+    const originalStorageType =
+      String(attachment.storageType || attachment.storage_type || "").trim().toLowerCase();
+    const attachmentUrls =
+      [attachment.url, attachment.previewUrl, attachment.preview_url];
+    const hasModernIdentity =
+      originalStorageType === "shift-log-r2" ||
+      attachmentUrls.some(value => String(value || "").includes("/api/shift-log-files"));
+    const isLegacyAttachment =
+      attachment.isLegacy === true ||
+      String(attachment.source || "").trim().toLowerCase() === "legacy" ||
+      originalStorageType === "legacy" ||
+      attachmentUrls.some(value => String(value || "").includes("/api/legacy-attachment")) ||
+      (!hasModernIdentity && /^\d+$/.test(attachmentId));
+
+    const attachmentApiUrl =
+      isLegacyAttachment ? "/api/legacy-attachment" : SHIFT_LOG_FILE_API_URL;
+
+
     const fileName =
       String(
         attachment.name ||
@@ -209624,7 +210033,7 @@ if (
         ""
       ).trim() ||
       (
-        `${SHIFT_LOG_FILE_API_URL}` +
+        `${attachmentApiUrl}` +
         `?id=${encodeURIComponent(
           attachmentId
         )}`
@@ -209638,7 +210047,7 @@ if (
         ""
       ).trim() ||
       (
-        `${SHIFT_LOG_FILE_API_URL}` +
+        `${attachmentApiUrl}` +
         `?id=${encodeURIComponent(
           attachmentId
         )}` +
@@ -209704,7 +210113,7 @@ if (
         과거 첨부파일과 구분하기 위한 값
       */
       storageType:
-        "shift-log-r2"
+        isLegacyAttachment ? "legacy" : "shift-log-r2"
     };
   }
 
@@ -209766,7 +210175,12 @@ if (
       uploadFiles.length ===
         0
     ) {
-      return [];
+      return {
+        attachments: [],
+        legacyAttachmentCount: 0,
+        attachmentLoadStatus: "complete",
+        attachmentLoadError: false
+      };
     }
 
 
@@ -209844,13 +210258,21 @@ if (
         : [];
 
 
-    return attachments
-      .map(
-        normalizeShiftLogRealAttachment
-      )
-      .filter(
-        Boolean
-      );
+    const normalizedAttachments = attachments
+      .map(normalizeShiftLogRealAttachment)
+      .filter(Boolean);
+    const incomplete =
+      result.attachmentLoadStatus === "partial" ||
+      result.attachmentLoadError === true;
+
+    return {
+      attachments: normalizedAttachments,
+      legacyAttachmentCount: incomplete
+        ? Math.max(normalizedAttachments.length, Number(result.legacyAttachmentCount) || 0)
+        : normalizedAttachments.length,
+      attachmentLoadStatus: incomplete ? "partial" : "complete",
+      attachmentLoadError: incomplete
+    };
   }
 
 
@@ -209978,11 +210400,12 @@ if (
 
 
       try {
-        const attachments =
+        const attachmentResult =
           await uploadShiftLogRealAttachments(
             savedLog.id,
             pendingFiles
           );
+        const attachments = attachmentResult.attachments;
 
 
         /*
@@ -209996,8 +210419,7 @@ if (
         const updatedLog = {
           ...savedLog,
 
-          attachments:
-            attachments
+          ...attachmentResult
         };
 
 
@@ -210066,7 +210488,7 @@ if (
           typeof closeLogEditor ===
             "function"
         ) {
-          closeLogEditor();
+          closeLogEditor({ afterSave: true });
         }
 
 
@@ -211359,6 +211781,16 @@ window
       ).trim();
 
 
+    if (
+      attachment.isLegacy === true ||
+      String(attachment.source || "").trim().toLowerCase() === "legacy" ||
+      storageType.toLowerCase() === "legacy" ||
+      attachmentUrl.includes("/api/legacy-attachment")
+    ) {
+      return false;
+    }
+
+
     return (
       storageType ===
         "shift-log-r2" ||
@@ -211896,6 +212328,25 @@ window
     메모리에 있는 업무일지 첨부정보도 갱신
   ====================================================== */
 
+  function getSyncedShiftLogAttachmentCount(log, nextAttachments) {
+    if (
+      log.attachmentLoadStatus !== "partial" &&
+      log.attachmentLoadError !== true
+    ) {
+      return nextAttachments.length;
+    }
+
+    const previousKnownCount = Array.isArray(log.attachments)
+      ? log.attachments.filter(Boolean).length
+      : 0;
+    const removedCount = Math.max(0, previousKnownCount - nextAttachments.length);
+    return Math.max(
+      nextAttachments.length,
+      (Number(log.legacyAttachmentCount) || 0) - removedCount
+    );
+  }
+
+
   function syncSavedAttachmentsToLogState() {
     const logId =
       getCurrentEditingShiftLogId();
@@ -211953,7 +212404,10 @@ window
               ...log,
 
               attachments:
-                nextAttachments
+                nextAttachments,
+
+              legacyAttachmentCount:
+                getSyncedShiftLogAttachmentCount(log, nextAttachments)
             };
           }
         );
@@ -211989,7 +212443,10 @@ window
               ...log,
 
               attachments:
-                nextAttachments
+                nextAttachments,
+
+              legacyAttachmentCount:
+                getSyncedShiftLogAttachmentCount(log, nextAttachments)
             };
           }
         );
@@ -212045,6 +212502,12 @@ window
         "삭제할 첨부파일을 찾을 수 없습니다."
       );
 
+      return;
+    }
+
+
+    if (!isEditableShiftLogR2Attachment(targetAttachment)) {
+      showToast("과거 업무일지 첨부파일은 여기서 삭제할 수 없습니다.");
       return;
     }
 
@@ -214528,10 +214991,10 @@ function renderTeamApprovalCard(
   };
 
   const SHIFT_ORDER = {
-    DS: 1,
+    DS: 3,
     D: 1,
     A: 2,
-    NS: 3,
+    NS: 1,
     N: 3
   };
 
@@ -215532,7 +215995,7 @@ function renderTeamApprovalCard(
     조회 결과 정렬
 
     2교대:
-    DS → NS
+    NS → DS
 
     3교대:
     D → A → N
@@ -225358,6 +225821,9 @@ function removeDisplayedOverrides() {
                 entry
               ) ||
               entry;
+            if (window.GSDiaryVBeltConfirm) {
+              entry.vBeltReplacement = window.GSDiaryVBeltConfirm.copyNormalizedAnnotation(rawEntry, entry);
+            }
           }
 
           entry.content =
@@ -229699,11 +230165,12 @@ function initializeLimestoneSlipCameraPicker() {
         .toLowerCase();
 
 
-    return limestoneSourceStatus ===
+    return !forceRefresh && (
+      limestoneSourceStatus ===
       "complete" ||
       hasBulkCompleteStatus([
         "efficiencyMorningMeetingAutoLimestoneStatus"
-      ])
+      ]))
       ? true
       : result;
   }
@@ -230022,6 +230489,7 @@ function initializeLimestoneSlipCameraPicker() {
           result ===
             undefined
         ) &&
+        !forceRefresh &&
         hasBulkSourceCompleteStatus(
           item
         )
@@ -230079,7 +230547,10 @@ function initializeLimestoneSlipCameraPicker() {
   /*
    * MORNING_MEETING_OIS_SERIAL_LANE_V1_R2A_V23
    *
-   * Shared Morning Meeting OIS work uses one serial lane.
+   * MORNING_MEETING_OIS_PARALLEL_FOUR_V1
+   * Frontend saved-value reads and request creation use up to four workers.
+   * A compatible Agent isolates the actual OIS work in separate contexts;
+   * older Agents can keep processing these same queued requests serially.
    *
    * OIS:
    *   water
@@ -230088,8 +230559,8 @@ function initializeLimestoneSlipCameraPicker() {
    *   silo-level
    *   daily-data
    *
-   * daily-data is the retained compatibility key and currently
-   * routes to the Steam/OIS status loader.
+   * daily-data is retained only as a compatibility key. The current bulk
+   * item list excludes steam; the all-query coordinator starts it separately.
    *
    * SMP and Weather remain parallel.
    */
@@ -230142,76 +230613,44 @@ function initializeLimestoneSlipCameraPicker() {
         )
       );
 
-    /*
-     * Shared OIS lane:
-     * concurrency = 1
+    /* MORNING_MEETING_NORMAL_OIS_PREQUEUE_V1
+     * Each source applies its own result before its promise settles. Do not
+     * wait for the whole group to refresh completion controls. The legacy
+     * daily-data compatibility item shares the same four-worker limit.
      */
-    const oisResults =
-      [];
-
-    for (
-      const item
-      of oisItems
-    ) {
-      const key =
-        String(
-          item?.key ||
-          "unknown"
-        );
-
-      const startedAt =
-        Date.now();
-
-      console.info?.(
-        "[MORNING OIS R2A V2.3] START",
-        key
-      );
-
-      try {
-
-        const value =
-          await runBulkLookupItem(
-            item,
-            button
-          );
-
-        oisResults.push({
-          status:
-            "fulfilled",
-          value
-        });
-
-        console.info?.(
-          "[MORNING OIS R2A V2.3] DONE",
-          key,
-          Date.now() -
-            startedAt,
-          "ms"
-        );
-
-      } catch (
-        reason
-      ) {
-
-        oisResults.push({
-          status:
-            "rejected",
-          reason
-        });
-
-        console.warn(
-          "[MORNING OIS R2A V2.3] FAILED",
-          key,
-          Date.now() -
-            startedAt,
-          "ms",
-          reason
-        );
-      }
-    }
-
-    const parallelResults =
-      await parallelPromise;
+    const runDate = getBulkCurrentBaseDate();
+    const runSession = String(getShiftLogSessionToken() || "");
+    const oisResults = new Array(oisItems.length);
+    let nextOisIndex = 0;
+    const oisPromise = Promise.all(
+      Array.from({ length: Math.min(4, oisItems.length) }, async () => {
+        while (nextOisIndex < oisItems.length) {
+          const index = nextOisIndex++;
+          const item = oisItems[index];
+          const key = String(item?.key || "unknown");
+          const startedAt = Date.now();
+          try {
+            if (getBulkCurrentBaseDate() !== runDate ||
+                String(getShiftLogSessionToken() || "") !== runSession) {
+              throw new Error("기준일 또는 로그인 상태가 변경되어 다음 자료 조회를 시작하지 않았습니다.");
+            }
+            console.info?.("[MORNING OIS PARALLEL FOUR V1] START", key);
+            const value = await runBulkLookupItem(item, button);
+            console.info?.("[MORNING OIS PARALLEL FOUR V1] DONE", key, Date.now() - startedAt, "ms");
+            oisResults[index] = { status: "fulfilled", value };
+          } catch (reason) {
+            console.warn?.("[MORNING OIS PARALLEL FOUR V1] FAILED", key, Date.now() - startedAt, "ms", reason);
+            oisResults[index] = { status: "rejected", reason };
+          } finally {
+            scheduleSync();
+          }
+        }
+      })
+    ).then(() => oisResults);
+    const [, parallelResults] = await Promise.all([
+      oisPromise,
+      parallelPromise
+    ]);
 
     const resultByKey =
       new Map();
@@ -232245,6 +232684,8 @@ async function loadFoldersBeforeAnalysis() {
     };
   }
 
+  const sourceState = window.efficiencyMorningMeetingUploadState;
+  const sourceRevision = Number(sourceState?.coalFilesRevision || 0);
   loading =
     true;
 
@@ -232314,6 +232755,8 @@ async function loadFoldersBeforeAnalysis() {
           continue;
         }
 
+        // A folder reload must not restore a file explicitly excluded this session.
+        if (config.key === "coal" && window.isEfficiencyMorningMeetingCoalLogFileExcluded?.(file)) continue;
         selectedFiles.set(
           config.key,
           file
@@ -232340,6 +232783,10 @@ async function loadFoldersBeforeAnalysis() {
       }
     }
 
+    if (window.efficiencyMorningMeetingUploadState !== sourceState ||
+        Number(sourceState?.coalFilesRevision || 0) !== sourceRevision) {
+      return {canContinue: false, loadedCount: 0, failures: []};
+    }
     if (
       selectedFiles.size >
         0
@@ -249265,6 +249712,7 @@ if (
               "",
 
             content,
+            vBeltReplacement: window.GSDiaryVBeltConfirm?.resetCopiedAnnotation(sourceEntry, content),
 
             importedFromRole:
               "파트장",
@@ -249649,12 +250097,9 @@ if (
   ];
 
 
-  let activeEditorSection =
-    null;
-
-
-  let editingEntryIndex =
-    -1;
+  const contextDrafts = new Map();
+  let activeDraft = null;
+  let draftShelf = null;
 
 
   const originalStartLogEntryEdit =
@@ -249743,83 +250188,24 @@ if (
   }
 
 
-  function normalizeTime(
-    value
-  ) {
-    const raw =
-      String(
-        value ||
-        ""
-      ).trim();
+  function isTimedContextSection(type) {
+    return type === SECTION_TYPES.ISSUE || type === SECTION_TYPES.HANDOVER;
+  }
 
+  function normalizeTimedContextBody(text) {
+    // Dates and malformed times can be literal work text.
+    return /^\d{2,4}[:：-]\d/.test(text) ? text : normalizeContent(text);
+  }
 
-    if (
-      !raw
-    ) {
-      return "";
+  function splitContextEntryText(value, previousTime = "") {
+    const text = String(value || "").replace(/\r\n?/g, "\n").trim();
+    const storedTime = String(previousTime || "").trim();
+    if (storedTime && (text === storedTime || text.startsWith(storedTime + " "))) {
+      return { time: storedTime, content: text.slice(storedTime.length).trim() };
     }
 
-
-    /*
-      단일 3~4자리 숫자만 입력한 경우
-      HH:MM으로 편의 변환한다.
-
-      예:
-      800  → 08:00
-      1545 → 15:45
-
-      그 외 여러 시간·범위 입력은 그대로 보존한다.
-    */
-    if (
-      /^\d{3,4}$/.test(
-        raw
-      )
-    ) {
-      const padded =
-        raw.padStart(
-          4,
-          "0"
-        );
-
-
-      const hour =
-        Number(
-          padded.slice(
-            0,
-            2
-          )
-        );
-
-
-      const minute =
-        Number(
-          padded.slice(
-            2
-          )
-        );
-
-
-      if (
-        hour >= 0 &&
-        hour <= 23 &&
-        minute >= 0 &&
-        minute <= 59
-      ) {
-        return (
-          padded.slice(
-            0,
-            2
-          ) +
-          ":" +
-          padded.slice(
-            2
-          )
-        );
-      }
-    }
-
-
-    return raw;
+    const parsed = parseLeadingLogTimeExpression(text);
+    return { time: parsed.timeText, content: parsed.content };
   }
 
 
@@ -250087,56 +250473,130 @@ if (
   }
 
 
-  function closeActiveEditor(
-    options = {}
-  ) {
-    const {
-      resetEditing =
-        true
-    } = options;
-
-
-    document
-      .querySelectorAll(
-        ".section-context-entry-editor"
+  function snapshotContextEntry(editor) {
+    return JSON.stringify(
+      Array.from(editor.querySelectorAll("input, select, textarea"), field =>
+        field.type === "checkbox" ? field.checked : field.value
       )
-      .forEach(
-        editor => {
-          editor.remove();
-        }
-      );
+    );
+  }
 
+  function hasDraftChanges(draft) {
+    return Boolean(draft && snapshotContextEntry(draft.editor) !== draft.initialValues);
+  }
 
-    document
-      .querySelectorAll(
-        ".section-context-entry-enabled.is-context-entry-open"
-      )
-      .forEach(
-        section => {
-          section.classList.remove(
-            "is-context-entry-open"
-          );
-        }
-      );
-
-
-    activeEditorSection =
-      null;
-
-
-    if (
-      resetEditing
-    ) {
-      editingEntryIndex =
-        -1;
-
-      if (
-        appState
-      ) {
-        appState.editingEntryIndex =
-          -1;
-      }
+  function findPendingDraft() {
+    if (hasDraftChanges(activeDraft)) {
+      return activeDraft;
     }
+    return Array.from(contextDrafts.values()).find(hasDraftChanges);
+  }
+
+  function getDraftEntryIndex(draft) {
+    const entry = draft.entry;
+    const entries = appState.editorEntries;
+    if (!entry || !Array.isArray(entries)) {
+      return -1;
+    }
+
+    const originalIndex = entries.indexOf(entry);
+    if (originalIndex >= 0 || !entry.id) {
+      return originalIndex;
+    }
+
+    const matchingEntries = entries.filter(candidate => candidate?.id === entry.id);
+    if (matchingEntries.length === 1 && JSON.stringify(matchingEntries[0]) === JSON.stringify(entry)) {
+      return entries.indexOf(matchingEntries[0]);
+    }
+    return -1;
+  }
+
+  function isContextEntryLocked() {
+    return elements.logEditorForm?.matches(".is-approval-requested, .is-leader-approved");
+  }
+
+  function focusContextEditor(draft) {
+    window.requestAnimationFrame(() => {
+      if (activeDraft === draft) {
+        draft.editor.querySelector(".section-context-entry-content")?.focus();
+      }
+    });
+  }
+
+  function closeActiveEditor({ preserveDraft = false, restoreFocus = false } = {}) {
+    if (!activeDraft) {
+      return;
+    }
+
+    const { section, editor, type } = activeDraft;
+    if (preserveDraft && hasDraftChanges(activeDraft)) {
+      if (!draftShelf) {
+        // Keep in-flight V-Belt catalog updates connected, outside the log form.
+        draftShelf = document.createElement("div");
+        draftShelf.hidden = true;
+        elements.logEditorModal.appendChild(draftShelf);
+      }
+      draftShelf.appendChild(editor);
+    } else {
+      editor.remove();
+      contextDrafts.delete(type);
+    }
+
+    section.classList.remove("is-context-entry-open");
+    activeDraft = null;
+    appState.editingEntryIndex = -1;
+
+    if (restoreFocus) {
+      const addButton = section.querySelector(".section-context-inline-add-button:not([hidden])")
+        || getSectionHeader(section)?.querySelector(".section-context-add-button:not([hidden])");
+      addButton?.focus();
+    }
+  }
+
+  function clearContextDrafts() {
+    closeActiveEditor();
+    draftShelf?.remove();
+    draftShelf = null;
+    contextDrafts.clear();
+  }
+
+  function activateContextDraft(draft, definition, insertPoint) {
+    if (activeDraft !== draft) {
+      closeActiveEditor({ preserveDraft: true });
+      draft.section = definition.section;
+      insertPoint.insertAdjacentElement("beforebegin", draft.editor);
+      if (draft.initialValues === null) {
+        const readContent = isTimedContextSection(draft.type)
+          ? value => splitContextEntryText(value, draft.entry?.time).content
+          : undefined;
+        window.GSDiaryVBeltConfirm?.mountEditor(draft.editor, draft.entry, undefined, readContent);
+        draft.initialValues = snapshotContextEntry(draft.editor);
+      }
+      draft.section.classList.add("is-context-entry-open");
+      activeDraft = draft;
+      appState.editingEntryIndex = getDraftEntryIndex(draft);
+    }
+    focusContextEditor(draft);
+  }
+
+  function blockDiarySaveForDraft() {
+    const draft = findPendingDraft();
+    if (!draft) {
+      return false;
+    }
+
+    const definition = getDefinitionByType(draft.type);
+    const insertPoint = getSectionInsertPoint(definition?.section);
+    if (isContextEntryLocked()) {
+      showToast("작성 중인 항목이 있습니다. 결재 잠금이 해제되면 이어서 작성할 수 있습니다.");
+    } else if (insertPoint && definition.isAvailable()) {
+      activateContextDraft(draft, definition, insertPoint);
+      const action = draft.entry ? "수정 완료" : "＋ 추가";
+      showToast(`${definition.title}에서 ${action} 또는 취소를 누른 뒤 다시 시도해 주세요.`);
+    } else {
+      showToast("작성 중인 지시사항이 있습니다. 파트장 보직에서 입력을 마무리해 주세요.");
+    }
+    return true;
   }
 
 
@@ -250211,19 +250671,11 @@ if (
     const sectionType =
       definition.type;
 
-
-    const content =
-      normalizeContent(
-        existingEntry?.content ||
-        ""
-      );
-
-
-    const time =
-      String(
-        existingEntry?.time ||
-        ""
-      ).trim();
+    const hasTime = isTimedContextSection(sectionType);
+    const existingContent = String(existingEntry?.content || "").trim();
+    const time = hasTime ? String(existingEntry?.time || "").trim() : "";
+    const body = hasTime ? normalizeTimedContextBody(existingContent) : normalizeContent(existingContent);
+    const content = [time, body].filter(Boolean).join(" ");
 
 
     const issueCategory =
@@ -250251,15 +250703,6 @@ if (
     const isHandover =
       sectionType ===
       SECTION_TYPES.HANDOVER;
-
-
-    const hasTime =
-      [
-        SECTION_TYPES.ISSUE,
-        SECTION_TYPES.HANDOVER
-      ].includes(
-        sectionType
-      );
 
 
     const existingHandoverCategory =
@@ -250398,26 +250841,13 @@ if (
       hasTime
         ? `
           <div class="section-context-entry-time-group">
-
-            <label class="section-context-entry-field section-context-entry-field--time">
-              <span>시간</span>
-
-              <input
-                type="text"
-                class="section-context-entry-time"
-                value="${typeof escapeHtml === "function" ? escapeHtml(time) : time}"
-                placeholder="예: 08:00"
-                autocomplete="off"
-              />
-            </label>
-
             <button
               type="button"
               class="section-context-entry-now"
+              title="내용 앞에 현재시간 입력"
             >
               현재시간
             </button>
-
           </div>
         `
         : "";
@@ -250479,11 +250909,12 @@ if (
                 ? 3
                 : 4
             }"
-            placeholder="${definition.title} 내용을 입력하세요."
+            placeholder="${hasTime ? "0857 또는 08:57 뒤에 내용 입력" : `${definition.title} 내용을 입력하세요.`}"
           >${typeof escapeHtml === "function" ? escapeHtml(content) : content}</textarea>
 
         </label>
 
+        ${window.GSDiaryVBeltConfirm?.editorHtml() || ""}
 
         <div class="section-context-entry-editor__actions">
 
@@ -250514,9 +250945,12 @@ if (
 
   function openSectionEditor(
     definition,
-    existingEntry = null,
-    entryIndex = -1
+    existingEntry = null
   ) {
+    if (isContextEntryLocked()) {
+      return;
+    }
+
     if (
       !definition?.section ||
       !definition.isAvailable()
@@ -250551,87 +250985,41 @@ if (
     }
 
 
-    if (
-      activeEditorSection ===
-        definition.section &&
-      !existingEntry
-    ) {
-      closeActiveEditor();
-
+    let draft = contextDrafts.get(definition.type);
+    if (draft && draft === activeDraft && !existingEntry) {
+      closeActiveEditor({ preserveDraft: true, restoreFocus: true });
       return;
     }
 
-
-    closeActiveEditor({
-      resetEditing:
-        false
-    });
-
-
-    editingEntryIndex =
-      Number.isInteger(
-        entryIndex
-      )
-        ? entryIndex
-        : -1;
-
-
     if (
-      appState
+      draft &&
+      existingEntry &&
+      draft.entry !== existingEntry &&
+      appState.editorEntries?.[getDraftEntryIndex(draft)] !== existingEntry
     ) {
-      appState.editingEntryIndex =
-        editingEntryIndex;
-    }
-
-
-    const wrapper =
-      document.createElement(
-        "div"
-      );
-
-
-    wrapper.innerHTML =
-      createEditorHtml(
-        definition,
-        existingEntry
-      ).trim();
-
-
-    const editor =
-      wrapper.firstElementChild;
-
-
-    if (
-      !editor
-    ) {
-      return;
-    }
-
-
-    insertPoint.insertAdjacentElement(
-      "beforebegin",
-      editor
-    );
-
-
-    definition.section.classList.add(
-      "is-context-entry-open"
-    );
-
-
-    activeEditorSection =
-      definition.section;
-
-
-    window.requestAnimationFrame(
-      () => {
-        editor
-          .querySelector(
-            ".section-context-entry-content"
-          )
-          ?.focus();
+      if (hasDraftChanges(draft)) {
+        activateContextDraft(draft, definition, insertPoint);
+        showToast(`${definition.title}의 작성 중인 항목을 먼저 마무리해 주세요.`);
+        return;
       }
-    );
+      if (draft === activeDraft) {
+        closeActiveEditor();
+      }
+      draft = null;
+    }
+
+    if (!draft) {
+      const wrapper = document.createElement("div");
+      wrapper.innerHTML = createEditorHtml(definition, existingEntry).trim();
+      const editor = wrapper.firstElementChild;
+      if (!editor) {
+        return;
+      }
+      draft = { editor, type: definition.type, entry: existingEntry, initialValues: null };
+      contextDrafts.set(definition.type, draft);
+    }
+
+    activateContextDraft(draft, definition, insertPoint);
   }
 
 
@@ -250648,13 +251036,13 @@ if (
       getCurrentAuthor();
 
 
-    const content =
-      normalizeContent(
-        editor.querySelector(
-          ".section-context-entry-content"
-        )?.value ||
-        ""
-      );
+    const contentInput = editor.querySelector(".section-context-entry-content");
+    const hasTime = isTimedContextSection(definition.type);
+    const rawContent = contentInput?.value || "";
+    const { time, content: body } = hasTime
+      ? splitContextEntryText(rawContent, previousEntry?.time)
+      : { time: "", content: rawContent };
+    const content = hasTime ? normalizeTimedContextBody(body) : normalizeContent(body);
 
 
     if (
@@ -250665,11 +251053,7 @@ if (
       );
 
 
-      editor
-        .querySelector(
-          ".section-context-entry-content"
-        )
-        ?.focus();
+      contentInput?.focus();
 
 
       return null;
@@ -250678,10 +251062,6 @@ if (
 
     let category =
       "인계사항";
-
-
-    let time =
-      "";
 
 
     if (
@@ -250710,14 +251090,6 @@ if (
           : "TM 발행";
 
 
-      time =
-        normalizeTime(
-          editor.querySelector(
-            ".section-context-entry-time"
-          )?.value ||
-          ""
-        );
-
     } else if (
       definition.type ===
         SECTION_TYPES.HANDOVER
@@ -250744,14 +251116,6 @@ if (
           : "인계사항";
 
 
-      time =
-        normalizeTime(
-          editor.querySelector(
-            ".section-context-entry-time"
-          )?.value ||
-          ""
-        );
-
     } else if (
       definition.type ===
         SECTION_TYPES.INSTRUCTION
@@ -250771,15 +251135,9 @@ if (
       category =
         "지시사항";
 
-      time =
-        "";
-
     } else {
       category =
         "비고";
-
-      time =
-        "";
     }
 
 
@@ -250787,6 +251145,8 @@ if (
       currentRole ===
       "파트장";
 
+    const vBeltConfirmation = window.GSDiaryVBeltConfirm?.readEditor(editor, content, previousEntry);
+    if (vBeltConfirmation?.ok === false) return null;
 
     return {
       ...(
@@ -250848,6 +251208,9 @@ if (
             ),
 
       content,
+      vBeltReplacement: vBeltConfirmation
+        ? vBeltConfirmation.annotation
+        : previousEntry?.vBeltReplacement,
 
       attachmentName:
         String(
@@ -250917,6 +251280,10 @@ if (
     definition,
     editor
   ) {
+    if (activeDraft?.editor !== editor || isContextEntryLocked()) {
+      return;
+    }
+
     if (
       !Array.isArray(
         appState.editorEntries
@@ -250927,25 +251294,13 @@ if (
     }
 
 
-    const isEditing =
-      Number.isInteger(
-        editingEntryIndex
-      ) &&
-      editingEntryIndex >=
-        0 &&
-      Boolean(
-        appState.editorEntries[
-          editingEntryIndex
-        ]
-      );
-
-
-    const previousEntry =
-      isEditing
-        ? appState.editorEntries[
-            editingEntryIndex
-          ]
-        : null;
+    const editingEntryIndex = getDraftEntryIndex(activeDraft);
+    const isEditing = Boolean(activeDraft.entry);
+    if (isEditing && editingEntryIndex < 0) {
+      showToast("원래 항목을 찾을 수 없습니다. 수정을 취소한 뒤 다시 확인해 주세요.");
+      return;
+    }
+    const previousEntry = isEditing ? appState.editorEntries[editingEntryIndex] : null;
 
 
     const entry =
@@ -250979,11 +251334,7 @@ if (
     }
 
 
-    editingEntryIndex =
-      -1;
-
-    appState.editingEntryIndex =
-      -1;
+    closeActiveEditor({ restoreFocus: true });
 
 
     if (
@@ -251000,9 +251351,6 @@ if (
     ) {
       renderLogEntryTable();
     }
-
-
-    closeActiveEditor();
 
 
     showToast(
@@ -251267,11 +251615,10 @@ if (
     if (
       getCurrentRole() !==
         "파트장" &&
-      activeEditorSection?.dataset
-        ?.contextEntryType ===
+      activeDraft?.type ===
         SECTION_TYPES.INSTRUCTION
     ) {
-      closeActiveEditor();
+      closeActiveEditor({ preserveDraft: true });
     }
   }
 
@@ -251354,9 +251701,7 @@ if (
       );
 
 
-    if (
-      !editor
-    ) {
+    if (activeDraft?.editor !== editor) {
       return;
     }
 
@@ -251368,7 +251713,7 @@ if (
     ) {
       event.preventDefault();
 
-      closeActiveEditor();
+      closeActiveEditor({ restoreFocus: true });
 
       return;
     }
@@ -251382,19 +251727,16 @@ if (
       event.preventDefault();
 
 
-      const timeInput =
-        editor.querySelector(
-          ".section-context-entry-time"
-        );
-
-
-      if (
-        timeInput
-      ) {
-        timeInput.value =
-          getCurrentTimeText();
-
-        timeInput.focus();
+      const contentInput = editor.querySelector(".section-context-entry-content");
+      if (contentInput) {
+        const { content } = splitContextEntryText(contentInput.value, activeDraft.entry?.time);
+        const nextValue = `${getCurrentTimeText()} ${content}`;
+        if (contentInput.value !== nextValue) {
+          contentInput.value = nextValue;
+          contentInput.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        contentInput.focus();
+        contentInput.setSelectionRange(nextValue.length, nextValue.length);
       }
 
 
@@ -251456,9 +251798,7 @@ if (
       );
 
 
-    if (
-      !editor
-    ) {
+    if (activeDraft?.editor !== editor || event.isComposing || event.keyCode === 229) {
       return;
     }
 
@@ -251469,7 +251809,7 @@ if (
     ) {
       event.preventDefault();
 
-      closeActiveEditor();
+      closeActiveEditor({ preserveDraft: true, restoreFocus: true });
 
       return;
     }
@@ -251481,10 +251821,7 @@ if (
       !(
         event.ctrlKey ||
         event.metaKey
-      ) ||
-      event.isComposing ||
-      event.keyCode ===
-        229
+      )
     ) {
       return;
     }
@@ -251568,8 +251905,7 @@ if (
 
         openSectionEditor(
           definition,
-          entry,
-          entryIndex
+          entry
         );
       };
   }
@@ -251634,6 +251970,32 @@ if (
     "keydown",
     handleContextEditorKeydown
   );
+
+  diaryContextEntryDrafts = {
+    hasPending: () => Boolean(findPendingDraft()),
+    clear: clearContextDrafts,
+    blockSave: blockDiarySaveForDraft
+  };
+
+  const diaryModal = elements.logEditorModal;
+  diaryModal?.addEventListener("click", event => {
+    const action = event.target instanceof Element ? event.target.closest("button") : null;
+    if (
+      action?.matches("#saveDraftButton, #leaderDraftSaveButton, #leaderApprovalCompleteButton, #requestApprovalButton") &&
+      action.dataset.memberApprovalAction !== "cancel" &&
+      blockDiarySaveForDraft()
+    ) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+
+  diaryModal?.addEventListener("submit", event => {
+    if (event.target === elements.logEditorForm && blockDiarySaveForDraft()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
 
 
   document.addEventListener(
@@ -252895,10 +253257,7 @@ if (
   Final auto-grow behavior for dynamically created
   textarea.section-context-entry-content.
 
-  Handover placeholder:
-  "Add a handover item. (Ctrl + Enter to add)"
-  is emitted in Korean through Unicode escapes so this
-  patch remains safe in Windows PowerShell 5.1.
+  Handover placeholder shows a time example and the shortcut.
 ========================================================= */
 
 (function installSectionContextEntryAutogrowV2() {
@@ -252919,7 +253278,7 @@ if (
     38;
 
   const HANDOVER_PLACEHOLDER =
-    "\uC778\uACC4\uC0AC\uD56D\uC744 \uCD94\uAC00\uD558\uC138\uC694. (Ctrl + Enter\uB97C \uB20C\uB7EC \uCD94\uAC00)";
+    "0857 \uB610\uB294 08:57 \uB4A4\uC5D0 \uB0B4\uC6A9 \uC785\uB825 (Ctrl + Enter\uB85C \uCD94\uAC00)";
 
   let scheduledFrameId =
     0;

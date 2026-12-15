@@ -152,9 +152,9 @@
     }
     const duty = payload.sourceLog;
     if (duty !== null && (!duty || typeof duty.id !== 'string' || !duty.id || !Number.isSafeInteger(duty.revision) || duty.revision < 1)) {
-      throw new Error('TO 담당 업무일지 정보를 확인하지 못했습니다.');
+      throw new Error('전력 입력 권한 정보를 확인하지 못했습니다.');
     }
-    if (payload.canEdit && !duty) throw new Error('TO 담당자를 확인하지 못했습니다.');
+    if (payload.canEdit && !duty) throw new Error('전력 입력 담당자를 확인하지 못했습니다.');
     if (Object.hasOwn(payload, 'capabilities') && (!payload.capabilities ||
         typeof payload.capabilities !== 'object' || Array.isArray(payload.capabilities) ||
         typeof payload.capabilities.partialValues !== 'boolean' || typeof payload.capabilities.clearFields !== 'boolean')) {
@@ -298,6 +298,7 @@
     const ownGeneration = generation, ownSession = session, controller = new AbortController();
     const previous = entry?.payload?.item ? entry.payload : null;
     cache.set(date, {status: 'loading', ...(previous ? {payload: previous, at: entry.at} : {})});
+    queueUI();
     const job = {controller, promise: null};
     job.promise = request(date, {controller}).then(payload => {
       checkSession();
@@ -327,36 +328,52 @@
     uiQueued = true; queueMicrotask(() => { uiQueued = false; syncCard(); });
   }
   function paintInputButton(button, entry, eligible) {
-    // TO_POWER_READONLY_VIEW_V1
+    // TO_POWER_DUTY_VISIBLE_V1: availability and saved status are independent
+    // of edit permission. An unsuccessful read must leave an explicit retry.
     const ready = eligible && entry?.status === 'ready';
     const checking = eligible && (!entry || entry.status === 'loading');
+    const failed = eligible && entry?.status === 'error';
+    const payload = eligible ? entry?.payload : null;
     const editable = ready && entry.payload?.canEdit === true;
-    const readOnly = ready && !editable;
-    const count = ready ? enteredCount(entry.payload?.item?.values) : 0;
+    const readOnly = payload?.canEdit === false;
+    const count = enteredCount(payload?.item?.values);
     const complete = count === FIELDS.length;
-    // TO_POWER_READONLY_NEUTRAL_BUTTON_V3
-    setHidden(button, !(ready || checking));
+    const savedStatus = complete ? '✓ 입력 완료' : `일부 입력 ${count}/4`;
+    setHidden(button, !eligible);
     button.disabled = checking;
     button.classList.toggle('is-readonly', readOnly);
-    button.classList.toggle('is-pending', editable && !complete);
-    button.classList.toggle('is-complete', editable && complete);
+    button.classList.toggle('is-pending', Boolean(payload) && !complete);
+    button.classList.toggle('is-complete', complete);
     button.classList.toggle('is-checking', checking);
+    button.classList.toggle('is-error', failed);
     if (checking) button.setAttribute('aria-busy', 'true');
     else button.removeAttribute('aria-busy');
-    if (checking) {
+    if (failed) {
+      setText(button, count > 0
+        ? `마지막 저장 · ${savedStatus} · 확인 실패 · 재시도`
+        : '전력 확인 실패 · 재시도');
+      button.title = (entry.error || '전력 저장자료를 확인하지 못했습니다.') + (count > 0
+        ? ' 마지막 확인된 저장값입니다. 클릭하여 권한과 최신 저장자료를 다시 확인해 주세요.'
+        : ' 클릭하여 권한과 저장자료를 다시 확인해 주세요.');
+    } else if (checking && count > 0) {
+      setText(button, `마지막 저장 · ${savedStatus} · 확인 중…`);
+      button.title = '마지막 확인된 저장값입니다. 권한과 최신 전력 입력 여부를 다시 확인하고 있습니다.';
+    } else if (checking) {
       setText(button, '확인 중…');
       button.title = '저장된 전력 입력 여부를 확인하고 있습니다.';
-    } else if (readOnly) {
-      setText(button, count > 0 && !complete ? `전력 확인 · 일부 입력 ${count}/4` : '전력 확인');
-      button.title = complete
-        ? 'TO가 저장한 전력 실적 확인 (읽기 전용)'
-        : 'TO 전력 실적 확인 (읽기 전용)';
     } else if (complete) {
       setText(button, '✓ 입력 완료');
-      button.title = '전력 입력 완료 · 클릭하여 저장값 확인/수정';
+      button.title = editable
+        ? '전력 입력 완료 · 클릭하여 저장값 확인/수정'
+        : 'TO 전력 입력 완료 · 클릭하여 저장값 확인 (읽기 전용)';
     } else if (count > 0) {
       setText(button, `일부 입력 ${count}/4`);
-      button.title = `전력 ${count}/4개 항목 저장 · 클릭하여 미입력 항목 추가`;
+      button.title = editable
+        ? `전력 ${count}/4개 항목 저장 · 클릭하여 미입력 항목 추가`
+        : `TO 전력 ${count}/4개 항목 저장 · 클릭하여 저장값 확인 (읽기 전용)`;
+    } else if (ready && readOnly) {
+      setText(button, '전력 미입력');
+      button.title = 'TO 전력 입력 대기 중 · 클릭하여 확인 (읽기 전용)';
     } else if (ready) {
       setText(button, '전력 입력');
       button.title = 'N/S TO 전력 실적 입력 (kWh)';
@@ -444,7 +461,7 @@
       /저장자료.*불러오기/.test(String(button.textContent || '').replace(/\s+/g, ' ').trim())
     );
     if (reloadButton) reloadButton.hidden = true;
-    setBusy(true); say('저장자료와 TO 담당자를 확인하고 있습니다.');
+    setBusy(true); say('저장자료와 전력 입력 권한을 확인하고 있습니다.');
     try {
       const payload = await load(state.date, true);
       if (state !== modalState || state.session !== checkSession()) return;
@@ -453,7 +470,7 @@
       setText(byId('toNightPowerTitle'), editable ? '전력 실적 입력' : '전력 실적 확인');
       setText(dialog.querySelector('.to-night-power-help'), editable
         ? inputHelp
-        : '읽기 전용 · N/S TO 담당자가 저장한 전력 실적입니다.');
+        : '읽기 전용 · N/S 전력 실적은 TO·BCO1·BCO2·TGO 보직에서 입력할 수 있습니다.');
       for (const [key] of FORM_FIELDS) {
         const input = form.elements.namedItem(key);
         const value = String(payload.item?.values[key] ?? '');
@@ -466,11 +483,11 @@
       }
       say(payload.item
         ? editable
-          ? `저장자료를 불러왔습니다. 입력자: ${payload.item.updatedBy || 'TO 담당자'}`
-          : `저장자료를 읽기 전용으로 불러왔습니다. 입력자: ${payload.item.updatedBy || 'TO 담당자'}`
+          ? `저장자료를 불러왔습니다. 입력자: ${payload.item.updatedBy || '담당자'}`
+          : `저장자료를 읽기 전용으로 불러왔습니다. 입력자: ${payload.item.updatedBy || '담당자'}`
         : editable
           ? '확인된 항목을 하나 이상 입력해 주세요. 미확인 값은 빈칸으로, 실제 사용량이 없으면 0으로 입력해 주세요.'
-          : '저장된 전력 자료가 없습니다. TO 담당자 입력 대기 중입니다.');
+          : '저장된 전력 자료가 없습니다. 담당자 입력 대기 중입니다.');
     } catch (error) { if (state === modalState) { state.payload = null; say(error.message, true); } }
     finally {
       setBusy(false);
@@ -645,7 +662,7 @@
       renderSolarCumulative(entry.payload);
       setText(byId(PREFIX + 'PowerDate'), date);
       badge(entry.status === 'error' ? '재조회 실패 · 마지막 저장값 유지' : '재확인 중 · 마지막 저장값 유지', entry.status === 'error' ? 'error' : 'loading');
-      card.title = `${date} N/S TO · ${entry.payload.item.updatedBy || 'TO 담당자'} · ${entry.payload.item.updatedAt || ''} · 마지막 저장값 (재확인 전)` + (entry.error ? ` · ${entry.error}` : '');
+      card.title = `${date} N/S TO · ${entry.payload.item.updatedBy || '담당자'} · ${entry.payload.item.updatedAt || ''} · 마지막 저장값 (재확인 전)` + (entry.error ? ` · ${entry.error}` : '');
       return;
     }
 
@@ -689,7 +706,7 @@
       setText(byId(PREFIX + 'PowerDate'), date);
       const count = enteredCount(entry.payload.item.values);
       badge(count === FIELDS.length ? 'TO 입력 완료' : `TO 일부 입력 ${count}/4`, count === FIELDS.length ? 'complete' : 'idle');
-      card.title = `${date} N/S TO · ${entry.payload.item.updatedBy || 'TO 담당자'} · ${entry.payload.item.updatedAt || ''} · kWh`;
+      card.title = `${date} N/S TO · ${entry.payload.item.updatedBy || '담당자'} · ${entry.payload.item.updatedAt || ''} · kWh`;
     } else {
       // A missing TO record does not delete an independent same-date saved card.
       const visibleDate = String(byId(PREFIX + 'PowerDate')?.textContent || '')

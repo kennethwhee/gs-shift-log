@@ -5,7 +5,7 @@ const modulePath='maintenance/limestone-usage-calculator.js';
 const source=fs.readFileSync(path.join(root,modulePath),'utf8').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n');
 const main=fs.readFileSync(path.join(root,'script.js'),'utf8');
 const index=fs.readFileSync(path.join(root,'index.html'),'utf8');
-const oldHash='ca5a50985126aaf7f1d86479934338bd8ef2d3136b69bbe5c741f9b81489f5bd';
+const installerHash='9e6e095f9c72bc5f851970b903390f99abc885aff3db0550213f0119f5b282a7';
 const call='(0, window.GSLimestoneUsageCalculator.install)();';
 const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
 const settle=async()=>{for(let i=0;i<8;i++)await Promise.resolve();};
@@ -62,9 +62,9 @@ function fill(h,{start1='',end1='',start2='',end2='',receipts={1:0,2:0}}){
   for(const [suffix,value]of Object.entries({OneStartStock:start1,OneEndStock:end1,TwoStartStock:start2,TwoEndStock:end2}))h.get('limestoneUsageUnit'+suffix).value=value;
   return h.get('limestoneUsageUnitOneStartStock').fire('input');
 }
-test('V16 installer function retains the exact reviewed V15 R2 source hash',()=>{
+test('V16 installer matches the reviewed per-unit zero floor revision',()=>{
   const h=harness();h.load();const body=vm.runInContext('GSLimestoneUsageCalculator.install.toString()',h.context);
-  assert.equal(hash(body),oldHash);assert.ok(Object.isFrozen(h.context.GSLimestoneUsageCalculator));
+  assert.equal(hash(body),installerHash);assert.ok(Object.isFrozen(h.context.GSLimestoneUsageCalculator));
 });
 test('definition alone has no DOM reads, listeners, initialization or requests',()=>{
   const h=harness();h.load();assert.equal(h.reads,0);assert.equal(h.events.length,0);assert.equal(h.requests.length,0);assert.equal(h.context.__limestoneUsageCalculatorFeatureInstalled,undefined);assert.equal(h.context.switchLimestoneSubview,undefined);
@@ -75,14 +75,16 @@ test('main has one indirect invocation, retains mobile helper, and removes only 
   assert.ok(main.indexOf(call)<main.indexOf('(0, window.GSEfficiencyDailyWorkExpandedMode.install)();'));
 });
 test('PC loader chain retains V14/V15 URLs and closedcards and adds the V16 definition before them',()=>{
-  const loaders=[...index.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>\s*<\/script>/g)];
+  // The diary module ships between the search script and main, outside the classic chain.
+  const loaders=[...index.matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>\s*<\/script>/g)]
+    .filter(([tag,src])=>!(tag.includes('type="module"') && src.startsWith('/maintenance/diary-vbelt-confirm-v1.js?')));
   const locate=p=>loaders.map((v,i)=>[v,i]).filter(([v])=>v[1].split('?')[0]===p);
   const a=locate(modulePath),b=locate('maintenance/efficiency-daily-work-expanded-mode.js'),c=locate('maintenance/shift-log-search-matched-items.js'),d=locate('script.js');
   for(const group of [a,b,c,d]){assert.equal(group.length,1);assert.match(group[0][0][0],/\sdefer(?:\s|>)/);assert.doesNotMatch(group[0][0][0],/\s(?:async|type)=?/);}
   assert.equal(a[0][1]+1,b[0][1]);assert.equal(b[0][1]+1,c[0][1]);assert.equal(c[0][1]+1,d[0][1]);
-  assert.equal(a[0][0][1],modulePath+'?v=20260927-structure-v16');
+  assert.equal(a[0][0][1],modulePath+'?v=20260927-structure-v16&amp;limestoneZero=20261213-v1');
   const u=new URL(d[0][0][1].replaceAll('&amp;','&'),'https://fixture.invalid/');
-  for(const[k,v]of Object.entries({v:'20260927-structure-v15',limestone:'20260925-v1',closedcards:'20260927-v1',structure16:'20260927-v1'}))assert.deepEqual(u.searchParams.getAll(k),[v]);
+  for(const[k,v]of Object.entries({v:'20260927-structure-v15',limestone:'20260925-v1',closedcards:'20260927-v1',structure16:'20260927-v1',limestoneZero:'20261213-v1'}))assert.deepEqual(u.searchParams.getAll(k),[v]);
 });
 test('mobile entry does not acquire the PC-only extracted definition',()=>{
   for(const rel of ['mobile-app/index.html','mobile/index.html','mobile-login.html']){const f=path.join(root,rel);if(fs.existsSync(f))assert.ok(!fs.readFileSync(f,'utf8').includes(modulePath));}
@@ -124,14 +126,18 @@ const numericCases=[
  ['nonfinite',{start1:'Infinity',end1:'0',start2:'0',end2:'0'},'-','0.00 ton','-',false],
  ['comma stock',{start1:' 1,000 ',end1:'100',start2:'0',end2:'0'},'900.00 ton','0.00 ton','900.00',false],
  ['truncation',{start1:'331.179',end1:'0',start2:'0',end2:'0'},'331.17 ton','0.00 ton','331.17',false],
- ['negative use',{start1:'0',end1:'10',start2:'0',end2:'0'},'-10.00 ton','0.00 ton','-10.00',true],
+ ['negative use',{start1:'0',end1:'10',start2:'0',end2:'0'},'0.00 ton','0.00 ton','0.00',false],
  ['one incomplete unit',{start1:'10',end1:'0',start2:'0',end2:''},'10.00 ton','-','-',false],
  ['independent receipts',{start1:'0',end1:'0',start2:'0',end2:'0',receipts:{1:1.25,2:2.5}},'1.25 ton','2.50 ton','3.75',false],
  ['legacy floating-point truncation',{start1:'10.12',end1:'0',start2:'0',end2:'0'},'10.11 ton','0.00 ton','10.11',false],
- ['negative truncation',{start1:'-1.239',end1:'0',start2:'0',end2:'0'},'-1.23 ton','0.00 ton','-1.23',true]
+ ['negative stock difference',{start1:'-1.239',end1:'0',start2:'0',end2:'0'},'0.00 ton','0.00 ton','0.00',false],
+ ['negative first unit cannot offset second',{start1:'30',end1:'36',start2:'20',end2:'10',receipts:{1:4,2:2.5}},'0.00 ton','12.50 ton','12.50',false],
+ ['negative second unit cannot offset first',{start1:'11',end1:'1',start2:'5',end2:'35'},'10.00 ton','0.00 ton','10.00',false],
+ ['both negative, including sub-cent',{start1:'1',end1:'1.001',start2:'10',end2:'40'},'0.00 ton','0.00 ton','0.00',false],
+ ['missing unit remains missing',{start1:'20',end1:'25',start2:'',end2:'1'},'0.00 ton','-','-',false]
 ];
-for(const [name,input,one,two,total,negative]of numericCases)test('original numeric/display behavior: '+name,async()=>{
-  const h=boot();await fill(h,input);assert.equal(h.get('limestoneUsageUnitOneUsage').textContent,one);assert.equal(h.get('limestoneUsageUnitTwoUsage').textContent,two);assert.equal(h.get('limestoneUsageTotalSummary').textContent,total);assert.equal(h.rows[0].classes.has('is-negative'),negative);
+for(const [name,input,one,two,total,negative]of numericCases)test('per-unit numeric/display behavior: '+name,async()=>{
+  const h=boot();await fill(h,input);assert.equal(h.get('limestoneUsageUnitOneUsage').textContent,one);assert.equal(h.get('limestoneUsageUnitTwoUsage').textContent,two);assert.equal(h.get('limestoneUsageTotalSummary').textContent,total);assert.equal(h.rows[0].classes.has('is-negative'),negative);assert.equal(h.rows[1].classes.has('is-negative'),false);
 });
 test('saved receipt setter rejects another date without overwriting current receipts',async()=>{
   const h=boot();await fill(h,{start1:'0',end1:'0',start2:'0',end2:'0',receipts:{1:3,2:5}});assert.equal(h.context.setLimestoneUsageSavedReceiptQuantities('2026-09-25',{1:999,2:999}),false);await h.get('limestoneUsageUnitOneStartStock').fire('change');assert.equal(h.get('limestoneUsageTotalSummary').textContent,'8.00');

@@ -159,11 +159,31 @@
     };
     const effective = closedEffectiveState(item, snapshot);
     const summary = effective.summary;
+    // Read provenance from this frozen close, rather than a later effective
+    // adjustment that may omit the original counter evidence. This describes
+    // saved values only; it never recalculates quantities or changes quality.
+    let calculationBasis = null;
+    try {
+      let basisApi = root?.CofiringCalculationBasisV1;
+      if (!basisApi && typeof module === 'object' && module.exports && typeof require === 'function') {
+        basisApi = require('./cofiring-calculation-basis-v1.js');
+      }
+      const original = snapshot.originalResult || snapshot.result;
+      if (basisApi?.describe && original?.period?.startLocal === period.startLocal &&
+          original?.period?.endLocal === period.endLocal &&
+          ['stepUnit', 'stepValue'].every(key => period[key] === undefined || original.period[key] === period[key])) {
+        // Server-validated closes store organicUsage alongside result. Use only
+        // that same snapshot's evidence, retaining an original estimate veto.
+        const candidate = {...original, organicUsage: snapshot.organicUsage ?? original.organicUsage};
+        if (!original.organicUsage || basisApi.describe(original)) calculationBasis = basisApi.describe(candidate);
+      }
+    } catch (_) { /* Optional presentation helper; legacy closes remain usable. */ }
     const organic = emptyOrganic();
     organic.sludgeTotal = number(snapshot.manual?.receipts?.organic);
     organic.organicSiloTotal = number(snapshot.organicUsage?.endTotal);
     const inventory = Object.hasOwn(item, 'organicInventory') ? item.organicInventory : snapshot.organicInventory;
     const stockKeys = ['organicDaySilo', 'organicStorageSiloA', 'organicStorageSiloB'];
+    let inventoryCorrected=false;
     if (inventory?.startLocal === period.startLocal && inventory?.endLocal === period.endLocal &&
         stockKeys.every(key => number(inventory.end?.[key]) !== null)) {
       const total = stockKeys.reduce((sum, key) => sum + inventory.end[key], 0);
@@ -171,12 +191,15 @@
           (organic.organicSiloTotal === null || Math.abs(total - organic.organicSiloTotal) <= 0.000001)) {
         for (const key of stockKeys) organic[key] = inventory.end[key];
         organic.organicSiloTotal = total;
+        inventoryCorrected=inventory.basis==='operator_corrected_period_boundary';
       }
     }
     return { targetDate: date, revision: item.revision, updatedAt: String(item.updatedAt || ''),
       source: 'cofiring-closed-history', period: {startLocal: period.startLocal, endLocal: period.endLocal},
       adjustmentApplied: effective.adjustmentApplied, adjustmentSource: effective.adjustmentSource,
+      ...(calculationBasis ? {calculationBasis} : {}),
       receiptInputMode: snapshot.manual?.inputMode === 'manual' ? 'manual' : 'auto',
+      ...(inventoryCorrected?{inventoryCorrected:true}:{}),
       unitOne: unit(summary?.unit1), unitTwo: unit(summary?.unit2), combined: ratios(summary?.combined),
       organic, receiptCountNote: '마감자료에는 입고 건수가 저장되어 있지 않습니다.' };
   }
@@ -191,7 +214,212 @@
     return payload.counts.organic;
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = {normalizeItem, matchingReceiptCount};
+// GS_MORNING_ORGANIC_RECEIPT_SILO_RECOVERY_V9_20261029
+// Read-only recovery for every date and silo. Never creates Agent requests.
+// The saved co-firing calculation accepts GOOD samples up to five minutes before
+// the closing boundary. Keep the existing exclusive +1-minute padding limit.
+const ORGANIC_END_LOOKBACK_MS = 5 * 60 * 1000;
+const ORGANIC_END_PADDING_MS = 60 * 1000;
+// Preserve V5's normal one-minute boundary window. Only V6's extended lookback
+// substitutes an older observation for a missing recent boundary sample.
+const ORGANIC_END_NORMAL_LOOKBACK_MS = 60 * 1000;
+function recoveryNextDate(date) {
+  if (!dateValid(date)) return '';
+  const next = new Date(date + 'T00:00:00Z');
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+function organicRecoveryDefinitions() {
+  return {
+    organicDaySilo: {label: 'Day Silo', tag: 'GSPOGE.ABB_DCS.104SDF01CW001XQ01/PLOT'},
+    organicStorageSiloA: {label: 'Storage A', tag: 'GSPOGE.ABB_DCS.003SDF01CW001XQ01/PLOT'},
+    organicStorageSiloB: {label: 'Storage B', tag: 'GSPOGE.ABB_DCS.003SDF02CW001XQ01/PLOT'}
+  };
+}
+function organicRecoveryReceipt(date, data) {
+  const start = date + 'T00:00', end = recoveryNextDate(date) + 'T00:00';
+  if (!dateValid(date) || data?.ok !== true || data?.source !== 'solid-fuel-unloading' ||
+      data?.basis !== 'completed-unloading-departure' || data.receiptStart !== start || data.receiptEnd !== end ||
+      number(data.receipts?.organic) === null || !Number.isSafeInteger(data.counts?.organic) || data.counts.organic < 0) return null;
+  return {tons: data.receipts.organic, count: data.counts.organic};
+}
+function organicRecoverySource(date, response, expectedSourceId = '') {
+  const start = date + 'T00:00', end = recoveryNextDate(date) + 'T00:00';
+  const result = response?.result, saved = response?.saved, report = result?.report;
+  if (!dateValid(date) || response?.ok !== true || response?.targetDate !== date ||
+      saved?.status !== 'complete' || saved?.requestType !== 'cofiring_period' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(saved?.id || '') ||
+      result?.requestId !== saved.id || (expectedSourceId && saved.id !== expectedSourceId) ||
+      result?.kind !== 'cofiring_period_live_result' || result?.schemaVersion !== 1 ||
+      result?.request?.startLocal !== start || result?.request?.endLocal !== end ||
+      result?.request?.stepUnit !== 'minute' || result?.request?.stepValue !== 1 ||
+      report?.startLocal !== start || report?.endLocal !== end) return null;
+  return {id: saved.id, report};
+}
+function organicRecoverySamples(date, response, expectedSourceId = '') {
+  const source = organicRecoverySource(date, response, expectedSourceId);
+  if (!source) return null;
+  const inventory = source.report.organicInventory;
+  if (source.report.organicInventoryReady === true) {
+    if (inventory?.basis !== 'dataparc_period_boundary' || inventory?.startLocal !== date + 'T00:00' ||
+        inventory?.endLocal !== recoveryNextDate(date) + 'T00:00') return null;
+    // A server-validated aggregate alone is not proof of a fresh midnight reading.
+    return Array.isArray(inventory.samples) ? inventory.samples : null;
+  }
+  return Array.isArray(source.report.organicInventorySamples) ? source.report.organicInventorySamples : null;
+}
+function organicRecoverySilos(date, response, expectedSourceId = '') {
+  const values = {}, samples = organicRecoverySamples(date, response, expectedSourceId);
+  if (!samples) return values;
+  const endMs = Date.parse(recoveryNextDate(date) + 'T00:00:00+09:00');
+  for (const [key, definition] of Object.entries(organicRecoveryDefinitions())) {
+    const matches = samples.filter(sample => sample?.key === key);
+    if (matches.length !== 1) continue;
+    const sample = matches[0], quality = String(sample.endQuality || '').replace(/\s+/g, '').toLowerCase();
+    const time = String(sample.endTime || '');
+    const at = /(?:Z|[+-]\d{2}:\d{2})$/i.test(time) ? Date.parse(time) : NaN;
+    if (sample.tag !== definition.tag || !['good', 'raw,good', 'good,raw'].includes(quality) ||
+        number(sample.endValue) === null || sample.endValue > 1e6 || !Number.isFinite(at) ||
+        at < endMs - ORGANIC_END_LOOKBACK_MS || at >= endMs + ORGANIC_END_PADDING_MS) continue;
+    values[key] = sample.endValue;
+  }
+  return values;
+}
+function organicRecoverySavedItem(date, response) {
+  const item = response?.item;
+  if (!dateValid(date) || response?.ok !== true || item?.targetDate !== date ||
+      item?.recordKind !== 'hypothesis' || item?.verificationStatus !== 'unverified' || item?.officialClose !== false ||
+      !Number.isSafeInteger(item.revision) || item.revision < 1 ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(item.sourceRequestId || '')) return null;
+  if (item.record !== undefined) {
+    const record = item.record;
+    if (!record || record.targetDate !== date || record.sourceRequestId !== item.sourceRequestId ||
+        record.recordKind !== 'hypothesis' || record.verificationStatus !== 'unverified' || record.officialClose !== false ||
+        record.period?.startLocal !== date + 'T00:00' || record.period?.endLocal !== recoveryNextDate(date) + 'T00:00' ||
+        record.period?.stepUnit !== 'minute' || record.period?.stepValue !== 1) return null;
+  }
+  return item;
+}
+function organicRecoveryEstimatedSilos(date, response) {
+  const values = {}, item = organicRecoverySavedItem(date, response);
+  if (!item) return values;
+  const end = recoveryNextDate(date) + 'T00:00';
+  const boundaries = Array.isArray(item.estimation?.boundaries) ? item.estimation.boundaries :
+    item.assumption ? [item.assumption] : [];
+  for (const key of Object.keys(organicRecoveryDefinitions())) {
+    const matches = boundaries.filter(row => row?.silo === key && row.boundaryLocal === end);
+    if (matches.length !== 1) continue;
+    const row = matches[0];
+    if ((row.side !== undefined && row.side !== 'end') || number(row.tons) === null || row.tons > 1e6) continue;
+    values[key] = row.tons;
+  }
+  return values;
+}
+function organicRecoveryEstimatedBoundary(date, response) {
+  return number(organicRecoveryEstimatedSilos(date, response).organicStorageSiloB);
+}
+function organicRecoveryMissingReason(date, key, response) {
+  const samples = organicRecoverySamples(date, response);
+  if (!samples) return '해당 날짜의 하루 종료재고 원본을 확인하지 못했습니다.';
+  const matches = samples.filter(sample => sample?.key === key);
+  if (matches.length !== 1) return '해당 Silo의 고유한 종료 계측 기록이 없습니다.';
+  const sample = matches[0], quality = String(sample.endQuality || '').replace(/\s+/g, '').toLowerCase();
+  if (!['good', 'raw,good', 'good,raw'].includes(quality)) return '종료 계측 품질이 정상이 아니거나 확인되지 않았습니다.';
+  if (number(sample.endValue) === null) return '종료 계측값이 없습니다.';
+  return '종료 계측의 시각 또는 설비 식별 정보가 기준과 맞지 않습니다.';
+}
+async function recoverOrganicForDate(date, headers, closed, fetchJson) {
+  if (!dateValid(date) || typeof fetchJson !== 'function') return null;
+  const start = date + 'T00:00', end = recoveryNextDate(date) + 'T00:00';
+  const sourceUrl = sourceRequestId => '/api/ois-data-requests?' + new URLSearchParams({
+    action: 'cofiring_period_source', targetDate: date, ...(sourceRequestId ? {sourceRequestId} : {})
+  });
+  const read = url => Promise.resolve().then(() => fetchJson(url, headers)).catch(() => null);
+  const responses = await Promise.all([
+    read('/api/solid-fuel-trouble?' + new URLSearchParams({receiptStart: start, receiptEnd: end})),
+    read(sourceUrl('')),
+    read('/api/cofiring-provisional-v12?' + new URLSearchParams({targetDate: date}))
+  ]);
+  const definitions = organicRecoveryDefinitions(), stockKeys = Object.keys(definitions);
+  const receipt = organicRecoveryReceipt(date, responses[0]);
+  const organic = {...emptyOrganic(), ...(closed?.organic || {})};
+  const fieldNotes = {}, estimatedKeys = [], boundaryApproximateKeys = [], sourceRefs = {};
+  let hasIndependent = false;
+  if (receipt) {
+    if (closed?.receiptInputMode !== 'manual' || number(organic.sludgeTotal) === null) {
+      organic.sludgeTotal = receipt.tons;
+      fieldNotes.sludgeTotal = '완료된 하역기록 합계 · 해당 날짜 00:00부터 다음 날 00:00 미만';
+    } else {
+      fieldNotes.sludgeTotal = '공식 마감의 수동 입고량 유지 · 하역기록 입고량과 별도';
+    }
+    organic.sludgeTruckCount = receipt.count;
+    fieldNotes.sludgeTruckCount = '완료된 하역기록 건수 · DataPARC 통신상태와 무관';
+    hasIndependent = true;
+  }
+  const fillMeasured = (response, expectedId, sourceLabel) => {
+    const measured = organicRecoverySilos(date, response, expectedId);
+    const samples = organicRecoverySamples(date, response, expectedId);
+    for (const key of stockKeys) if (number(organic[key]) === null && number(measured[key]) !== null) {
+      organic[key] = measured[key];
+      const sample = samples.find(row => row?.key === key);
+      const sampledMs = Date.parse(sample.endTime);
+      const sampledAt = new Date(sampledMs + 9 * 3600000).toISOString().slice(0, 19).replace('T', ' ');
+      const approximate = sampledMs < Date.parse(end + ':00+09:00') - ORGANIC_END_NORMAL_LOOKBACK_MS;
+      // A routine GOOD sample need not fall on the exact millisecond of midnight.
+      // Mark only the extended recovery window, per silo; whole-day/start errors
+      // do not make an otherwise normal ending sample approximate.
+      if (approximate) boundaryApproximateKeys.push(key);
+      fieldNotes[key] = end.replace('T', ' ') +
+        (approximate ? ' 기준 근사 재고(≈) · 최근 1분 내 종료 계측 미확인 · ' : ' 기준 종료재고 · ') + sourceLabel +
+        (approximate ? ' 이전 정상 계측값을 대체 사용 · 실제 계측 ' : ' 정상 계측값 · 실제 계측 ') + sampledAt + ' KST';
+      sourceRefs[key] = response.saved.id;
+      hasIndependent = true;
+    }
+  };
+  fillMeasured(responses[1], '', '선택일 하루 저장 원본의');
+  const saved = organicRecoverySavedItem(date, responses[2]);
+  // Consult the exact original used by the saved calculation only when gaps remain.
+  // One bounded GET; current GOOD values (including zero) are never replaced.
+  if (saved && stockKeys.some(key => number(organic[key]) === null) &&
+      saved.sourceRequestId !== organicRecoverySource(date, responses[1])?.id) {
+    fillMeasured(await read(sourceUrl(saved.sourceRequestId)), saved.sourceRequestId, '저장된 혼소율 계산 원본의');
+  }
+  const estimates = organicRecoveryEstimatedSilos(date, responses[2]);
+  for (const key of stockKeys) if (number(organic[key]) === null && number(estimates[key]) !== null) {
+    organic[key] = estimates[key];
+    estimatedKeys.push(key);
+    sourceRefs[key] = saved.sourceRequestId;
+    fieldNotes[key] = end.replace('T', ' ') + ' 종료재고 · 저장된 추정 근거 · 실제 계측값 아님 · 재확인 필요';
+    hasIndependent = true;
+  }
+  const missingKeys = stockKeys.filter(key => number(organic[key]) === null);
+  for (const key of missingKeys) fieldNotes[key] = end.replace('T', ' ') + ' · ' +
+    organicRecoveryMissingReason(date, key, responses[1]) + ' 같은 종료시각의 저장 원본 또는 추정 근거가 필요합니다.';
+  if (!missingKeys.length) {
+    const sum = stockKeys.reduce((total, key) => total + organic[key], 0);
+    if (number(organic.organicSiloTotal) === null) {
+      organic.organicSiloTotal = sum;
+      if (estimatedKeys.length || boundaryApproximateKeys.length) {
+        if (estimatedKeys.length) estimatedKeys.push('organicSiloTotal');
+        if (boundaryApproximateKeys.length) boundaryApproximateKeys.push('organicSiloTotal');
+        fieldNotes.organicSiloTotal = '00:00 기준 Day Silo + Storage A + Storage B · 대체값 또는 저장 추정 포함(≈) · 재확인 필요';
+      } else fieldNotes.organicSiloTotal = '동일 종료 기준 3개 Silo 정상 계측 재고 합계 · 실제 계측시각은 항목별 확인';
+      hasIndependent = true;
+    } else if (Math.abs(organic.organicSiloTotal - sum) > 0.01) {
+      fieldNotes.organicSiloTotal = '마감 저장 재고 합계와 개별 Silo 합계가 다릅니다. 수치를 재확인하세요.';
+    }
+  } else if (number(organic.organicSiloTotal) === null) {
+    fieldNotes.organicSiloTotal = missingKeys.map(key => definitions[key].label).join(', ') + ' 종료재고 미확인 · 합계 미산출';
+  }
+  if (!hasIndependent) return null;
+  const approximateKeys = [...new Set([...estimatedKeys, ...boundaryApproximateKeys])];
+  const note = end.replace('T', ' ') + ' 기준 · ' +
+    (missingKeys.length ? missingKeys.map(key => definitions[key].label).join(', ') + ' 종료재고 미확인. ' : '') +
+    (approximateKeys.length ? '00:00 기준 대체값 또는 저장 추정 포함(≈) · 실제 계측시각과 근거는 항목별 확인. ' : '') +
+    '입고량·건수는 완료 하역기록, 재고는 같은 종료 기준의 저장 근거로 보완합니다.';
+  return {targetDate: date, organic, fieldNotes, estimatedKeys, boundaryApproximateKeys, approximateKeys, missingKeys, sourceRefs, note};
+}
+if (typeof module === 'object' && module.exports) module.exports = {normalizeItem, matchingReceiptCount, organicRecoveryReceipt, organicRecoverySilos, organicRecoveryEstimatedBoundary, organicRecoveryEstimatedSilos, recoverOrganicForDate};
   if (!root?.document || root.morningMeetingClosedCofiring) return;
   const doc = root.document, cache = new Map(), pending = new Map(), generations = new Map(), blockedDates = new Set();
   let session = '', observedDate = '', timer = null;
@@ -440,8 +668,10 @@
             }
           } catch { item.receiptCountNote = '입고기록을 확인하지 못했습니다. 마감 입고량과 재고는 그대로 표시합니다.'; }
         }
-        if (!current()) return null;
-        cache.set(date, {status: item ? 'complete' : 'missing', item});
+        const organicRecovery = item && hasCompleteClosedOrganic(item) ? null :
+  await recoverOrganicForDate(date, headers, item, getJson);
+if (!current()) return null;
+cache.set(date, {status: item ? 'complete' : 'missing', item, organicRecovery});
         return item;
       } catch (error) {
         if (current()) cache.set(date, {status: 'error', error: error.message || '마감자료 조회 실패'});
@@ -524,12 +754,29 @@
     try { fallback.render?.(date); return true; }
     catch (error) { console.warn('오전회의 유기성 기존 저장값 표시 실패:', error); return false; }
   }
+  function syncOrganicEstimateHighlight() {
+    // Follow the visible approximation marker, including restored/saved values.
+    // Never change quantities or decide whether a sample should be approximate.
+    for (const key of ['organicDaySilo', 'organicStorageSiloA', 'organicStorageSiloB', 'organicSiloTotal']) {
+      const element = byId(ORGANIC_IDS[key]);
+      if (!element) continue;
+      if (/^\s*≈/.test(element.textContent || '')) {
+        if (element.dataset.organicEstimateHighlight !== 'true') element.dataset.organicEstimateHighlight = 'true';
+      } else if ('organicEstimateHighlight' in element.dataset) {
+        delete element.dataset.organicEstimateHighlight;
+      }
+    }
+  }
   function renderOrganic() {
     const savedFirstDate = targetDate();
-    if (shouldPreserveExistingOrganic(savedFirstDate)) return;
+    if (shouldPreserveExistingOrganic(savedFirstDate)) {
+      syncOrganicEstimateHighlight();
+      return;
+    }
 
-    const date = targetDate(), entry = state(date), saved = peek(date);
-    if (!saved && date && !isBlocked(date) && renderLegacySavedOrganic(date)) {
+    const date = targetDate(), entry = state(date), saved = peek(date), recovery = entry.organicRecovery || null;
+    if (!saved && !recovery && date && !isBlocked(date) && renderLegacySavedOrganic(date)) {
+      syncOrganicEstimateHighlight();
       const fallbackButton = byId(PREFIX + 'SludgeRefreshButton');
       if (fallbackButton) {
         fallbackButton.disabled = !session || entry.status === 'loading';
@@ -538,32 +785,41 @@
       }
       return;
     }
-    const data = saved?.organic || emptyOrganic();
+    const data = recovery?.organic || saved?.organic || emptyOrganic();
+    const approximateKeys = recovery?.approximateKeys || recovery?.estimatedKeys || [];
     const card = byId(PREFIX + 'SludgeCard');
-    if (card) { card.dataset.source = 'cofiring-closed-history'; card.title = '선택일의 혼소율 마감자료 · 재고는 마감 계산의 종료값'; }
-    setText(byId(PREFIX + 'SludgeDate'), date ? date + ' · 마감자료' : '-');
+    if (card) {
+  card.dataset.source = saved ? 'cofiring-closed-history' : recovery ? 'organic-recovery-v2' : 'cofiring-closed-history';
+  card.title = recovery?.note || (saved?.inventoryCorrected ? '선택일의 혼소율 마감자료 · 재고는 마감 당시 확인 보완값 포함 · 원본 계측값과 구분' : '선택일의 혼소율 마감자료 · 재고는 마감 계산의 종료값');
+}
+    setText(byId(PREFIX + 'SludgeDate'), date ? date + (saved?.inventoryCorrected ? ' · 마감자료 · 확인 보완' : saved ? ' · 마감자료' : recovery ? ' · 저장자료 복구' : ' · 마감자료') : '-');
     for (const [key, id] of Object.entries(ORGANIC_IDS)) {
       const value = data[key], element = byId(id);
-      setText(element, value === null ? '-' : value.toLocaleString('ko-KR', {
-        minimumFractionDigits: key === 'sludgeTruckCount' ? 0 : 2, maximumFractionDigits: key === 'sludgeTruckCount' ? 0 : 2
+      setText(element, value === null ? '-' : (approximateKeys.includes(key) ? '≈' : '') + value.toLocaleString('ko-KR', {
+        minimumFractionDigits: key === 'sludgeTruckCount' ? 0 : recovery?.estimatedKeys?.includes(key) ? 3 : 2, maximumFractionDigits: key === 'sludgeTruckCount' ? 0 : recovery?.estimatedKeys?.includes(key) ? 3 : 2
       }) + (key === 'sludgeTruckCount' ? ' 건' : ' t'));
-      if (element) element.title = key === 'sludgeTruckCount' ? saved?.receiptCountNote || '마감자료 없음' :
-        value === null ? '마감자료에 해당 값이 없습니다.' : date + ' 마감자료';
+      if (element) element.title = recovery?.fieldNotes?.[key] || (key === 'sludgeTruckCount' ? saved?.receiptCountNote || '마감자료 없음' :
+value === null ? '해당 시각의 확인된 계측값이 없습니다.' : date + ' 마감자료');
     }
+    syncOrganicEstimateHighlight();
     const countLabel = byId(ORGANIC_IDS.sludgeTruckCount)?.parentElement?.querySelector('span');
     setText(countLabel, '입고 건수');
     const badge = byId(PREFIX + 'SludgeStatus');
     if (badge) {
       const status = entry.status;
       setText(badge, !date || isBlocked(date) ? '조회 대기' : status === 'loading' ? '조회 중' : status === 'error' ? '조회 실패' :
-        status === 'complete' ? '마감값' : status === 'missing' ? '마감자료 없음' : '조회 대기');
-      badge.className = 'efficiency-morning-meeting-auto-card__badge' + (['complete','loading','error'].includes(status) ? ' is-' + status : '');
-      badge.title = entry.error || (saved ? '혼소율 메뉴의 저장된 마감값입니다. 입고 건수는 별도 입고기록 기준입니다.' : '혼소율 메뉴에서 해당 날짜를 계산하고 마감 저장해 주세요.');
+        recovery?.missingKeys?.length ? (approximateKeys.length ? '추정 포함 · 재고 확인' : '재고 확인 필요') :
+        status === 'complete' ? (approximateKeys.length ? '추정 포함 · 재확인' : saved?.inventoryCorrected ? '마감값 · 확인 보완' : '마감값') :
+        approximateKeys.length ? '추정 포함 · 재확인' : recovery ? '입고/재고 조회' : status === 'missing' ? '마감자료 없음' : '조회 대기');
+      badge.className = 'efficiency-morning-meeting-auto-card__badge' +
+        (['loading','error'].includes(status) ? ' is-' + status :
+          recovery?.missingKeys?.length || approximateKeys.length ? '' : status === 'complete' ? ' is-complete' : '');
+      badge.title = recovery?.note || entry.error || (saved ? (saved.inventoryCorrected?'마감 당시 확인한 재고 보완값을 포함합니다. 당시 근거는 혼소율 마감 상세에서 확인하세요. ':'')+'혼소율 메뉴의 저장된 마감값입니다. 입고 건수는 별도 입고기록 기준입니다.' : '혼소율 메뉴에서 해당 날짜를 계산하고 마감 저장해 주세요.');
     }
     const button = byId(PREFIX + 'SludgeRefreshButton');
     if (button) {
       button.disabled = !date || !session || isBlocked(date) || entry.status === 'loading';
-      button.title = '선택일의 혼소율 마감자료 다시 불러오기';
+      button.title = '선택일 완료 하역기록 · 저장된 DataPARC · 혼소율 추정 근거 다시 확인';
       button.setAttribute('aria-busy', entry.status === 'loading' ? 'true' : 'false');
     }
   }
@@ -666,11 +922,20 @@
 
     const relevant = [PANEL, PREFIX + 'SludgeCard', 'efficiencyMorningMeetingAutoCofiringCard'];
     const observer = new MutationObserver(mutations => {
+      // Other saved-value renderers can replace text without calling renderOrganic.
+      // Observe text changes only for styling; marker attributes are not observed.
+      if (mutations.some(m => {
+        const element = m.target?.nodeType === 3 ? m.target.parentElement : m.target;
+        return element?.closest?.('#' + PREFIX + 'SludgeCard');
+      })) syncOrganicEstimateHighlight();
       if (mutations.some(m => m.type === 'attributes' || [...m.addedNodes].some(node =>
         relevant.includes(node.id) || relevant.some(id => node.querySelector?.('#' + id))))) scheduleSync();
     });
-    if (doc.body) observer.observe(doc.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-morning-meeting-auto-base-date']});
-    doc.addEventListener('efficiencyMorningMeetingSteamStatusLoaded', scheduleSync);
+    if (doc.body) observer.observe(doc.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-morning-meeting-auto-base-date']});
+    // Steam completion owns only the Steam card. A restored display may have
+    // no in-memory closing yet; notifying here would erase organic/co-firing
+    // values with that unrelated idle state. Date/reset/closing events below
+    // remain responsible for updating these cards.
     doc.addEventListener('morningMeetingSelectedDateResetStateChanged', onReset);
     doc.addEventListener('morningMeetingResetStateChanged', onReset);
     root.addEventListener('cofiring:closed-history-changed', onClosedChange);
@@ -680,6 +945,6 @@
     doc.addEventListener('visibilitychange', refreshCofiringOnActivation);
     sync();
   }
-  root.morningMeetingClosedCofiring = Object.freeze({version: '20261019-effective-export-v3', targetDate, isBlocked, load, loadSavedForWorkbook, peek, state, refresh, refreshOrganicFromClosing, renderOrganic, valuesForWorkbook});
+  root.morningMeetingClosedCofiring = Object.freeze({version: '20261029-organic-readonly-recovery-v9', targetDate, isBlocked, load, loadSavedForWorkbook, peek, state, refresh, refreshOrganicFromClosing, renderOrganic, valuesForWorkbook});
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', initialize, {once: true}); else initialize();
 })(typeof window !== 'undefined' ? window : null);

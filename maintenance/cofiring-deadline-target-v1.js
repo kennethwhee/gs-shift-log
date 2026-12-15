@@ -117,7 +117,8 @@
     const projectedCoal = unit.coal.quantity + coalRate * result.remainingHours;
     const projectedOrganic = unit.organic.quantity + organicRate * result.remainingHours;
     const projectedManure = unit.manure.quantity + manureRate * result.remainingHours;
-    const nonBioHeat = projectedCoal * coalCV + projectedOrganic * organicCV + projectedManure * manureCV;
+    const forestHeat = (unit.heats?.forest ?? 0) * 1000;
+    const nonBioHeat = forestHeat + projectedCoal * coalCV + projectedOrganic * organicCV + projectedManure * manureCV;
     const targetBioHeat = (targetPercent / (100 - targetPercent)) * nonBioHeat;
     const totalBio = targetBioHeat / bioCV;
     const difference = totalBio - unit.bio.quantity;

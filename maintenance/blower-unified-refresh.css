@@ -54,3 +54,75 @@
  .asset-card[data-run-view] .cycle-primary-metric > strong { font-size:clamp(12px,3.3vw,18px) !important; white-space:normal; line-height:1.15; overflow:visible; word-break:keep-all; }
  .asset-card[data-run-view] .cycle-primary-metric > strong::after { content:none !important; }
 }
+
+/* BLOWER_INLINE_REFRESH_V3N — one nonblocking status next to the refresh action. */
+#blowerQueryOverlay,
+#overviewRefreshPercent,
+#blowerRefreshTimingRow,
+#unifiedRefreshText { display: none !important; }
+
+.overview-refresh-panel { flex-wrap: wrap; align-items: center; gap: 12px 22px; }
+.overview-refresh-latest { flex: 1 1 260px; }
+/* BLOWER_REFRESH_RIGHT_V3P — status, elapsed time, then the rightmost action. */
+#overviewRefreshPanel .overview-refresh-action { flex: 0 1 auto; width: auto; min-width: 0; max-width: 100%; margin-left: auto; justify-content: flex-end; gap: 16px; }
+#overviewRefreshInlineStatus { display: grid; flex: 0 1 auto; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-width: 0; min-height: 42px; }
+#overviewRefreshInlineStatus .overview-refresh-progress-head { justify-content: flex-start; align-items: center; flex-wrap: wrap; gap: 3px 7px; min-width: 0; }
+#overviewRefreshProgressText { overflow: visible; color: #53677b; font-size: 12px; font-weight: 750; line-height: 1.5; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+#overviewRefreshCount { overflow: visible; color: #617489; font-size: 11px; font-weight: 600; line-height: 1.5; text-overflow: clip; white-space: normal; font-variant-numeric: tabular-nums; }
+#overviewRefreshCount::before { content: "·"; margin-right: 7px; color: #97a5b3; }
+#overviewRefreshElapsed { color: #718197; font-size: 11px; font-weight: 550; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#overviewRefreshInlineStatus [hidden] { display: none !important; }
+#overviewRefreshInlineStatus .overview-refresh-progress-track { display: none; grid-column: 1 / -1; height: 3px; margin-top: 0; background: #e8edf3; }
+#overviewRefreshInlineStatus .overview-refresh-progress-track > span { width: 34% !important; background: #6c9bc6; transition: none; }
+#overviewRefreshInlineStatus[data-state="running"] .overview-refresh-progress-track { display: block; }
+#overviewRefreshInlineStatus[data-state="running"] .overview-refresh-progress-track > span { animation: blower-inline-refresh-slide 1.55s ease-in-out infinite; }
+#overviewRefreshInlineStatus[data-state="running"] #overviewRefreshProgressText { color: #315f87; }
+#overviewRefreshInlineStatus[data-state="complete"] #overviewRefreshProgressText { color: #287044; }
+#overviewRefreshInlineStatus[data-state="partial"] #overviewRefreshProgressText { color: #916518; }
+#overviewRefreshInlineStatus[data-state="failed"] #overviewRefreshProgressText { color: #ae4141; }
+#overviewRefreshInlineStatus[data-state="complete"] #overviewRefreshCount { color: #47745b; }
+#overviewRefreshInlineStatus[data-state="partial"] #overviewRefreshCount { color: #916518; }
+#overviewRefreshInlineStatus[data-state="failed"] #overviewRefreshCount { color: #ae4141; }
+@keyframes blower-inline-refresh-slide { from { transform: translateX(-110%); } to { transform: translateX(400%); } }
+
+/* BLOWER_REFRESH_LABEL_V3O — readable action; keep the existing icon-only animation. */
+#overviewRefreshPanel #refreshButton.overview-refresh-button { flex: 0 0 auto; width: auto; min-width: 128px; height: 40px; box-sizing: border-box; gap: 8px; padding: 0 14px; border: 1px solid #2458c7; border-radius: 8px; background: #2563eb; color: #fff; font-size: 14px; font-weight: 750; line-height: 1; box-shadow: 0 2px 5px rgba(29, 78, 160, .12); }
+#overviewRefreshPanel #refreshButton.overview-refresh-button:hover:not(:disabled) { border-color: #1849b5; background: #1d4ed8; color: #fff; }
+#overviewRefreshPanel #refreshButton.overview-refresh-button:focus-visible { outline: 2px solid #173e80; outline-offset: 3px; }
+#overviewRefreshPanel #refreshButton.overview-refresh-button.is-spinning { border-color: #2458c7; background: #2563eb; color: #fff; }
+#overviewRefreshPanel #refreshButton.overview-refresh-button .overview-refresh-icon { flex: 0 0 18px; width: 18px; height: 18px; }
+#overviewRefreshButtonLabel { white-space: nowrap; }
+#overviewRefreshInlineStatus[data-state="running"] #overviewRefreshCount { display: none !important; }
+
+/* Details stay beside the same action, rather than forming a second result banner. */
+#overviewRefreshPanel > #unifiedRefreshStatus { flex: 1 0 100%; min-width: 0; width: 100%; box-sizing: border-box; margin: 0; padding: 7px 0 0; border: 0; border-top: 1px solid #e1e8ef; border-radius: 0; background: transparent; font-size: 12px; }
+#overviewRefreshPanel > #unifiedRefreshStatus details { margin-top: 0; }
+#overviewRefreshPanel > #unifiedRefreshStatus details + details { margin-top: 5px; }
+#overviewRefreshPanel > #unifiedRefreshStatus summary { width: fit-content; color: #607389; font-size: 11px; font-weight: 650; }
+#unifiedRefreshDiagnosticText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; font-weight: 400; max-height: 160px; overflow: auto; }
+
+@media (max-width: 700px), (max-width: 1024px) and (hover: none) and (pointer: coarse) {
+  .overview-refresh-latest { flex-basis: auto; }
+  /* Preserve the monitoring-only mobile button policy while showing query state. */
+  #overviewRefreshPanel .overview-refresh-action { display: flex !important; flex: 0 0 auto; width: 100%; min-width: 0; margin-left: 0; }
+  #refreshButton.overview-refresh-button { display: none !important; }
+  #overviewRefreshInlineStatus { width: 100%; min-height: 28px; gap: 3px 10px; }
+  #overviewRefreshProgressText { font-size: 11px; }
+  #overviewRefreshCount, #overviewRefreshElapsed { font-size: 10px; }
+  #overviewRefreshPanel > #unifiedRefreshStatus { flex-basis: auto; padding-top: 6px; }
+}
+@media (max-width: 380px) {
+  #overviewRefreshInlineStatus { grid-template-columns: minmax(0, 1fr); }
+  #overviewRefreshElapsed { justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #overviewRefreshInlineStatus[data-state="running"] .overview-refresh-progress-track > span { width: 100% !important; animation: none; opacity: .55; }
+  #refreshButton.is-spinning .overview-refresh-icon { animation: none; }
+}
+
+/* BLOWER_LOADING_RECOVERY_V4: history remains readable during a slow query. */
+.blower-query-dismiss { pointer-events:auto; margin-top:4px; padding:8px 12px; border:1px solid #cbdaf0; border-radius:8px; color:#315b88; background:#f8fbff; font:inherit; font-size:12px; cursor:pointer; }
+.blower-query-dismiss:hover { background:#edf4ff; }
+.blower-query-dismiss:focus-visible { outline:2px solid #245bdb; outline-offset:3px; }
+.blower-resume-button { margin-top:8px; padding:7px 12px; font-size:12px; }
+.unified-refresh-result[data-result="waiting"] { background:#edf4ff; }

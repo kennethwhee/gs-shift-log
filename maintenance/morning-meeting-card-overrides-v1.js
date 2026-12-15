@@ -5,12 +5,12 @@
  */
 (function installMorningMeetingCardOverridesV1(root) {
   "use strict";
-  if (!root || !root.document || root.morningMeetingCardOverrides?.version === "20261019-steam-manual-sum-v1") return;
+  if (!root || !root.document || root.morningMeetingCardOverrides?.version === "20261206-focus-preserve-v1") return;
 
   const doc = root.document;
   const API = "/api/morning-meeting-card-overrides";
   const PANEL_ID = "efficiencyMorningMeetingWaterPanel";
-  const VERSION = "20261019-steam-manual-sum-v1";
+  const VERSION = "20261206-focus-preserve-v1";
   const MAX_VALUE = 1e12;
 
   const CARDS = Object.freeze({
@@ -676,6 +676,14 @@
     }
   }
 
+  function preserveVisible() {
+    if (doc.hidden) return;
+    const date = targetDate();
+    // Reuse the loaded day on Alt+Tab; editing fields and source values stay put.
+    // Explicit refresh, save, reset and workbook export retain their own reads.
+    if (dateValid(date) && cache.has(date)) applyAll(date);
+  }
+
   function initialize() {
     doc.addEventListener("click", handleClick, true);
     doc.addEventListener("input", handleInput, true);
@@ -688,9 +696,9 @@
     }
     doc.addEventListener("morningMeetingResetStateChanged", () => void refreshVisible(true));
     doc.addEventListener("morningMeetingSelectedDateResetStateChanged", () => void refreshVisible(true));
-    root.addEventListener("focus", () => void refreshVisible(true));
+    root.addEventListener("focus", preserveVisible);
     doc.addEventListener("visibilitychange", () => {
-      if (!doc.hidden) void refreshVisible(true);
+      if (!doc.hidden) preserveVisible();
     });
     const panel = byId(PANEL_ID);
     if (panel && typeof MutationObserver === "function") {

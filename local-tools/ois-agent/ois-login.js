@@ -1,4 +1,5 @@
 "use strict";
+const morningOisParallelV1 = require("./morning-ois-parallel-v1.cjs");
 const { parseOisSteamSalesApiResponseV13 } = require("./steam-sales-api-v13");
 // [COFIRING-WEB-BRIDGE-V1] Shares the existing Excel lane; no startup query.
 const {
@@ -1148,7 +1149,7 @@ const BLOWER_RUNTIME_PROBE_PROCESS_TIMEOUT =
 
 
 const BLOWER_RUNTIME_PROBE_BATCH_MAX_REQUESTS =
-  24;
+  27;
 
 
 const BLOWER_RUNTIME_PROBE_BATCH_COALESCE_MS =
@@ -3719,7 +3720,8 @@ async function captureOisTagLog24HourValueFromApi(
 
 async function collectOisSiloLevelValuesDirect(
   page,
-  targetDate
+  targetDate,
+  options = null
 ) {
   if (
     !isValidOisAgentDate(
@@ -3772,7 +3774,8 @@ async function collectOisSiloLevelValuesDirect(
 
           rowstatus:
             "C"
-        }
+        },
+        options
       );
 
 
@@ -4217,6 +4220,7 @@ async function collectOisSiloLevelValues(
   );
 
 
+  if (config.morningOwnerApiSkipDirect !== true) {
   try {
     return await collectOisSiloLevelValuesDirect(
       page,
@@ -4233,6 +4237,7 @@ async function collectOisSiloLevelValues(
         ? directError.message
         : directError
     );
+  }
   }
 
 
@@ -8738,12 +8743,39 @@ async function collectOisWaterTreatmentValues(
     };
 
 
+  let waterEntryPrepared = false;
+
   const collectOnce =
     async () => {
+      // MORNING_OWNER_API_V1: protect the owner's normal entry/reset flow.
+      if (config.morningOwnerApiV1) await config.morningOwnerApiV1.beforeWaterEntry();
       await ensureOisAgentLoggedIn(
         page,
         config
       );
+
+      // WATER_ENTRY_PREP_V1: prepare once per request; retain the existing retry.
+      if (!waterEntryPrepared) {
+        waterEntryPrepared = true;
+        const entryStartedAt = Date.now();
+        const existingEnvironmentFrame = await findOisFrameContainingText(
+          page,
+          "1. 원수 (RAW WATER)",
+          1500
+        );
+        if (existingEnvironmentFrame) {
+          console.log(`[WATER ENTRY PREP V1] REUSE elapsedMs=${Date.now() - entryStartedAt}`);
+        } else {
+          console.log(`[WATER ENTRY PREP V1] RESET elapsedMs=${Date.now() - entryStartedAt}`);
+          await page.goto(OIS_LOGIN_URL, {
+            waitUntil: "domcontentloaded",
+            timeout: OIS_QUERY_TIMEOUT
+          });
+          await page.waitForTimeout(800);
+          await ensureOisAgentLoggedIn(page, config);
+          console.log(`[WATER ENTRY PREP V1] READY elapsedMs=${Date.now() - entryStartedAt}`);
+        }
+      }
 
 
       /*
@@ -8776,6 +8808,8 @@ async function collectOisWaterTreatmentValues(
         waterTrace.setFrame(environmentFrame);
         const dateSnapshot = await waterTrace.recordFrame(environmentFrame, "after-date-query");
         waterHelper.assertDate(dateSnapshot, targetDate);
+        // Direct readers can start only after this exact Water frame/date is pinned.
+        if (config.morningOwnerApiV1) await config.morningOwnerApiV1.waterReady();
         await waterTrace.waitForQuiet(OIS_QUERY_TIMEOUT);
         await clickOisEnvironmentRecalculateButton(page, environmentFrame, targetDate, waterTrace);
         waterTrace.setPhase("values");
@@ -8803,6 +8837,8 @@ async function collectOisWaterTreatmentValues(
   } catch (
     firstError
   ) {
+    // Initial login may fail before preparation; never prepare inside the retry.
+    waterEntryPrepared = true;
     console.warn(
       "OIS 수처리 1차 조회 실패. 환경일지를 새로 열어 1회 재시도합니다:",
       getErrorMessage(
@@ -8812,6 +8848,7 @@ async function collectOisWaterTreatmentValues(
 
 
     try {
+      if (config.morningOwnerApiV1) await config.morningOwnerApiV1.beforeWaterEntry();
       await page.goto(
         OIS_LOGIN_URL,
         {
@@ -9559,8 +9596,26 @@ async function requestOisAgentApi(
 async function requestOisInternalAjaxData(
   page,
   command,
-  selectItem
+  selectItem,
+  options = null
 ) {
+  // Optional only for the three owner-page morning readers. Other callers
+  // retain the existing request behavior and the existing timeout collector.
+  if (options?.timeoutMilliseconds !== undefined) {
+    const timeout = options.timeoutMilliseconds;
+    if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 30000) {
+      throw new Error("오전회의 Direct API 제한시간이 올바르지 않습니다.");
+    }
+    try {
+      return await requestOisInternalAjaxDataWithTimeout(page, command, selectItem, timeout);
+    } catch (error) {
+      if (error?.code === "OIS_INTERNAL_AJAX_TIMEOUT") {
+        error.message = `오전회의 OIS Direct API 응답이 ${Math.ceil(timeout / 1000)}초를 초과했습니다.`;
+      }
+      throw error;
+    }
+  }
+
   const requestResult =
     await page.evaluate(
       async (
@@ -9926,7 +9981,8 @@ async function requestOisPhase25UppercaseAjaxData(
 
 async function collectOisPhase25LimestoneStocksDirect(
   page,
-  targetDate
+  targetDate,
+  options = null
 ) {
   const compactDate =
     targetDate.replace(
@@ -9961,7 +10017,8 @@ async function collectOisPhase25LimestoneStocksDirect(
 
           schbase_date:
             compactDate
-        }
+        },
+        options
       );
 
 
@@ -10094,7 +10151,8 @@ async function collectOisPhase25LimestoneStocksDirect(
 
 async function collectOisPhase25GearPinionDirect(
   page,
-  targetDate
+  targetDate,
+  options = null
 ) {
   const compactDate =
     targetDate.replace(
@@ -10115,7 +10173,8 @@ async function collectOisPhase25GearPinionDirect(
 
         schbase_date:
           compactDate
-      }
+      },
+      options
     );
 
 
@@ -10899,6 +10958,7 @@ async function getNextOisAgentRequest(
       "cofiring_period",
       "daily_data_excel",
       DAILY_OPERATION_REQUEST_TYPE,
+      BLOWER_RUNTIME_PROBE_REQUEST_TYPE,
       "logsheet_pdf",
       "open_final_excel_folder"
     ];
@@ -11087,7 +11147,7 @@ async function getNextOisAgentRequest(
   - 기존 단건 요청 함수를 그대로 사용한다.
 
   OIS 레인은 Phase 1의 수처리 두 날짜 연속 우선순위를
-  유지하며, OIS 요청끼리는 절대 병렬로 가져오지 않는다.
+  유지하며, 호환 서버에서는 OIS 한 건, 병렬 지원 서버에서는 오전회의 4종을 최대 4건 가져온다.
 ========================================================= */
 
 async function getNextOisAgentLaneRequests(
@@ -11153,6 +11213,7 @@ async function getNextOisAgentLaneRequests(
       "cofiring_period",
       "daily_data_excel",
       DAILY_OPERATION_REQUEST_TYPE,
+      BLOWER_RUNTIME_PROBE_REQUEST_TYPE,
       "logsheet_pdf",
       "open_final_excel_folder"
     ];
@@ -11242,6 +11303,8 @@ async function getNextOisAgentLaneRequests(
           action:
             "next_lanes",
 
+          morningOisConcurrency: 4,
+
           oisRequestTypes:
             orderedOisRequestTypes.join(
               ","
@@ -11293,9 +11356,8 @@ async function getNextOisAgentLaneRequests(
     );
 
 
-  const oisItem =
-    result?.items?.ois ||
-    null;
+  const morningOisItems = morningOisParallelV1.claimedOisItems(result);
+  const oisItem = morningOisItems[0] || null;
 
 
   const excelItem =
@@ -11453,13 +11515,40 @@ async function getNextOisAgentLaneRequests(
   }
 
 
-  return [
-    oisItem,
+  const claimedItems = [
+    ...morningOisItems,
     excelItem
-  ]
-    .filter(
-      Boolean
-    );
+  ].filter(Boolean);
+  claimedItems.morningParallelSupported = result?.morningOisParallelVersion === 1 &&
+    result?.morningOisConcurrency === 4;
+  return claimedItems;
+}
+
+async function getMorningOisFillRequests(config, primary, excludeWater = false) {
+  let requestTypes = morningOisParallelV1.TYPES.filter(type =>
+    !excludeWater || type !== "water_environment");
+  if (isCofiringExcelBlocked() || isBedAshExcelBlocked()) {
+    requestTypes = requestTypes.filter(type => type === "limestone_stock");
+  }
+  if (!requestTypes.length) return [];
+  try {
+    const response = await requestOisAgentApi(config, getOisAgentApiUrl(config, {
+      action: "morning_ois_fill",
+      primaryRequestId: primary.id,
+      requestTypes: requestTypes.join(","),
+      _: Date.now()
+    }));
+    const items = morningOisParallelV1.claimedOisItems(response);
+    if (items.some(item => !requestTypes.includes(getOisAgentRequestType(item)) ||
+        String(item.targetDate || item.target_date || "") !== String(primary.targetDate || primary.target_date || ""))) {
+      throw new Error("오전회의 보충 조회의 요청 유형 또는 기준일이 일치하지 않습니다.");
+    }
+    if (response?.laneErrors?.ois) items.fillError = new Error(String(response.laneErrors.ois));
+    return items;
+  } catch (error) {
+    if (error?.status === 409) error.code = "MORNING_OIS_PRIMARY_NOT_LIVE";
+    throw error;
+  }
 }
 
 /* =========================================================
@@ -12391,6 +12480,7 @@ $allowedProbeAssetTags = @(
   "104HHL60AP611", "104HHL60AP621", "104HHL60AP631",
   "204HHL60AP611", "204HHL60AP621", "204HHL60AP631",
   "104HHL10AN611", "104HHL10AN621", "104HHL10AN631",
+"103HRJ01AN601", "103HRJ01AN602", "203HRJ01AN601", "203HRJ01AN602",
   "204HHL10AN611", "204HHL10AN621", "204HHL10AN631"
 )
 if (
@@ -12705,6 +12795,8 @@ try {
       $values = $intervalRange.Value2
       $intervalCount = 0
       $runningHours = 0.0
+      $runIntervals = [System.Collections.Generic.List[object]]::new()
+      $collectRunIntervals = $assetTag -match '^(?:104|204)HHL(?:60AP|10AN)(?:611|621|631)$'
 
       if ($values -is [System.Array]) {
         for (
@@ -12726,6 +12818,9 @@ try {
 
           $intervalCount += 1
           $runningHours += $durationHours
+          if ($collectRunIntervals -and $durationHours -gt 0) {
+            $runIntervals.Add(@{ start = $intervalStart; hours = $durationHours })
+          }
         }
       }
 
@@ -12757,6 +12852,7 @@ try {
         endState = $endState
         totalRunningHours = [Math]::Round($runningSeconds / 3600.0, 6)
         runningSeconds = $runningSeconds
+        runIntervals = $runIntervals.ToArray()
       }
     } finally {
       Release-ProbeCom $totalCell
@@ -13628,6 +13724,7 @@ $allowedProbeAssetTags = @(
   "104HHL60AP611", "104HHL60AP621", "104HHL60AP631",
   "204HHL60AP611", "204HHL60AP621", "204HHL60AP631",
   "104HHL10AN611", "104HHL10AN621", "104HHL10AN631",
+"103HRJ01AN601", "103HRJ01AN602", "203HRJ01AN601", "203HRJ01AN602",
   "204HHL10AN611", "204HHL10AN621", "204HHL10AN631"
 )
 
@@ -13647,7 +13744,7 @@ if (
   [string]$batchPayload.requestType -cne "blower_runtime_probe_batch" -or
   $batchPayload.readOnly -ne $true -or
   $rawProbes.Count -lt 1 -or
-  $rawProbes.Count -gt 24
+  $rawProbes.Count -gt 27
 ) {
   throw "Blower Runtime 일괄조회 요청 파일의 버전 또는 건수가 올바르지 않습니다."
 }
@@ -14085,6 +14182,8 @@ public static class GsBlowerRuntimeNativeOmV1
           $values = $intervalRange.Value2
           $intervalCount = 0
           $runningHours = 0.0
+          $runIntervals = [System.Collections.Generic.List[object]]::new()
+          $collectRunIntervals = $probe.AssetTag -match '^(?:104|204)HHL(?:60AP|10AN)(?:611|621|631)$'
 
           if ($values -is [System.Array]) {
             for (
@@ -14102,6 +14201,9 @@ public static class GsBlowerRuntimeNativeOmV1
               }
               $intervalCount += 1
               $runningHours += $durationHours
+              if ($collectRunIntervals -and $durationHours -gt 0) {
+                $runIntervals.Add(@{ start = $intervalStart; hours = $durationHours })
+              }
             }
           }
 
@@ -14132,6 +14234,7 @@ public static class GsBlowerRuntimeNativeOmV1
             endState = $endState
             totalRunningHours = [Math]::Round($runningSeconds / 3600.0, 6)
             runningSeconds = $runningSeconds
+            runIntervals = $runIntervals.ToArray()
           }
         } finally {
           Release-ProbeCom $totalCell
@@ -17330,6 +17433,7 @@ function parseBlowerRuntimeProbeRequest(
   "104HHL60AP611", "104HHL60AP621", "104HHL60AP631",
   "204HHL60AP611", "204HHL60AP621", "204HHL60AP631",
   "104HHL10AN611", "104HHL10AN621", "104HHL10AN631",
+"103HRJ01AN601", "103HRJ01AN602", "203HRJ01AN601", "203HRJ01AN602",
   "204HHL10AN611", "204HHL10AN621", "204HHL10AN631"
   ]);
   const assetTag = parts[1];
@@ -17494,6 +17598,63 @@ function parseBlowerRuntimeProbeRequest(
 }
 
 
+function parseBlowerRunIntervalStart(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    // Excel Value2 returns a date serial in the Korean time used by fnValTime.
+    return Date.UTC(1899, 11, 30) + Math.round(value * 86400000) - 9 * 3600000;
+  }
+  if (typeof value !== "string") return NaN;
+
+  const text = value.trim().replace(/\//g, "-").replace(" ", "T");
+  const timestamp = /(?:Z|[+-]\d{2}:\d{2})$/.test(text) ? text : `${text}+09:00`;
+  try {
+    return parseBlowerRuntimeProbeTimestamp(timestamp, "DataPARC RUN 시작시각").milliseconds;
+  } catch {
+    return NaN;
+  }
+}
+
+function blowerRunTrailingBoundary(chunk, start, end) {
+  if (!Array.isArray(chunk.runIntervals) || chunk.runIntervals.length >= 200) return null;
+  const edgeTolerance = 1; // Excel serial conversion and interval durations round to milliseconds.
+  const intervals = [];
+  let detailMilliseconds = 0;
+
+  for (const detail of chunk.runIntervals) {
+    const from = parseBlowerRunIntervalStart(detail?.start);
+    const duration = Number.isFinite(detail?.hours) ? Math.round(detail.hours * 3600000) : NaN;
+    const to = from + duration;
+    if (!Number.isFinite(from) || !Number.isFinite(to) || duration <= 0 ||
+        from < start - edgeTolerance || to > end + edgeTolerance) return null;
+    intervals.push({ from, to });
+    detailMilliseconds += duration;
+  }
+
+  // Only use optional interval detail when it agrees with the validated sum.
+  if (Math.abs(detailMilliseconds - chunk.runningSeconds * 1000) > 500 + edgeTolerance) return null;
+  if (!intervals.length) {
+    return chunk.startState === "stopped" && chunk.endState === "stopped" ? { unchanged: true } : null;
+  }
+
+  intervals.sort((left, right) => left.from - right.from);
+  const first = intervals[0];
+  let last = first;
+  for (const interval of intervals.slice(1)) {
+    const gap = interval.from - last.to;
+    if (gap < -edgeTolerance) return null;
+    // The historian may report contiguous RUN intervals as separate rows.
+    last = gap <= edgeTolerance ? { from: last.from, to: Math.max(last.to, interval.to) } : interval;
+  }
+
+  const startsRunning = first.from <= start + edgeTolerance;
+  const endsRunning = last.to >= end - edgeTolerance;
+  if (startsRunning !== (chunk.startState === "running") ||
+      endsRunning !== (chunk.endState === "running")) return null;
+  if (endsRunning && last.from <= start + edgeTolerance) return { unchanged: true };
+
+  return { startedAt: endsRunning ? last.from : last.to, firstRunStartedAt: first.from };
+}
+
 function normalizeBlowerRuntimeProbeResult(
   raw,
   expected
@@ -17555,6 +17716,13 @@ function normalizeBlowerRuntimeProbeResult(
     Math.round(seconds / 3600 * 1000000) / 1000000;
   let previous = null;
   let summedSeconds = 0;
+  let trailingStateStartedAt = null;
+  let firstRunStartedAt = null;
+  const cycleStart = expected.expectedCycleStartState === "started"
+    ? expected.expectedCycleStartedAt : expected.expectedLastReplacementAt;
+  let firstRunPending = (expected.assetTag === "204HHL10AN611" || expected.assetTag === "204HHL10AN631") &&
+    raw.startState === "stopped" && expected.startMilliseconds === Date.parse(cycleStart) &&
+    !expected.expectedCycleRuntimeRevision.startsWith("append-v1:");
 
   const normalizedChunks = chunks.map((chunk, index) => {
     const start = parseBlowerRuntimeProbeTimestamp(
@@ -17610,6 +17778,17 @@ function normalizeBlowerRuntimeProbeResult(
       totalRunningHours: chunk.totalRunningHours,
       runningSeconds: chunk.runningSeconds
     };
+    const boundary = blowerRunTrailingBoundary(chunk, start.milliseconds, end.milliseconds);
+    if (!boundary?.unchanged) trailingStateStartedAt = boundary?.startedAt ?? null;
+    // A missing or uncertain leading chunk can hide an earlier start.
+    // Preserve the first validated onset once found, even across later restarts.
+    if (firstRunPending && !(boundary?.unchanged && chunk.startState === "stopped" && chunk.runningSeconds === 0)) {
+      firstRunPending = false;
+      if (chunk.startState === "stopped" && chunk.runningSeconds > 0 &&
+          boundary?.firstRunStartedAt > start.milliseconds && boundary.firstRunStartedAt < end.milliseconds) {
+        firstRunStartedAt = boundary.firstRunStartedAt;
+      }
+    }
     previous = normalized;
     summedSeconds += chunk.runningSeconds;
     return normalized;
@@ -17665,6 +17844,8 @@ function normalizeBlowerRuntimeProbeResult(
     totalRunningHours: raw.totalRunningHours,
     runningSeconds: raw.runningSeconds,
     collectedAt: new Date(collected.milliseconds).toISOString(),
+    ...(firstRunStartedAt === null ? {} : { firstRunStartedAt: new Date(firstRunStartedAt).toISOString() }),
+    ...(trailingStateStartedAt === null ? {} : { trailingStateStartedAt: new Date(trailingStateStartedAt).toISOString() }),
     chunks: normalizedChunks
   };
 }
@@ -20446,6 +20627,30 @@ async function collectOisAgentRequestResult(
     );
 
 
+  // MORNING_OWNER_API_V1: reuse the owner's authenticated page. Only Water
+  // changes its UI while three explicit, bounded API readers run in parallel.
+  const ownerApi = config.morningOwnerApiV1;
+  if (ownerApi && morningOisParallelV1.TYPES.includes(requestType)) {
+    if (!isValidOisAgentDate(targetDate)) throw new Error("오전회의 OIS 조회 날짜가 올바르지 않습니다.");
+    if (requestType === "water_environment") {
+      return await ownerApi.runWater(() => collectOisWaterTreatmentValues(page, config, targetDate));
+    }
+    const directCollector = requestType === "limestone_stock"
+      ? collectOisPhase25LimestoneStocksDirect
+      : requestType === "turbine_gear_pinion"
+        ? collectOisPhase25GearPinionDirect
+        : collectOisSiloLevelValuesDirect;
+    return await ownerApi.runDirect(
+      () => directCollector(page, targetDate, {timeoutMilliseconds: 30000}),
+      () => collectOisAgentRequestResult(page, {
+        ...config, morningOwnerApiV1: undefined, morningOwnerApiSkipDirect: true
+      }, requestItem)
+    );
+  }
+
+
+
+
   if (
     requestType ===
       "water_environment"
@@ -20619,6 +20824,29 @@ if (
   throw new Error(
     `지원하지 않는 OIS 요청 유형입니다: ${requestType}`
   );
+}
+
+async function collectBedAshWithLazyOisFallback(config, requestItem, browserOps) {
+  // The precise reader owns its Excel cleanup gate. Enter OIS only when that
+  // reader explicitly permits the hourly fallback; never retry the precise run.
+  return await collectBedAshWithHourlyFallback(config, requestItem, {
+    hourly: async () => {
+      let session = await browserOps.ensure("Bed Ash 시간별 대체 조회 전");
+      await browserOps.closeAuxiliaryPages(session);
+      try {
+        return await browserOps.collectHourly(session);
+      } catch (firstError) {
+        if (!browserOps.isBrowserClosedError(firstError) &&
+            browserOps.isBrowserSessionUsable(session)) {
+          throw firstError;
+        }
+        browserOps.warn("Bed Ash 시간별 대체 조회 중 브라우저 종료를 감지했습니다. 자동 복구 후 1회 재시도합니다.");
+        await browserOps.close(session);
+        session = await browserOps.ensure("Bed Ash 시간별 대체 조회 중 브라우저 종료");
+        return await browserOps.collectHourly(session);
+      }
+    }
+  });
 }
 
 /* =========================================================
@@ -21252,6 +21480,13 @@ async function ensureOisAgentLoggedIn(
     )
   ) {
     return;
+  }
+
+
+  if (config.morningParallelReuseOnly === true) {
+    const error = new Error("OIS 병렬 조회의 로그인 세션이 만료되었습니다. 현재 조회 결과를 확인한 뒤 다시 조회해 주세요.");
+    error.code = "OIS_MORNING_WORKER_SESSION_EXPIRED";
+    throw error;
   }
 
 
@@ -24049,6 +24284,7 @@ async function collectOisTurbineGearPinionValues(
     Date.now();
 
 
+  if (config.morningOwnerApiSkipDirect !== true) {
   try {
     const directResult =
       await collectOisPhase25GearPinionDirect(
@@ -24084,6 +24320,7 @@ async function collectOisTurbineGearPinionValues(
         ? directError.message
         : directError
     );
+  }
   }
 
 
@@ -25111,6 +25348,7 @@ async function collectOisLimestoneStocks(
     Date.now();
 
 
+  if (config.morningOwnerApiSkipDirect !== true) {
   try {
     const directResult =
       await collectOisPhase25LimestoneStocksDirect(
@@ -25146,6 +25384,7 @@ async function collectOisLimestoneStocks(
         ? directError.message
         : directError
     );
+  }
   }
 
 
@@ -26276,8 +26515,8 @@ async function loginOis() {
 
 
       /*
-        한 번의 기존 폴링으로
-        OIS 최대 한 건과 Excel 최대 한 건을 가져온다.
+        한 번의 기존 폴링으로 오전회의 OIS 최대 4건(호환 경로는 1건)과
+        Excel 최대 한 건을 가져온다.
 
         요청이 없을 때만 10초 대기하므로
         유휴 HTTP 요청 수는 기존과 동일하다.
@@ -26315,10 +26554,29 @@ async function loginOis() {
       let phase27aWaterFinished =
         !phase27aHasWaterRequest;
 
-      const processingResults =
-        await Promise.allSettled(
-          requestItems.map(
-            async requestItem => {
+      // The API only groups the four same-date morning sources, at most one
+      // of each kind. Other OIS work and Excel keep the original single lane.
+      const morningOisBatchItems = requestItems.filter(item =>
+        !isExcelOnlyRequestType(getOisAgentRequestType(item)));
+      const morningWorkerBatch = requestItems.morningParallelSupported === true &&
+          morningOisBatchItems.length > 0 && morningOisBatchItems.every(item =>
+            morningOisParallelV1.TYPES.includes(getOisAgentRequestType(item)))
+        ? morningOisParallelV1.createWorkerBatch({
+            items: morningOisBatchItems,
+            ensureOwner: async () => {
+              const owner = await ensureBrowserSession("오전회의 병렬 조회 공통 로그인");
+              await closeOisAuxiliaryPages(owner, "오전회의 owner API 배치 준비");
+              return owner;
+            },
+            ensureLoggedIn: ensureOisAgentLoggedIn,
+            config
+          })
+        : null;
+
+      let morningExcelActive = requestItems.some(item =>
+        isExcelOnlyRequestType(getOisAgentRequestType(item)));
+      let morningOwnerSessionExpired = false;
+      const processRequestItem = async requestItem => {
       const requestId =
         normalizeOisAgentText(
           requestItem.id
@@ -26330,6 +26588,24 @@ async function loginOis() {
           requestItem
         );
 
+      let requestBrowserSession = morningWorkerBatch ? null : browserSession;
+      const requestConfig = morningWorkerBatch && !isExcelOnlyRequestType(requestType)
+        ? morningWorkerBatch.configFor(requestId, config) : config;
+      const ensureRequestBrowserSession = async reason => {
+        requestBrowserSession = morningWorkerBatch
+          ? await morningWorkerBatch.ensure(requestId)
+          : await ensureBrowserSession(reason);
+        return requestBrowserSession;
+      };
+      const closeRequestBrowserSession = async (session, saveState) => {
+        if (morningWorkerBatch) {
+          await morningWorkerBatch.close(requestId);
+        } else {
+          await closeBrowserSession(session, saveState);
+          browserSession = null;
+        }
+      };
+      try {
       if (requestType === "cofiring_period") {
         try { console.log("__COFIRING_CLAIM_TIMING__" + JSON.stringify({
           requestId, phase: "CLAIM_RECEIVED", atUtc: new Date().toISOString(),
@@ -26381,14 +26657,15 @@ async function loginOis() {
         );
 
 
-      const requestNeedsOisBrowser =
-        !isExcelOnlyRequestType(
+      const isLazyBedAshRequest = requestType === "bed_ash_level";
+      let requestNeedsOisBrowser =
+        !isLazyBedAshRequest && !isExcelOnlyRequestType(
           requestType
         );
 
 
       const requestSourceLabel =
-        requestNeedsOisBrowser
+        isLazyBedAshRequest ? "Bed Ash" : requestNeedsOisBrowser
           ? "OIS"
           : "Excel";
 
@@ -26442,7 +26719,23 @@ async function loginOis() {
         let result;
 
 
-        if (
+        if (isLazyBedAshRequest) {
+          result = await collectBedAshWithLazyOisFallback(requestConfig, requestItem, {
+            ensure: async reason => {
+              requestNeedsOisBrowser = true;
+              return await ensureRequestBrowserSession(reason);
+            },
+            closeAuxiliaryPages: session => closeOisAuxiliaryPages(session, `${requestLabel} 시간별 대체 조회 시작`),
+            collectHourly: session => collectOisBedAshLevelValues(session.page, requestConfig, targetDate),
+            close: async session => {
+              await closeRequestBrowserSession(session, false);
+              requestBrowserSession = null;
+            },
+            isBrowserClosedError,
+            isBrowserSessionUsable,
+            warn: message => console.warn(message)
+          });
+        } else if (
           !requestNeedsOisBrowser
         ) {
           /*
@@ -26463,13 +26756,13 @@ async function loginOis() {
             이 시점에만 브라우저를 지연 생성·로그인한다.
           */
 
-          await ensureBrowserSession(
+          await ensureRequestBrowserSession(
             `${requestLabel} 요청 처리 전`
           );
 
 
           await closeOisAuxiliaryPages(
-            browserSession,
+            requestBrowserSession,
             `${requestLabel} 요청 시작`
           );
 
@@ -26477,14 +26770,17 @@ async function loginOis() {
           try {
             result =
               await collectOisAgentRequestResult(
-                browserSession.page,
-                config,
+                requestBrowserSession.page,
+                requestConfig,
                 requestItem
               );
 
           } catch (
             firstError
           ) {
+            // A shared owner is recovered only after the whole batch settles.
+            // Water already has its original protected retry inside its collector.
+            if (morningWorkerBatch) throw firstError;
             /*
               브라우저 종료 오류인 경우
               Edge를 새로 열고 같은 요청을 한 번 재시도한다.
@@ -26494,7 +26790,7 @@ async function loginOis() {
                 firstError
               ) &&
               isBrowserSessionUsable(
-                browserSession
+                requestBrowserSession
               )
             ) {
               throw firstError;
@@ -26506,25 +26802,25 @@ async function loginOis() {
             );
 
 
-            await closeBrowserSession(
-              browserSession,
+            await closeRequestBrowserSession(
+              requestBrowserSession,
               false
             );
 
 
-            browserSession =
+            requestBrowserSession =
               null;
 
 
-            await ensureBrowserSession(
+            await ensureRequestBrowserSession(
               `${requestLabel} 처리 중 브라우저 종료`
             );
 
 
             result =
               await collectOisAgentRequestResult(
-                browserSession.page,
-                config,
+                requestBrowserSession.page,
+                requestConfig,
                 requestItem
               );
           }
@@ -26553,11 +26849,12 @@ async function loginOis() {
 
         if (
           requestNeedsOisBrowser &&
+          !morningWorkerBatch &&
           isBrowserSessionUsable(
-            browserSession
+            requestBrowserSession
           )
         ) {
-          await browserSession.context
+          await requestBrowserSession.context
             .storageState({
               path:
                 OIS_SESSION_FILE_PATH
@@ -26581,6 +26878,11 @@ async function loginOis() {
       } catch (
         error
       ) {
+        if (error?.code === "OIS_MORNING_WORKER_SESSION_EXPIRED") morningOwnerSessionExpired = true;
+        if (morningWorkerBatch && requestNeedsOisBrowser && browserSession &&
+            (isBrowserClosedError(error) || !isBrowserSessionUsable(browserSession))) {
+          morningOwnerSessionExpired = true;
+        }
         if (requestType === "silo_level" && error?.code === "SILO_RESULT_DELIVERY_FAILED") {
           console.error("SILO 수집 완료 · 서버 저장 확인 실패:", error.message);
           if (error.backupPath) console.error("보관된 SILO 결과:", error.backupPath);
@@ -26602,18 +26904,20 @@ async function loginOis() {
         */
         if (
           requestNeedsOisBrowser &&
-          browserSession &&
+          !isLazyBedAshRequest &&
+          !morningWorkerBatch &&
+          requestBrowserSession &&
           (
             isBrowserClosedError(
               error
             ) ||
             !isBrowserSessionUsable(
-              browserSession
+              requestBrowserSession
             )
           )
         ) {
           try {
-            await ensureBrowserSession(
+            await ensureRequestBrowserSession(
               `${requestLabel} 실패 후 복구`
             );
 
@@ -26635,12 +26939,12 @@ async function loginOis() {
         if (
           requestNeedsOisBrowser &&
           isBrowserSessionUsable(
-            browserSession
+            requestBrowserSession
           )
         ) {
           screenshotPath =
             await saveOisAgentErrorScreenshot(
-              browserSession.page,
+              requestBrowserSession.page,
               requestId
             );
         }
@@ -26677,6 +26981,9 @@ async function loginOis() {
         );
       }
 
+      } finally {
+        if (morningWorkerBatch) await morningWorkerBatch.finish(requestId);
+        if (isExcelOnlyRequestType(requestType)) morningExcelActive = false;
       if (
         requestType ===
           "water_environment"
@@ -26689,9 +26996,24 @@ async function loginOis() {
           "[PHASE2.7A] Water request finished; Daily DATA may start."
         );
       }
-            }
-          )
-        );
+      }
+
+      };
+      const processingResults = morningWorkerBatch
+        ? await morningOisParallelV1.runWithFills({
+            items: requestItems,
+            processItem: processRequestItem,
+            claimMore: primary => getMorningOisFillRequests(config, primary, morningExcelActive),
+            onAdded: more => morningWorkerBatch.add(more),
+            onFillError: error => console.warn("오전회의 보충 조회 확인 실패:", error.message),
+            shouldContinue: () => !isShuttingDown
+          })
+        : await Promise.allSettled(requestItems.map(processRequestItem));
+
+      if (morningOwnerSessionExpired) {
+        await closeBrowserSession(browserSession, false);
+        browserSession = null;
+      }
 
 
       processingResults

@@ -9,9 +9,10 @@
   const TABLE_CLASS = "cfv-cal-history-fullwidth-v1";
   const FUELS = [
     { key: "coal", label: "Coal" },
-    { key: "bio", label: "Bio-SRF" },
-    { key: "organic", label: "유기성 고형연료" },
-    { key: "manure", label: "축분" }
+    { key: "organic", label: "유기성" },
+    { key: "bio", label: "Bio" },
+    { key: "manure", label: "축분" },
+    { key: "forest", label: "미이용산림" }
   ];
 
   let loadedSettings = null;
@@ -252,7 +253,7 @@
                     step="1"
                     inputmode="numeric"
                     data-cfv-cal-fuel="${fuel.key}"
-                    required
+                    ${fuel.key === "forest" ? "" : "required"}
                   >
                   <small>kcal/kg</small>
                 </span>
@@ -345,7 +346,7 @@
     };
 
     const effective = loadedEffectiveDate || date || "기본값";
-    return `현재 적용값: ${effective}부터 · Coal ${values.coal || "-"} / Bio ${values.bio || "-"} / 유기성 ${values.organic || "-"} / 축분 ${values.manure || "-"} kcal/kg`;
+    return `현재 적용값: ${effective}부터 · Coal ${values.coal || "-"} / Bio ${values.bio || "-"} / 유기성 ${values.organic || "-"} / 축분 ${values.manure || "-"} / 미이용산림 ${base.forest?.calorific || "-"} kcal/kg`;
   }
 
   function writeModalSettings(date, settings) {
@@ -422,6 +423,7 @@
     const output = {};
 
     for (const { key, label } of FUELS) {
+      if (key === "forest" && !inputs[key]?.value) continue;
       const value = Number(inputs[key]?.value);
       if (!Number.isFinite(value) || value < 1 || value > 50000) {
         throw new Error(`${label} 발열량을 확인해 주세요.`);
@@ -445,6 +447,7 @@
 
     for (const unit of ["unit1", "unit2"]) {
       for (const { key } of FUELS) {
+        if (calorifics[key] === undefined) continue;
         const sourceCoefficient = Number(source?.[unit]?.[key]?.coefficient);
         const coefficient =
           Number.isFinite(sourceCoefficient) &&

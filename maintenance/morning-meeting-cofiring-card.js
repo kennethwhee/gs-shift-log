@@ -39,6 +39,7 @@
   const boundObservers = new Map();
   let currentSettings = null;
   let currentTargetDate = "";
+  let watchedTargetDate = "";
 
   function getAuthHeaders(jsonRequest = false) {
     const baseHeaders =
@@ -196,11 +197,47 @@
     Object.values(VALUE_IDS).forEach((id) => setValue(id, "-"));
   }
 
-  function setStatus(state, text) {
+  function clearCalculationStatusNote(badge) {
+    if (!(badge instanceof HTMLElement)) return;
+    // Restore only attributes still owned by this calculation note. A clean,
+    // loading, reset, other-date or signed-out repaint must not retain it.
+    if (badge.dataset.cofiringCalculationNote !== undefined) {
+      for (const [attribute, hadKey, previousKey] of [
+        ["title", "cofiringCalculationHadTitle", "cofiringCalculationPreviousTitle"],
+        ["aria-label", "cofiringCalculationHadAria", "cofiringCalculationPreviousAria"]
+      ]) {
+        if (badge.getAttribute(attribute) === badge.dataset.cofiringCalculationNote) {
+          if (badge.dataset[hadKey] === "true") badge.setAttribute(attribute, badge.dataset[previousKey] || "");
+          else badge.removeAttribute(attribute);
+        }
+        delete badge.dataset[hadKey];
+        delete badge.dataset[previousKey];
+      }
+      delete badge.dataset.cofiringCalculationNote;
+      badge.classList.remove("is-quality-gap");
+    }
+  }
+
+  function setStatus(state, text, calculationNote = "") {
     const badge = document.getElementById("efficiencyMorningMeetingCofiringStatus");
 
     if (!(badge instanceof HTMLElement)) {
       return;
+    }
+
+    clearCalculationStatusNote(badge);
+
+    if (calculationNote) {
+      for (const [attribute, hadKey, previousKey] of [
+        ["title", "cofiringCalculationHadTitle", "cofiringCalculationPreviousTitle"],
+        ["aria-label", "cofiringCalculationHadAria", "cofiringCalculationPreviousAria"]
+      ]) {
+        const previous = badge.getAttribute(attribute);
+        badge.dataset[hadKey] = previous !== null ? "true" : "false";
+        badge.dataset[previousKey] = previous || "";
+        badge.setAttribute(attribute, calculationNote);
+      }
+      badge.dataset.cofiringCalculationNote = calculationNote;
     }
 
     badge.className = "efficiency-morning-meeting-auto-card__badge morning-meeting-cofiring-status";
@@ -210,14 +247,30 @@
     }
 
     badge.textContent = text;
+    if (calculationNote) {
+      badge.classList.add("is-quality-gap");
+      // Keep the calculation basis and historian quality as separate visible
+      // labels. The complete note remains available to assistive technology.
+      if (typeof badge.replaceChildren === "function" && typeof document.createTextNode === "function") {
+        const parts = text.split(" · ");
+        const basis = document.createElement("span");
+        basis.className = "morning-meeting-cofiring-status__basis";
+        basis.textContent = parts.shift() || "누적계 기준";
+        const quality = document.createElement("span");
+        quality.className = "morning-meeting-cofiring-status__quality";
+        quality.textContent = parts.join(" · ");
+        badge.replaceChildren(basis, document.createTextNode(" · "), quality);
+      }
+    }
   }
 
   function setCardDate(targetDate) {
+    watchedTargetDate = targetDate;
     const dateElement = document.getElementById("efficiencyMorningMeetingCofiringDate");
 
     if (dateElement instanceof HTMLElement) {
       dateElement.textContent =
-        targetDate ? `${targetDate}\n마감자료` : "-";
+        targetDate ? `${targetDate} · 마감` : "-";
       dateElement.title = "혼소율 메뉴에서 저장한 선택일의 마감자료";
     }
   }
@@ -231,16 +284,14 @@
         <div>
           <span>CO-FIRING</span>
           <strong>혼소율 현황</strong>
+          <small id="efficiencyMorningMeetingCofiringDate">-</small>
         </div>
 
         <div class="efficiency-morning-meeting-auto-card__meta morning-meeting-cofiring-card__meta">
-          <small id="efficiencyMorningMeetingCofiringDate">-</small>
           <span
             class="efficiency-morning-meeting-auto-card__badge morning-meeting-cofiring-status"
             id="efficiencyMorningMeetingCofiringStatus"
-          >
-            조회 대기
-          </span>
+          >조회 대기</span>
           <button
             type="button"
             class="morning-meeting-daily-mini-refresh"
@@ -290,7 +341,7 @@
           <div class="morning-meeting-cofiring-table__head" aria-hidden="true">
             <span></span>
             <span>유기성 투입량</span>
-            <span>유기성·축분 혼소율</span>
+            <span>유기성 · 축분 · 미이용산림</span>
             <span>종합 혼소율</span>
           </div>
           <div class="morning-meeting-cofiring-table__row">
@@ -823,6 +874,7 @@
     }
     if (!saved) return false;
     try {
+      clearCalculationStatusNote(document.getElementById("efficiencyMorningMeetingCofiringStatus"));
       fallback.render?.(targetDate);
       return true;
     } catch (error) {
@@ -837,7 +889,13 @@
         setValue(VALUE_IDS[prefix + suffix], formatRatio(snapshot[unit][field]));
       }
     }
-    setStatus("complete", snapshot.adjustmentApplied === true ? "혼소조정 적용" : "마감자료");
+    const basis = snapshot.calculationBasis;
+    const hasVerifiedGap = basis?.kind === "counter-boundary-quality-gap" &&
+      Number.isFinite(basis.maxGapSeconds) && basis.maxGapSeconds > 0 &&
+      typeof basis.note === "string" && Boolean(basis.note);
+    const label = snapshot.adjustmentApplied === true ? "혼소조정 적용" : hasVerifiedGap ? "누적계 기준" : "마감자료";
+    setStatus("complete", label + (hasVerifiedGap ? " · 품질 공백" : ""),
+      hasVerifiedGap ? (snapshot.adjustmentApplied === true ? "혼소조정 적용 · " : "") + basis.note : "");
   }
 
   function renderClosedState() {
@@ -1004,6 +1062,11 @@
       currentObserver?.observer.disconnect();
 
       const observer = new MutationObserver(() => {
+        // A Steam query changes its date caption/status without moving the
+        // selected day. Only a real canonical date change belongs to this card.
+        const targetDate = getTargetDate();
+        if (targetDate === watchedTargetDate) return;
+        watchedTargetDate = targetDate;
         scheduleRefresh(220);
       });
 
@@ -1060,6 +1123,7 @@
   }
 
   function initialize() {
+    watchedTargetDate = getTargetDate();
     document.addEventListener(
       "click",
       handleCofiringRefreshClick

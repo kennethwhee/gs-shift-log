@@ -320,6 +320,14 @@ async function initialize(db){
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       )`),
+      db.prepare(`CREATE TABLE IF NOT EXISTS solid_fuel_emergency_contacts(
+        id TEXT PRIMARY KEY,company_name TEXT NOT NULL,driver_name TEXT NOT NULL,phone_number TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_by_id TEXT NOT NULL,created_by_name TEXT NOT NULL,updated_by_id TEXT NOT NULL,
+        updated_by_name TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT,
+        deleted_by_id TEXT NOT NULL DEFAULT '',deleted_by_name TEXT NOT NULL DEFAULT ''
+      )`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_sfc_company ON solid_fuel_emergency_contacts(company_name COLLATE NOCASE)`),
       db.prepare(`CREATE TABLE IF NOT EXISTS solid_fuel_photo_repair_state(
         repair_key TEXT PRIMARY KEY,
         completed_at TEXT NOT NULL,
@@ -506,7 +514,112 @@ function troubleObj(r,map){
     updatedAt:text(r.updated_at)
   };
 }
+async function troubleRowsWithPhotos(db,rows){
+  if(!rows.length)return [];
+  const result=await db.prepare(`SELECT * FROM solid_fuel_trouble_photos
+    WHERE upload_state='ready' AND trouble_id IN (SELECT value FROM json_each(?))
+    ORDER BY created_at,id`).bind(JSON.stringify(rows.map(row=>text(row.id)))).all();
+  const photos=new Map();
+  for(const row of Array.isArray(result?.results)?result.results:[]){
+    const id=text(row.trouble_id),group=photos.get(id)||[];
+    group.push(photoObj(row));photos.set(id,group);
+  }
+  return rows.map(row=>troubleObj(row,photos));
+}
 function unloadObj(r){ const known=Number(r.duration_known??1)===1,receiptRaw=r.receipt_tons,receiptValue=receiptRaw===null||receiptRaw===undefined||receiptRaw===""?null:Number(receiptRaw); return {id:text(r.id),sourceKey:text(r.source_key),unloadingDate:text(r.unloading_date),arrivalTime:text(r.arrival_time),departureTime:text(r.departure_time),durationKnown:known,durationMinutes:known?Number(r.duration_minutes||0):null,fuelType:text(r.fuel_type),receiptTons:Number.isFinite(receiptValue)?receiptValue:null,companyName:text(r.company_name),vehicleNo:text(r.vehicle_no),siloRoute:text(r.silo_route),note:text(r.note),version:Number(r.version||1),abnormal:abnormalText(r.note),createdAt:text(r.created_at),updatedAt:text(r.updated_at)}; }
+
+
+/* SOLID_FUEL_UNIFIED_ISSUES_V1: display projection only; never backfill old rows. */
+function meaningfulIssueNote(value){
+  return /[^\s\u200b\-–—−]/u.test(String(value??""));
+}
+function combinedUnloadingNote(item){
+  const equipment=text(item?.equipment),note=text(item?.note);
+  return limited(`${equipment?`[Trouble] ${equipment}`:"[Trouble]"}${note?`\n${note}`:""}`,3000);
+}
+function legacyCombinedKey(item,unloading=false){
+  // Old combined writes used the exact same timestamp and copied the complete
+  // Trouble text into the unloading note. Ambiguous matches stay separate.
+  if(text(item?.sourceKey)||!text(item?.createdAt))return "";
+  const note=unloading?text(item?.note):combinedUnloadingNote(item);
+  if(!note.startsWith("[Trouble]"))return "";
+  return JSON.stringify([
+    text(unloading?item?.unloadingDate:item?.occurrenceDate),
+    text(item?.companyName),text(item?.vehicleNo),text(item?.createdAt),note
+  ]);
+}
+function distinctUnloadingNote(unloading,trouble){
+  let note=text(unloading?.note);
+  const expected=combinedUnloadingNote(trouble);
+  if(note===expected||note===text(trouble?.note))return "";
+  // Remove only the exact equipment prefix; a user-authored different first
+  // line is preserved, even when it begins with the word Trouble.
+  const prefix=text(trouble?.equipment)?`[Trouble] ${text(trouble.equipment)}`:"[Trouble]";
+  if(note===prefix)note="";
+  else if(note.startsWith(`${prefix}\n`))note=note.slice(prefix.length+1).trim();
+  return meaningfulIssueNote(note)&&note!==text(trouble?.note)?note:"";
+}
+function buildIssueItems(items,unloadingLogs,url){
+  const unloadById=new Map(unloadingLogs.map(item=>[text(item.id),item]));
+  const legacyTroubles=new Map(),legacyUnloads=new Map();
+  const add=(map,key,item)=>{if(key){const group=map.get(key)||[];group.push(item);map.set(key,group);}};
+  items.forEach(item=>add(legacyTroubles,legacyCombinedKey(item),item));
+  unloadingLogs.forEach(item=>add(legacyUnloads,legacyCombinedKey(item,true),item));
+  const includedUnloads=new Set();
+  const projected=items.map(item=>{
+    const sourceKey=text(item.sourceKey),explicitId=sourceKey.startsWith("unloading:")?sourceKey.slice("unloading:".length):"";
+    let unloading=explicitId?unloadById.get(explicitId):null;
+    if(!explicitId){
+      const key=legacyCombinedKey(item),troubles=legacyTroubles.get(key)||[],unloads=legacyUnloads.get(key)||[];
+      if(troubles.length===1&&unloads.length===1)unloading=unloads[0];
+    }
+    if(unloading)includedUnloads.add(text(unloading.id));
+    const unloadingNote=unloading?distinctUnloadingNote(unloading,item):"";
+    return {...item,sourceEntity:"trouble",sourceRecord:item,...(unloadingNote?{unloadingNote}: {})};
+  });
+  for(const unloading of unloadingLogs){
+    if(includedUnloads.has(text(unloading.id))||!meaningfulIssueNote(unloading.note))continue;
+    projected.push({
+      id:unloading.id,sourceEntity:"unloading",occurrenceDate:unloading.unloadingDate,
+      companyName:unloading.companyName,vehicleNo:unloading.vehicleNo,equipment:"",
+      note:unloading.note,photos:[],version:unloading.version,sourceRecord:unloading,
+      createdAt:unloading.createdAt,updatedAt:unloading.updatedAt
+    });
+  }
+  const direction=text(url.searchParams.get("sort")).toLowerCase()==="asc"?1:-1;
+  return projected.sort((a,b)=>direction*(
+    text(a.occurrenceDate).localeCompare(text(b.occurrenceDate))||
+    text(a.createdAt).localeCompare(text(b.createdAt))||
+    `${a.sourceEntity}:${a.id}`.localeCompare(`${b.sourceEntity}:${b.id}`)
+  ));
+}
+async function issueItemsWithCounterparts(db,items,unloadingLogs,url){
+  // A group matches when either source passes the query. Resolve explicit links
+  // independently so a search never drops the other source's note or photographs.
+  const unloadIds=new Set(unloadingLogs.map(item=>text(item.id)));
+  const sourceKeys=new Set(items.map(item=>text(item.sourceKey)));
+  const missingUnloadIds=items.map(item=>text(item.sourceKey))
+    .filter(key=>key.startsWith("unloading:"))
+    .map(key=>key.slice("unloading:".length))
+    .filter(id=>id&&!unloadIds.has(id));
+  const missingTroubleKeys=unloadingLogs.map(item=>`unloading:${text(item.id)}`)
+    .filter(key=>!sourceKeys.has(key));
+  const [troubleResult,unloadResult]=await Promise.all([
+    missingTroubleKeys.length?db.prepare(`SELECT * FROM solid_fuel_trouble_records
+      WHERE deleted_at IS NULL AND source_key IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(missingTroubleKeys)).all():Promise.resolve({results:[]}),
+    missingUnloadIds.length?db.prepare(`SELECT * FROM solid_fuel_unloading_logs
+      WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`)
+      .bind(JSON.stringify(missingUnloadIds)).all():Promise.resolve({results:[]})
+  ]);
+  const extraTroubles=await troubleRowsWithPhotos(db,Array.isArray(troubleResult?.results)?troubleResult.results:[]);
+  const extraUnloads=(Array.isArray(unloadResult?.results)?unloadResult.results:[]).map(unloadObj);
+  return buildIssueItems([...items,...extraTroubles],[...unloadingLogs,...extraUnloads],url);
+}
+function publicIssueObj(item){
+  return {...publicTroubleObj(item),sourceEntity:item.sourceEntity,
+    ...(item.unloadingNote?{unloadingNote:text(item.unloadingNote)}:{})};
+}
 
 function publicTroubleObj(item){
   return {
@@ -575,6 +688,20 @@ async function listUnloadings(db,url){
   const stmt=db.prepare(q),res=f.binds.length?await stmt.bind(...f.binds).all():await stmt.all();
   return (Array.isArray(res?.results)?res.results:[]).map(unloadObj);
 }
+
+async function listIssueUnloadings(db,url){
+  // Filter note-bearing records before the cap. Ordinary recent rows must not
+  // push an older remark out of the issues view's independent result window.
+  let q=`SELECT * FROM solid_fuel_unloading_logs WHERE deleted_at IS NULL
+    AND TRIM(COALESCE(note,''),char(9)||char(10)||char(13)||'  ​-–—−')<>''`;
+  const f=applyCommonFilters(url,"unloading_date","company_name","vehicle_no",["company_name","vehicle_no","silo_route","note"]);
+  if(f.clauses.length)q+=` AND ${f.clauses.join(" AND ")}`;
+  const dir=text(url.searchParams.get("sort")).toLowerCase()==="asc"?"ASC":"DESC";
+  q+=` ORDER BY unloading_date ${dir},created_at ${dir},id ${dir} LIMIT 2000`;
+  const stmt=db.prepare(q),res=f.binds.length?await stmt.bind(...f.binds).all():await stmt.all();
+  return (Array.isArray(res?.results)?res.results:[]).map(unloadObj).filter(item=>meaningfulIssueNote(item.note));
+}
+
 async function receiptSummary(db,date){
   const row=await db.prepare(`
     SELECT
@@ -625,6 +752,48 @@ async function receiptSummaryPeriod(db,startLocal,endLocal){
     manure:Number(row?.manure_tons||0),
     counts:{organic:Number(row?.organic_count||0),manure:Number(row?.manure_count||0)}
   };
+}
+
+// SOLID_FUEL_EMERGENCY_CONTACTS_V1: separate directory; never rewrites unloading history.
+function contactFields(body){
+  const companyName=body?.companyName,driverName=body?.driverName,phoneNumber=body?.phoneNumber;
+  if(typeof companyName!=="string"||typeof driverName!=="string"||typeof phoneNumber!=="string"){
+    return {error:"업체명·기사명·전화번호를 모두 입력해 주세요."};
+  }
+  if(/[\u0000-\u001f\u007f]/.test(companyName+driverName+phoneNumber))return {error:"연락처에 줄바꿈이나 제어 문자를 사용할 수 없습니다."};
+  const company=companyName.trim(),driver=driverName.trim(),phone=phoneNumber.trim();
+  if(!company||company.length>80)return {error:"업체명은 1~80자로 입력해 주세요."};
+  if(!driver||driver.length>80)return {error:"기사명은 1~80자로 입력해 주세요."};
+  if(!phone||phone.length>40||!/^\+?[0-9 ()-]+$/.test(phone))return {error:"전화번호는 숫자와 공백·하이픈·괄호, 맨 앞의 +만 사용할 수 있습니다."};
+  const digits=phone.replace(/\D/g,"");
+  if(digits.length<7||digits.length>15)return {error:"전화번호는 숫자 7~15자리로 입력해 주세요."};
+  return {companyName:company,driverName:driver,phoneNumber:phone};
+}
+function contactVersion(value){
+  if(typeof value!=="number"&&(typeof value!=="string"||!/^\d+$/.test(value)))return null;
+  const version=Number(value);
+  return Number.isSafeInteger(version)&&version>=1?version:null;
+}
+function contactIdentity(value){
+  const id=text(value);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)?id:null;
+}
+function contactObj(row){
+  return {id:row.id,companyName:row.company_name,driverName:row.driver_name,phoneNumber:row.phone_number,
+    version:Number(row.version),createdAt:row.created_at,updatedAt:row.updated_at,
+    createdByName:row.created_by_name,updatedByName:row.updated_by_name};
+}
+async function listContacts(db){
+  const rows=await db.prepare(`SELECT * FROM solid_fuel_emergency_contacts WHERE deleted_at IS NULL ORDER BY company_name COLLATE NOCASE,driver_name COLLATE NOCASE,created_at,id`).all();
+  return (rows.results||[]).map(contactObj);
+}
+async function findContact(db,id){
+  return db.prepare(`SELECT * FROM solid_fuel_emergency_contacts WHERE id=? AND deleted_at IS NULL LIMIT 1`).bind(id).first();
+}
+async function contactWriteConflict(db,id){
+  const current=await findContact(db,id);
+  return current?json({ok:false,message:"다른 사용자가 연락처를 변경했습니다. 새로고침 후 다시 확인해 주세요."},409)
+    :json({ok:false,message:"연락처를 찾을 수 없습니다. 이미 삭제되었을 수 있습니다."},404);
 }
 
 async function companyDirectory(db){
@@ -998,6 +1167,21 @@ export async function onRequestGet(context){
     const url=new URL(context.request.url),photoId=text(url.searchParams.get("photoId")),receiptDate=text(url.searchParams.get("receiptDate")),
       receiptStart=text(url.searchParams.get("receiptStart")),receiptEnd=text(url.searchParams.get("receiptEnd"));
     const a=await auth(context,{optional:true}); if(a.error) return a.error;
+    if(url.searchParams.has('inventoryBoundary')){
+      if(!a.user)return json({ok:false,message:'로그인이 필요합니다.'},401);
+      const boundaryLocal=text(url.searchParams.get('inventoryBoundary'));
+      if(receiptLocalMinute(boundaryLocal)===null)return json({ok:false,message:'재고 경계 일시를 확인해 주세요.'},400);
+      // Evidence reads do not initialize seeds or repair unrelated photographs.
+      // Receipt completion dates and recorded routes are preserved as entered.
+      const {inventoryEvidence}=await import('../_shared/cofiring-inventory-correction-store.js');
+      return json({ok:true,...await inventoryEvidence(context.env.DB,boundaryLocal)});
+    }
+    if(text(url.searchParams.get("entity")).toLowerCase()==="contact"){
+      if(!a.user)return json({ok:false,message:"로그인이 필요합니다."},401);
+      await initialize(context.env.DB);
+      const [contacts,companies]=await Promise.all([listContacts(context.env.DB),activeCompanies(context.env.DB)]);
+      return json({ok:true,entity:"contact",contacts,companies,permissions:{canManageContacts:true},user:a.user});
+    }
     if(receiptStart||receiptEnd){
       if(!a.user)return json({ok:false,message:"로그인이 필요합니다."},401);
       const startMs=receiptLocalMinute(receiptStart),endMs=receiptLocalMinute(receiptEnd);
@@ -1016,6 +1200,14 @@ export async function onRequestGet(context){
     if(photoId){
       if(a.user) await initialize(context.env.DB);
       return servePhoto(context,photoId,{publicAccess:!a.user});
+    }
+    if(url.searchParams.has("recordId")){
+      if(!a.user)return json({ok:false,message:"로그인이 필요합니다."},401);
+      await initialize(context.env.DB);
+      const record=await findTrouble(context.env.DB,text(url.searchParams.get("recordId")));
+      if(!record)return json({ok:false,message:"이슈 기록을 찾을 수 없습니다."},404);
+      const [item]=await troubleRowsWithPhotos(context.env.DB,[record]);
+      return json({ok:true,item});
     }
     if(a.user) await initialize(context.env.DB);
     let photoRepair=null,photoConsistency=null;
@@ -1036,17 +1228,20 @@ export async function onRequestGet(context){
         photoRepair={status:"failed",scannedCount:0,recoveredCount:0};
       }
     }
-    const [items,unloadingLogs,companyList,companyDir,filterCompanyList]=await Promise.all([
+    const [items,unloadingLogs,companyList,companyDir,filterCompanyList,issueUnloadings]=await Promise.all([
       listTroubles(context.env.DB,url),
       listUnloadings(context.env.DB,url),
       activeCompanies(context.env.DB),
       a.user?companyDirectory(context.env.DB):Promise.resolve(null),
-      filterCompanies(context.env.DB)
+      filterCompanies(context.env.DB),
+      listIssueUnloadings(context.env.DB,url)
     ]);
+    const issueItems=await issueItemsWithCounterparts(context.env.DB,items,issueUnloadings,url);
     if(!a.user){
       return json({
         ok:true,
         items:items.map(publicTroubleObj),
+        issueItems:issueItems.map(publicIssueObj),
         unloadingLogs:unloadingLogs.map(publicUnloadObj),
         companies:companyList,
         filterCompanies:filterCompanyList,
@@ -1057,6 +1252,7 @@ export async function onRequestGet(context){
     return json({
       ok:true,
       items,
+      issueItems,
       unloadingLogs,
       companies:companyList,
       companyDirectory:companyDir,
@@ -1164,6 +1360,16 @@ export async function onRequestPost(context){
     }
     const b=await context.request.json(),entity=text(b.entity||"trouble").toLowerCase();
 
+    if(entity==="contact"){
+      const fields=contactFields(b);
+      if(fields.error)return json({ok:false,message:fields.error},400);
+      const id=crypto.randomUUID(),now=new Date().toISOString();
+      await context.env.DB.prepare(`INSERT INTO solid_fuel_emergency_contacts(
+        id,company_name,driver_name,phone_number,version,created_by_id,created_by_name,updated_by_id,updated_by_name,created_at,updated_at
+      ) VALUES(?,?,?,?,1,?,?,?,?,?,?)`).bind(id,fields.companyName,fields.driverName,fields.phoneNumber,user.employeeNo,user.name,user.employeeNo,user.name,now,now).run();
+      return json({ok:true,entity:"contact",contact:contactObj(await findContact(context.env.DB,id))},201);
+    }
+
     if(entity==="company"){
       const companyName=cleanCompany(b.companyName);
       if(!companyName) return json({ok:false,message:"추가할 업체명을 입력해 주세요."},400);
@@ -1214,8 +1420,8 @@ export async function onRequestPost(context){
       const troubleStatement=context.env.DB.prepare(`INSERT INTO solid_fuel_trouble_records(
         id,source_key,occurrence_date,company_name,vehicle_no,equipment,note,legacy_photo_path,version,
         created_by_id,created_by_name,updated_by_id,updated_by_name,created_at,updated_at
-      ) VALUES(?,NULL,?,?,?,?,?,'',1,?,?,?,?,?,?)`)
-      .bind(troubleId,date,company,vehicle,equipment,note,user.employeeNo,user.name,user.employeeNo,user.name,now,now);
+      ) VALUES(?,?,?,?,?,?,?,'',1,?,?,?,?,?,?)`)
+      .bind(troubleId,`unloading:${unloadingId}`,date,company,vehicle,equipment,note,user.employeeNo,user.name,user.employeeNo,user.name,now,now);
 
       await context.env.DB.batch([
         unloadingStatement,
@@ -1323,6 +1529,18 @@ export async function onRequestPut(context){
       entity=text(b.entity||"trouble").toLowerCase(),
       u=a.user,
       now=new Date().toISOString();
+
+    if(entity==="contact"){
+      const id=contactIdentity(b.id),version=contactVersion(b.version),fields=contactFields(b);
+      if(!id||version===null)return json({ok:false,message:"수정할 연락처 ID와 버전을 확인해 주세요."},400);
+      if(fields.error)return json({ok:false,message:fields.error},400);
+      const result=await context.env.DB.prepare(`UPDATE solid_fuel_emergency_contacts
+        SET company_name=?,driver_name=?,phone_number=?,version=version+1,updated_by_id=?,updated_by_name=?,updated_at=?
+        WHERE id=? AND version=? AND deleted_at IS NULL
+      `).bind(fields.companyName,fields.driverName,fields.phoneNumber,u.employeeNo,u.name,now,id,version).run();
+      if(Number(result?.meta?.changes||0)!==1)return await contactWriteConflict(context.env.DB,id);
+      return json({ok:true,entity:"contact",contact:contactObj(await findContact(context.env.DB,id))});
+    }
 
     if(entity==="company"){
       const companyName=cleanCompany(b.companyName),
@@ -1445,6 +1663,17 @@ export async function onRequestPut(context){
 export async function onRequestDelete(context){
   try{
     const a=await auth(context); if(a.error) return a.error; await initialize(context.env.DB); const url=new URL(context.request.url),photoId=text(url.searchParams.get("photoId"));
+    if(text(url.searchParams.get("entity")).toLowerCase()==="contact"){
+      const id=contactIdentity(url.searchParams.get("id")),version=contactVersion(url.searchParams.get("version"));
+      if(!id||version===null)return json({ok:false,message:"삭제할 연락처 ID와 버전을 확인해 주세요."},400);
+      const now=new Date().toISOString();
+      const result=await context.env.DB.prepare(`UPDATE solid_fuel_emergency_contacts
+        SET deleted_at=?,deleted_by_id=?,deleted_by_name=?,updated_by_id=?,updated_by_name=?,updated_at=?,version=version+1
+        WHERE id=? AND version=? AND deleted_at IS NULL
+      `).bind(now,a.user.employeeNo,a.user.name,a.user.employeeNo,a.user.name,now,id,version).run();
+      if(Number(result?.meta?.changes||0)!==1)return await contactWriteConflict(context.env.DB,id);
+      return json({ok:true,entity:"contact",deletedId:id});
+    }
     if(photoId){
       const p=await context.env.DB.prepare(`SELECT * FROM solid_fuel_trouble_photos WHERE id=? LIMIT 1`).bind(photoId).first();
       if(!p) return json({ok:false,message:"삭제할 샘플 사진을 찾을 수 없습니다."},404);

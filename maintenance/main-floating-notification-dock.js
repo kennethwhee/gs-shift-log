@@ -29,7 +29,7 @@
     "mainNotificationRailLauncher";
 
   const SOURCE_SELECTOR =
-    "#blowerHistoryMainAlert, #armRollBoxMainAlert";
+    "#blowerHistoryMainAlert, #armRollBoxMainAlert, #smpTodayMainAlert";
 
   const IS_MOBILE_CLIENT =
     /^\/mobile-app(?:\/|$)/.test(
@@ -37,6 +37,14 @@
     );
 
   const SOURCE_DEFINITIONS = [
+    {
+      id: "smpTodayMainAlert",
+      countSelector: "#smpTodayMainAlertCount",
+      identitySelector: "#smpTodayMainAlertText",
+      detailLabel: "SMP 감발 검토",
+      detailType: "smp-dispatch",
+      summaryLabel: "SMP"
+    },
     {
       id:
         "blowerHistoryMainAlert",
@@ -718,6 +726,12 @@
   function openMobileDetail(
     definition
   ) {
+    if (definition.detailType === "smp-dispatch") {
+      mobileExpanded = false;
+      syncDock();
+      window.GSSmpToday?.openToday();
+      return;
+    }
     if (
       definition.detailType ===
         "arm-roll-box"
@@ -1039,6 +1053,13 @@
   function getMobileSourceRows(
     state
   ) {
+    if (state.definition.id === "smpTodayMainAlert") {
+      return [{
+        title: state.source.querySelector("#smpTodayMainAlertText")?.textContent || "금일 감발 검토",
+        meta: ["#smpTodayMainAlertTime", "#smpTodayMainAlertGain"].map(selector => state.source.querySelector(selector)?.textContent || "").join(", "),
+        severity: state.severity
+      }];
+    }
     const rows = [];
 
     const normalizePreviewText =

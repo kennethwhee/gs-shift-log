@@ -1,5 +1,31 @@
+import { attachMechanicalChecks, saveMechanicalCheck } from '../_shared/blower-mechanical-check-v1.js';
 import { handleBlowerSchedule } from "../_shared/blower-schedule-v1.js";
-import { incrementalEvidence, verifiedAppendBase, loadAppendBase, loadAppendIntent, combineAppendProbe } from "../_shared/blower-incremental.js";
+import { incrementalEvidence, verifiedAppendBase, loadAppendBase, loadAppendIntent, combineAppendProbe, cycleRuntimeCoverage, SILO_BASIS_CYCLE_PREFIX, SILO_BASIS_SIGNAL } from "../_shared/blower-incremental.js";
+import { siloBasisResponse } from "../_shared/blower-silo-basis-v1.js";
+import { limestone2aFirstRunResponse } from "../_shared/blower-limestone2a-first-run-v1.js";
+import { limestone1bFirstRunResponse } from "../_shared/blower-limestone1b-first-run-v1.js";
+import { fbhe1bStandbyResponse, loadFbhe1bStandbyProjection } from "../_shared/blower-fbhe1b-standby-v1.js";
+import { fbhe2cStandbyResponse, loadFbhe2cStandbyProjection } from "../_shared/blower-fbhe2c-standby-v1.js";
+import { fbhe1aRuntimeResponse } from "../_shared/blower-fbhe1a-runtime-v1.js";
+import { savedFirstRunStart, savedTrailingStateStart, validatedFirstRunStart, validatedTrailingStateStart } from "../_shared/blower-run-transition.js";
+import { blowerStopMaintenanceKind, loadBlowerStopMaintenance } from "../_shared/blower-stop-maintenance.js";
+import { buildRuntimeCoverageEvidence, currentManualRuntimeMeasurement } from "../_shared/blower-runtime-coverage-evidence.js";
+import { reviewedCycleSourceWarning } from "../_shared/blower-cycle-source-review.js";
+import { reconcileApprovedReplacementLog, replacementAutoCycleProof, isReplacementAutoRevision } from "../_shared/blower-replacement-auto-v3.js";
+import { collectApprovedReplacementFacts } from "../_shared/blower-replacement-facts-v3.js";
+import { planBlowerRolePriority, shiftKey as replacementPriorityShiftKey } from "../_shared/blower-role-priority-v5.js";
+import { inspectVbeltAnnotations, annotationControlsFragment } from '../_shared/diary-vbelt-confirm-v1.js';
+import { reconcileCurrentRuntimeRecoveryV4 } from "../_shared/blower-normalize-recovery-v4.js";
+import { ROLE_RECOVERY_PREFIX, rolePriorityRecoveryProof, applyRolePriorityRecovery } from "../_shared/blower-role-recovery-v1.js";
+import { COMPLETION_WINDOW_PREFIX, COMPLETION_WINDOW_TAG, completionWindowRecoveryCandidate, loadCompletionWindowProjection,
+  loadCompletionWindowRecoveryReview, persistCompletionWindowRecoveryReview, applyCompletionWindowRecovery,
+  SEAL2A_WINDOW_TAG, loadReviewedSeal2aWindowCandidate, COMMON_WINDOW_PREFIX, supportedWindowAsset, loadCommonWindowState } from "../_shared/blower-completion-window-router-v2.js";
+import { COVERAGE_RECOVERY_PREFIX, loadCoverageRecoveryIntent, validateCoverageRecoveryApply } from "../_shared/blower-coverage-recovery-v1.js";
+import { BOUNDARY_RECOVERY_PREFIX, loadBoundaryRecoveryIntent, validateBoundaryRecoveryApply } from "../_shared/blower-boundary-recovery-v1.js";
+import { REPLACEMENT_ANALYSIS_VERSION, REPLACEMENT_NORMALIZE_ANALYSIS_VERSION, REPLACEMENT_ROLE_PRIORITY_ANALYSIS_VERSION, loadApprovedReplacementPage, storeReplacementLogReceipts, replacementSourceGuard, replacementRoleContextRows, replacementSourceHashes } from "../_shared/blower-replacement-log-source-v3.js";
+import { MANURE_INITIAL_RUN_CONFIG, initializeManureInitialRun, manureInitialRunBasis,
+  manureInitialRunProjection, loadManureInitialAudit, configuredManureRunSignal,
+  isProtectedManureInitialEvent } from "../_shared/blower-manure-initial-run-v1.js";
 
 const FORCED_SUPER_ADMIN_EMPLOYEE_NO = "2014081";
 
@@ -33,6 +59,12 @@ const TYPE_DEFINITIONS = [
     label: "Fly Ash Silo Aeration Blower",
     important: false,
     expected: { shared: 2 }
+  },
+  {
+    key: "limestone",
+    label: "Limestone Blower",
+    important: false,
+    expected: { "1": 2, "2": 2 }
   }
 ];
 
@@ -66,9 +98,21 @@ const ASSET_SEEDS = [
   ["204ETG30AN602", "flyash_bag", "2", "#B", "#2 Fly Ash Bag Filter Aeration Blower #B", 552],
 
   ["104ETH03AN601", "flyash_silo", "shared", "#A", "Fly Ash Silo Aeration Blower #A", 601],
-  ["104ETH03AN602", "flyash_silo", "shared", "#B", "Fly Ash Silo Aeration Blower #B", 602]
+  ["104ETH03AN602", "flyash_silo", "shared", "#B", "Fly Ash Silo Aeration Blower #B", 602],
+  ["103HRJ01AN601", "limestone", "1", "#A", "#1 Limestone Blower #A", 701],
+  ["103HRJ01AN602", "limestone", "1", "#B", "#1 Limestone Blower #B", 702],
+  ["203HRJ01AN601", "limestone", "2", "#A", "#2 Limestone Blower #A", 751],
+  ["203HRJ01AN602", "limestone", "2", "#B", "#2 Limestone Blower #B", 752]
 ];
 
+// Recorded instrument candidates supplied by the operator; not a verified binary RUN feed.
+// /PLOT is the trend URL suffix and must never enter runtime sample requests.
+const LIMESTONE_RUN_SIGNAL_CANDIDATES = Object.freeze({
+  "103HRJ01AN601": "GSPOGE.ABB_DCS.103HRJ01AN601XB04",
+  "103HRJ01AN602": "GSPOGE.ABB_DCS.103HRJ01AN602XB04",
+  "203HRJ01AN601": "GSPOGE.ABB_DCS.203HRJ01AN601XB04",
+  "203HRJ01AN602": "GSPOGE.ABB_DCS.203HRJ01AN602XB04"
+});
 const ASSET_SEED_TAG_SET = new Set(ASSET_SEEDS.map(seed => seed[0]));
 const ASSET_SEED_TAG_ASSETS = ASSET_SEEDS.map(seed => ({ tag_number: seed[0] }));
 
@@ -251,7 +295,7 @@ const DATAPARC_RUNTIME_PROBE_REQUEST_TYPE = "blower_runtime_probe";
 const DATAPARC_RUNTIME_SYNC_ASSET_TAG = "104ETH03AN602";
 const DATAPARC_RUNTIME_SYNC_SOURCE_TAG = "GSPOGE.ABB_DCS.003ETH03AN602XB04";
 const DATAPARC_RUNTIME_SYNC_ASSET_TAGS = Object.freeze(
-  ASSET_SEEDS.filter(seed => ["fbhe", "seal_pot", "organic_fuel", "flyash_bag", "flyash_silo"].includes(seed[1]))
+  ASSET_SEEDS.filter(seed => ["fbhe", "seal_pot", "organic_fuel", "flyash_bag", "flyash_silo", "limestone"].includes(seed[1]))
     .map(seed => seed[0])
 );
 const DATAPARC_RUNTIME_SYNC_SOURCE_TYPE = "dataparc_runtime";
@@ -322,6 +366,7 @@ const TYPE_CONTEXT_KEYWORDS = {
   fbhe: ["fbhe", "hhl60"],
   seal_pot: ["seal pot", "sealpot", "hhl10"],
   organic_fuel: ["유기성 고형연료", "유기성고형연료", "organic fuel", "sdf01"],
+  limestone: ["limestone blower", "lime stone blower", "석회석 blower", "석회석 블로워", "hrj01"],
   flyash_bag: ["fly ash bag filter", "flyash bag filter", "bag filter aeration", "etg30"],
   flyash_silo: ["fly ash silo", "flyash silo", "silo aeration", "eth03"]
 };
@@ -330,6 +375,7 @@ const TYPE_IDENTITY_LABELS = {
   fbhe: "FBHE",
   seal_pot: "Seal Pot",
   organic_fuel: "유기성 고형연료",
+  limestone: "Limestone Blower",
   flyash_bag: "Fly Ash Bag Filter Aeration",
   flyash_silo: "Fly Ash Silo Aeration"
 };
@@ -498,7 +544,7 @@ async function getAuthenticatedUser(context, options = {}) {
     Number.isNaN(lastUsedAt.getTime()) ||
     now.getTime() - lastUsedAt.getTime() >= 5 * 60 * 1000;
 
-  if (shouldTouch) {
+  if (shouldTouch && options.readOnly !== true) {
     await database
       .prepare(`
         UPDATE shift_log_sessions
@@ -650,6 +696,7 @@ async function ensureSchema(database) {
         cycle_runtime_anchor_at TEXT,
         cycle_runtime_state TEXT NOT NULL DEFAULT '',
         cycle_runtime_revision TEXT NOT NULL DEFAULT '',
+        limestone_basis_confirmation TEXT NOT NULL DEFAULT '',
         runtime_hours REAL NOT NULL DEFAULT 0,
         runtime_anchor_at TEXT,
         is_running INTEGER NOT NULL DEFAULT 0,
@@ -829,7 +876,8 @@ async function ensureSchema(database) {
     ["seal_pot", null, null, null],
     ["organic_fuel", null, null, null],
     ["flyash_bag", null, null, null],
-    ["flyash_silo", null, null, null]
+    ["flyash_silo", null, null, null],
+    ["limestone", null, null, null]
   ];
 
   for (const [type, cycleDays, warningDays, criticalDays] of settingSeeds) {
@@ -904,7 +952,8 @@ async function ensureAssetManagementSchema(database) {
     { name: "cycle_runtime_hours", definition: "cycle_runtime_hours REAL" },
     { name: "cycle_runtime_anchor_at", definition: "cycle_runtime_anchor_at TEXT" },
     { name: "cycle_runtime_state", definition: "cycle_runtime_state TEXT NOT NULL DEFAULT ''" },
-    { name: "cycle_runtime_revision", definition: "cycle_runtime_revision TEXT NOT NULL DEFAULT ''" }
+    { name: "cycle_runtime_revision", definition: "cycle_runtime_revision TEXT NOT NULL DEFAULT ''" },
+    { name: "limestone_basis_confirmation", definition: "limestone_basis_confirmation TEXT NOT NULL DEFAULT ''" }
   ];
 
   for (const required of requiredColumns) {
@@ -970,6 +1019,39 @@ async function ensureAssetManagementSchema(database) {
   await initializeCycleRuntimeTracking(database);
 }
 
+const BLOWER_SCHEMA_PRESENCE_TTL_MS = 60 * 1000;
+const blowerSchemaPresenceByDatabase = new WeakMap();
+
+function loadBlowerSchemaPresence(database) {
+  // Only sqlite_master presence is shared. Seed/data checks remain fresh.
+  const cached = blowerSchemaPresenceByDatabase.get(database);
+  if (cached && (cached.pending || cached.expiresAt > Date.now())) return cached.promise;
+  const entry = { pending: true, expiresAt: 0, promise: null };
+  entry.promise = Promise.resolve().then(() => {
+    return database.prepare(`
+      SELECT
+        MAX(CASE WHEN type = 'table' AND name = 'blower_history_atomic_guard' THEN 1 ELSE 0 END) AS guard_ready,
+        MAX(CASE WHEN type = 'index' AND name = 'idx_blower_history_assets_active_slot' THEN 1 ELSE 0 END) AS active_slot_ready,
+        MAX(CASE WHEN type = 'index' AND name = 'idx_blower_history_assets_canonical_tag' THEN 1 ELSE 0 END) AS canonical_tag_ready
+      FROM sqlite_master
+      WHERE name IN (
+        'blower_history_atomic_guard',
+        'idx_blower_history_assets_active_slot',
+        'idx_blower_history_assets_canonical_tag'
+      )
+    `).first();
+  }).then(result => {
+    entry.pending = false;
+    entry.expiresAt = Date.now() + BLOWER_SCHEMA_PRESENCE_TTL_MS;
+    return result;
+  }, error => {
+    if (blowerSchemaPresenceByDatabase.get(database) === entry) blowerSchemaPresenceByDatabase.delete(database);
+    throw error;
+  });
+  blowerSchemaPresenceByDatabase.set(database, entry);
+  return entry.promise;
+}
+
 async function ensureBlowerHistorySchemaReady(database) {
   // 운영 GET/POST마다 전체 CREATE TABLE/INDEX + seed INSERT를 반복하지 않는다.
   // 이미 운영 스키마/필수 seed가 준비되어 있으면 읽기 1회로 바로 진행한다.
@@ -980,7 +1062,7 @@ async function ensureBlowerHistorySchemaReady(database) {
         (
           SELECT COUNT(*)
           FROM blower_history_settings
-          WHERE blower_type IN ('fbhe', 'seal_pot', 'organic_fuel', 'flyash_bag', 'flyash_silo')
+          WHERE blower_type IN ('fbhe', 'seal_pot', 'organic_fuel', 'flyash_bag', 'flyash_silo', 'limestone')
         ) AS setting_count,
         (
           SELECT COUNT(*)
@@ -991,13 +1073,15 @@ async function ensureBlowerHistorySchemaReady(database) {
             '204SDF01AN002',
             '204ETG30AN602',
             '104ETH03AN602',
-            '204LMDF01AN001'
+            '204LMDF01AN001',
+              '103HRJ01AN601', '103HRJ01AN602',
+              '203HRJ01AN601', '203HRJ01AN602'
           )
         ) AS sentinel_asset_count
     `).first();
 
     await database
-      .prepare(`SELECT asset_group, asset_revision, cycle_started_at, cycle_start_state, cycle_start_revision, cycle_runtime_hours, cycle_runtime_anchor_at, cycle_runtime_state, cycle_runtime_revision FROM blower_history_assets LIMIT 1`)
+      .prepare(`SELECT asset_group, asset_revision, cycle_started_at, cycle_start_state, cycle_start_revision, cycle_runtime_hours, cycle_runtime_anchor_at, cycle_runtime_state, cycle_runtime_revision, limestone_basis_confirmation FROM blower_history_assets LIMIT 1`)
       .first();
     const uninitializedCycleRuntime = await database
       .prepare(`SELECT COUNT(*) AS count FROM blower_history_assets WHERE cycle_runtime_hours IS NULL`)
@@ -1005,38 +1089,20 @@ async function ensureBlowerHistorySchemaReady(database) {
     await database
       .prepare(`SELECT id FROM blower_history_asset_history LIMIT 1`)
       .first();
-    const atomicGuardTable = await database
-      .prepare(`
-        SELECT name
-        FROM sqlite_master
-        WHERE type = 'table' AND name = 'blower_history_atomic_guard'
-        LIMIT 1
-      `)
-      .first();
-    const activeSlotIndex = await database
-      .prepare(`
-        SELECT name
-        FROM sqlite_master
-        WHERE type = 'index' AND name = 'idx_blower_history_assets_active_slot'
-        LIMIT 1
-      `)
-      .first();
-    const canonicalTagIndex = await database
-      .prepare(`
-        SELECT name
-        FROM sqlite_master
-        WHERE type = 'index' AND name = 'idx_blower_history_assets_canonical_tag'
-        LIMIT 1
-      `)
-      .first();
+    /* GS_D1_V3_BLOWER_SCHEMA_PRESENCE_3_TO_1
+     * Formerly three independent sqlite_master scans per authenticated request.
+     * Preserve all three exact table/index checks and full migration fallback.
+     * Presence alone has a short per-binding cache; all seed/data checks stay fresh.
+     */
+    const schemaPresence = await loadBlowerSchemaPresence(database);
 
     if (
-      Number(ready?.setting_count || 0) >= 5 &&
-      Number(ready?.sentinel_asset_count || 0) >= 6 &&
+      Number(ready?.setting_count || 0) >= 6 &&
+      Number(ready?.sentinel_asset_count || 0) >= 10 &&
       Number(uninitializedCycleRuntime?.count || 0) === 0 &&
-      atomicGuardTable?.name === "blower_history_atomic_guard" &&
-      activeSlotIndex?.name === "idx_blower_history_assets_active_slot" &&
-      canonicalTagIndex?.name === "idx_blower_history_assets_canonical_tag"
+      Number(schemaPresence?.guard_ready) === 1 &&
+      Number(schemaPresence?.active_slot_ready) === 1 &&
+      Number(schemaPresence?.canonical_tag_ready) === 1
     ) {
       return;
     }
@@ -1044,6 +1110,7 @@ async function ensureBlowerHistorySchemaReady(database) {
     // 최초 설치처럼 base table 자체가 없으면 아래 full ensure로 이동한다.
   }
 
+  blowerSchemaPresenceByDatabase.delete(database);
   await ensureSchema(database);
 }
 
@@ -1125,7 +1192,9 @@ function isIntermittentBlower(asset) {
 /* BLOWER_ALL_RUN_SIGNAL_V1 — measured RUN durations, never a live wall-clock estimate. */
 function usesMeasuredBlowerRuntime(asset) {
   const tag = normalizeText(asset?.tag_number || asset?.tagNumber);
-  return DATAPARC_RUNTIME_SYNC_ASSET_TAGS.includes(tag) || isIntermittentBlower(asset);
+  return DATAPARC_RUNTIME_SYNC_ASSET_TAGS.includes(tag) ||
+    normalizeText(asset?.blower_type || asset?.blowerType) === "limestone" ||
+    isIntermittentBlower(asset);
 }
 
 function currentRuntimeHours(asset, now = new Date()) {
@@ -1358,6 +1427,10 @@ function buildAssetState(asset, setting, latestProblem, latestReference, now = n
     displayName: asset.display_name,
     sortOrder: Number(asset.sort_order || 0),
     lastReplacementAt: normalizeText(asset.last_replacement_at),
+    limestoneBasisConfirmed: limestoneBasisConfirmed(asset),
+    limestoneAutoApply: limestoneAutoApply(asset, now),
+    limestoneBasisReviewRequired: limestoneBasisReviewRequired(asset),
+    limestoneRunDisputed: limestoneAutoApply(asset, now) ? false : limestoneRunDisputed(asset),
     cycleStartedAt,
     cycleStoredStartedAt: normalizeText(asset.cycle_started_at),
     cycleStartState,
@@ -1456,6 +1529,7 @@ async function loadEvents(database, limit = 300) {
       INNER JOIN blower_history_assets AS asset
         ON asset.tag_number = event.tag_number
       WHERE event.event_type <> '_deleted'
+        AND event.event_type <> '_retracted_replacement'
       ORDER BY event.event_date DESC, event.created_at DESC
       LIMIT ?
     `)
@@ -1481,8 +1555,62 @@ async function loadEvents(database, limit = 300) {
     createdById: normalizeText(row.created_by_id),
     createdByName: normalizeText(row.created_by_name),
     createdAt: normalizeText(row.created_at),
-    updatedAt: normalizeText(row.updated_at)
+    updatedAt: normalizeText(row.updated_at),
+    ...publicReplacementAutoSource(row)
   }));
+}
+
+function publicReplacementAutoSource(row) {
+  if (row.source_type !== "shift_log_auto_v3") return {};
+  let source;
+  try { source = JSON.parse(row.source_text); } catch { return {}; }
+  if (source?.schemaVersion !== 3 || source.replacementAutoV3 !== true) return {};
+  return { replacementAutoV3: true, sourceTimePrecision: source.timePrecision,
+    sourceText: normalizeText(source.sourceText),
+    registeredBaseline: source.registeredBaseline === true };
+}
+
+// Observations from a superseded cycle do not obstruct a newly applied belt.
+// Unknown/corrupt current evidence stays protected; only explicit old ownership
+// is excluded, never a same-cycle manual correction or unverifiable receipt.
+function dataParcRecordBelongsToCurrentCycle(asset, row) {
+  if (row.tag_number !== asset.tag_number || row.event_type !== "runtime_correction" ||
+      row.source_type !== DATAPARC_RUNTIME_SYNC_SOURCE_TYPE ||
+      !(Date.parse(row.event_date) >= Date.parse(asset.last_replacement_at || ""))) return false;
+  let source;
+  try { source = JSON.parse(row.source_text); } catch { return true; }
+  if (!source || typeof source !== "object" || Array.isArray(source) ||
+      !parseDataParcRuntimeInstant(source.expectedLastReplacementAt) ||
+      typeof source.expectedCycleStartRevision !== "string") return true;
+  const revision = source.expectedCycleStartRevision.replace(/^signal-only-v1:/, "");
+  return Date.parse(source.expectedLastReplacementAt) === Date.parse(asset.last_replacement_at || "") &&
+    revision === normalizeText(asset.cycle_start_revision);
+}
+
+async function readReplacementAutoCycleProof(database, asset) {
+  if (!isReplacementAutoRevision(asset)) return null;
+  const result = await database.prepare(`SELECT * FROM blower_history_events
+    WHERE tag_number=? AND event_type IN ('replacement','cycle_source_reconcile')
+    ORDER BY created_at DESC,id DESC`).bind(asset.tag_number).all();
+  return replacementAutoCycleProof(asset, result.results || []);
+}
+
+// A V4 date-only job may measure a conservative range strictly after its
+// source shift. This never certifies the missing physical replacement clock.
+// Runtime ownership remains checked against the request/append receipt below.
+function normalizationRangeAuthorized(asset, proof, probe, appendIntent) {
+  if (proof?.normalizationVersion !== 4 || proof.rangeTrackingAllowed !== true ||
+      proof.registeredRuntimeRange === true ||
+      proof.cycleStartRevision !== normalizeText(asset.cycle_start_revision)) return false;
+  const from = parseDataParcRuntimeInstant(proof.rangeStartAt);
+  const replacement = parseDataParcRuntimeInstant(asset.last_replacement_at);
+  const actual = parseDataParcRuntimeInstant(probe.incremental?.coverageStartAt || probe.startAt);
+  if (!from || !replacement || !actual || Date.parse(proof.rangeStartAt) <= Date.parse(asset.last_replacement_at) ||
+      Date.parse(proof.rangeStartAt) !== Date.parse(probe.incremental?.coverageStartAt || probe.startAt)) return false;
+  if (appendIntent) return true;
+  return proof.rangeQueryEligible === true && asset.cycle_start_state === "pending" &&
+    !normalizeText(asset.cycle_started_at) && Number(asset.cycle_runtime_hours) === 0 && Number(asset.runtime_hours) === 0 &&
+    proof.cycleRuntimeRevision === normalizeText(asset.cycle_runtime_revision);
 }
 
 async function loadCandidates(database, status = "pending", limit = 200) {
@@ -1666,8 +1794,53 @@ function latestSuccessfulDataParcTag(assetTag, rows) {
 
 function currentDataParcRuntimeBasis(asset, rows) {
   if (!asset?.last_replacement_at) return null;
+  if(isFbhe1aRecoveredAsset(asset)){
+    const base=verifiedAppendBase(asset,rows,'GSPOGE.ABB_DCS.104HHL60AP611XB04');
+    if(!base)return null;
+    const owner=rows.find(row=>row.id===base.eventId);let raw;try{raw=JSON.parse(owner.source_text)}catch{return null;}
+    return {...base,appendReady:true,composite:true,lastQueryStartAt:owner.source_type==='dataparc_runtime'?raw.startAt:'',
+      lastAddedSeconds:owner.source_type==='dataparc_runtime'?raw.incremental?.deltaRunningSeconds??null:null};
+  }
+  if(isLimestone1bRecoveredAsset(asset)){
+    const base=verifiedAppendBase(asset,rows,'GSPOGE.ABB_DCS.103HRJ01AN602XB04');
+    if(!base)return null;
+    const owner=rows.find(row=>row.id===base.eventId);let raw;try{raw=JSON.parse(owner.source_text)}catch{return null;}
+    return {...base,appendReady:true,composite:true,lastQueryStartAt:owner.source_type==='dataparc_runtime'?raw.startAt:'',
+      lastAddedSeconds:owner.source_type==='dataparc_runtime'?raw.incremental?.deltaRunningSeconds??null:null};
+  }
+  if(isLimestone2aRecoveredAsset(asset)){
+    const base=verifiedAppendBase(asset,rows,'GSPOGE.ABB_DCS.203HRJ01AN601XB04');
+    if(!base)return null;
+    const owner=rows.find(row=>row.id===base.eventId);let raw;try{raw=JSON.parse(owner.source_text)}catch{return null;}
+    return {...base,appendReady:true,composite:true,lastQueryStartAt:owner.source_type==='dataparc_runtime'?raw.startAt:'',
+      lastAddedSeconds:owner.source_type==='dataparc_runtime'?raw.incremental?.deltaRunningSeconds??null:null};
+  }
+  if(asset.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX)){
+    const base=verifiedAppendBase(asset,rows,SILO_BASIS_SIGNAL);if(!base)return null;
+    const owner=rows.find(row=>row.id===base.eventId);let raw;try{raw=JSON.parse(owner.source_text)}catch{return null;}
+    return {...base,appendReady:true,composite:true,lastQueryStartAt:owner.source_type==='dataparc_runtime'?raw.startAt:'',
+      lastAddedSeconds:owner.source_type==='dataparc_runtime'?raw.incremental?.deltaRunningSeconds??null:null};
+  }
   const replacement = Date.parse(asset.last_replacement_at);
   const explicitCycleStart = asset.cycle_start_state === "started" ? Date.parse(asset.cycle_started_at || "") : NaN;
+  // A later automatically imported changeover is not proof that the new belt
+  // never ran before that switch. A confirmed Bag Filter replacement may own
+  // a full measured receipt from its completion clock, but only when the
+  // current startup is the unchanged automatic changeover (never a manual or
+  // unknown startup). Reuse the strict same-owner clock and receipt proofs.
+  const startupOwners = asset.blower_type === "flyash_bag" && Number.isFinite(explicitCycleStart)
+    ? (rows || []).filter(row => row.tag_number === asset.tag_number &&
+      ["startup", "operation_start"].includes(row.event_type) && Date.parse(row.event_date) === explicitCycleStart)
+    : [];
+  const automaticChangeover = startupOwners.length > 0 && startupOwners.every(row =>
+    row.source_type === "shift_log_operation_auto" && String(row.id || "").startsWith("operation-auto:") &&
+    Boolean(normalizeText(row.source_log_id)) && Boolean(normalizeText(row.source_text)) &&
+    normalizeText(row.updated_at) === normalizeText(row.created_at));
+  const completionProof = automaticChangeover ? replacementAutoCycleProof(asset, rows) : null;
+  const confirmedChangeover = completionProof?.completionClockReconciled === true &&
+    completionProof.clockKnown === true && completionProof.timePrecision === "minute" &&
+    completionProof.completionClockConflict !== true &&
+    Date.parse(completionProof.confirmedReplacementAt) === replacement;
   for (const row of rows || []) {
     if (row.tag_number !== asset.tag_number || row.source_type !== DATAPARC_RUNTIME_SYNC_SOURCE_TYPE || row.event_type !== "runtime_correction") continue;
     let source; try { source = JSON.parse(row.source_text); } catch { continue; }
@@ -1681,23 +1854,45 @@ function currentDataParcRuntimeBasis(asset, rows) {
       source.expectedCycleStartState === "legacy" &&
       source.signalOnlyCycle === true &&
       !normalizeText(source.expectedCycleStartedAt);
+    const confirmedFullRange = confirmedChangeover && start === replacement &&
+      verifiedAppendBase(asset, rows, source.dataParcTag)?.requestId === source.requestId;
     if (source.assetTag !== asset.tag_number || source.requestType !== DATAPARC_RUNTIME_PROBE_REQUEST_TYPE ||
         row.id !== dataParcRuntimeSyncEventId(source.requestId) || row.source_log_id !== source.requestId ||
         !isSupportedDataParcRuntimePair(asset.tag_number, source.dataParcTag) ||
         !Number.isFinite(start) || !Number.isFinite(observed) || start < replacement || observed < start ||
-        (Number.isFinite(explicitCycleStart) && start < explicitCycleStart) ||
+        (Number.isFinite(explicitCycleStart) && start < explicitCycleStart &&
+          !(limestoneAutoApply(asset) && start === replacement) && !confirmedFullRange) ||
         source.manualOverride === true || Boolean(source.manualOverride?.changedAt) ||
         normalizeText(row.updated_at) !== normalizeText(row.created_at) ||
         Date.parse(source.expectedLastReplacementAt) !== replacement ||
         (source.expectedCycleStartState !== actualCycleStartState && !signalOnlyPending) ||
         String(source.expectedCycleStartRevision || "") !== String(asset.cycle_start_revision || "") ||
         (actualCycleStartState === "started" && Date.parse(source.expectedCycleStartedAt) !== Date.parse(asset.cycle_started_at))) continue;
+    // A later manual correction may own a different total. Never project an
+    // older period's value over it, or search past a newer mismatched receipt
+    // for an older coincidentally equal number.
+    const currentHours = toNullableNumber(asset.cycle_runtime_hours);
+    const basisHours = toNullableNumber(row.runtime_hours);
+    if (typeof asset.cycle_runtime_hours === "boolean" || typeof row.runtime_hours === "boolean" ||
+        currentHours === null || basisHours === null || Math.abs(currentHours - basisHours) > 0.000001) return null;
     const append = verifiedAppendBase(asset, rows, source.dataParcTag);
+    const coverage = cycleRuntimeCoverage(asset, coverageStartAt);
+    const trailingStateStartedAt = isFbheSealRunAsset(asset) && source.endState === asset.cycle_runtime_state &&
+      observed === Date.parse(asset.cycle_runtime_anchor_at) ? savedTrailingStateStart(source, rows) : "";
+    const firstRunStartedAt = coverage.complete && append?.requestId === source.requestId &&
+      source.endState === asset.cycle_runtime_state && observed === Date.parse(asset.cycle_runtime_anchor_at)
+      ? savedFirstRunStart(source, rows) : "";
     return { startAt: coverageStartAt, observedAt: source.observedAt || source.endAt, requestId: source.requestId,
       runtimeHours: Number(row.runtime_hours), dataParcTag: source.dataParcTag,
+      coverageComplete: coverage.complete, requiredStartAt: coverage.requiredStartAt,
+      missingLeadingSeconds: coverage.missingLeadingSeconds,
       appendReady: Boolean(append && append.requestId === source.requestId),
       runningSeconds: incremental ? incremental.totalRunningSeconds : source.runningSeconds,
-      lastQueryStartAt: source.startAt, lastAddedSeconds: incremental ? incremental.deltaRunningSeconds : null };
+      lastQueryStartAt: source.startAt, lastAddedSeconds: incremental ? incremental.deltaRunningSeconds : null,
+      ...(trailingStateStartedAt ? { trailingStateStartedAt } : {}),
+      ...(firstRunStartedAt ? { firstRunStartedAt } : {}),
+      ...(confirmedChangeover && start > replacement && append?.requestId === source.requestId
+        ? { confirmedGapRecoveryEligible: true } : {}) };
   }
   return null;
 }
@@ -1732,12 +1927,11 @@ function fbheSealRunProvenance(asset, rows, now = new Date()) {
   // finding ANY older manual row with an equal number is not verification.
   const matching = (rows || []).filter(row => row.tag_number === asset.tag_number &&
     ["runtime_correction", "startup", "operation_start", "operation_stop"].includes(row.event_type) &&
-    Date.parse(row.event_date) === anchor && numeric(row.runtime_hours) &&
-    Math.abs(Number(row.runtime_hours) - stored) < 0.000001)
+    Date.parse(row.event_date) === anchor)
     .sort((a,b) => Date.parse(b.updated_at || b.created_at || b.event_date) - Date.parse(a.updated_at || a.created_at || a.event_date) ||
       String(b.created_at || "").localeCompare(String(a.created_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
   const owner = matching[0];
-  if (!owner) return base;
+  if (!owner || !numeric(owner.runtime_hours) || Math.abs(Number(owner.runtime_hours) - stored) >= 0.000001) return base;
   let evidence = {}; try { evidence = JSON.parse(owner.source_text || "{}"); } catch { /* legacy plain text */ }
   if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) evidence = {};
   const state = asset.cycle_runtime_state;
@@ -1762,8 +1956,8 @@ function fbheSealRunProvenance(asset, rows, now = new Date()) {
   return base;
 }
 
-async function loadAssetStates(database, settings) {
-  const assetResult = await database
+async function loadAssetStates(database, settings, options = {}) {
+  const assetResult = options.assetRows ? { results: options.assetRows } : await database
     .prepare(`
       SELECT *
       FROM blower_history_assets
@@ -1774,7 +1968,7 @@ async function loadAssetStates(database, settings) {
 
   const assets = Array.isArray(assetResult.results) ? assetResult.results : [];
 
-  const problemResult = await database
+  const problemResult = options.skipDecorations ? { results: [] } : await database
     .prepare(`
       SELECT *
       FROM blower_history_events
@@ -1785,7 +1979,7 @@ async function loadAssetStates(database, settings) {
 
   const problemRows = Array.isArray(problemResult.results) ? problemResult.results : [];
 
-  const referenceResult = await database
+  const referenceResult = options.skipDecorations ? { results: [] } : await database
     .prepare(`
       SELECT *
       FROM blower_history_references
@@ -1794,16 +1988,67 @@ async function loadAssetStates(database, settings) {
     .all();
 
   const referenceRows = Array.isArray(referenceResult.results) ? referenceResult.results : [];
-  const runtimeResult = await database.prepare(`
+  const tags = assets.map(asset => asset.tag_number);
+  const useJsonTagFilter = !options.assetRows || tags.length > 100;
+  const runtimeResult = tags.length ? await database.prepare(`
     SELECT id, tag_number, event_type, event_date, runtime_hours, source_type, source_log_id, source_text, created_at, updated_at, issue_type, action_type, note
     FROM blower_history_events
-    WHERE event_type IN ('runtime_correction', 'startup', 'operation_start', 'operation_stop')
+    WHERE event_type IN ('runtime_correction', 'startup', 'operation_start', 'operation_stop', 'replacement', 'cycle_source_reconcile')
+      AND tag_number IN (${useJsonTagFilter ? 'SELECT value FROM json_each(?)' : tags.map(() => '?').join(',')})
     ORDER BY created_at DESC, event_date DESC, id DESC
-  `).all();
+  `).bind(...(useJsonTagFilter ? [JSON.stringify(tags)] : tags)).all() : { results: [] };
   const runtimeRows = Array.isArray(runtimeResult.results) ? runtimeResult.results : [];
+  // Partition once, keeping every event and the original within-asset order.
+  const runtimeByTag = new Map();
+  for (const row of runtimeRows) {
+    if (!runtimeByTag.has(row.tag_number)) runtimeByTag.set(row.tag_number, []);
+    runtimeByTag.get(row.tag_number).push(row);
+  }
   const now = new Date();
 
+  const initialRunAudit = assets.some(asset => asset.tag_number === MANURE_INITIAL_RUN_CONFIG.tagNumber)
+    ? await loadManureInitialAudit(database) : null;
+
+  // The historical zero-window certificate has its own current source and
+  // append-chain proof. A successful read never changes a stored RUN guard.
+  const completionWindowAsset = assets.find(asset => asset.tag_number === COMPLETION_WINDOW_TAG);
+  const completionWindowProjection = completionWindowAsset
+    ? await loadCompletionWindowProjection(database,completionWindowAsset,runtimeByTag.get(COMPLETION_WINDOW_TAG) || [],{now}) : null;
+  const completionWindowReview = completionWindowAsset && !completionWindowProjection
+    ? await loadCompletionWindowRecoveryReview(database,completionWindowAsset,runtimeByTag.get(COMPLETION_WINDOW_TAG) || [],{now}) : null;
+  const sealWindowAsset = assets.find(asset => asset.tag_number === SEAL2A_WINDOW_TAG);
+  const sealWindowRows = runtimeByTag.get(SEAL2A_WINDOW_TAG) || [];
+  const sealWindowProjection = sealWindowAsset ? await loadCompletionWindowProjection(database,sealWindowAsset,sealWindowRows,{now}) : null;
+  const sealWindowReview = sealWindowAsset && !sealWindowProjection ? await loadCompletionWindowRecoveryReview(database,sealWindowAsset,sealWindowRows,{now}) : null;
+  const sealWindowCandidate = sealWindowAsset && !sealWindowProjection ? await loadReviewedSeal2aWindowCandidate(database,sealWindowAsset,sealWindowRows,sealWindowReview,{now}) : null;
+  const commonWindowStates=new Map();
+  for(const asset of assets){
+    const rows=runtimeByTag.get(asset.tag_number)||[];
+    const result=await loadCommonWindowState(database,asset,rows,{now});
+    if(result)commonWindowStates.set(asset.tag_number,result);
+  }
+  const siloRecoveredAsset=assets.find(asset=>asset.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX));
+  const siloRecoveredProof=siloRecoveredAsset?await loadAppendBase(database,siloRecoveredAsset,SILO_BASIS_SIGNAL):null;
+  const limestone2aRecoveredAsset=assets.find(isLimestone2aRecoveredAsset);
+  const limestone2aRecoveredProof=limestone2aRecoveredAsset
+    ?await loadAppendBase(database,limestone2aRecoveredAsset,'GSPOGE.ABB_DCS.203HRJ01AN601XB04'):null;
+  const limestone1bRecoveredAsset=assets.find(isLimestone1bRecoveredAsset);
+  const limestone1bRecoveredProof=limestone1bRecoveredAsset
+    ?await loadAppendBase(database,limestone1bRecoveredAsset,'GSPOGE.ABB_DCS.103HRJ01AN602XB04'):null;
+  const fbhe1aRecoveredAsset=assets.find(isFbhe1aRecoveredAsset);
+  const fbhe1aRecoveredProof=fbhe1aRecoveredAsset
+    ?await loadAppendBase(database,fbhe1aRecoveredAsset,'GSPOGE.ABB_DCS.104HHL60AP611XB04'):null;
+  const fbhe1bStandbyAsset=assets.find(asset=>asset.tag_number==='104HHL60AP621');
+  const fbhe1bStandbyProjection=fbhe1bStandbyAsset
+    ?await loadFbhe1bStandbyProjection(database,fbhe1bStandbyAsset,{now}):null;
+  const fbhe2cStandbyAsset=assets.find(asset=>asset.tag_number==='204HHL60AP631');
+  const fbhe2cStandbyProjection=fbhe2cStandbyAsset
+    ?await loadFbhe2cStandbyProjection(database,fbhe2cStandbyAsset,{now}):null;
+
   return assets.map(asset => {
+    const runtimeRows = runtimeByTag.get(asset.tag_number) || [];
+    const commonWindow=commonWindowStates.get(asset.tag_number);
+    const completionWindowProof = (asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowProjection : asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowProjection : null) || commonWindow?.projection || null;
     const replacementAt = asset.last_replacement_at ? new Date(asset.last_replacement_at) : null;
     const latestProblemRow = problemRows.find(row => {
       if (row.tag_number !== asset.tag_number) return false;
@@ -1833,29 +2078,214 @@ async function loadAssetStates(database, settings) {
         }
       : null;
 
-    const runtimeBasis = currentDataParcRuntimeBasis(asset, runtimeRows);
-    const runRuntime = fbheSealRunProvenance(asset, runtimeRows, now);
+    let runtimeBasis = currentDataParcRuntimeBasis(asset, runtimeRows);
+    if(asset===siloRecoveredAsset&&!siloRecoveredProof)runtimeBasis=null;
+    if(asset===limestone2aRecoveredAsset&&!limestone2aRecoveredProof)runtimeBasis=null;
+    const limestone2aFirstRunProof=asset===limestone2aRecoveredAsset?limestone2aRecoveredProof?.limestone2aFirstRun:null;
+    if(asset===limestone1bRecoveredAsset&&!limestone1bRecoveredProof)runtimeBasis=null;
+    const limestone1bFirstRunProof=asset===limestone1bRecoveredAsset?limestone1bRecoveredProof?.limestone1bFirstRun:null;
+    if(asset===fbhe1aRecoveredAsset&&!fbhe1aRecoveredProof)runtimeBasis=null;
+    const fbhe1aRuntimeProof=asset===fbhe1aRecoveredAsset?fbhe1aRecoveredProof?.fbhe1aRuntime:null;
+    const firstRunDurationProof=limestone2aFirstRunProof||limestone1bFirstRunProof;
+    const fbhe1bStandbyProof=asset===fbhe1bStandbyAsset&&runtimeBasis&&fbhe1bStandbyProjection&&
+      runtimeBasis.runningSeconds===fbhe1bStandbyProjection.currentRunningSeconds&&
+      Date.parse(runtimeBasis.observedAt)===Date.parse(fbhe1bStandbyProjection.currentObservedAt)
+      ?fbhe1bStandbyProjection:null;
+    if(fbhe1bStandbyProof)runtimeBasis={...runtimeBasis,composite:true,appendReady:true,
+      coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
+      completionClockKnown:false,cycleBasisConfirmed:false,fbhe1bStandby:fbhe1bStandbyProof};
+    const fbhe2cStandbyProof=asset===fbhe2cStandbyAsset&&runtimeBasis&&fbhe2cStandbyProjection&&
+      runtimeBasis.runningSeconds===fbhe2cStandbyProjection.currentRunningSeconds&&
+      Date.parse(runtimeBasis.observedAt)===Date.parse(fbhe2cStandbyProjection.currentObservedAt)
+      ?fbhe2cStandbyProjection:null;
+    if(fbhe2cStandbyProof)runtimeBasis={...runtimeBasis,composite:true,appendReady:true,
+      coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
+      completionClockKnown:false,cycleBasisConfirmed:false,fbhe2cStandby:fbhe2cStandbyProof};
+    const durationEquivalentProof=fbhe1aRuntimeProof||firstRunDurationProof||fbhe1bStandbyProof||fbhe2cStandbyProof;
+    const runRuntime = (durationEquivalentProof||completionWindowProof?.policyVersion===2)&&runtimeBasis
+      ?{version:1,source:'dataparc',verified:true,needsQuery:false,signalConfigured:true,
+        measuredAt:runtimeBasis.observedAt,state:asset.cycle_runtime_state,
+        legacyStoredHours:Number(asset.cycle_runtime_hours),reason:completionWindowProof?.policyVersion===2?'verified_completion_window_common':fbhe1aRuntimeProof?'verified_fbhe1a_runtime':fbhe2cStandbyProof?'verified_fbhe2c_standby':fbhe1bStandbyProof?'verified_fbhe1b_standby':limestone1bFirstRunProof?'verified_limestone1b_first_run':'verified_limestone2a_first_run'}
+      :fbheSealRunProvenance(asset, runtimeRows, now);
+    let manualMeasurement = null;
     if (runRuntime) {
       asset.runtime_measurement_verified = runRuntime.verified;
       asset.runtime_measured_at = runRuntime.measuredAt;
     } else if (usesMeasuredBlowerRuntime(asset)) {
-      const manual = runtimeRows.find(row => row.tag_number === asset.tag_number && row.source_type === "manual" &&
-        ["runtime_correction", "startup"].includes(row.event_type) &&
-        new Date(row.event_date).getTime() >= new Date(asset.last_replacement_at || "").getTime() &&
-        Number.isFinite(Number(row.runtime_hours)) && Number(row.runtime_hours) >= 0 &&
-        Math.abs(Number(row.runtime_hours) - Number(asset.cycle_runtime_hours)) < 0.000001);
+      const manual = currentManualRuntimeMeasurement(asset, runtimeRows, { now, stateForEvent: runtimeBoundaryState });
+      manualMeasurement = manual || null;
       asset.runtime_measurement_verified = Boolean((runtimeBasis && Number.isFinite(runtimeBasis.runtimeHours) && Math.abs(runtimeBasis.runtimeHours - Number(asset.cycle_runtime_hours)) < 0.000001) || manual);
       asset.runtime_measured_at = manual && (!runtimeBasis || Date.parse(manual.event_date) > Date.parse(runtimeBasis.observedAt))
         ? manual.event_date : runtimeBasis?.observedAt || "";
     }
+    const replacementAutoCycle = normalizeText(asset.last_replacement_at)
+      ? replacementAutoCycleProof(asset, runtimeRows) : null;
+    if (replacementAutoCycle && rolePriorityRecoveryProof(asset,runtimeRows,replacementAutoCycle))
+      replacementAutoCycle.rolePriorityRecoveryEligible = true;
+    // A reconciled completion clock fixes a source downgrade, not missing RUN.
+    // Compare this proven physical boundary to the owned measured range instead
+    // of treating a later registered startup as proof of an unqueried prefix.
+    const confirmedReplacementAt = replacementAutoCycle?.completionClockReconciled === true &&
+      replacementAutoCycle.clockKnown === true && replacementAutoCycle.completionClockConflict !== true &&
+      Date.parse(replacementAutoCycle.confirmedReplacementAt) === Date.parse(asset.last_replacement_at)
+      ? replacementAutoCycle.confirmedReplacementAt : "";
+    if (confirmedReplacementAt && runtimeBasis) {
+      const missingLeadingSeconds = Math.max(0, Math.ceil((Date.parse(runtimeBasis.startAt) - Date.parse(confirmedReplacementAt)) / 1000));
+      runtimeBasis.requiredStartAt = confirmedReplacementAt;
+      runtimeBasis.missingLeadingSeconds = missingLeadingSeconds;
+      runtimeBasis.coverageComplete = missingLeadingSeconds === 0;
+      runtimeBasis.cycleBasisConfirmed = true;
+    }
+    const confirmedRangeReview = confirmedReplacementAt && runtimeBasis?.coverageComplete === false
+      ? { code: "CONFIRMED_REPLACEMENT_RUN_GAP", cycleBasisConfirmed: true, measuredRangeMayContinue: true,
+        message: "교체 완료시각은 확인됐지만 앞 RUN 조회구간이 빠져 있습니다. 저장된 조회구간을 이어 계산하며 누락 구간을 추정하지 않습니다." }
+      : null;
+    const roleSelection = replacementAutoCycle?.rolePrioritySelection;
+    const rolePriorityReview = roleSelection?.version === 1 &&
+      (roleSelection.requiredRebuild === true || roleSelection.timePrecision === 'day')
+      ? {code:roleSelection.timePrecision === 'day' ? 'ROLE_PRIORITY_COMPLETION_TIME_MISSING' : 'ROLE_PRIORITY_RUN_REBUILD',
+        cycleBasisConfirmed:false,measuredRangeMayContinue:true,
+        message:roleSelection.timePrecision === 'day'
+          ? '상위 보직 업무일지의 교체 사실을 우선했습니다. 완료 시각은 미기록이며 기존 RUN 조회구간을 보존합니다.'
+          : '상위 보직 업무일지의 완료 시각을 선택했습니다. 기존 RUN 조회구간은 보존하며 선택한 교체 기준부터 다시 조회해야 합니다.'}
+      : null;
+    const normalizationReview = replacementAutoCycle?.normalizationVersion === 4 &&
+      (replacementAutoCycle.registeredRuntimeRange || replacementAutoCycle.rangeTrackingAllowed || replacementAutoCycle.completionClockConflict)
+      ? { code: replacementAutoCycle.registeredRuntimeRange ? "VERIFIED_RUNTIME_RANGE" : "REPLACEMENT_RECORDED_RANGE",
+        cycleBasisConfirmed: false, measuredRangeMayContinue: true,
+        message: replacementAutoCycle.registeredRuntimeRange
+          ? "기존 검증된 조회구간 RUN을 보존했습니다. 벨트 교체 완료시각은 별도로 확인하며, 이 값을 전체 벨트 운전시간으로 확정하지 않습니다."
+          : replacementAutoCycle.completionClockConflict
+            ? "승인 원문의 완료 시각이 기존 등록 기준과 달라 등록값과 검증된 RUN 구간을 보존했습니다."
+            : "교체 완료 사실을 반영하고 작업일지 근무 종료 이후의 확인 가능한 RUN 구간만 계산합니다. 미확인 앞 구간을 추정하지 않습니다." }
+      : null;
+    const rolePriorityRevokedReview = replacementAutoCycle?.rolePrioritySourceRevoked === true
+      ? {code:'ROLE_PRIORITY_SOURCE_REVOKED',cycleBasisConfirmed:false,measuredRangeMayContinue:Boolean(runtimeBasis),
+        message:'상위 보직 근거가 변경되어 완료시각 재확인 필요 · 기존 RUN 조회구간 보존'} : null;
+    const siloSourceReview=asset===siloRecoveredAsset&&!siloRecoveredProof?{code:'SILO_BASIS_SOURCE_CHANGED',cycleBasisConfirmed:false,measuredRangeMayContinue:false,message:'Silo 교체 완료 원문 또는 결합 근거가 변경되어 재확인이 필요합니다. 기존 누적값은 유지합니다.'}:null;
+    const limestone2aSourceReview=asset===limestone2aRecoveredAsset&&!limestone2aFirstRunProof
+      ?{code:'LIMESTONE2A_FIRST_RUN_SOURCE_CHANGED',cycleBasisConfirmed:false,measuredRangeMayContinue:false,
+        message:'교체 후 첫 RUN 연결 근거가 변경되어 재확인이 필요합니다. 기존 누적값은 유지합니다.'}:null;
+    const limestone1bSourceReview=asset===limestone1bRecoveredAsset&&!limestone1bFirstRunProof
+      ?{code:'LIMESTONE1B_FIRST_RUN_SOURCE_CHANGED',cycleBasisConfirmed:false,measuredRangeMayContinue:false,
+        message:'교체 후 첫 RUN 실측 근거가 변경되어 재확인이 필요합니다. 기존 누적값은 유지합니다.'}:null;
+    const fbhe1aSourceReview=asset===fbhe1aRecoveredAsset&&!fbhe1aRuntimeProof
+      ?{code:'FBHE1A_RUNTIME_SOURCE_CHANGED',cycleBasisConfirmed:false,measuredRangeMayContinue:false,
+        message:'교체 후 RUN의 실측 근거가 변경되어 재확인이 필요합니다. 기존 누적값은 유지합니다.'}:null;
+    const cycleSourceReview = completionWindowProof || durationEquivalentProof ? null : fbhe1aSourceReview || limestone1bSourceReview || limestone2aSourceReview || siloSourceReview || rolePriorityRevokedReview || rolePriorityReview || confirmedRangeReview || normalizationReview || reviewedCycleSourceWarning(asset, runtimeRows) ||
+      (replacementAutoCycle && !replacementAutoCycle.clockKnown && !replacementAutoCycle.registeredBaseline
+        ? { code: "REPLACEMENT_COMPLETION_TIME_MISSING", cycleBasisConfirmed: false,
+          measuredRangeMayContinue: false,
+          message: "승인 업무일지의 벨트 교체 완료는 자동 반영됐습니다. 완료 시각은 미기록이므로 날짜를 자정 완료로 간주하지 않습니다." }
+        : null);
+    // Preserve measured interval coverage before the legacy guard is downgraded
+    // for source uncertainty. A missing clock is not itself a missing interval.
+    const measuredBasis = runtimeBasis ? { ...runtimeBasis } : null;
+    if (cycleSourceReview && runtimeBasis) {
+      runtimeBasis.cycleBasisConfirmed = cycleSourceReview.cycleBasisConfirmed === true;
+      if (normalizationReview || rolePriorityReview || rolePriorityRevokedReview) runtimeBasis.coverageComplete = false;
+    }
+    const initialBasis = manureInitialRunProjection(asset, runtimeRows, initialRunAudit);
+    const runtimeCoverageEvidence = buildRuntimeCoverageEvidence({ asset, rows: runtimeRows, measuredBasis,
+      runRuntime, manualMeasurement,
+      replacementAutoCycle:durationEquivalentProof?{...replacementAutoCycle,requiresRunRefresh:false}:replacementAutoCycle,
+      cycleSourceReview, initialBasis });
+    if(measuredBasis?.siloBasis&&runtimeCoverageEvidence.measurementVerified===true&&!cycleSourceReview){
+      Object.assign(runtimeCoverageEvidence,{cycleBasisConfirmed:true,wholeCycleVerified:true,composite:true,
+        siloBasis:measuredBasis.siloBasis,sampleGoodCertified:false});
+    }
+    if (completionWindowProof && runtimeCoverageEvidence.measurementVerified === true &&
+        runtimeCoverageEvidence.source === 'dataparc' && runtimeCoverageEvidence.requestId === completionWindowProof.runtimeRequestId) {
+      // This certifies the integral, not an exact physical completion minute.
+      // Keep dataParcRuntimeBasis unchanged for existing append/query guards.
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,completionWindowCertificateId:completionWindowProof.certificateEventId,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:runtimeCoverageEvidence.startAt,
+        cycleBasisConfirmed:false,wholeCycleVerified:false});
+    }
+    if(limestone2aFirstRunProof&&runtimeCoverageEvidence.measurementVerified===true&&runtimeBasis){
+      // The operator confirmed the first post-replacement RUN, not a physical
+      // completion minute. The zero RUN prefix proves the same duration.
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,limestone2aFirstRun:limestone2aFirstRunProof,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:runtimeBasis.startAt,
+        cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
+    }
+    if(limestone1bFirstRunProof&&runtimeCoverageEvidence.measurementVerified===true&&runtimeBasis){
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,limestone1bFirstRun:limestone1bFirstRunProof,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:runtimeBasis.startAt,
+        cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
+    }
+    if(fbhe1aRuntimeProof&&runtimeCoverageEvidence.measurementVerified===true&&runtimeBasis){
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,fbhe1aRuntime:fbhe1aRuntimeProof,composite:true,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
+        cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
+    }
+    if(fbhe1bStandbyProof&&runtimeCoverageEvidence.measurementVerified===true&&runtimeBasis){
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,fbhe1bStandby:fbhe1bStandbyProof,composite:true,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
+        cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
+    }
+    if(fbhe2cStandbyProof&&runtimeCoverageEvidence.measurementVerified===true&&runtimeBasis){
+      Object.assign(runtimeCoverageEvidence,{durationEquivalent:true,durationVerified:true,
+        completionClockKnown:false,fbhe2cStandby:fbhe2cStandbyProof,composite:true,
+        coverageComplete:true,missingLeadingSeconds:0,requiredStartAt:asset.last_replacement_at,
+        cycleBasisConfirmed:false,wholeCycleVerified:false,sampleGoodCertified:false});
+    }
+    const completionWindowRecovery = completionWindowProof || durationEquivalentProof ? null
+      : commonWindow?.candidate || (asset.tag_number === SEAL2A_WINDOW_TAG ? sealWindowCandidate
+      : completionWindowRecoveryCandidate(asset,runtimeRows,replacementAutoCycle,
+        asset.tag_number === COMPLETION_WINDOW_TAG ? completionWindowReview : null));
     return { ...buildAssetState(
       asset,
       settings[asset.blower_type],
       latestProblem,
       latestReference,
       now
-    ), dataParcTag: latestSuccessfulDataParcTag(asset.tag_number, runtimeRows), dataParcRuntimeBasis: runtimeBasis,
-      ...(runRuntime ? { runRuntime } : {}) };
+    ), ...(initialBasis || { cycleBasisKind: asset.last_replacement_at ? "replacement" : "uninitialized",
+      initialStartedAt: "", actualLastReplacementAt: normalizeText(asset.last_replacement_at) }),
+      dataParcTag: latestSuccessfulDataParcTag(asset.tag_number, runtimeRows) || configuredManureRunSignal(asset),
+      limestoneSignalCandidate: LIMESTONE_RUN_SIGNAL_CANDIDATES[asset.tag_number] || "",
+      dataParcRuntimeBasis: runtimeBasis,
+      runtimeCoverageEvidence,
+      ...(completionWindowProof ? {completionWindowProof,actualLastReplacementAt:'',cycleBasisKind:'completion_window_zero'} : {}),
+      ...(limestone2aFirstRunProof?{limestone2aFirstRunProof,actualLastReplacementAt:'',
+        cycleBasisKind:'replacement_first_run_equivalent'}:{}),
+      ...(limestone1bFirstRunProof?{limestone1bFirstRunProof,actualLastReplacementAt:'',
+        cycleBasisKind:'replacement_first_run_equivalent'}:{}),
+      ...(fbhe1aRuntimeProof?{fbhe1aRuntimeProof,actualLastReplacementAt:'',
+        cycleBasisKind:'replacement_runtime_equivalent'}:{}),
+      ...(fbhe1bStandbyProof?{fbhe1bStandbyProof,actualLastReplacementAt:'',
+        cycleBasisKind:'replacement_standby_equivalent'}:{}),
+      ...(fbhe2cStandbyProof?{fbhe2cStandbyProof,actualLastReplacementAt:'',
+        cycleBasisKind:'replacement_standby_equivalent'}:{}),
+      ...(completionWindowRecovery ? {completionWindowRecovery} : {}),
+      ...(asset.tag_number === COMPLETION_WINDOW_TAG && completionWindowReview && !fbhe2cStandbyProof
+        ? {completionWindowRecoveryReview:completionWindowReview} : {}),
+      ...(asset.tag_number === SEAL2A_WINDOW_TAG && sealWindowReview ? {completionWindowRecoveryReview:sealWindowReview} : {}),
+      ...(commonWindow?.review && !durationEquivalentProof ? {completionWindowRecoveryReview:commonWindow.review} : {}),
+      ...(replacementAutoCycle ? { replacementAutoCycle } : {}),
+      ...(cycleSourceReview ? { cycleSourceReview, actualLastReplacementAt: cycleSourceReview.cycleBasisConfirmed === true ? confirmedReplacementAt : "",
+        cycleBasisKind: cycleSourceReview.cycleBasisConfirmed === true ? "replacement"
+          : replacementAutoCycle?.registeredRuntimeRange ? "verified_runtime_range" : "replacement_source_review" } : {}),
+      ...(runRuntime ? { runRuntime } : {}),
+      ...((runtimeBasis?.coverageComplete === false && !completionWindowProof) || cycleSourceReview
+        ? { remainingHours: null, progressPct: null, severity: "runtime_unknown" } : {}),
+      ...(replacementAutoCycle?.requiresRunRefresh && !durationEquivalentProof ? {
+        runtimeHours: null, cycleElapsedHours: null, remainingHours: null, progressPct: null,
+        severity: "runtime_unknown", measurementRequired: true,
+        runRuntime: { verified: false, source: "replacement_auto", state: "unknown", needsQuery: true,
+          measuredAt: "", legacyStoredHours: 0 }
+      } : {}),
+      // Dashboard recovery actions and lightweight plans share this evidence
+      // guard. An omitted flag must not hide a verified recovery path, and an
+      // unverified current receipt must never authorize a fresh full query.
+      hasUnverifiedDataParcHistory: !runtimeBasis &&
+        !replacementAutoCycle?.freshQueryEligible && !replacementAutoCycle?.rangeQueryEligible &&
+        runtimeRows.some(row => dataParcRecordBelongsToCurrentCycle(asset, row)) };
   });
 }
 
@@ -1954,14 +2384,101 @@ function buildMissingSlotDetails(assetStates) {
   return missingSlots;
 }
 
+// Planning only needs fresh cycle state, not 10,000 event rows or recovery UI.
+async function buildRefreshState(database, user) {
+  const settings = await loadSettings(database);
+  const assets = await loadAssetStates(database, settings, { planning: true });
+  return { ok: true, version: "blower-refresh-state-v1", user,
+    permissions: buildPermissions(user), assets, generatedAt: new Date().toISOString() };
+}
+
+/* BLOWER_QUERY_RESOURCE_V3: one small authenticated planning page per Worker.
+ * No event-count truncation: every runtime row for the selected assets remains
+ * available to the existing provenance/append validators. Batch creation still
+ * revalidates each cycle revision after the pages have been collected.
+ */
+async function buildRefreshStatePage(database, user, cursor = '', limit = 2) {
+  if (typeof cursor !== 'string' || cursor.length > 200 ||
+      (cursor && !/^[A-Z0-9._/-]+$/.test(cursor)) ||
+      !Number.isInteger(limit) || limit < 1 || limit > 2) {
+    return jsonResponse({ ok: false, code: 'INVALID_REFRESH_PAGE', message: '조회 기준 이어보기 값이 올바르지 않습니다.' }, 400);
+  }
+  const result = await database.prepare(`SELECT * FROM blower_history_assets
+    WHERE enabled = 1 AND tag_number > ? ORDER BY tag_number ASC LIMIT ?`).bind(cursor, limit + 1).all();
+  const rows = result.results || [], selected = rows.slice(0, limit);
+  const assets = await loadAssetStates(database, {}, { planning: true, skipDecorations: true, assetRows: selected });
+  const done = rows.length <= limit;
+  return jsonResponse({ ok: true, version: 'blower-refresh-state-page-v1', user,
+    permissions: buildPermissions(user), assets, done,
+    nextCursor: done ? null : selected.at(-1).tag_number, generatedAt: new Date().toISOString() });
+}
+
+export function readStopMaintenanceDiary(row, catalog) {
+  const maintenance = [];
+  const belts = /belt|blet|벨트/i.test(row.log_json || '') ? collectReplacementFactsForRolePriority(row, catalog) : [];
+  if (!/\boil\b|오일|윤활유/i.test(row.log_json || '')) return { maintenance, belts };
+
+  const origins = new Map();
+  for (const fragment of parseShiftLogFragments(row, catalog)) {
+    const origin = fragment.v3Origin;
+    if (!origin || fragmentSourceRole(fragment) !== row.role) continue;
+    const key = `${origin.collectionName}:${origin.entryIndex}`;
+    if (fragment.identityConflict || !origins.has(key)) origins.set(key, fragment.identityConflict ? null : origin);
+  }
+  for (const origin of origins.values()) {
+    if (!origin || !/^(?:[01]?\d|2[0-3]):[0-5]\d$/.test(origin.entryTimeText)) continue;
+    const lines = normalizeCanonicalEvidence(origin.entryContent).split(/\r?\n/)
+      .map(line => line.trim().replace(/^(?:->|→|[-–•])\s*/, '')).filter(Boolean);
+    if (!lines.length) continue;
+    const kinds = lines.map(blowerStopMaintenanceKind);
+    const workIndex = kinds.findIndex(Boolean);
+    if (workIndex < 0 || kinds.filter(Boolean).length !== 1) continue;
+    const contextFor = line => v13IdentityFromText(line, row.role, catalog, origin.structuredIdentityText);
+    const targetFor = line => v13ResolveTargets({ sourceText: line, role: row.role, workDate: row.work_date,
+      v13Context: contextFor(line) }, catalog);
+    const targets = targetFor(lines[0]);
+    if (targets.length !== 1) continue;
+    const [asset] = targets;
+    if (!isFbheSealRunAsset(asset) || DUTY_ROLE_UNIT[row.role] !== asset.unit_no) continue;
+
+    if (workIndex > 0) {
+      // An unlabelled continuation can belong to the stopped machine only
+      // within the same explicit oil job. A B→A switch does not move the job to A.
+      const work = contextFor(lines[workIndex]);
+      const workTargets = targetFor(lines[workIndex]);
+      const sameTarget = workTargets.length === 1 && workTargets[0].tag_number === asset.tag_number;
+      const unscoped = !work.hasManagedIdentity && !work.explicitPositions.length && !work.explicitUnits.length;
+      if (!/\boil\b|오일|윤활유/i.test(lines[0]) || workIndex !== lines.length - 1 ||
+          work.identityConflict || !(sameTarget || unscoped) ||
+          !lines.slice(1, workIndex).every(line => {
+            const pair = operationChangeoverPair(line);
+            return pair && /(?:교체|절체)\s*운전\s*$/.test(line) &&
+              !/(?:예정|계획|요청|검토|취소|미실시)/.test(line) &&
+              operationContextAsset(contextFor(line), pair.fromPosition, catalog, row.work_date)?.tag_number === asset.tag_number;
+          })) continue;
+    }
+    const eventAt = detectionDateTime({ ...row, sourceTime: origin.entryTime });
+    if (eventAt) maintenance.push({ tagNumber: asset.tag_number, kind: kinds[workIndex], eventAt });
+  }
+  return { maintenance, belts };
+}
+
 async function buildFullData(database, user) {
   const authenticated = Boolean(user);
   const settings = await loadSettings(database);
   const assets = await loadAssetStates(database, settings);
+  const catalog = authenticated ? assets.map(asset => ({ tag_number: asset.tagNumber, unit_no: asset.unitNo,
+    blower_type: asset.blowerType, position_label: asset.positionLabel, asset_group: asset.assetGroup,
+    sort_order: asset.sortOrder, enabled: 1 })) : [];
+  const [events, stopMaintenance] = await Promise.all([
+    loadEvents(database, 10000),
+    authenticated ? loadBlowerStopMaintenance(database, assets, row => readStopMaintenanceDiary(row, catalog)) : null
+  ]);
+  const inspectedAssets = await attachMechanicalChecks(database,assets,settings,user);
   const responseAssets = authenticated
-    ? assets
-    : sanitizeAssetsForAnonymous(assets);
-  const events = await loadEvents(database, 10000);
+    ? inspectedAssets.map(asset => stopMaintenance.has(asset.tagNumber)
+      ? { ...asset, stopMaintenance: stopMaintenance.get(asset.tagNumber) } : asset)
+    : sanitizeAssetsForAnonymous(inspectedAssets);
   const candidates = authenticated
     ? await loadCandidates(database, "pending", 300)
     : [];
@@ -1975,6 +2492,7 @@ async function buildFullData(database, user) {
 
   return {
     ok: true,
+    replacementNormalizationVersion: 4,
     user: user || null,
     permissions: buildPermissions(user),
     types: TYPE_DEFINITIONS,
@@ -1994,6 +2512,7 @@ async function buildFullData(database, user) {
     recoveryV12,
     missingTags: buildMissingTagSummary(responseAssets),
     missingSlots: buildMissingSlotDetails(responseAssets),
+    limestoneRunTracking: await readLimestoneRunTracking(database),
     generatedAt: new Date().toISOString()
   };
 }
@@ -2005,13 +2524,14 @@ function buildSummaryFromAssets(assets) {
     warning: 2,
     unset: 1,
     startup_pending: 1,
+    runtime_unknown: 1,
     reference: 1,
     uninitialized: 1,
     normal: 0
   };
 
   const alerts = assets
-    .filter(asset => ["overdue", "critical", "warning"].includes(asset.severity))
+    .filter(asset => ["overdue", "critical", "warning"].includes(asset.severity) && !(asset.severity === "overdue" && asset.mechanicalCheck?.active === true))
     .sort((a, b) => {
       const rankDiff = severityRank[b.severity] - severityRank[a.severity];
       if (rankDiff !== 0) return rankDiff;
@@ -2025,6 +2545,7 @@ function buildSummaryFromAssets(assets) {
     overdue: 0,
     unset: 0,
     startup_pending: 0,
+    runtime_unknown: 0,
     reference: 0,
     uninitialized: 0
   };
@@ -2038,6 +2559,7 @@ function buildSummaryFromAssets(assets) {
   return {
     counts,
     alertCount: alerts.length,
+    deferredCount: assets.filter(asset=>asset.severity==="overdue"&&asset.mechanicalCheck?.active===true).length,
     strongestSeverity: alerts[0]?.severity || "normal",
     alerts: alerts.slice(0, 12)
   };
@@ -2208,6 +2730,7 @@ function isDataParcRuntimeNumber(value) {
 }
 
 function isSupportedDataParcRuntimePair(assetTag, dataParcTag) {
+  if (LIMESTONE_RUN_SIGNAL_CANDIDATES[assetTag] && dataParcTag !== LIMESTONE_RUN_SIGNAL_CANDIDATES[assetTag]) return false;
   return (
     typeof assetTag === "string" && DATAPARC_RUNTIME_SYNC_ASSET_TAGS.includes(assetTag) &&
     typeof dataParcTag === "string" && dataParcTag.length <= 200 &&
@@ -2487,6 +3010,8 @@ function normalizeDataParcRuntimeProbeResult(value, requestId, now = new Date(),
     return dataParcRuntimeValidationFailure("DataPARC 전체 운전시간 합계가 분할 조회 결과와 일치하지 않습니다.");
   }
 
+  const trailingStateStartedAt = validatedTrailingStateStart(raw);
+  const firstRunStartedAt = validatedFirstRunStart(raw);
   return {
     error: "",
     code: "",
@@ -2513,6 +3038,8 @@ function normalizeDataParcRuntimeProbeResult(value, requestId, now = new Date(),
       runningSeconds: raw.runningSeconds,
       runtimeHours: raw.runningSeconds / 3600,
       chunkCount: raw.chunkCount,
+      ...(trailingStateStartedAt ? { trailingStateStartedAt } : {}),
+      ...(firstRunStartedAt ? { firstRunStartedAt } : {}),
       isRunning: raw.endState === "running"
     }
   };
@@ -4186,11 +4713,375 @@ async function loadSealPotRuntimeRawResponse(
 }
 
 
+/* LIMESTONE_RUN_LEDGER_V3G
+ * Three disputed Limestone RUN assets only. This append-only read/observation
+ * ledger is intentionally independent of blower_history_assets runtime and
+ * every V-Belt replacement / history / audit table.
+ * Every segment is backed by one completed, canonical, read-only DataPARC
+ * request created with the server-owned limestone-run-ledger-v1 mode marker.
+ */
+const LIMESTONE_RUN_LEDGER_TAGS = Object.freeze([
+  '103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602'
+]);
+const LIMESTONE_RUN_LEDGER_TABLE = 'blower_limestone_run_segments_v1';
+/* LIMESTONE_BASIS_CONFIRM_V3L: an explicit completion assertion certifies one
+ * exact replacement and cycle revision. It never certifies elapsed RUN hours.
+ * Existing replacement/history mutations change that revision or date and
+ * therefore invalidate this certificate without modifying its audit evidence.
+ */
+function limestoneBasisConfirmed(asset) {
+  if (asset?.blower_type !== 'limestone' ||
+      !LIMESTONE_RUN_LEDGER_TAGS.includes(asset.tag_number)) return false;
+  let proof;
+  try { proof = JSON.parse(asset.limestone_basis_confirmation || ''); } catch { return false; }
+  return proof?.version === 1 && typeof proof.id === 'string' && proof.id.length > 0 &&
+    proof.tagNumber === asset.tag_number &&
+    proof.replacementAt === normalizeText(asset.last_replacement_at) &&
+    proof.cycleStartRevision === normalizeText(asset.cycle_start_revision) &&
+    typeof proof.cycleStartRevision === 'string' && proof.cycleStartRevision.length > 0 &&
+    typeof proof.evidence === 'string' && proof.evidence.trim().length > 0 &&
+    typeof proof.confirmedById === 'string' && proof.confirmedById.length > 0 &&
+    Boolean(parseDataParcRuntimeInstant(proof.replacementAt)) &&
+    Boolean(parseDataParcRuntimeInstant(proof.confirmedAt));
+}
+/* LIMESTONE_SAVED_BASELINE_AUTO_V3M: measured runtime may use the saved cycle
+ * baseline even when its historical maintenance timestamp needs review. This
+ * policy changes no date, certificate, or revision during reads/planning.
+ */
+function limestoneAutoApply(asset, now = new Date()) {
+  if (asset?.blower_type !== 'limestone' || Number(asset.enabled) !== 1 ||
+      !LIMESTONE_RUN_LEDGER_TAGS.includes(asset.tag_number)) return false;
+  const baseline = parseDataParcRuntimeInstant(asset.last_replacement_at);
+  return Boolean(baseline && baseline.time < now.getTime());
+}
+function limestoneBasisReviewRequired(asset) {
+  if (!asset || asset.blower_type !== 'limestone' ||
+      !LIMESTONE_RUN_LEDGER_TAGS.includes(asset.tag_number)) return false;
+  if (limestoneBasisConfirmed(asset)) return false;
+  const anchor = Date.parse(normalizeText(asset.last_replacement_at));
+  const dateOnlyB = ['103HRJ01AN602','203HRJ01AN602'].includes(asset.tag_number) &&
+    anchor === Date.parse('2026-09-22T00:00:00+09:00');
+  const conflicting2A = asset.tag_number === '203HRJ01AN601' &&
+    (!Number.isFinite(anchor) || anchor < Date.parse('2026-09-19T00:00:00+09:00'));
+  return dateOnlyB || conflicting2A;
+}
+function limestoneRunDisputed(asset) {
+  // Preserve the legacy ledger-resume contract. The public operational
+  // projection above separately authorizes normal saved-baseline measurement.
+  return limestoneBasisReviewRequired(asset);
+}
+async function confirmLimestoneBasis(database, user, body, options = {}) {
+  const fail = (message, status = 400, code = 'LIMESTONE_BASIS_INVALID') =>
+    jsonResponse({ ok: false, code, message }, status);
+  const actor = normalizeEmployeeNo(user?.employeeNo);
+  if (!actor || !buildPermissions(user).canWrite)
+    return fail('교체 기준 확정은 로그인 후 사용할 수 있습니다.', 403, 'LIMESTONE_BASIS_FORBIDDEN');
+  const tag = normalizeText(body?.tagNumber).toUpperCase();
+  if (!LIMESTONE_RUN_LEDGER_TAGS.includes(tag))
+    return fail('교체 기준 확인이 필요한 Limestone 3대만 확정할 수 있습니다.');
+  const replacement = parseDataParcRuntimeInstant(body?.replacementAt);
+  const capturedAt = options.now instanceof Date && Number.isFinite(options.now.getTime())
+    ? new Date(options.now.getTime()) : new Date();
+  const evidence = typeof body?.evidence === 'string' ? body.evidence.trim() : '';
+  if (!replacement || replacement.time > capturedAt.getTime())
+    return fail('실제 교체 완료일시를 시간대가 포함된 시각으로 입력해 주세요. 미래 시각은 사용할 수 없습니다.');
+  if (evidence.length < 10 || evidence.length > 1500)
+    return fail('실제 교체 완료를 확인한 근거를 10~1,500자로 입력해 주세요.');
+  if (typeof body.expectedLastReplacementAt !== 'string' ||
+      typeof body.expectedCycleStartRevision !== 'string' ||
+      typeof body.expectedCycleRuntimeRevision !== 'string')
+    return fail('현재 교체·RUN 기준을 다시 조회한 후 확정해 주세요.');
+  const asset = await findAsset(database, tag);
+  if (!asset || asset.blower_type !== 'limestone' || Number(asset.enabled) !== 1)
+    return fail('활성 Limestone 설비를 찾을 수 없습니다.', 404, 'LIMESTONE_BASIS_ASSET_UNAVAILABLE');
+  if(isLimestone2aRecoveredAsset(asset))return fail(LIMESTONE2A_HISTORY_PROTECTED_MESSAGE,409,'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED');
+  if(isLimestone1bRecoveredAsset(asset))return fail(LIMESTONE1B_HISTORY_PROTECTED_MESSAGE,409,'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED');
+  if (body.expectedLastReplacementAt !== normalizeText(asset.last_replacement_at) ||
+      body.expectedCycleStartRevision !== normalizeText(asset.cycle_start_revision) ||
+      body.expectedCycleRuntimeRevision !== normalizeText(asset.cycle_runtime_revision))
+    return fail('교체 또는 RUN 기준이 변경되었습니다. 새로 조회한 뒤 확정해 주세요.', 409, 'LIMESTONE_BASIS_STALE');
+
+  const now = capturedAt.toISOString();
+  const revision = crypto.randomUUID();
+  const runtimeRevision = crypto.randomUUID();
+  const certificate = { version: 1, id: crypto.randomUUID(), tagNumber: tag,
+    replacementAt: replacement.iso, cycleStartRevision: revision, evidence,
+    confirmedById: actor, confirmedByName: normalizeText(user.name), confirmedAt: now };
+  // Zero is only a non-null storage sentinel. Unknown state makes all read
+  // projections hide it until one complete, revision-pinned DataPARC query.
+  const patch = { last_replacement_at: replacement.iso,
+    cycle_started_at: null, cycle_start_state: 'legacy', cycle_start_revision: revision,
+    cycle_runtime_hours: 0, cycle_runtime_anchor_at: null, cycle_runtime_state: 'unknown',
+    cycle_runtime_revision: runtimeRevision, runtime_hours: 0, runtime_anchor_at: null,
+    is_running: 0, limestone_basis_confirmation: JSON.stringify(certificate),
+    last_modified_by_id: actor, last_modified_by_name: normalizeText(user.name), updated_at: now };
+  const after = { ...asset, ...patch };
+  const publicEvidence = { version: 1, tagNumber: tag, replacementAt: replacement.iso,
+    cycleStartRevision: revision, evidence, confirmedAt: now };
+  const event = { id: certificate.id, tag_number: tag, event_type: 'basis_confirmation',
+    event_date: now, runtime_hours: 0, issue_type: '', action_type: '실제 교체 기준 확정',
+    note: evidence, source_type: 'limestone_basis_confirmed', source_log_id: certificate.id,
+    source_text: JSON.stringify(publicEvidence), created_by_id: actor,
+    created_by_name: normalizeText(user.name), created_at: now, updated_at: now };
+  const audit = { id: crypto.randomUUID(), action_type: 'limestone_basis_confirm', tag_number: tag,
+    before_json: JSON.stringify({ asset }), after_json: JSON.stringify({ asset: after,
+      certificate, event, requiresFullRunRefresh: true }), change_note: evidence,
+    changed_by_id: actor, changed_by_name: normalizeText(user.name), changed_at: now };
+  const column = key => `"${key.replace(/"/g, '""')}"`;
+  const condition = row => Object.keys(row).map(key => `${column(key)} IS ?`).join(' AND ');
+  const exists = (table, row) => ({ sql: `EXISTS (SELECT 1 FROM ${table} WHERE ${condition(row)})`, values: Object.values(row) });
+  const insert = (table, row) => database.prepare(`INSERT INTO ${table}
+    (${Object.keys(row).map(column).join(',')}) VALUES (${Object.keys(row).map(() => '?').join(',')})`).bind(...Object.values(row));
+  const guardIds = [crypto.randomUUID(), crypto.randomUUID()];
+  const guard = (id, checks) => database.prepare(`INSERT INTO blower_history_atomic_guard(id,valid)
+    VALUES (?,CASE WHEN ${checks.map(check => `(${check.sql})`).join(' AND ')} THEN 1 ELSE 0 END)`)
+    .bind(id, ...checks.flatMap(check => check.values));
+  try {
+    await database.batch([
+      guard(guardIds[0], [exists('blower_history_assets', asset)]),
+      database.prepare(`UPDATE blower_history_assets SET ${Object.keys(patch).map(key => `${column(key)}=?`).join(',')}
+        WHERE ${condition(asset)}`).bind(...Object.values(patch), ...Object.values(asset)),
+      insert('blower_history_events', event), insert('blower_history_asset_history', audit),
+      guard(guardIds[1], [exists('blower_history_assets', after), exists('blower_history_events', event),
+        exists('blower_history_asset_history', audit)]),
+      database.prepare('DELETE FROM blower_history_atomic_guard WHERE id IN (?,?)').bind(...guardIds)
+    ]);
+  } catch (error) {
+    if (/CHECK constraint failed(?:: valid = 1|.*blower_history_atomic_guard)/i.test(String(error?.message || error)))
+      return fail('확정 중 교체 또는 RUN 기준이 변경되어 저장하지 않았습니다. 새로 조회해 주세요.', 409, 'LIMESTONE_BASIS_CONFLICT');
+    throw error;
+  }
+  return jsonResponse({ ok: true, tagNumber: tag, certificateId: certificate.id,
+    limestoneBasisConfirmed: true, limestoneRunDisputed: false, requiresFullRunRefresh: true,
+    message: '실제 교체 기준을 확정했습니다. 이전 누적은 이력에 보존했으며 확정 시각부터 RUN=1 구간을 새로 조회해야 합니다.' });
+}
+async function ensureLimestoneRunLedgerSchema(database) {
+  await database.prepare(`CREATE TABLE IF NOT EXISTS blower_limestone_run_segments_v1 (
+    request_id TEXT PRIMARY KEY NOT NULL,
+    tag_number TEXT NOT NULL CHECK(tag_number IN ('103HRJ01AN602','203HRJ01AN601','203HRJ01AN602')),
+    data_parc_tag TEXT NOT NULL,
+    start_at TEXT NOT NULL, observed_at TEXT NOT NULL,
+    start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+    running_seconds INTEGER NOT NULL CHECK(running_seconds >= 0),
+    end_state TEXT NOT NULL CHECK(end_state IN ('running','stopped')),
+    last_replacement_at TEXT NOT NULL,
+    cycle_start_revision TEXT NOT NULL,
+    requested_by_id TEXT NOT NULL,
+    recorded_at TEXT NOT NULL,
+    CHECK(end_ms > start_ms),
+    CHECK(running_seconds * 1000 <= (end_ms - start_ms) + 2000),
+    UNIQUE(tag_number,start_ms), UNIQUE(tag_number,end_ms)
+  )`).run();
+  await database.prepare(`CREATE INDEX IF NOT EXISTS idx_blower_limestone_run_segments_tag_end
+    ON blower_limestone_run_segments_v1(tag_number,end_ms DESC)`).run();
+}
+async function readLimestoneRunTracking(database) {
+  try {
+    const result = await database.prepare(`
+      SELECT s.tag_number,s.first_start_ms,s.last_end_ms,s.total_seconds,s.segment_count,
+        last.data_parc_tag,last.end_state,last.last_replacement_at,last.cycle_start_revision
+      FROM (
+        SELECT tag_number,MIN(start_ms) first_start_ms,MAX(end_ms) last_end_ms,
+          SUM(running_seconds) total_seconds,COUNT(*) segment_count
+        FROM blower_limestone_run_segments_v1 GROUP BY tag_number
+      ) s JOIN blower_limestone_run_segments_v1 last
+        ON last.tag_number=s.tag_number AND last.end_ms=s.last_end_ms
+      ORDER BY s.tag_number
+    `).all();
+    const rows = Array.isArray(result.results) ? result.results : [];
+    return rows.map(row => ({
+      tagNumber: String(row.tag_number), dataParcTag: String(row.data_parc_tag),
+      coverageStartAt: new Date(Number(row.first_start_ms)).toISOString(),
+      observedAt: new Date(Number(row.last_end_ms)).toISOString(),
+      totalRunningSeconds: Number(row.total_seconds), segmentCount: Number(row.segment_count),
+      endState: String(row.end_state), lastReplacementAt: String(row.last_replacement_at),
+      cycleStartRevision: String(row.cycle_start_revision)
+    }));
+  } catch (error) {
+    if (/no such table:\s*blower_limestone_run_segments_v1/i.test(String(error?.message || error))) return [];
+    throw error;
+  }
+}
+async function applyLimestoneRunTrack(database, user, body, options = {}) {
+  const requestId = typeof body?.requestId === 'string' ? body.requestId.trim() : '';
+  const actorId = normalizeEmployeeNo(user?.employeeNo);
+  if (!requestId || requestId.length > 200 || !actorId) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_REQUEST_INVALID',
+      message:'RUN 추적 저장 요청 식별값을 확인해 주세요.'},400);
+  }
+  let prior;
+  try {
+    prior = await database.prepare(`SELECT * FROM blower_limestone_run_segments_v1
+      WHERE request_id=? LIMIT 1`).bind(requestId).first();
+  } catch (error) {
+    if (!/no such table:\s*blower_limestone_run_segments_v1/i.test(String(error?.message || error))) throw error;
+  }
+  const success = async (tag, applied) => {
+    const tracked = (await readLimestoneRunTracking(database)).find(item => item.tagNumber === tag);
+    if (!tracked) throw new Error('RUN 추적 저장 이후 기준값을 확인하지 못했습니다.');
+    return jsonResponse({ok:true, applied, replayed:!applied, requestId, ...tracked,
+      message:applied ? '확인된 RUN 구간만 별도 누적 저장했습니다. V-Belt 공식 누적시간은 변경하지 않았습니다.'
+        : '이미 저장된 같은 RUN 조회 요청입니다. 중복 추가하지 않았습니다.'});
+  };
+  if (prior) {
+    if (prior.requested_by_id !== actorId && user?.isSuperAdmin !== true)
+      return jsonResponse({ok:false,code:'LIMESTONE_TRACK_FORBIDDEN',message:'해당 RUN 조회 요청의 소유자가 아닙니다.'},403);
+    return success(prior.tag_number,false);
+  }
+  const request = await database.prepare(`SELECT id,request_type,status,requested_by_id,
+      result_json,completed_at FROM ois_data_requests WHERE id=? LIMIT 1`).bind(requestId).first();
+  if (!request || request.status !== 'complete' || request.request_type !== 'blower_runtime_probe' ||
+      !request.result_json) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_REQUEST_NOT_COMPLETE',
+      message:'완료된 DataPARC RUN 조회만 별도 저장할 수 있습니다.'},409);
+  }
+  if (normalizeEmployeeNo(request.requested_by_id) !== actorId && user?.isSuperAdmin !== true)
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_FORBIDDEN',message:'해당 RUN 조회 요청의 소유자가 아닙니다.'},403);
+  const intent = await database.prepare(`SELECT * FROM blower_runtime_probe_intents_v5
+    WHERE request_id=? LIMIT 1`).bind(requestId).first();
+  if (!intent || !String(intent.reuse_key || '').startsWith('limestone-run-ledger-v1:') ||
+      !LIMESTONE_RUN_LEDGER_TAGS.includes(intent.asset_tag) ||
+      intent.dataparc_tag !== LIMESTONE_RUN_SIGNAL_CANDIDATES[intent.asset_tag]) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_INTENT_INVALID',
+      message:'전용 RUN 추적 요청의 고정된 설비·신호를 확인할 수 없습니다.'},409);
+  }
+  const validation = normalizeDataParcRuntimeProbeResult(request.result_json,requestId,
+    options.now || new Date());
+  if (validation.error || !validation.result ||
+      !isMatchingDataParcRuntimeSyncIntent(intent,validation.result)) {
+    return jsonResponse({ok:false,code:validation.code || 'LIMESTONE_TRACK_RESULT_INVALID',
+      message:'DataPARC 조회 결과의 원본·신호·구간·정수초 검증에 실패했습니다.'},409);
+  }
+  const probe = validation.result;
+  const asset = await findAsset(database,probe.assetTag);
+  const pending = String(asset?.cycle_start_state || '') === 'pending';
+  const expectedStartState = pending ? 'legacy' : String(asset?.cycle_start_state || 'legacy');
+  const expectedStartRevision = pending
+    ? `signal-only-v1:${normalizeText(asset?.cycle_start_revision)}`
+    : normalizeText(asset?.cycle_start_revision);
+  if (!limestoneRunDisputed(asset) || Number(asset?.enabled) !== 1 ||
+      probe.assetTag !== intent.asset_tag ||
+      probe.dataParcTag !== intent.dataparc_tag ||
+      Date.parse(asset.last_replacement_at) !== Date.parse(probe.expectedLastReplacementAt) ||
+      probe.expectedCycleStartState !== expectedStartState ||
+      probe.expectedCycleStartRevision !== expectedStartRevision ||
+      probe.expectedCycleRuntimeRevision !== normalizeText(asset.cycle_runtime_revision) ||
+      (pending ? probe.expectedCycleStartedAt !== '' :
+        probe.expectedCycleStartedAt !== normalizeText(asset.cycle_started_at))) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_CYCLE_CHANGED',
+      message:'RUN 조회 도중 교체·Cycle 기준이 변경되었습니다. 저장하지 않았습니다.'},409);
+  }
+  const startMs=Date.parse(probe.startAt), endMs=Date.parse(probe.observedAt);
+  if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) ||
+      startMs >= endMs || startMs < Date.parse(asset.last_replacement_at) ||
+      endMs - startMs > 366*86400000 ||
+      probe.runningSeconds > (endMs-startMs)/1000 + 2) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_RANGE_INVALID',
+      message:'RUN 적산 구간이나 운전초가 허용 범위를 벗어났습니다.'},409);
+  }
+  // A rejected RUN observation must not bootstrap D1 schema. Read safely
+  // when the table does not yet exist, then create it only for a valid
+  // first segment (or a valid append to an existing ledger).
+  const ledgerRows = await readLimestoneRunTracking(database);
+  const existingTrack = ledgerRows.find(item => item.tagNumber === probe.assetTag);
+  // The first stored proof starts with one bounded day. Later proof must
+  // extend exactly from the saved server endpoint, regardless of downtime.
+  if (!existingTrack && endMs-startMs > 24*3600000+120000) {
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_FIRST_RANGE_TOO_LARGE',
+      message:'최초 RUN 추적 저장은 최근 하루 이내의 확인구간만 허용합니다.'},409);
+  }
+  await ensureLimestoneRunLedgerSchema(database);
+  // One atomic, conditional INSERT: an old or parallel observation cannot
+  // overwrite or overlap a confirmed predecessor; only its exact end extends.
+  let inserted;
+  try {
+    inserted = await database.prepare(`WITH previous AS (
+        SELECT end_ms,data_parc_tag,last_replacement_at,cycle_start_revision
+        FROM blower_limestone_run_segments_v1 WHERE tag_number=?
+        ORDER BY end_ms DESC LIMIT 1
+      )
+      INSERT INTO blower_limestone_run_segments_v1
+        (request_id,tag_number,data_parc_tag,start_at,observed_at,start_ms,end_ms,
+         running_seconds,end_state,last_replacement_at,cycle_start_revision,requested_by_id,recorded_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?
+      WHERE NOT EXISTS (SELECT 1 FROM blower_limestone_run_segments_v1 WHERE request_id=?)
+        AND EXISTS (SELECT 1 FROM blower_history_assets
+          WHERE tag_number=? AND enabled=1 AND last_replacement_at=?
+            AND cycle_start_revision=? AND cycle_runtime_revision=?)
+        AND (NOT EXISTS(SELECT 1 FROM previous) OR EXISTS(SELECT 1 FROM previous
+          WHERE end_ms=? AND data_parc_tag=? AND last_replacement_at=?
+            AND cycle_start_revision=?))
+    `).bind(probe.assetTag,requestId,probe.assetTag,probe.dataParcTag,
+      probe.startAt,probe.observedAt,startMs,endMs,probe.runningSeconds,probe.endState,
+      normalizeText(asset.last_replacement_at),normalizeText(asset.cycle_start_revision),
+      normalizeEmployeeNo(request.requested_by_id),(options.now||new Date()).toISOString(),
+      requestId,probe.assetTag,normalizeText(asset.last_replacement_at),
+      normalizeText(asset.cycle_start_revision),normalizeText(asset.cycle_runtime_revision),
+      startMs,probe.dataParcTag,normalizeText(asset.last_replacement_at),
+      normalizeText(asset.cycle_start_revision)).run();
+  } catch (error) {
+    if (!/UNIQUE constraint failed/i.test(String(error?.message || error))) throw error;
+  }
+  if (Number(inserted?.meta?.changes || 0) !== 1) {
+    const replay = await database.prepare(`SELECT * FROM blower_limestone_run_segments_v1
+      WHERE request_id=? LIMIT 1`).bind(requestId).first();
+    if (replay && replay.tag_number === probe.assetTag && replay.data_parc_tag === probe.dataParcTag)
+      return success(probe.assetTag,false);
+    return jsonResponse({ok:false,code:'LIMESTONE_TRACK_NOT_CONTIGUOUS',
+      message:'이전 확인구간과 겹치거나 저장기준이 변경됐습니다. 중복 합산하지 않았습니다.'},409);
+  }
+  return success(probe.assetTag,true);
+}
+
 async function handleGet(context, user) {
   const database = context.env.DB;
   const url = new URL(context.request.url);
   const action = normalizeText(url.searchParams.get("action")) || "data";
   const permissions = buildPermissions(user);
+  if(action==='silo_basis_recovery_status')return siloBasisResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId')),nonce:normalizeText(url.searchParams.get('nonce'))});
+  if(action==='silo_basis_recovery_diagnostics')return siloBasisResponse(database,user,'diagnostics',{
+    requestId:normalizeText(url.searchParams.get('requestId')),nonce:normalizeText(url.searchParams.get('nonce'))});
+  if(action==='limestone2a_first_run_status')return limestone2aFirstRunResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId'))});
+  if(action==='limestone1b_first_run_status')return limestone1bFirstRunResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId')),nonce:normalizeText(url.searchParams.get('nonce')),
+    witnessRequestId:normalizeText(url.searchParams.get('witnessRequestId'))});
+  if(action==='fbhe1a_runtime_status')return fbhe1aRuntimeResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId')),nonce:normalizeText(url.searchParams.get('nonce')),
+    witnessRequestId:normalizeText(url.searchParams.get('witnessRequestId'))});
+  if(action==='fbhe1b_standby_status')return fbhe1bStandbyResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId'))});
+  if(action==='fbhe2c_standby_status')return fbhe2cStandbyResponse(database,user,'status',{
+    requestId:normalizeText(url.searchParams.get('requestId'))});
+
+  if (action === 'replacement_assets') {
+    if (!user) return jsonResponse({ok:false,message:'로그인이 필요합니다.'},401);
+    const result = await database.prepare(`SELECT tag_number,blower_type,unit_no,asset_group,position_label,display_name
+      FROM blower_history_assets WHERE enabled=1 ORDER BY sort_order,tag_number`).all();
+    if (!Array.isArray(result?.results) || result.success === false) throw new Error('Replacement asset list unavailable');
+    return jsonResponse({ok:true,assets:result.results.map(asset=>({
+      tagNumber:asset.tag_number,equipmentName:asset.display_name,displayName:asset.display_name,
+      blowerType:asset.blower_type,unitNo:asset.unit_no,assetGroup:asset.asset_group,positionLabel:asset.position_label
+    }))});
+  }
+
+  if (action === 'limestone_run_tracking') {
+    if (!user) return jsonResponse({ok:false,message:'로그인이 필요합니다.'},401);
+    return jsonResponse({ok:true,version:'limestone-run-ledger-v1',
+      items:await readLimestoneRunTracking(database)});
+  }
+
+  if (action === "refresh_state_page") {
+    if (!user) return jsonResponse({ ok: false, message: "로그인이 필요합니다.", permissions }, 401);
+    return buildRefreshStatePage(database, user, url.searchParams.get("cursor") || "",
+      url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : 2);
+  }
+
+  if (action === "refresh_state") {
+    if (!user) return jsonResponse({ ok: false, message: "로그인이 필요합니다.", permissions }, 401);
+    return jsonResponse(await buildRefreshState(database, user));
+  }
 
   if (action === "candidates" && !user) {
     return jsonResponse(
@@ -4255,11 +5146,41 @@ async function handleGet(context, user) {
     return jsonResponse(await buildFullData(database, user));
   }
 
+  if (action === "events") {
+    const events = await loadEvents(
+      database,
+      Number(url.searchParams.get("limit")) || 500
+    );
+
+    return jsonResponse({
+      ok: true,
+      permissions,
+      events: user ? events : sanitizeEventsForAnonymous(events)
+    });
+  }
+
+  if (action === "candidates") {
+    return jsonResponse({
+      ok: true,
+      permissions,
+      candidates: await loadCandidates(
+        database,
+        normalizeText(url.searchParams.get("status")) || "pending",
+        Number(url.searchParams.get("limit")) || 300
+      )
+    });
+  }
+
+  if (action !== "summary" && action !== "vibration_shadow") {
+    return jsonResponse(await buildFullData(database, user));
+  }
+
   const settings = await loadSettings(database);
   const assets = await loadAssetStates(database, settings);
+  const inspectedAssets = action === "summary" ? await attachMechanicalChecks(database,assets,settings,user) : assets;
   const responseAssets = user
-    ? assets
-    : sanitizeAssetsForAnonymous(assets);
+    ? inspectedAssets
+    : sanitizeAssetsForAnonymous(inspectedAssets);
 
   if (action === "vibration_shadow") {
     if (!user) {
@@ -4307,31 +5228,6 @@ async function handleGet(context, user) {
       permissions,
       ...buildSummaryFromAssets(responseAssets),
       generatedAt: new Date().toISOString()
-    });
-  }
-
-  if (action === "events") {
-    const events = await loadEvents(
-      database,
-      Number(url.searchParams.get("limit")) || 500
-    );
-
-    return jsonResponse({
-      ok: true,
-      permissions,
-      events: user ? events : sanitizeEventsForAnonymous(events)
-    });
-  }
-
-  if (action === "candidates") {
-    return jsonResponse({
-      ok: true,
-      permissions,
-      candidates: await loadCandidates(
-        database,
-        normalizeText(url.searchParams.get("status")) || "pending",
-        Number(url.searchParams.get("limit")) || 300
-      )
     });
   }
 
@@ -5176,6 +6072,10 @@ async function editCurrentManualReplacement(database, user, body, options = {}) 
   const rows = Array.isArray(replacements.results) ? replacements.results : [];
   const selected = rows.find(event => event.id === eventId);
   if (!selected) return failure("수정할 교체 이력을 찾을 수 없습니다.", 404);
+  if(siloBasisHistoryMutationBlocked(asset,selected,'replacement'))return jsonResponse({ok:false,code:'SILO_BASIS_EVIDENCE_PROTECTED',message:SILO_HISTORY_PROTECTED_MESSAGE},409);
+  if(limestone2aFirstRunHistoryMutationBlocked(asset,selected,'replacement'))return jsonResponse({ok:false,code:'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE2A_HISTORY_PROTECTED_MESSAGE},409);
+  if(limestone1bFirstRunHistoryMutationBlocked(asset,selected,'replacement'))return jsonResponse({ok:false,code:'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE1B_HISTORY_PROTECTED_MESSAGE},409);
+  if(fbhe1aRuntimeHistoryMutationBlocked(asset,selected,'replacement'))return jsonResponse({ok:false,code:'FBHE1A_RUNTIME_EVIDENCE_PROTECTED',message:FBHE1A_HISTORY_PROTECTED_MESSAGE},409);
   if (selected.source_type !== "manual" || rows[0]?.id !== eventId) {
     return failure("현재 주기의 최신 수동 교체 이력만 수정할 수 있습니다.", 409);
   }
@@ -5489,6 +6389,10 @@ function historyDeleteRestoreBeforeSnapshot(event, replacement, now) {
   };
 }
 function historyMutationProjection(asset, activeEvents, beforeEvent, afterEvent = null) {
+  // Problem notes do not change a commissioning cycle. The legacy rebuild below
+  // assumes a replacement row exists and would otherwise erase this baseline.
+  if (asset.tag_number === MANURE_INITIAL_RUN_CONFIG.tagNumber && beforeEvent?.event_type === "problem" &&
+      (!afterEvent || afterEvent.event_type === "problem")) return null;
   const currentReplacementTime = historyDeleteTime(asset.last_replacement_at);
   const replacements = (activeEvents || []).filter(event => event.event_type === "replacement").sort(historyDeleteOrder);
   const latestReplacement = replacements[0] || null;
@@ -5535,11 +6439,73 @@ function historyMutationProjection(asset, activeEvents, beforeEvent, afterEvent 
     is_running: 0
   };
 }
+function manureInitialHistoryMutationBlocked(asset, events, selected, nextEventType = "", initialAudit = null) {
+  if (isProtectedManureInitialEvent(selected)) return true;
+  if (!events.some(isProtectedManureInitialEvent) && !initialAudit) return false;
+  const boundaries = ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction"];
+  if (manureInitialRunProjection(asset, events, initialAudit) &&
+      (boundaries.includes(selected.event_type) || boundaries.includes(nextEventType))) return true;
+  // The existing generic rebuild understands genuine replacement events only.
+  // Do not let deleting/retyping the first real replacement discard the retained
+  // commissioning baseline. A dedicated reviewed transition is required instead.
+  return selected.event_type === "replacement" && nextEventType !== "replacement" &&
+    !events.some(event => event.id !== selected.id && event.event_type === "replacement");
+}
+function siloBasisHistoryMutationBlocked(asset, selected, nextEventType = "") {
+  if(!selected)return false;
+  if(selected.source_type==='dataparc_silo_basis_v1'||
+    selected.tag_number==='104ETH03AN602'&&String(selected.id||'').startsWith('dataparc_silo_basis:'))return true;
+  const boundaries=['replacement','startup','operation_start','operation_stop','runtime_correction'];
+  return asset?.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX)&&
+    (boundaries.includes(selected.event_type)||boundaries.includes(nextEventType));
+}
+function isLimestone2aRecoveredAsset(asset){
+  return asset?.tag_number==='203HRJ01AN601'&&String(asset.cycle_start_revision||'').startsWith('lime2a-first-run-v1:');
+}
+function isLimestone1bRecoveredAsset(asset){
+  return asset?.tag_number==='103HRJ01AN602'&&String(asset.cycle_start_revision||'').startsWith('lime1b-first-run-v1:');
+}
+function isFbhe1aRecoveredAsset(asset){
+  return asset?.tag_number==='104HHL60AP611'&&String(asset.cycle_start_revision||'').startsWith('fbhe1a-runtime-v1:');
+}
+function fbhe1aRuntimeHistoryMutationBlocked(asset,selected,nextEventType=''){
+  if(!selected)return false;
+  if(selected.source_type==='dataparc_fbhe1a_runtime_v1'||
+    selected.tag_number==='104HHL60AP611'&&String(selected.id||'').startsWith('dataparc_fbhe1a_runtime:'))return true;
+  const boundaries=['replacement','startup','operation_start','operation_stop','runtime_correction','cycle_source_reconcile'];
+  return isFbhe1aRecoveredAsset(asset)&&(boundaries.includes(selected.event_type)||boundaries.includes(nextEventType));
+}
+const FBHE1A_HISTORY_PROTECTED_MESSAGE='교체 후 RUN의 실측 근거는 일반 수정·삭제로 변경할 수 없습니다. 실제 새 V-Belt 교체는 교체 등록을 사용해 주세요.';
+function limestone1bFirstRunHistoryMutationBlocked(asset,selected,nextEventType=''){
+  if(!selected)return false;
+  if(selected.source_type==='dataparc_limestone1b_first_run_v1'||
+    selected.tag_number==='103HRJ01AN602'&&String(selected.id||'').startsWith('dataparc_limestone1b_first_run:'))return true;
+  const boundaries=['replacement','startup','operation_start','operation_stop','runtime_correction','cycle_source_reconcile'];
+  return isLimestone1bRecoveredAsset(asset)&&(boundaries.includes(selected.event_type)||boundaries.includes(nextEventType));
+}
+const LIMESTONE1B_HISTORY_PROTECTED_MESSAGE='교체 후 첫 RUN의 실측 근거는 일반 수정·삭제로 변경할 수 없습니다. 실제 새 V-Belt 교체는 교체 등록을 사용해 주세요.';
+function limestone2aFirstRunHistoryMutationBlocked(asset,selected,nextEventType=''){
+  if(!selected)return false;
+  if(selected.source_type==='dataparc_limestone2a_first_run_v1'||
+    selected.tag_number==='203HRJ01AN601'&&String(selected.id||'').startsWith('dataparc_limestone2a_first_run:'))return true;
+  const boundaries=['replacement','startup','operation_start','operation_stop','runtime_correction','cycle_source_reconcile'];
+  return isLimestone2aRecoveredAsset(asset)&&(boundaries.includes(selected.event_type)||boundaries.includes(nextEventType));
+}
+const LIMESTONE2A_HISTORY_PROTECTED_MESSAGE='교체 후 첫 RUN과 결합 누적 근거는 일반 수정·삭제로 변경할 수 없습니다. 실제 새 V-Belt 교체는 교체 등록을 사용해 주세요.';
+const SILO_HISTORY_PROTECTED_MESSAGE='Silo 교체 기준과 결합 RUN 근거는 일반 이력 수정·삭제로 변경할 수 없습니다. 실제 새 V-Belt 교체는 교체 등록을 사용해 주세요.';
 function planManualHistoryDeletion(asset, events, eventId, options = {}) {
   const now = options.now instanceof Date && Number.isFinite(options.now.getTime()) ? options.now : new Date();
   const fail = (message, code = "HISTORY_DELETE_BLOCKED", status = 409, extra = {}) => ({ ok: false, message, code, status, ...extra });
   const selected = events.find(event => event.id === eventId && event.event_type !== HISTORY_HIDDEN_EVENT_TYPE);
   if (!selected) return fail("삭제할 이력을 찾을 수 없습니다. 이력을 다시 열어 주세요.", "HISTORY_DELETE_NOT_FOUND", 404);
+  if(siloBasisHistoryMutationBlocked(asset,selected))return fail(SILO_HISTORY_PROTECTED_MESSAGE,'SILO_BASIS_EVIDENCE_PROTECTED');
+  if(limestone2aFirstRunHistoryMutationBlocked(asset,selected))return fail(LIMESTONE2A_HISTORY_PROTECTED_MESSAGE,'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED');
+  if(limestone1bFirstRunHistoryMutationBlocked(asset,selected))return fail(LIMESTONE1B_HISTORY_PROTECTED_MESSAGE,'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED');
+  if(fbhe1aRuntimeHistoryMutationBlocked(asset,selected))return fail(FBHE1A_HISTORY_PROTECTED_MESSAGE,'FBHE1A_RUNTIME_EVIDENCE_PROTECTED');
+  if (selected.source_type === 'limestone_basis_confirmed') return fail(
+    '교체 기준 확정 근거는 보존됩니다. 잘못 확정한 기준은 새 근거와 함께 다시 확정해 주세요.', 'LIMESTONE_BASIS_EVIDENCE_PROTECTED');
+  if (manureInitialHistoryMutationBlocked(asset, events, selected, "", options.initialAudit)) return fail(
+    "최초 기동 기준을 보존해야 하므로 이 운전 이력은 일반 삭제로 변경할 수 없습니다. 실제 V-Belt 교체는 교체 등록을 사용해 주세요.", "INITIAL_STARTUP_BASIS_PROTECTED");
   if (selected.tag_number !== asset.tag_number || !selected.updated_at || !Number.isFinite(historyDeleteTime(selected.event_date))) {
     return fail("이력의 TAG·일시·수정정보를 확인할 수 없어 삭제하지 않았습니다.");
   }
@@ -5585,7 +6551,8 @@ async function prepareManualHistoryDeletion(database, body, options = {}) {
       normalizeText(body.expectedCycleRuntimeRevision) !== normalizeText(asset.cycle_runtime_revision)) {
     return fail("교체 또는 운전 이력이 변경되었습니다. 이력을 다시 열고 삭제해 주세요.");
   }
-  const plan = planManualHistoryDeletion(asset, events, eventId, options);
+  const initialAudit = tagNumber === MANURE_INITIAL_RUN_CONFIG.tagNumber ? await loadManureInitialAudit(database) : null;
+  const plan = planManualHistoryDeletion(asset, events, eventId, { ...options, initialAudit });
   if (!plan.ok) return plan;
   const snapshot = JSON.stringify({ asset, events, eventId });
   if (new TextEncoder().encode(snapshot).length > 1200000) return fail("이 설비의 이력량이 커서 안전한 삭제 범위를 넘었습니다. 삭제하지 않았습니다.");
@@ -5689,6 +6656,15 @@ async function editAnyHistoryEvent(database, user, body, options = {}) {
   const events = Array.isArray(result.results) ? result.results : [];
   const selected = events.find(event => event.id === eventId);
   if (!selected) return fail("수정할 이력을 찾을 수 없습니다.", 404, "HISTORY_EDIT_NOT_FOUND");
+  if(siloBasisHistoryMutationBlocked(asset,selected,normalizeText(body.eventType)))return fail(SILO_HISTORY_PROTECTED_MESSAGE,409,'SILO_BASIS_EVIDENCE_PROTECTED');
+  if(limestone2aFirstRunHistoryMutationBlocked(asset,selected,normalizeText(body.eventType)))return fail(LIMESTONE2A_HISTORY_PROTECTED_MESSAGE,409,'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED');
+  if(limestone1bFirstRunHistoryMutationBlocked(asset,selected,normalizeText(body.eventType)))return fail(LIMESTONE1B_HISTORY_PROTECTED_MESSAGE,409,'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED');
+  if(fbhe1aRuntimeHistoryMutationBlocked(asset,selected,normalizeText(body.eventType)))return fail(FBHE1A_HISTORY_PROTECTED_MESSAGE,409,'FBHE1A_RUNTIME_EVIDENCE_PROTECTED');
+  if (selected.source_type === 'limestone_basis_confirmed') return fail(
+    '교체 기준 확정 근거는 보존됩니다. 잘못 확정한 기준은 새 근거와 함께 다시 확정해 주세요.', 409, 'LIMESTONE_BASIS_EVIDENCE_PROTECTED');
+  const initialAudit = tagNumber === MANURE_INITIAL_RUN_CONFIG.tagNumber ? await loadManureInitialAudit(database) : null;
+  if (manureInitialHistoryMutationBlocked(asset, events, selected, normalizeText(body.eventType), initialAudit)) return fail(
+    "최초 기동 기준을 보존해야 하므로 이 운전 이력은 일반 수정으로 변경할 수 없습니다. 실제 V-Belt 교체는 교체 등록을 사용해 주세요.", 409, "INITIAL_STARTUP_BASIS_PROTECTED");
   if (normalizeText(selected.updated_at) !== expectedEventUpdatedAt) {
     return fail("선택한 이력이 이미 변경되었습니다. 이력을 다시 열어 주세요.", 409, "HISTORY_EDIT_STALE");
   }
@@ -5758,6 +6734,9 @@ async function registerStartup(database, user, body, source = {}) {
   if (!asset) {
     return jsonResponse({ ok: false, message: "등록된 Blower TAG를 찾을 수 없습니다." }, 404);
   }
+  if(isLimestone2aRecoveredAsset(asset))return jsonResponse({ok:false,code:'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE2A_HISTORY_PROTECTED_MESSAGE},409);
+  if(isLimestone1bRecoveredAsset(asset))return jsonResponse({ok:false,code:'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE1B_HISTORY_PROTECTED_MESSAGE},409);
+  if(isFbhe1aRecoveredAsset(asset))return jsonResponse({ok:false,code:'FBHE1A_RUNTIME_EVIDENCE_PROTECTED',message:FBHE1A_HISTORY_PROTECTED_MESSAGE},409);
 
   if (!normalizeText(asset.last_replacement_at)) {
     return jsonResponse({ ok: false, message: "먼저 V-Belt 교체 이력을 등록해 주세요." }, 409);
@@ -5793,6 +6772,19 @@ async function registerStartup(database, user, body, source = {}) {
 
   if (startupAt > futureLimit) {
     return jsonResponse({ ok: false, message: "기동일은 현재 이후로 등록할 수 없습니다." }, 400);
+  }
+
+  if (isReplacementAutoRevision(asset) && normalizeText(source.sourceType) === OPERATION_AUTO_SOURCE_TYPE) {
+    const proof = await readReplacementAutoCycleProof(database, asset);
+    if (!proof || (!proof.clockKnown && !proof.registeredBaseline)) {
+      return jsonResponse({ ok: false, code: "REPLACEMENT_COMPLETION_CLOCK_REQUIRED",
+        message: "교체 완료는 자동 반영됐지만 완료 시각이 없어 이후 기동을 새 벨트의 첫 기동으로 단정하지 않습니다." }, 409);
+    }
+    // Signal-only cycles intentionally remain pending while measured RUN grows.
+    // A later changeover is not permission to zero that measured replacement
+    // cycle or to discard the interval before the first documented changeover.
+    return jsonResponse({ ok: false, code: "REPLACEMENT_BINARY_RUN_REQUIRED",
+      message: "자동 교체 Cycle의 시간과 현재 상태는 RUN 조회로 갱신합니다. 교체운전 기록으로 누적시간을 초기화하지 않습니다." }, 409);
   }
 
   const latestRuntimeBoundary = await loadLatestExplicitRuntimeBoundary(database, asset);
@@ -5944,6 +6936,17 @@ async function loadLatestExplicitRuntimeBoundary(database, asset) {
   const lastReplacementAt = normalizeText(asset?.last_replacement_at);
   if (!lastReplacementAt) return null;
 
+  if (isReplacementAutoRevision(asset)) {
+    const result = await database.prepare(`SELECT * FROM blower_history_events
+      WHERE tag_number = ?
+        AND event_type IN ('startup', 'operation_start', 'operation_stop', 'runtime_correction')
+        AND datetime(event_date) >= datetime(?)
+      ORDER BY datetime(event_date) DESC, created_at DESC, id DESC`)
+      .bind(asset.tag_number, lastReplacementAt).all();
+    return (result.results || []).find(row => row.source_type !== DATAPARC_RUNTIME_SYNC_SOURCE_TYPE ||
+      dataParcRecordBelongsToCurrentCycle(asset, row)) || null;
+  }
+
   return database
     .prepare(`
       SELECT *
@@ -6048,6 +7051,10 @@ async function editLatestRuntimeBoundary(database, user, body) {
   if (!selectedEvent) {
     return jsonResponse({ ok: false, message: "수정할 운전상태 이력을 찾을 수 없습니다." }, 404);
   }
+  if(siloBasisHistoryMutationBlocked(asset,selectedEvent,normalizeText(body.eventType)))return jsonResponse({ok:false,code:'SILO_BASIS_EVIDENCE_PROTECTED',message:SILO_HISTORY_PROTECTED_MESSAGE},409);
+  if(limestone2aFirstRunHistoryMutationBlocked(asset,selectedEvent,normalizeText(body.eventType)))return jsonResponse({ok:false,code:'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE2A_HISTORY_PROTECTED_MESSAGE},409);
+  if(limestone1bFirstRunHistoryMutationBlocked(asset,selectedEvent,normalizeText(body.eventType)))return jsonResponse({ok:false,code:'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE1B_HISTORY_PROTECTED_MESSAGE},409);
+  if(fbhe1aRuntimeHistoryMutationBlocked(asset,selectedEvent,normalizeText(body.eventType)))return jsonResponse({ok:false,code:'FBHE1A_RUNTIME_EVIDENCE_PROTECTED',message:FBHE1A_HISTORY_PROTECTED_MESSAGE},409);
 
   if (
     !["operation_start", "operation_stop"].includes(normalizeText(selectedEvent.event_type)) ||
@@ -6818,6 +7825,8 @@ function dataParcRuntimeSyncSourceText(probe) {
     runningSeconds: probe.runningSeconds,
     chunkCount: probe.chunkCount,
     collectedAt: probe.collectedAt,
+    ...(probe.trailingStateStartedAt ? { trailingStateStartedAt: probe.trailingStateStartedAt } : {}),
+    ...(probe.firstRunStartedAt && !probe.incremental ? { firstRunStartedAt: probe.firstRunStartedAt } : {}),
     ...(probe.signalOnlyCycle === true ? { signalOnlyCycle: true } : {}),
     ...(probe.incremental ? { incremental: probe.incremental } : {})
   });
@@ -6879,6 +7888,8 @@ function dataParcRuntimeSyncSuccessResponse(probe, replayed) {
     eventId: dataParcRuntimeSyncEventId(probe.requestId),
     observedAt: probe.observedAt,
     runtimeHours: probe.runtimeHours,
+    ...(probe.appendBoundaryRecovery === true ? {appendBoundaryRecovery:true} : {}),
+    ...(probe.registeredRangeRecovery === true ? {registeredRangeRecovery:true} : {}),
     ...(probe.incremental ? { incremental: true, addedRunningSeconds: probe.runningSeconds,
       coverageStartAt: probe.incremental.coverageStartAt } : {}),
     isRunning: probe.isRunning,
@@ -6893,7 +7904,7 @@ function dataParcRuntimeSyncSuccessResponse(probe, replayed) {
 async function loadDataParcRuntimeSyncIntent(database, requestId) {
   // V2 has a database-level fixed 602 pair constraint. A missing V3 row can be
   // an already-completed pilot request created before the V3 queue migration.
-  for (const table of ["blower_runtime_probe_intents_v4", "blower_runtime_probe_intents_v3", "blower_runtime_probe_intents_v2"]) {
+  for (const table of ["blower_runtime_probe_intents_v5", "blower_runtime_probe_intents_v4", "blower_runtime_probe_intents_v3", "blower_runtime_probe_intents_v2"]) {
     let intent;
     try {
       intent = await database.prepare(`SELECT * FROM ${table} WHERE request_id = ? LIMIT 1`)
@@ -6929,6 +7940,26 @@ function isMatchingDataParcRuntimeSyncIntent(intent, probe) {
     intent.expected_cycle_start_revision === probe.expectedCycleStartRevision &&
     intent.expected_cycle_runtime_revision === probe.expectedCycleRuntimeRevision
   );
+}
+
+async function applyRolePriorityRuntimeRecovery(database,user,body,options={}) {
+  return applyRolePriorityRecovery(database,user,body,{...options,
+    normalizeProbe:normalizeDataParcRuntimeProbeResult,loadRuntimeIntent:loadDataParcRuntimeSyncIntent,
+    matchesRuntimeIntent:isMatchingDataParcRuntimeSyncIntent,runtimeSourceText:dataParcRuntimeSyncSourceText,
+    runtimeActionType:dataParcRuntimeSyncActionType,runtimeNote:dataParcRuntimeSyncNote});
+}
+
+async function applyCompletionWindowRuntimeRecovery(database,user,body,options={}) {
+  return applyCompletionWindowRecovery(database,user,body,{...options,
+    normalizeProbe:normalizeDataParcRuntimeProbeResult,loadRuntimeIntent:loadDataParcRuntimeSyncIntent,
+    matchesRuntimeIntent:isMatchingDataParcRuntimeSyncIntent});
+}
+
+function dataParcRecoveryIntentGuard(intent) {
+  const fields = Object.keys(intent).map(key =>
+    'v."' + key.replace(/"/g,'""') + '" IS json_extract(j.value,\'$.' + key + '\')').join(' AND ');
+  return {sql:"EXISTS (SELECT 1 FROM blower_runtime_probe_intents_v5 v CROSS JOIN json_each(?) j WHERE j.key='row' AND " + fields + ')',
+    values:[JSON.stringify({row:intent})]};
 }
 
 async function applyDataParcRuntimeSync(database, user, body, options) {
@@ -7047,6 +8078,69 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
       message: "DataPARC 요청에 확정한 설비·운전 TAG·기간·Cycle 기준과 조회 결과가 일치하지 않습니다. 새로 조회해 주세요."
     }, 409);
   }
+  if (String(intent.reuse_key || '').startsWith('r7-evidence-only-v1:') ||
+      String(intent.expected_cycle_runtime_revision || '').startsWith('r7-evidence-only-v1:')) {
+    return jsonResponse({ok:false,code:'BLOWER_R7_READONLY_PROOF',
+      message:'R7 검증용 과거 RUN 조회 결과는 누적시간에 직접 반영할 수 없습니다. 승인된 근거 검토가 필요합니다.'},409);
+  }
+  if (String(intent.reuse_key || '').startsWith(ROLE_RECOVERY_PREFIX) ||
+      String(intent.expected_cycle_runtime_revision || '').startsWith(ROLE_RECOVERY_PREFIX)) {
+    return jsonResponse({ok:false,code:'BLOWER_ROLE_RECOVERY_APPLY_REQUIRED',
+      message:'선택 교체시각 보완 조회는 근거와 누적값을 함께 검증하는 전용 반영 작업이 필요합니다. 기존 값을 유지합니다.'},409);
+  }
+  if (String(intent.reuse_key || '').startsWith(COMPLETION_WINDOW_PREFIX) ||
+      String(intent.expected_cycle_runtime_revision || '').startsWith(COMPLETION_WINDOW_PREFIX) ||
+      String(intent.reuse_key || '').startsWith(COMMON_WINDOW_PREFIX) || String(intent.expected_cycle_runtime_revision || '').startsWith(COMMON_WINDOW_PREFIX)) {
+    return jsonResponse({ok:false,code:'BLOWER_COMPLETION_WINDOW_APPLY_REQUIRED',
+      message:'교체 작업 구간 조회는 정지 구간 검증 전용 작업으로 반영해야 합니다. 기존 누적값은 유지합니다.'},409);
+  }
+  const coverageWire = String(intent.expected_cycle_runtime_revision || '').startsWith(COVERAGE_RECOVERY_PREFIX);
+  const coverageKey = String(intent.reuse_key || '').startsWith(COVERAGE_RECOVERY_PREFIX);
+  let coverageRecoveryIntent = null;
+  if (coverageWire || coverageKey) {
+    coverageRecoveryIntent = await loadCoverageRecoveryIntent(database,requestId);
+    const mode = coverageRecoveryIntent?.recovery_mode;
+    const modeMatches = mode === 'confirmed_gap'
+      ? body.confirmedGapRecovery === true && body.requireFirstRunStart !== true && body.registeredRangeRecovery !== true
+      : mode === 'seal_registered_range'
+        ? body.registeredRangeRecovery === true && body.confirmedGapRecovery !== true && body.requireFirstRunStart !== true
+        : mode === 'seal_first_run' && body.requireFirstRunStart === true && body.confirmedGapRecovery !== true && body.registeredRangeRecovery !== true;
+    if (!coverageWire || !coverageKey || !coverageRecoveryIntent || !modeMatches ||
+        !String(intent.reuse_key).startsWith(COVERAGE_RECOVERY_PREFIX + mode + ':')) {
+      return jsonResponse({ok:false,code:'BLOWER_COVERAGE_RECOVERY_INTENT_CONFLICT',
+        message:'보완 조회의 종류와 저장된 근거가 일치하지 않아 기존 값을 유지합니다.'},409);
+    }
+    probe = {...probe,expectedCycleRuntimeRevision:probe.expectedCycleRuntimeRevision.slice(COVERAGE_RECOVERY_PREFIX.length),
+      ...(mode === 'seal_registered_range' ? {registeredRangeRecovery:true} : {})};
+  } else if (body.confirmedGapRecovery === true || body.registeredRangeRecovery === true) {
+    return jsonResponse({ok:false,code:'BLOWER_COVERAGE_RECOVERY_INTENT_REQUIRED',
+      message:'누락 구간 보완을 위해 고정한 조회 근거가 없습니다. 기존 값을 유지합니다.'},409);
+  }
+  // R6 evidence-only requests must NEVER be applied as ordinary full RUN syncs.
+  if (String(intent.reuse_key || '').startsWith('r6-rebaseline-v1:') ||
+      String(intent.expected_cycle_runtime_revision || '').startsWith('r6-rebaseline-v1:')) {
+    return jsonResponse({ok:false,code:'BLOWER_R6_MANUAL_APPROVAL_REQUIRED',
+      message:'R6 독립 검증 조회는 전용 승인·감사 절차를 거쳐야 합니다. 기존 누적값을 유지합니다.'},409);
+  }
+  const boundaryWire = String(intent.expected_cycle_runtime_revision || '').startsWith(BOUNDARY_RECOVERY_PREFIX);
+  const boundaryKey = String(intent.reuse_key || '').startsWith(BOUNDARY_RECOVERY_PREFIX);
+  let boundaryRecoveryIntent = null;
+  if (boundaryWire || boundaryKey || body.appendBoundaryRecovery === true) {
+    boundaryRecoveryIntent = await loadBoundaryRecoveryIntent(database,requestId);
+    if (!boundaryWire || !boundaryKey || !boundaryRecoveryIntent || body.appendBoundaryRecovery !== true ||
+        coverageRecoveryIntent || body.requireFirstRunStart === true || body.confirmedGapRecovery === true ||
+        body.registeredRangeRecovery === true) return jsonResponse({ok:false,code:'BLOWER_BOUNDARY_RECOVERY_INTENT_CONFLICT',
+      message:'경계 불일치 복구 요청과 고정 근거를 확인하지 못해 기존 누적값을 유지합니다.'},409);
+    probe = {...probe,expectedCycleRuntimeRevision:probe.expectedCycleRuntimeRevision.slice(BOUNDARY_RECOVERY_PREFIX.length),
+      appendBoundaryRecovery:true};
+  }
+  // Separate historical RUN tracking is not an official cycle measurement.
+  // In particular, an old completed ledger request cannot become cumulative
+  // proof merely because the operational saved-baseline policy has changed.
+  if (String(intent.reuse_key || '').startsWith('limestone-run-ledger-v1:')) {
+    return jsonResponse({ ok: false, code: 'LIMESTONE_LEDGER_ONLY_INTENT',
+      message: '이전 별도 RUN 추적 요청은 누적시간에 반영하지 않습니다. 저장된 교체 기준부터 새 RUN 조회를 실행해 주세요.' }, 409);
+  }
 
   const signalOnlyPrefix = "signal-only-v1:";
   const signalOnlyWireRevision = normalizeText(intent.expected_cycle_start_revision);
@@ -7075,6 +8169,10 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
   }
   try { probe = combineAppendProbe(probe, appendIntent); }
   catch (e) { return jsonResponse({ ok: false, code: e.code, message: e.message }, 409); }
+  if (body.requireFirstRunStart === true && (!probe.firstRunStartedAt || probe.incremental)) {
+    return jsonResponse({ ok: false, code: "DATAPARC_FIRST_RUN_UNVERIFIED",
+      message: "조회 시작부터 최초 RUN 전환을 확인하지 못했습니다. 기존 누적시간과 조회 기준을 유지했습니다." }, 409);
+  }
   const sourceText = dataParcRuntimeSyncSourceText(probe);
 
   if (sourceText.length > 2000) {
@@ -7120,6 +8218,45 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
     }, 404);
   }
 
+  const replacementProof = isReplacementAutoRevision(asset) ? await readReplacementAutoCycleProof(database, asset) : null;
+  if(isLimestone1bRecoveredAsset(asset)&&!appendIntent)return jsonResponse({ok:false,
+    code:'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE1B_HISTORY_PROTECTED_MESSAGE},409);
+  if(isFbhe1aRecoveredAsset(asset)&&!appendIntent)return jsonResponse({ok:false,
+    code:'FBHE1A_RUNTIME_EVIDENCE_PROTECTED',message:FBHE1A_HISTORY_PROTECTED_MESSAGE},409);
+  const normalizationRange = normalizationRangeAuthorized(asset, replacementProof, probe, appendIntent);
+  if (isReplacementAutoRevision(asset)) {
+    if (!replacementProof || (!replacementProof.clockKnown && !replacementProof.registeredBaseline && !normalizationRange)) {
+      return jsonResponse({ ok: false, code: "BLOWER_REPLACEMENT_TIME_REQUIRED",
+        message: "교체 완료 이력은 자동 반영됐습니다. 완료 시각 미기록 값을 자정으로 간주해 RUN을 합산하지 않습니다." }, 409);
+    }
+  }
+
+  // V3-F: even a crafted or old client must not certify a V-Belt cycle
+  // from the known date-only Limestone placeholders or disputed 2A repair.
+  // A completed historical sync above remains idempotently readable; a new
+  // sync is rejected before any asset/event/guard transaction is prepared.
+  const replacementTime = Date.parse(normalizeText(asset.last_replacement_at));
+  const heldB = asset.blower_type === 'limestone' &&
+    ['103HRJ01AN602', '203HRJ01AN602'].includes(asset.tag_number) &&
+    replacementTime === Date.parse('2026-09-22T00:00:00+09:00');
+  const held2A = asset.blower_type === 'limestone' &&
+    asset.tag_number === '203HRJ01AN601' &&
+    (!Number.isFinite(replacementTime) || replacementTime < Date.parse('2026-09-19T00:00:00+09:00'));
+  const savedBaselineAuto = limestoneAutoApply(asset, runtimeOptions.now || new Date());
+  if ((heldB || held2A) && !limestoneBasisConfirmed(asset) && !savedBaselineAuto) {
+    return jsonResponse({ ok: false, code: 'LIMESTONE_VBELT_ANCHOR_UNCONFIRMED',
+      message: 'DataPARC RUN 조회 결과는 확인할 수 있지만 실제 V-Belt 교체시각 확정 전에는 누적 운전시간에 반영할 수 없습니다.' }, 409);
+  }
+
+  // A fresh saved-baseline measurement must cover the whole registered range.
+  // Existing appends retain the measured range of the server-owned predecessor and
+  // its coverage status; an append does not certify any omitted prefix.
+  if ((limestoneBasisConfirmed(asset) || savedBaselineAuto) && !appendIntent && !normalizationRange &&
+      Date.parse(probe.startAt) !== Date.parse(asset.last_replacement_at)) {
+    return jsonResponse({ ok: false, code: 'LIMESTONE_BASIS_FULL_RANGE_REQUIRED',
+      message: 'Limestone 누적시간은 저장된 교체 기준시각부터 전체 RUN 구간을 조회해야 합니다.' }, 409);
+  }
+
   const currentCycleStartState = normalizeText(asset.cycle_start_state);
 
   const currentLastReplacementAt = normalizeText(asset.last_replacement_at);
@@ -7150,16 +8287,83 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
     }, 409);
   }
 
+  const coverage = cycleRuntimeCoverage(asset, probe.incremental?.coverageStartAt || probe.startAt);
+  if (!coverage.complete && !appendIntent && !normalizationRange) {
+    return jsonResponse({ ok: false, code: "DATAPARC_RUNTIME_FULL_CYCLE_REQUIRED",
+      message: "누적 운전시간은 저장된 교체·기동 기준부터 전체 RUN 구간을 확인해야 합니다. 기존 누적값은 유지합니다.",
+      requiredStartAt: coverage.requiredStartAt, coverageStartAt: coverage.coverageStartAt,
+      missingLeadingSeconds: coverage.missingLeadingSeconds }, 409);
+  }
+
+  let siloAppendSourceGuards=[];
+  let firstRunAppendSourceGuards=[];
   if (appendIntent) {
     const base = await loadAppendBase(database, asset, probe.dataParcTag);
+    // A server-owned partial receipt may continue from its measured endpoint.
+    // Keep its original coverage start and review state; this does not fill or
+    // certify the unmeasured prefix, including for saved-baseline Limestone.
     if (!base || base.eventId !== appendIntent.base_event_id || base.cycleRuntimeRevision !== appendIntent.base_revision ||
         Date.parse(base.observedAt) !== Date.parse(appendIntent.base_observed_at) ||
-        Date.parse(base.startAt) !== Date.parse(appendIntent.coverage_start_at) || base.runningSeconds !== Number(appendIntent.base_running_seconds)) {
+        Date.parse(base.startAt) !== Date.parse(appendIntent.coverage_start_at) || base.runningSeconds !== Number(appendIntent.base_running_seconds) ||
+        !probe.incremental || Date.parse(probe.incremental.coverageStartAt) !== Date.parse(base.startAt)) {
       return jsonResponse({ ok: false, code: "DATAPARC_APPEND_BASE_CHANGED",
         message: "증분 조회 중 이전 누적시간·교체 기준이 변경되었습니다. 기존 값은 유지하며 조회 기준을 다시 확인해 주세요." }, 409);
     }
     if (base.state !== probe.startState) return jsonResponse({ ok: false, code: "DATAPARC_APPEND_BOUNDARY_CHANGED",
-      message: "이전 조회 종료 상태와 새 구간 시작 상태가 다릅니다. 이력 보기에서 RUN 재조회가 필요합니다. 기존 누적값은 유지합니다." }, 409);
+      ...(asset.tag_number === '204SDF01AN002' && coverage.complete ? {boundaryRecovery:{version:1,eligible:true,
+        requestId,assetTag:asset.tag_number,dataParcTag:probe.dataParcTag,startAt:base.startAt,endAt:probe.rawEndAt}} : {}),
+      message: "같은 조회 경계시각의 RUN 상태가 달라 이어 붙이기를 중단했습니다. 저장된 기준부터 전체 구간 검증이 필요합니다. 기존 누적값은 유지합니다." }, 409);
+    siloAppendSourceGuards=base.siloSourceGuards||[];
+    firstRunAppendSourceGuards=[...(base.limestone2aSourceGuards||[]),...(base.limestone1bSourceGuards||[]),...(base.fbhe1aSourceGuards||[])];
+    if((isLimestone2aRecoveredAsset(asset)||isLimestone1bRecoveredAsset(asset)||isFbhe1aRecoveredAsset(asset))&&!firstRunAppendSourceGuards.length)
+      return jsonResponse({ok:false,code:'DATAPARC_APPEND_BASE_CHANGED',
+        message:'교체 후 첫 RUN의 현재 원본 검증을 확인할 수 없습니다. 기존 누적값은 유지합니다.'},409);
+  }
+
+  let coverageRecoveryGuards = siloAppendSourceGuards;
+  const fullRecoveryIntentGuard = dataParcRecoveryIntentGuard(intent);
+  if (coverageRecoveryIntent) {
+    try {
+      const recovery = await validateCoverageRecoveryApply(database,coverageRecoveryIntent,asset,probe,body,
+        {now:runtimeOptions.now});
+      coverageRecoveryGuards = recovery.guards;
+      if (!Array.isArray(coverageRecoveryGuards) || !coverageRecoveryGuards.length) throw new Error('Missing coverage recovery guards.');
+      coverageRecoveryGuards = [...coverageRecoveryGuards,{sql:`EXISTS (SELECT 1 FROM ois_data_requests
+        WHERE id=? AND request_type=? AND status='complete' AND target_date=? AND requested_by_id=?
+          AND result_json IS ? AND completed_at IS ?)`,values:[requestRow.id,requestRow.request_type,
+        requestRow.target_date,requestRow.requested_by_id,requestRow.result_json,requestRow.completed_at]},fullRecoveryIntentGuard];
+    } catch (error) {
+      if (error?.code && error?.status) return jsonResponse({ok:false,code:error.code,message:error.message},error.status);
+      throw error;
+    }
+  }
+
+  if (boundaryRecoveryIntent) {
+    try {
+      const recovery = await validateBoundaryRecoveryApply(database,boundaryRecoveryIntent,asset,probe,body,user,
+        {now:runtimeOptions.now,normalizeProbe:normalizeDataParcRuntimeProbeResult,
+          loadRuntimeIntent:loadDataParcRuntimeSyncIntent,matchesRuntimeIntent:isMatchingDataParcRuntimeSyncIntent});
+      if (!Array.isArray(recovery.guards) || !recovery.guards.length) throw new Error('Missing boundary recovery guards.');
+      coverageRecoveryGuards = [...recovery.guards,{sql:`EXISTS (SELECT 1 FROM ois_data_requests
+        WHERE id=? AND request_type=? AND status='complete' AND target_date=? AND requested_by_id=?
+          AND result_json IS ? AND completed_at IS ?)`,values:[requestRow.id,requestRow.request_type,
+        requestRow.target_date,requestRow.requested_by_id,requestRow.result_json,requestRow.completed_at]},fullRecoveryIntentGuard];
+    } catch (error) {
+      if (error?.code && error?.status) return jsonResponse({ok:false,code:error.code,message:error.message},error.status);
+      throw error;
+    }
+  }
+
+  // A fully validated negative window is durable evidence for this source and
+  // predecessor chain. Retain it before a normal append advances that chain;
+  // it never changes the stored total or invents a replacement completion time.
+  if (appendIntent && (asset.tag_number === COMPLETION_WINDOW_TAG || asset.tag_number === SEAL2A_WINDOW_TAG || (supportedWindowAsset(asset.tag_number) && asset.cycle_start_state === 'pending' && String(asset.cycle_start_revision || '').startsWith('replacement-auto-v3:')))) {
+    try {
+      await persistCompletionWindowRecoveryReview(database,asset,undefined,{now:runtimeOptions.now});
+    } catch (error) {
+      if (error?.code && error?.status) return jsonResponse({ok:false,code:error.code,message:error.message},error.status);
+      throw error;
+    }
   }
 
   const nowDate = runtimeOptions.now instanceof Date && !Number.isNaN(runtimeOptions.now.getTime())
@@ -7169,6 +8373,10 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
   const nextCycleRuntimeRevision = crypto.randomUUID();
   const eventId = dataParcRuntimeSyncEventId(requestId);
   const guardId = crypto.randomUUID();
+  const recoveryGuardId = coverageRecoveryGuards.length ? crypto.randomUUID() : '';
+  // Each source check is its own statement in the same atomic batch. Combining
+  // the large saved JSON proofs into one expression exceeds SQL limits in D1.
+  const firstRunGuardChecks=firstRunAppendSourceGuards.map(check=>({...check,id:crypto.randomUUID()}));
   const runtimeHours = probe.runtimeHours;
   const runtimeState = probe.isRunning ? "running" : "stopped";
   const runtimeAnchorAt = probe.isRunning ? probe.observedAt : null;
@@ -7178,6 +8386,11 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
 
   try {
     results = await database.batch([
+      ...firstRunGuardChecks.map(check=>database.prepare(`INSERT INTO blower_history_atomic_guard(id,valid)
+        VALUES (?,CASE WHEN (${check.sql}) THEN 1 ELSE 0 END)`).bind(check.id,...check.values)),
+      ...(recoveryGuardId ? [database.prepare(`INSERT INTO blower_history_atomic_guard(id,valid) VALUES (?,CASE WHEN ${
+        coverageRecoveryGuards.map(check => '(' + check.sql + ')').join(' AND ')} THEN 1 ELSE 0 END)`)
+        .bind(recoveryGuardId,...coverageRecoveryGuards.flatMap(check => check.values))] : []),
       database
         .prepare(`
           UPDATE blower_history_assets
@@ -7368,7 +8581,9 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
         ),
       database
         .prepare(`DELETE FROM blower_history_atomic_guard WHERE id = ?`)
-        .bind(guardId)
+        .bind(guardId),
+      ...(recoveryGuardId ? [database.prepare('DELETE FROM blower_history_atomic_guard WHERE id=?').bind(recoveryGuardId)] : []),
+      ...firstRunGuardChecks.map(check=>database.prepare('DELETE FROM blower_history_atomic_guard WHERE id=?').bind(check.id))
     ]);
   } catch (error) {
     const retryEvents = await loadDataParcRuntimeSyncEvents(database, requestId);
@@ -7394,6 +8609,8 @@ async function applyDataParcRuntimeSync(database, user, body, options) {
     throw error;
   }
 
+  if(firstRunGuardChecks.length)results=results.slice(firstRunGuardChecks.length,-firstRunGuardChecks.length);
+  if (recoveryGuardId) results = results.slice(1,-1);
   if (
     Number(results?.[0]?.meta?.changes || 0) !== 1 ||
     Number(results?.[1]?.meta?.changes || 0) !== 1 ||
@@ -7413,6 +8630,11 @@ async function correctRuntime(database, user, body) {
   if (!asset) {
     return jsonResponse({ ok: false, message: "등록된 Blower TAG를 찾을 수 없습니다." }, 404);
   }
+  if(asset.tag_number==='104ETH03AN602'&&String(asset.cycle_start_revision||'').startsWith(SILO_BASIS_CYCLE_PREFIX))
+    return jsonResponse({ok:false,code:'SILO_BASIS_EVIDENCE_PROTECTED',message:SILO_HISTORY_PROTECTED_MESSAGE},409);
+  if(isLimestone2aRecoveredAsset(asset))return jsonResponse({ok:false,code:'LIMESTONE2A_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE2A_HISTORY_PROTECTED_MESSAGE},409);
+  if(isLimestone1bRecoveredAsset(asset))return jsonResponse({ok:false,code:'LIMESTONE1B_FIRST_RUN_EVIDENCE_PROTECTED',message:LIMESTONE1B_HISTORY_PROTECTED_MESSAGE},409);
+  if(isFbhe1aRecoveredAsset(asset))return jsonResponse({ok:false,code:'FBHE1A_RUNTIME_EVIDENCE_PROTECTED',message:FBHE1A_HISTORY_PROTECTED_MESSAGE},409);
 
   if (normalizeText(asset.cycle_start_state) === "pending") {
     return jsonResponse({ ok: false, message: "기동 대기 Cycle은 누적시간을 보정할 수 없습니다. 먼저 [기동 등록]을 완료해 주세요." }, 409);
@@ -7553,7 +8775,7 @@ function normalizeDutyPosition(value) {
     return compact;
   }
 
-  if (["PARTLEADER", "SHIFTLEADER"].includes(compact)) {
+  if (["PARTLEADER", "SHIFTLEADER", "GROUPLEADER"].includes(compact)) {
     return "PART_LEADER";
   }
 
@@ -7664,6 +8886,12 @@ function fragmentStableKey(fragment) {
     fragmentSourceTime(fragment),
     normalizeSimilarityText(fragmentSourceText(fragment))
   ].join("::");
+}
+
+// Keep source text verbatim for audit receipts. Only the recognition view fixes
+// the common V-Blet transposition found in historical work headings.
+function replacementRecognitionText(value) {
+  return normalizeText(value).replace(/\bV\s*[-/]?\s*BLET\b/gi, "V-Belt");
 }
 
 function splitMixedAssetLine(value) {
@@ -7866,8 +9094,11 @@ function collectCanonicalShiftLogFragments(parsedLog, row, assets = []) {
       let runningStructuredTags = [...effectiveStructuredTags];
       let structuredTagConflictActive = structuredTagIdentityConflict;
       let contentTagConflictActive = false;
+      let replacementWorkIdentity = "";
+      let replacementWorkSourceText = "";
+      let foreignEquipmentContext = false;
 
-      for (const clause of splitCanonicalEntryClauses(content)) {
+      for (const [v3ClauseIndex, clause] of splitCanonicalEntryClauses(content).entries()) {
         const inlineTime = normalizeCanonicalEntryTime(clause);
         const evidence = clause;
         const explicitTags = extractRecognizedBlowerTags(evidence, assets);
@@ -7881,6 +9112,16 @@ function collectCanonicalShiftLogFragments(parsedLog, row, assets = []) {
         const explicitPositions = explicitTagResolution.positions;
         const explicitTagAssets = explicitTagResolution.assets;
         const compatibleExplicitTags = explicitTagResolution.tags;
+        const sourceIdentity = v13IdentityFromText(evidence, sourceRole, assets);
+        const foreignEquipment = v13IsForeignEquipmentText(evidence, sourceIdentity) ||
+          v13MixedForeignWorkBoundary(evidence);
+        if (foreignEquipment) {
+          foreignEquipmentContext = true;
+          replacementWorkIdentity = "";
+          replacementWorkSourceText = "";
+        } else if (sourceIdentity.hasManagedIdentity) {
+          foreignEquipmentContext = false;
+        }
         const explicitTagIdentityConflict = (
           explicitTags.length > 0 && !explicitTagResolution.consistent
         );
@@ -8036,6 +9277,14 @@ function collectCanonicalShiftLogFragments(parsedLog, row, assets = []) {
           }
         }
 
+        // Operation selectors such as "#C 정지, #B 기동" may update operation
+        // context, but must not move a subsequent Belt completion from C to B.
+        // A genuinely new type/unit/TAG starts a different maintenance job.
+        if (typeBoundaryChanged || unitBoundaryChanged || groupBoundaryChanged || tagBoundaryChanged) {
+          replacementWorkIdentity = "";
+          replacementWorkSourceText = "";
+        }
+
         if (
           explicitPositions.length === 0 &&
           (typeBoundaryChanged || unitBoundaryChanged || groupBoundaryChanged || tagBoundaryChanged)
@@ -8100,13 +9349,42 @@ function collectCanonicalShiftLogFragments(parsedLog, row, assets = []) {
           identityTags.length === 0 &&
           explicitTypes.length === 0
         );
-        const identityText = [
+        let identityText = [
           identityTags.join(" "),
           trustedManureGroup ? "축분 Blower" : "",
           trustedType ? TYPE_IDENTITY_LABELS[trustedType] : "",
           trustedUnit ? `#${trustedUnit} BLR` : "",
           trustedPosition
         ].filter(Boolean).join(" ");
+        const workText = replacementRecognitionText(evidence);
+        const beltWork = hasBeltWord(workText) && hasReplacementKeyword(workText);
+        const directBeltPositions = v13DirectBeltPositions(workText);
+        const directWorkLocator = explicitTags.length > 0 || directBeltPositions.length > 0 ||
+          (explicitPositions.length > 0 && !/(?:교체\s*운전|정지|기동|->|→)/i.test(workText));
+        const identityConflict = structuredTagConflictActive || contentTagConflictActive || foreignEquipmentContext;
+        let replacementEvidenceText = "";
+        if (beltWork && !identityConflict) {
+          if (directWorkLocator) {
+            replacementWorkIdentity = v13ContextIdentityText(
+              v13IdentityFromText(workText, sourceRole, assets, identityText)
+            );
+            replacementWorkSourceText = evidence;
+          } else if (replacementWorkIdentity) {
+            identityText = replacementWorkIdentity;
+            replacementEvidenceText = [replacementWorkSourceText, evidence].filter(Boolean).join(" → ");
+          }
+        } else if (!identityConflict && sourceIdentity.hasManagedIdentity && !v13IsOperationOnlyLocator(evidence)) {
+          if (sourceIdentity.tags.length > 0 || sourceIdentity.explicitPositions.length > 0) {
+            replacementWorkIdentity = v13ContextIdentityText(
+              v13IdentityFromText(workText, sourceRole, assets, identityText)
+            );
+            replacementWorkSourceText = evidence;
+          } else if (replacementWorkIdentity) {
+            // An unpositioned component note in the same work entry must not
+            // reintroduce the last operation selector as the maintenance owner.
+            identityText = replacementWorkIdentity;
+          }
+        }
         const fragmentKey = [
           compactEquipmentText(identityText),
           sourceRole,
@@ -8120,7 +9398,24 @@ function collectCanonicalShiftLogFragments(parsedLog, row, assets = []) {
           identityText,
           sourceTime: inlineTime || entryTime,
           sourceRole,
-          identityConflict: structuredTagConflictActive || contentTagConflictActive
+          identityConflict,
+          // Fact extraction needs the originating entry to distinguish a
+          // completion's own clock from a work/changeover heading's clock.
+          // This metadata never changes the original work-log source text.
+          v3Origin: {
+            entryId: normalizeText(entry.id),
+            entryTime: normalizeCanonicalEntryTime(entry.time),
+            entryTimeText: normalizeText(entry.time),
+            entryContent: content,
+            collectionName,
+            entryIndex,
+            structuredIdentityText: [effectiveStructuredTags.join(" "),
+              entryEquipmentSemanticIdentity, structuredUnit ? `#${structuredUnit} BLR` : "",
+              structuredPosition, structuredManureContext ? "축분 Blower" : ""].filter(Boolean).join(" ")
+          },
+          v3ClauseIndex,
+          v3InlineTime: inlineTime,
+          ...(replacementEvidenceText ? { replacementEvidenceText } : {})
         });
       }
   };
@@ -8628,19 +9923,24 @@ function classifyRecognizedBlowerTag(tagNumber) {
 function extractCatalogBlowerTagMatches(text, assets = []) {
   const source = normalizeText(text).toUpperCase();
   if (!source) return { tags: [], matches: [] };
+  const compactSource = compactEquipmentText(source);
 
   const candidates = [];
-  const seenCanonical = new Set();
-  const byCanonical = new Map();
-  const tagNumbers = (assets || [])
-    .map(asset => normalizeText(asset?.tag_number || asset?.tagNumber).toUpperCase())
-    .filter(Boolean);
-
-  for (const tagNumber of tagNumbers) {
-    const compactTag = compactEquipmentText(tagNumber);
-    if (compactTag.length < 3 || seenCanonical.has(compactTag)) continue;
-    seenCanonical.add(compactTag);
-    byCanonical.set(compactTag, tagNumber);
+  const { entries, byCanonical } = blowerRecognitionMemo(assets, 'catalog', '', () => {
+    const entries = [], byCanonical = new Map();
+    for (const asset of assets || []) {
+      const tagNumber = normalizeText(asset?.tag_number || asset?.tagNumber).toUpperCase();
+      const compactTag = compactEquipmentText(tagNumber);
+      if (compactTag.length < 3 || byCanonical.has(compactTag)) continue;
+      byCanonical.set(compactTag, tagNumber);
+      entries.push({ tagNumber, compactTag });
+    }
+    return { entries, byCanonical };
+  });
+  for (const { tagNumber, compactTag } of entries) {
+    // Necessary-condition precheck only; the existing boundary parser remains
+    // authoritative for every possible match (including dotted/slashed tags).
+    if (!compactSource.includes(compactTag)) continue;
 
     const boundaryPattern = catalogTagBoundaryPattern(compactTag);
     boundaryPattern.lastIndex = 0;
@@ -8788,35 +10088,55 @@ function isLegacyFixedTagContext(source, start, end) {
   );
 }
 
-function extractRecognizedBlowerTags(text, assets = []) {
-  const groupedSource = normalizeText(text).toUpperCase();
-  const dynamicAssets = (assets || []).filter(asset => (
-    !ASSET_SEED_TAG_SET.has(
-      normalizeText(asset?.tag_number || asset?.tagNumber).toUpperCase()
-    )
-  ));
-  const catalogMatches = extractCatalogBlowerTagMatches(
-    text,
-    [...ASSET_SEED_TAG_ASSETS, ...dynamicAssets]
-  );
-  const found = new Set(catalogMatches.tags);
-  const groupedFamilies = [
+const GROUPED_BLOWER_TAG_PATTERNS = [
     { prefixes: ["104HHL60AP", "204HHL60AP"], suffixes: ["611", "621", "631"] },
     { prefixes: ["104HHL10AN", "204HHL10AN"], suffixes: ["611", "621", "631"] },
     { prefixes: ["104SDF01AN", "204SDF01AN"], suffixes: ["001", "002"] },
     { prefixes: ["104ETG30AN", "204ETG30AN"], suffixes: ["601", "602"] },
     { prefixes: ["104ETH03AN"], suffixes: ["601", "602"] },
     { prefixes: ["204LMDF01AN"], suffixes: ["001"] }
-  ];
+  ].map(family => {
+  const prefix = `(?:${family.prefixes.map(value => flexibleCanonicalTagPattern(value, "[\\s._-]*")).join("|")})`;
+  const suffix = `(?:${family.suffixes.map(value => flexibleCanonicalTagPattern(value, "[\\s._-]*")).join("|")})`;
+  return {
+    firstTags: family.prefixes.flatMap(prefix => family.suffixes.map(suffix => prefix + suffix)),
+    groupPattern: new RegExp(`(?:^|[^A-Z0-9])(${prefix})(${suffix})((?:\\s*[/,&+·]\\s*(?:${prefix})?${suffix})+)(?=$|[^A-Z0-9])`, 'giu'),
+    tailPattern: new RegExp(`[/,&+·]\\s*(${prefix})?(${suffix})`, 'giu')
+  };
+});
 
-  for (const family of groupedFamilies) {
-    const prefix = `(?:${family.prefixes.map(value => flexibleCanonicalTagPattern(value, "[\\s._-]*")).join("|")})`;
-    const suffix = `(?:${family.suffixes.map(value => flexibleCanonicalTagPattern(value, "[\\s._-]*")).join("|")})`;
-    const groupPattern = new RegExp(
-      `(?:^|[^A-Z0-9])(${prefix})(${suffix})((?:\\s*[/,&+·]\\s*(?:${prefix})?${suffix})+)(?=$|[^A-Z0-9])`,
-      "giu"
-    );
-
+const BLOWER_RECOGNITION_CACHE = new WeakMap();
+function blowerRecognitionMemo(assets, kind, text, compute) {
+  if (!Array.isArray(assets) || String(text || '').length > 6000) return compute();
+  const signature = assets.map(a => String(a?.tag_number || a?.tagNumber || '')).join('\n');
+  let entry = BLOWER_RECOGNITION_CACHE.get(assets);
+  if (!entry || entry.signature !== signature) {
+    entry = { signature, values: new Map() };
+    BLOWER_RECOGNITION_CACHE.set(assets, entry);
+  }
+  const key = kind + ':' + String(text || '');
+  if (entry.values.has(key)) return entry.values.get(key);
+  const value = compute();
+  if (entry.values.size >= 256) entry.values.clear();
+  entry.values.set(key, value);
+  return value;
+}
+function blowerRecognitionCatalog(assets) {
+  return blowerRecognitionMemo(assets, 'assets', '', () => [
+    ...ASSET_SEED_TAG_ASSETS,
+    ...(assets || []).filter(asset => !ASSET_SEED_TAG_SET.has(normalizeText(asset?.tag_number || asset?.tagNumber).toUpperCase()))
+  ]);
+}
+function extractRecognizedBlowerTags(text, assets = []) {
+  return [...blowerRecognitionMemo(assets, 'tags', text, () => computeRecognizedBlowerTags(text, assets))];
+}
+function computeRecognizedBlowerTags(text, assets = []) {
+  const groupedSource = normalizeText(text).toUpperCase();
+  const catalogMatches = extractCatalogBlowerTagMatches(text, blowerRecognitionCatalog(assets));
+  const found = new Set(catalogMatches.tags);
+  const compactSource = compactEquipmentText(groupedSource);
+  for (const { firstTags, groupPattern, tailPattern } of GROUPED_BLOWER_TAG_PATTERNS) {
+    if (!firstTags.some(tag => compactSource.includes(tag))) continue;
     for (const groupMatch of groupedSource.matchAll(groupPattern)) {
       const basePrefix = compactEquipmentText(groupMatch[1]);
       const firstTag = `${basePrefix}${compactEquipmentText(groupMatch[2])}`;
@@ -8839,10 +10159,6 @@ function extractRecognizedBlowerTags(text, assets = []) {
       if (coveredByLongerCatalogTag) continue;
       if (classifyRecognizedBlowerTag(firstTag)) found.add(firstTag);
 
-      const tailPattern = new RegExp(
-        `[/,&+·]\\s*(${prefix})?(${suffix})`,
-        "giu"
-      );
       for (const tailMatch of groupMatch[3].matchAll(tailPattern)) {
         const tagNumber = `${tailMatch[1] ? compactEquipmentText(tailMatch[1]) : basePrefix}${compactEquipmentText(tailMatch[2])}`;
         if (classifyRecognizedBlowerTag(tagNumber)) found.add(tagNumber);
@@ -9076,11 +10392,13 @@ function recognizedTagsMatchIdentity(tags, identity, assets = []) {
 }
 
 function textWithoutRecognizedTagSpans(text, assets = []) {
+  return blowerRecognitionMemo(assets, "spans", text, () => computeTextWithoutRecognizedTagSpans(text, assets));
+}
+function computeTextWithoutRecognizedTagSpans(text, assets = []) {
   const source = normalizeText(text);
   if (!source) return "";
 
-  const recognitionAssets = [...ASSET_SEED_TAG_ASSETS, ...(assets || [])];
-  const matches = extractCatalogBlowerTagMatches(source, recognitionAssets).matches;
+  const matches = extractCatalogBlowerTagMatches(source, blowerRecognitionCatalog(assets)).matches;
   if (matches.length === 0) return source;
 
   const characters = source.split("");
@@ -11475,7 +12793,8 @@ async function scanShiftLogs(database, user, body, prepared = null) {
   };
 
   for (const row of logs) {
-    const rawFragments = parseOnce(row);
+    const annotations = inspectVbeltAnnotations(row);
+    const rawFragments = parseOnce(row).filter(fragment=>!annotationControlsFragment(annotations,fragment));
     const prioritized = applyDutyRolePriority(row, rawFragments, rolePriorityContext, recognitionAssets);
 
     if (prioritized.excludedPartLeader) {
@@ -12671,6 +13990,7 @@ function v13DetectTypes(text) {
 
   if (/(?:\bfbhe\b|\bfhbe\b|hhl60)/i.test(normalized)) found.add('fbhe');
   if (/(?:seal\s*pot|sealpot|hhl10)/i.test(normalized)) found.add('seal_pot');
+  if (/(?:\blime\s*stone\s*(?:blower|blwr)\b|석회석\s*(?:blower|블로워)|hrj01)/i.test(normalized)) found.add('limestone');
   if (/(?:유기성\s*고형연료|유기성고형연료|organic\s*fuel|sdf01)/i.test(normalized)) found.add('organic_fuel');
   if (hasManureBlowerContext(text)) found.add('organic_fuel');
 
@@ -12751,9 +14071,15 @@ function v13HistoricalPositionLabels(text) {
 }
 
 function v13DirectBeltPositions(text) {
-  const normalized = normalizeText(text).toUpperCase();
+  const normalized = replacementRecognitionText(text).toUpperCase();
   const found = new Set();
   const beltWord = '(?:V\\s*[-/]?\\s*BELT|VBELT|BELT|V\\s*[-/]?\\s*벨트|V벨트|벨트)';
+
+  // Native logs also use "Blower 1-A Belt". This directly scoped position
+  // must override a preceding foreign Feeder #B maintenance locator.
+  for (const match of normalized.matchAll(new RegExp(
+    `(?:^|[^0-9A-Z])([12])\\s*[-_/]\\s*#?\\s*([ABC])\\s*${beltWord}`, 'g'
+  ))) found.add(`#${match[2]}`);
 
   // Belt 바로 앞의 단일/목록 위치만 직접 대상으로 본다.
   // 교체운전 화살표의 출발/도착 위치는 이 패턴에 들어오지 않는다.
@@ -12818,7 +14144,8 @@ function v13IdentityFromText(text, role, assets, structuredText = '') {
   const explicitUnits = new Set(detectUnitNos(semanticCombined));
   const directPositions = new Set(v13DirectBeltPositions(semanticSource));
   const broadPositions = new Set(detectTextPositionLabels(semanticCombined));
-  const switchLike = /(?:교체운전|교체\s*운전|->|→)/i.test(source);
+  // A leading continuation bullet is not an A→B operational selector.
+  const switchLike = /(?:교체운전|교체\s*운전|->|→)/i.test(source.replace(/^(?:->|=>|→|➡|⇒)\s*/, ''));
   const sourceHasBeltAction = v13HasDirectBeltAction(source) || hasBeltReplacementPhrase(source);
   const explicitPositions = new Set(
     directPositions.size > 0
@@ -12883,7 +14210,16 @@ function v13IdentityFromText(text, role, assets, structuredText = '') {
 function v13IsForeignEquipmentText(text, identity) {
   if (identity?.hasManagedIdentity) return false;
   const normalized = normalizeText(text);
-  return /(?:limestone|bed\s*ash|bed\s*material|dust\s*collector|dosing\s*conveyor|ahu[-\s]*\d*|hvac|fin\s*fan|vent\s*filter\s*fan|vent\s*fan|screw\s*feeder|보조보일러)/i.test(normalized);
+  return /(?:limestone|bed\s*ash|bed\s*material|dust\s*collector|dosing\s*conveyor|ahu[-\s]*\d*|hvac|fin\s*fan|vent\s*filter\s*fan|vent\s*fan|ventilation\s*fan|screw\s*feeder|환기\s*(?:팬|fan)|보조보일러)/i.test(normalized);
+}
+
+function v13MixedForeignWorkBoundary(text) {
+  const normalized = replacementRecognitionText(text);
+  if (!v13SoftPlanReplacement(normalized)) return false;
+  const foreign = normalized.split(/\r?\n|\s*(?:->|=>|→|➡|⇒)\s*/g).some(clause =>
+    v13IsForeignEquipmentText(clause, v13IdentityFromText(clause, "", []))
+  );
+  return foreign && !v13ActualBeltReplacement(normalized, "", false);
 }
 
 function v13ContextBucket(record) {
@@ -12891,6 +14227,11 @@ function v13ContextBucket(record) {
   const indexed = field.match(/^(.+?\[\d+\])/);
   if (indexed) return indexed[1];
   return field.split('.').slice(0, 2).join('.') || field;
+}
+
+function v13IsOperationOnlyLocator(text) {
+  const normalized = replacementRecognitionText(text);
+  return !hasBeltWord(normalized) && /(?:교체\s*운전|정지|기동|운전)/i.test(normalized);
 }
 
 function v13MergeContext(previous, own, sourceText) {
@@ -12967,7 +14308,7 @@ function v13ContextualizeAuditRecords(records, assets) {
       continue;
     }
 
-    if (v13IsForeignEquipmentText(record?.sourceText, own)) {
+    if (v13IsForeignEquipmentText(record?.sourceText, own) || v13MixedForeignWorkBoundary(record?.sourceText)) {
       active.delete(key);
       output.push({ ...record, v13Context: own, v13EvidenceText: normalizeText(record?.sourceText) });
       continue;
@@ -12976,7 +14317,8 @@ function v13ContextualizeAuditRecords(records, assets) {
     const previous = active.get(key) || null;
     const context = v13MergeContext(previous, own, record?.sourceText);
 
-    if (context?.hasManagedIdentity || (previous && (own.explicitUnits?.length || own.explicitPositions?.length))) {
+    if (!v13IsOperationOnlyLocator(record?.sourceText) &&
+        (context?.hasManagedIdentity || (previous && (own.explicitUnits?.length || own.explicitPositions?.length)))) {
       active.set(key, context);
     }
 
@@ -13035,14 +14377,15 @@ function v13ContextualizeScanFragments(fragments, row, assets) {
       continue;
     }
 
-    if (v13IsForeignEquipmentText(fragmentSourceText(fragment), own)) {
+    if (v13IsForeignEquipmentText(fragmentSourceText(fragment), own) || v13MixedForeignWorkBoundary(fragmentSourceText(fragment))) {
       active = null;
       output.push({ ...fragment, v13Context: own, v13EvidenceText: fragmentSourceText(fragment) });
       continue;
     }
 
     const context = v13MergeContext(active, own, fragmentSourceText(fragment));
-    if (context?.hasManagedIdentity || (active && (own.explicitUnits?.length || own.explicitPositions?.length))) {
+    if (!v13IsOperationOnlyLocator(fragmentSourceText(fragment)) &&
+        (context?.hasManagedIdentity || (active && (own.explicitUnits?.length || own.explicitPositions?.length)))) {
       active = context;
     }
 
@@ -13050,7 +14393,7 @@ function v13ContextualizeScanFragments(fragments, row, assets) {
       ...fragment,
       identityText: [fragmentIdentityText(fragment), v13ContextIdentityText(context)].filter(Boolean).join(' '),
       v13Context: context,
-      v13EvidenceText: normalizeText(context?.evidenceText || fragmentSourceText(fragment))
+      v13EvidenceText: normalizeText(fragment.replacementEvidenceText || context?.evidenceText || fragmentSourceText(fragment))
     });
   }
 
@@ -13125,7 +14468,7 @@ function v13BareReplacementAction(text) {
 }
 
 function v13ActualBeltReplacement(text, workDate, allowHistoricalReference = true) {
-  const normalized = normalizeText(text);
+  const normalized = replacementRecognitionText(text);
   if (!normalized || !hasBeltWord(normalized) || !hasReplacementKeyword(normalized)) return false;
   if (!v13HasDirectBeltAction(normalized) && !hasBeltReplacementPhrase(normalized)) return false;
   if (hasBeltAccessoryReplacementPhrase(normalized) && !hasDirectCompletedBeltReplacement(normalized)) return false;
@@ -13141,8 +14484,17 @@ function v13ActualBeltReplacement(text, workDate, allowHistoricalReference = tru
   // "교체 요청 (작업 완료)"처럼 요청 처리 완료를 실제 Belt 교체로 오인하지 않는다.
   // 요청/예정 뒤에 별도의 두 번째 교체 완료 표현이 있을 때만 아래 완료 판정을 허용한다.
   if (softPlan && replacementMentions < 2) return false;
+  if (softPlan) {
+    // A separate completed Belt job may resolve a preceding request, but a
+    // kitchen/ventilation fan's completion cannot complete a Blower request.
+    // Inspect each work clause before any combined-evidence fallback is used.
+    return normalized.split(/\r?\n|\s*(?:->|=>|→|➡|⇒)\s*/g).some(clause => {
+      if (v13SoftPlanReplacement(clause) || v13HardNegativeReplacement(clause)) return false;
+      const identity = v13IdentityFromText(clause, "", []);
+      return !v13IsForeignEquipmentText(clause, identity) && v13StrongReplacementCompletion(clause);
+    });
+  }
   if (v13StrongReplacementCompletion(normalized)) return true;
-  if (softPlan) return false;
 
   if (allowHistoricalReference && v12ExtractDateTokens(normalized, workDate).length > 0) {
     return true;
@@ -14508,8 +15860,131 @@ async function storeIncrementalLogReceipts(database, phase, logs, now = new Date
     .bind(row.id, row.source_snapshot, replacement, operation, now.toISOString())));
 }
 
+function collectReplacementFactsForRolePriority(row, recognitionAssets) {
+  const adapters = {
+    parseFragments: parseShiftLogFragments, contextualizeFragments: v13ContextualizeScanFragments,
+    sourceText: fragmentSourceText, identityText: fragmentIdentityText, sourceRole: fragmentSourceRole,
+    sourceTime: fragmentSourceTime, resolveTargets: v13ResolveTargets,
+    actualBeltReplacement: v13ActualBeltReplacement, detectDateTime: detectionDateTime,
+    normalizeTime: normalizeCanonicalEntryTime, normalizeRole: normalizeDutyPosition
+  };
+  return collectApprovedReplacementFacts(row, recognitionAssets, adapters);
+}
+
+async function reflectApprovedReplacementPageV3(database, user, body, options = {}) {
+  if (body.incrementalLogs !== true || body.autoApplyConfirmedReplacements !== true) {
+    return jsonResponse({ ok: false, code: "REPLACEMENT_AUTO_INTENT_REQUIRED",
+      message: "승인 업무일지 교체 자동 반영 단계를 확인해 주세요." }, 400);
+  }
+  await ensureIncrementalLogSchema(database);
+  const normalizationV4 = body.normalizationVersion === 4;
+  let normalizationRecovery = null;
+  if (normalizationV4 && body.window == null && body.cursor == null) {
+    normalizationRecovery = await reconcileCurrentRuntimeRecoveryV4(database, user,
+      { now: options.now || new Date() });
+    if (!normalizationRecovery.ok) return jsonResponse({ ok: false, code: normalizationRecovery.code || "BLOWER_NORMALIZATION_CONFLICT",
+      message: "보존된 RUN 복구 근거 또는 현재 상태가 변경되어 자동으로 덮어쓰지 않았습니다.",
+      normalizationRecovery }, normalizationRecovery.status || 409);
+  }
+  const page = await loadApprovedReplacementPage(database, body,
+    { ...options, ...(normalizationV4 ? { analysisVersion: 4, rolePriority: true } : {}) });
+  const stored = await database.prepare(`SELECT * FROM blower_history_assets ORDER BY sort_order,tag_number`).all();
+  const recognitionAssets = stored.results || [];
+  const activeAssets = recognitionAssets.filter(asset => Number(asset.enabled) === 1);
+  const sourceRows = normalizationV4 ? replacementRoleContextRows(page.logs) : page.logs;
+  if (sourceRows.length > 64) return jsonResponse({ok:false,code:"BLOWER_ROLE_PRIORITY_CONTEXT_LIMIT",message:"보직 비교 원문이 많아 나누어 다시 확인해야 합니다."},409);
+  const aliases = [...new Set(sourceRows.flatMap(row => [row.id,...(row.sourceAliases || [])]))];
+  const excluded = aliases.length ? (await database.prepare(`SELECT tag_number,source_log_id,source_text
+    FROM blower_history_candidates WHERE status='excluded' AND detected_type='replacement'
+      AND source_log_id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(aliases)).all()).results || [] : [];
+  const comparable = value => normalizeText(value).replace(/\s+/g, " ");
+  const totals = { applied: 0, corrected: 0, retracted: 0, historical: 0, linked: 0, protected: 0, confirmed: 0 };
+  let detectedCount = 0, pendingReplacementTimeCount = 0;
+  const actor = { employeeNo: LATEST_REPLACEMENT_AUTO_CREATED_BY_ID, name: LATEST_REPLACEMENT_AUTO_CREATED_BY_NAME };
+  const records = [];
+  for (const row of sourceRows) {
+    const detected = collectReplacementFactsForRolePriority(row, recognitionAssets)
+      .filter(fact => activeAssets.some(asset => asset.tag_number === fact.tagNumber));
+    const facts = detected.filter(fact => !excluded.some(candidate =>
+      candidate.tag_number === fact.tagNumber && [row.id,...(row.sourceAliases || [])].includes(candidate.source_log_id) &&
+      [fact.sourceText,...(fact.candidateTexts || [])].some(text => comparable(text) === comparable(candidate.source_text))));
+    records.push({row,detected,facts,hashes:normalizationV4?await replacementSourceHashes(row):{}});
+  }
+  const priority = normalizationV4 ? planBlowerRolePriority(records)
+    : {selections:[],records:records.map(record=>({...record,selections:[],suppressions:[]}))};
+  const primaryIds = new Set(page.logs.map(row=>row.receiptId));
+  for (const record of priority.records) {
+    const {row,detected,facts,selections,suppressions}=record;
+    if(!primaryIds.has(row.receiptId) && !selections.length && !suppressions.length)continue;
+    totals.protected += detected.length - facts.length;
+    detectedCount += detected.length;
+    const annotations = inspectVbeltAnnotations(row);
+    const applied = await reconcileApprovedReplacementLog(database, actor, row, facts,
+      { now: options.now || new Date(), sourceGuard: replacementSourceGuard(row),
+        preserveSourceEntryIds: annotations.entryIds,
+        preserveUnkeyedAutomaticEvents: annotations.hasAnnotations,
+        ...(normalizationV4 ? { normalizationVersion: 4,rolePrioritySelections:selections,rolePrioritySuppressions:suppressions,
+          rolePriorityEvaluation:{version:1,workDate:row.work_date,shift:replacementPriorityShiftKey(row.shift),
+            sourceLogIds:sourceRows.map(source=>source.id),selections:priority.selections} } : {}) });
+    if (!applied.ok) return jsonResponse({ ok: false, code: applied.code,
+      message: "업무일지 또는 교체 기준이 처리 중 바뀌었습니다. 완료된 원문은 보존하고 변경된 원문은 다시 확인합니다." }, applied.status || 409);
+    for (const key of Object.keys(totals)) totals[key] += Number(applied[key] || 0);
+    pendingReplacementTimeCount += (applied.results || []).filter(result =>
+      ["applied","corrected"].includes(result.kind) && result.timePrecision === "day").length;
+  }
+  // A failed/incomplete page never gets an analysis receipt. Successful earlier
+  // per-asset transactions are idempotent when the exact source page is retried.
+  await storeReplacementLogReceipts(database, page.logs, options.now || new Date());
+  return jsonResponse({ ok: true, version: "bounded-logs-v1", replacementAutoVersion: 3,
+    ...(normalizationV4 ? { normalizationVersion: 4 } : {}),
+    ...(normalizationRecovery ? { normalizationRecovery } : {}),
+    replacementAnalysisVersion: normalizationV4 ? REPLACEMENT_ROLE_PRIORITY_ANALYSIS_VERSION : REPLACEMENT_ANALYSIS_VERSION,
+    ...(normalizationV4 ? {rolePriorityVersion:1,rolePrioritySelectionCount:priority.selections.length} : {}),
+    incrementalLogs: true, phase: "replacement",
+    window: page.window, limit: page.limit, done: page.done, nextCursor: page.nextCursor,
+    scannedLogCount: page.logs.length, detectedCount, insertedCount: totals.applied + totals.historical,
+    autoAppliedReplacementCount: totals.applied, autoCorrectedReplacementCount: totals.corrected,
+    autoRetractedReplacementCount: totals.retracted, autoHistoricalReplacementCount: totals.historical,
+    autoLinkedReplacementCount: totals.linked, autoConfirmedReplacementCount: totals.confirmed,
+    protectedReplacementCount: totals.protected,
+    pendingReplacementTimeCount, appliedStateChanges: 0,
+    sourceCoverageIssues: page.coverageIssues || [] });
+}
+
+// D1_ERROR is a prefix, not a retry instruction. Quotas and deterministic
+// query errors cannot recover by replaying the same source page fifteen times.
+// Keep this classification local to the bounded work-log endpoint.
+function classifyBlowerLogFailure(error) {
+  const original = error instanceof Error ? error.message : '업무일지 묶음 처리 중 오류가 발생했습니다.';
+  const detail = `${original}\n${error?.cause instanceof Error ? error.cause.message : ''}`.slice(0, 8192);
+  const message = original.replace(/[\u0000-\u001f]/g, ' ').slice(0, 600);
+  const suppliedCode = typeof error?.code === 'string' ? error.code.replace(/[\u0000-\u001f]/g, '').slice(0, 100) : '';
+  const suppliedStatus = Number(error?.status);
+  const explicitStatus = Number.isInteger(suppliedStatus) && suppliedStatus >= 400 && suppliedStatus <= 599 ? suppliedStatus : null;
+  const explicitDenial = explicitStatus !== null && explicitStatus >= 400 && explicitStatus < 500 && explicitStatus !== 429;
+  let code = '', failureKind = '';
+  if (/D1.{0,100}daily\s+(?:row|rows)\s+(?:read|write)\s+limit/i.test(detail)) {
+    code = 'BLOWER_LOG_D1_DAILY_LIMIT'; failureKind = 'daily_limit';
+  } else if (/D1.{0,100}(?:maximum account storage limit|rows?\s+(?:read|write)\s+limit\s+(?:exceeded|reached))|Exceeded maximum DB size/i.test(detail)) {
+    code = 'BLOWER_LOG_D1_CAPACITY_LIMIT'; failureKind = 'capacity_limit';
+  } else if (/too many API requests by single Worker invocation|too many subrequests(?:\b|$)|too many queries (?:by|in|per|for) (?:a |the |single )?(?:Worker )?(?:request|invocation)\b/i.test(detail)) {
+    code = 'BLOWER_LOG_D1_REQUEST_LIMIT'; failureKind = 'request_limit';
+  } else if (/too many SQL variables|too many arguments (?:on|to) function|expression tree is too large|SQL(?: statement)? (?:is )?too (?:long|large)|SQL statement.{0,80}(?:maximum|limit)|statement.{0,60}exceeds.{0,40}(?:size|length)|SQLITE_TOOBIG/i.test(detail)) {
+    code = 'BLOWER_LOG_D1_QUERY_LIMIT'; failureKind = 'query_limit';
+  } else if (/D1_TYPE_ERROR|D1_COLUMN_NOTFOUND|no such (?:table|column)|syntax error|datatype mismatch/i.test(detail)) {
+    code = 'BLOWER_LOG_D1_QUERY_INVALID'; failureKind = 'invalid_query';
+  }
+  const retryable = !explicitDenial && error?.retryable !== false && !failureKind &&
+    /D1_ERROR|SQLITE_BUSY|database is locked|overload|too many (?:subrequests|queries)|temporar|timeout|timed out|Network connection lost|Replica disconnected from primary/i.test(detail);
+  return { message, code: suppliedCode || code || 'BLOWER_LOG_PAGE_FAILED', retryable,
+    status: explicitStatus || (retryable ? 503 : 500), ...(failureKind ? { failureKind } : {}) };
+}
+
 async function latestLogsStep(database, user, body, options = {}) {
   try {
+    if (body.phase === "replacement" && body.replacementAutoVersion === 3) {
+      return await reflectApprovedReplacementPageV3(database, user, body, options);
+    }
     const incremental = body.incrementalLogs === true;
     const page = incremental ? await loadIncrementalLogPage(database, body, options)
       : await loadLatestLogPage(database, body, options);
@@ -14537,11 +16012,9 @@ async function latestLogsStep(database, user, body, options = {}) {
       suppressedDuplicateFragments: Number(result.suppressedDuplicateFragments || 0)
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : '업무일지 묶음 처리 중 오류가 발생했습니다.';
-    const retryable = /D1_ERROR|SQLITE_BUSY|database is locked|overload|too many (?:subrequests|queries)|temporar|timeout|timed out/i.test(message);
+    const { status, ...failure } = classifyBlowerLogFailure(error);
     console.error('Blower bounded log refresh:', body?.phase, error);
-    return jsonResponse({ ok: false, code: error?.code || 'BLOWER_LOG_PAGE_FAILED', phase: body?.phase,
-      message, retryable }, Number(error?.status) || (retryable ? 503 : 500));
+    return jsonResponse({ ok: false, phase: body?.phase, ...failure }, status);
   }
 }
 
@@ -14554,6 +16027,23 @@ async function handlePost(context, user, body) {
       ok: false,
       message: "모바일에서는 Blower 현황과 이력만 조회할 수 있습니다."
     }, 403);
+  }
+  if(action==='start_silo_basis_recovery')return siloBasisResponse(database,user,'start',body);
+  if(action==='apply_silo_basis_recovery')return siloBasisResponse(database,user,'apply',body);
+  if(action==='apply_limestone2a_first_run')return limestone2aFirstRunResponse(database,user,'apply',body);
+  if(action==='start_limestone1b_first_run')return limestone1bFirstRunResponse(database,user,'start',body);
+  if(action==='apply_limestone1b_first_run')return limestone1bFirstRunResponse(database,user,'apply',body);
+  if(action==='start_fbhe1a_runtime')return fbhe1aRuntimeResponse(database,user,'start',body);
+  if(action==='apply_fbhe1a_runtime')return fbhe1aRuntimeResponse(database,user,'apply',body);
+  if(action==='apply_fbhe1b_standby')return fbhe1bStandbyResponse(database,user,'apply',body);
+  if(action==='apply_fbhe2c_standby')return fbhe2cStandbyResponse(database,user,'apply',body);
+
+  if (action === "initialize_manure_run") {
+    return initializeManureInitialRun(database, user, body);
+  }
+
+  if (action === "mechanical_check") {
+    return saveMechanicalCheck(database,user,body,{findAsset,loadSettings,loadAssetStates});
   }
 
   if (action === "settings") {
@@ -14595,8 +16085,24 @@ async function handlePost(context, user, body) {
     return registerProblem(database, user, body);
   }
 
+  if (action === 'limestone_run_track_apply') {
+    return applyLimestoneRunTrack(database,user,body);
+  }
+
+  if (action === 'limestone_basis_confirm') {
+    return confirmLimestoneBasis(database, user, body);
+  }
+
   if (action === "dataparc_runtime_sync") {
     return applyDataParcRuntimeSync(database, user, body);
+  }
+
+  if (action === 'apply_role_priority_runtime_recovery') {
+    return applyRolePriorityRuntimeRecovery(database,user,body);
+  }
+
+  if (action === 'apply_completion_window_runtime_recovery') {
+    return applyCompletionWindowRuntimeRecovery(database,user,body);
   }
 
   if (action === "ois_runtime_refresh_apply") {
@@ -14674,18 +16180,38 @@ async function handlePost(context, user, body) {
   return jsonResponse({ ok: false, message: "지원하지 않는 요청입니다." }, 400);
 }
 
+// Internal operations only. No browser login, request body, or general
+// management action is passed through by the Agent poll.
+export const blowerScheduleOperations = Object.freeze({
+  logs: latestLogsStep,
+  page: buildRefreshStatePage,
+  tracking: readLimestoneRunTracking,
+  apply(database, user, body) {
+    switch (body.action) {
+      case 'dataparc_runtime_sync': return applyDataParcRuntimeSync(database, user, body);
+      case 'limestone_run_track_apply': return applyLimestoneRunTrack(database, user, body);
+      case 'apply_role_priority_runtime_recovery': return applyRolePriorityRuntimeRecovery(database, user, body);
+      case 'apply_completion_window_runtime_recovery': return applyCompletionWindowRuntimeRecovery(database, user, body);
+      default: throw new Error('Unsupported scheduled Blower result');
+    }
+  }
+});
+
 export async function onRequestGet(context) {
   try {
+    const readAction = new URL(context.request.url).searchParams.get('action');
+    const replacementAssetRead = readAction === 'replacement_assets';
+    const siloDiagnosticRead = ['silo_basis_recovery_diagnostics','limestone2a_first_run_status','limestone1b_first_run_status','fbhe1b_standby_status','fbhe2c_standby_status','fbhe1a_runtime_status'].includes(readAction);
     const authentication = await getAuthenticatedUser(
       context,
-      { optional: true }
+      { optional: true, readOnly: replacementAssetRead || siloDiagnosticRead }
     );
 
     if (authentication.error) {
       return authentication.error;
     }
 
-    if (authentication.user) {
+    if (authentication.user && !replacementAssetRead && !siloDiagnosticRead) {
       await ensureBlowerHistorySchemaReady(context.env.DB);
     }
     return await handleGet(context, authentication.user);
@@ -14746,6 +16272,15 @@ export async function onRequestPost(context) {
 
 /* Node 회귀 테스트에서 V13 복구와 Cycle 상태 경계를 실제 SQLite로 검증한다. */
 export const __blowerHistoryTest = {
+  classifyBlowerLogFailure,
+  collectReplacementFactsForRolePriority,
+  normalizationRangeAuthorized,
+  registerStartup,
+  reflectApprovedReplacementPageV3, dataParcRecordBelongsToCurrentCycle, publicReplacementAutoSource, loadEvents,
+  MANURE_INITIAL_RUN_CONFIG, initializeManureInitialRun, manureInitialRunBasis, manureInitialRunProjection,
+  loadManureInitialAudit, configuredManureRunSignal,
+  isProtectedManureInitialEvent, manureInitialHistoryMutationBlocked,
+  buildRefreshState, buildRefreshStatePage, handleGet,
   isFbheSealRunAsset, fbheSealRunProvenance, historyDeleteRestoreBoundary, historyDeleteRestoreBeforeSnapshot,
   ensureIncrementalLogSchema, loadIncrementalLogPage, storeIncrementalLogReceipts,
   latestLogWindow, loadLatestLogPage, latestLogsStep, scanShiftLogs, syncOperationChanges,
@@ -14770,7 +16305,9 @@ export const __blowerHistoryTest = {
   latestSuccessfulDataParcTag,
   ensureHistoryRecoveryV12Schema,
   normalizeDataParcRuntimeProbeResult,
-  applyDataParcRuntimeSync,
+  applyDataParcRuntimeSync, applyRolePriorityRuntimeRecovery, applyCompletionWindowRuntimeRecovery, readLimestoneRunTracking, applyLimestoneRunTrack, limestoneRunDisputed,
+  limestoneBasisConfirmed, confirmLimestoneBasis,
+  limestoneAutoApply, limestoneBasisReviewRequired,
   v12ApplyConfirmedEvents,
   operationPositionFromToken,
   operationChangeoverPair,
@@ -14783,3 +16320,6 @@ export const __blowerHistoryTest = {
   manualFbheVibrationStateAt,
   buildFbheVibrationAssetShadow
 };
+
+/* R6: audited proof endpoints reuse the exact authenticated session parser. */
+export { getAuthenticatedUser };

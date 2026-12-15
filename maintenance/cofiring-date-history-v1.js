@@ -116,6 +116,9 @@
     if(!result||!spec){
       throw new Error('계산 완료된 결과가 없습니다.');
     }
+    if(result.organicUsage?.provisional===true){
+      throw new Error('추정 재고로 계산한 임시 결과입니다. 재고를 확인값으로 보완한 뒤 마감해 주세요.');
+    }
 
     const expectedEnd=shiftDate(date,1)+'T00:00';
 
@@ -179,6 +182,7 @@
         result:clone(result),
         settings:clone(inputs.settings),
         manual:clone(inputs.manual),
+        organicCorrections:clone(inputs.organicCorrections||[]),
         summary:clone(summary),
         capturedAt:new Date().toISOString()
       }
@@ -778,6 +782,17 @@
       closeButton.disabled=true;closeButton.textContent='저장 중...';
       const authKey=credential();
       try{
+        const provisional=root.CofiringProvisionalV12;
+        if(provisional?.isCurrentHypothesis?.()){
+          const targetDate=container.querySelector('[data-cfv7-date]')?.value;
+          const outcome=await provisional.autoSave({force:true});
+          if(credential()!==authKey||container.querySelector('[data-cfv7-date]')?.value!==targetDate)return;
+          if(!outcome?.ok||outcome.targetDate!==targetDate)
+            throw new Error(outcome?.message||'추정값 마감 저장을 확인하지 못했습니다.');
+          closeNotice(container,'추정값 마감 저장 완료 · 미확정');
+          root.alert?.('추정 계산값으로 마감 데이터를 저장했습니다.\n실측값이 아닐 수 있어 재확인이 필요합니다.');
+          return;
+        }
         const packed=buildSnapshot(container);
         const save=expected=>api('',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({...packed,...expected,overwrite:expected.expectedRevision>0})});

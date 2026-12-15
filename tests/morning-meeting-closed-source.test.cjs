@@ -70,9 +70,9 @@ test('both cards share a deduplicated authenticated GET and organic export overl
  assert.equal(values.sludgeTruckCount,2);assert.equal(original.sludgeTotal,999);
  assert.equal(h.node('efficiencyMorningMeetingAutoDailyOrganicDaySilo').textContent,'0.00 t');
 });
-test('missing close clears stale same-day workbook data and never starts receipt or Excel lookup',async()=>{
+test('missing close protects workbook while checking independent saved data, without Agent/Excel work',async()=>{
  const h=harness(async()=>({ok:true,json:async()=>({ok:true,item:null})}));await h.api.load(DATE);
- assert.equal(h.api.state(DATE).status,'missing');assert.equal(h.calls.length,1);
+ assert.equal(h.api.state(DATE).status,'missing');assert.equal(h.calls.length,4);assert.ok(h.calls.some(x=>x.url.startsWith('/api/solid-fuel-trouble?')));assert.ok(h.calls.some(x=>x.url.includes('cofiring_period_source')));assert.ok(h.calls.some(x=>x.url.startsWith('/api/cofiring-provisional-v12?')));
  const result=h.api.valuesForWorkbook({sludgeTotal:7,sludgeTruckCount:8,organicTruckCount:44,organicReceivedAmount:555,organicDaySilo:9,organicDaySiloLevel:10,powerGeneration:111});
  assert.equal(result.sludgeTotal,undefined);assert.equal(result.organicTruckCount,undefined);assert.equal(result.organicReceivedAmount,undefined);assert.equal(result.organicDaySiloLevel,undefined);assert.equal(result.powerGeneration,111);
  assert.equal(h.node('efficiencyMorningMeetingAutoDailySludgeStatus').textContent,'마감자료 없음');
@@ -152,4 +152,232 @@ test('automatic receipt close refreshes amount and count from completed unloadin
 
  assert.equal(manual.api.peek(DATE).organic.sludgeTotal,174.26);
  assert.equal(manual.api.peek(DATE).organic.sludgeTruckCount,null);
+});
+
+test('missing official close displays independent receipts and the 23 Oct 00:00 Storage B estimate', async () => {
+  const date = '2026-10-23', next = '2026-10-24';
+  const tags = {
+    organicDaySilo: 'GSPOGE.ABB_DCS.104SDF01CW001XQ01/PLOT',
+    organicStorageSiloA: 'GSPOGE.ABB_DCS.003SDF01CW001XQ01/PLOT',
+    organicStorageSiloB: 'GSPOGE.ABB_DCS.003SDF02CW001XQ01/PLOT'
+  };
+  const endpoint = async url => {
+    const q = new URLSearchParams(url.split('?')[1]);
+    const inventory = ['organicDaySilo', 'organicStorageSiloA', 'organicStorageSiloB'].map((key, i) => ({
+      key, tag: tags[key], endValue: i === 2 ? null : i === 0 ? 10 : 20,
+      endQuality: i === 2 ? 'Bad' : 'Raw, Good', endTime: next + 'T00:00:00+09:00'
+    }));
+    let data;
+    if (url.startsWith('/api/cofiring-closed-history')) data = {ok: true, item: null};
+    else if (url.startsWith('/api/solid-fuel-trouble')) {
+      assert.equal(q.get('receiptStart'), date + 'T00:00');
+      assert.equal(q.get('receiptEnd'), next + 'T00:00');
+      data = {ok: true, source: 'solid-fuel-unloading', basis: 'completed-unloading-departure',
+        receiptStart: date + 'T00:00', receiptEnd: next + 'T00:00', receipts: {organic: 55.25}, counts: {organic: 3}};
+    } else if (q.get('action') === 'cofiring_period_source') data = {
+      ok:true, targetDate:date, saved:{id:'22222222-2222-4222-8222-222222222222', status:'complete',requestType:'cofiring_period'},
+      result:{kind:'cofiring_period_live_result',schemaVersion:1,requestId:'22222222-2222-4222-8222-222222222222',
+        request:{startLocal:date+'T00:00',endLocal:next+'T00:00',stepUnit:'minute',stepValue:1},
+        report:{startLocal:date+'T00:00',endLocal:next+'T00:00',organicInventoryReady:false,
+          organicInventory:null,organicInventorySamples:inventory}}
+    };
+    else if (url.startsWith('/api/cofiring-provisional-v12')) data = {
+      ok:true,item:{targetDate:date,recordKind:'hypothesis',verificationStatus:'unverified',officialClose:false,
+        revision:2, sourceRequestId:'22222222-2222-4222-8222-222222222222', estimation:{boundaries:[{silo:'organicStorageSiloB',boundaryLocal:next+'T00:00',tons:19.143}]}}
+    };
+    else throw Error('Unrecognized GET ' + url);
+    return {ok:true,json:async()=>data};
+  };
+  const h = harness(endpoint);h.date(date);
+  await h.api.load(date);
+  assert.equal(h.api.state(date).status, 'missing');
+  const p = 'efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'SludgeTotal').textContent, '55.25 t');
+  assert.equal(h.node(p+'SludgeTruckCount').textContent, '3 건');
+  assert.equal(h.node(p+'OrganicDaySilo').textContent, '10.00 t');
+  assert.equal(h.node(p+'OrganicStorageSiloA').textContent, '20.00 t');
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent, '≈19.143 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent, '≈49.143 t');
+  assert.equal(h.node(p+'SludgeStatus').textContent, '추정 포함 · 재확인');
+});
+
+const recoveryId = '33333333-3333-4333-8333-333333333333';
+const currentRecoveryId = '22222222-2222-4222-8222-222222222222';
+function recoveryEnvelope(date, amounts, id = currentRecoveryId) {
+  const next = new Date(Date.parse(date + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const keys = ['organicDaySilo', 'organicStorageSiloA', 'organicStorageSiloB'];
+  const tags = ['104SDF01CW001XQ01', '003SDF01CW001XQ01', '003SDF02CW001XQ01'];
+  return {ok:true,targetDate:date,saved:{id,status:'complete',requestType:'cofiring_period'},
+    result:{kind:'cofiring_period_live_result',schemaVersion:1,requestId:id,
+      request:{startLocal:date+'T00:00',endLocal:next+'T00:00',stepUnit:'minute',stepValue:1},
+      report:{startLocal:date+'T00:00',endLocal:next+'T00:00',organicInventoryReady:false,organicInventory:null,
+        organicInventorySamples:keys.map((key,i)=>({key,tag:'GSPOGE.ABB_DCS.'+tags[i]+'/PLOT',
+          endValue:amounts[i],endQuality:amounts[i]===null?'Bad':'Raw, Good',endTime:next+'T00:00:00+09:00'}))}}};
+}
+function recoveryProvisional(date, values = {}, id = recoveryId) {
+  const next = new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  return {ok:true,item:{targetDate:date,sourceRequestId:id,recordKind:'hypothesis',verificationStatus:'unverified',
+    officialClose:false,revision:1,estimation:{boundaries:Object.entries(values).map(([silo,tons])=>({
+      silo,side:'end',boundaryLocal:next+'T00:00',tons}))}}};
+}
+function recoveryBrowserFetch(date, primary, provisional, pinned) {
+  return async url => {
+    const q=new URLSearchParams(url.split('?')[1]);let data;
+    if(url.startsWith('/api/cofiring-closed-history'))data={ok:true,item:null};
+    else if(url.startsWith('/api/solid-fuel-trouble'))data={ok:true,source:'solid-fuel-unloading',basis:'completed-unloading-departure',
+      receiptStart:q.get('receiptStart'),receiptEnd:q.get('receiptEnd'),receipts:{organic:175.43},counts:{organic:6}};
+    else if(url.startsWith('/api/cofiring-provisional-v12'))data=provisional;
+    else if(q.get('sourceRequestId'))data=typeof pinned==='function'?await pinned():pinned;
+    else if(q.get('action')==='cofiring_period_source')data=primary;
+    else throw Error('Unexpected URL '+url);
+    return {ok:true,json:async()=>data};
+  };
+}
+test('browser keeps recent GOOD B from saved calculation source and its measured total plain',async()=>{
+  const date='2026-10-24',pinned=recoveryEnvelope(date,[8.099,32.144,57.839],recoveryId);
+  pinned.result.report.organicInventorySamples[2].endTime='2026-10-24T23:59:48+09:00';
+  const h=harness(recoveryBrowserFetch(date,recoveryEnvelope(date,[8.099,32.144,null]),recoveryProvisional(date),pinned));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent,'57.84 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'98.08 t');
+  assert.equal(h.node(p+'SludgeStatus').textContent,'입고/재고 조회');
+  assert.match(h.node(p+'OrganicStorageSiloB').title,/저장된 혼소율 계산 원본/);
+  assert.match(h.node(p+'SludgeCard').title,/2026-10-25 00:00/);
+  assert.equal(h.calls.filter(x=>x.url.includes('sourceRequestId=')).length,1);
+});
+test('browser keeps normal Oct24 Day and A plain while recovered B at23:56:12 and total are approximate',async()=>{
+  const date='2026-10-24', primary=recoveryEnvelope(date,[8.099,32.144,57.83935546875]);
+  const samples=primary.result.report.organicInventorySamples;
+  samples[0].endTime='2026-10-24T23:59:48+09:00';
+  samples[1].endTime='2026-10-24T23:59:46+09:00';
+  samples[2].endTime='2026-10-24T23:56:12+09:00';
+  const provisional=recoveryProvisional(date,{},currentRecoveryId);
+  provisional.item.estimation.boundaries=[{silo:'organicStorageSiloB',side:'start',boundaryLocal:date+'T00:00',tons:19.143}];
+  provisional.item.record={targetDate:date,sourceRequestId:currentRecoveryId,recordKind:'hypothesis',verificationStatus:'unverified',officialClose:false,
+    period:{startLocal:date+'T00:00',endLocal:'2026-10-25T00:00',stepUnit:'minute',stepValue:1},scenario:{endTotal:999}};
+  const h=harness(recoveryBrowserFetch(date,primary,provisional,null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily', b=h.node(p+'OrganicStorageSiloB');
+  assert.equal(b.textContent,'≈57.84 t');
+  assert.equal(h.node(p+'OrganicDaySilo').textContent,'8.10 t');
+  assert.equal(h.node(p+'OrganicStorageSiloA').textContent,'32.14 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'≈98.08 t');
+  assert.equal(h.api.state(date).organicRecovery.organic.organicSiloTotal,8.099+32.144+57.83935546875);
+  assert.match(b.title,/2026-10-24 23:56:12 KST/);
+  assert.match(b.title,/2026-10-25 00:00/);
+  assert.match(b.title,/근사|대체/);
+  assert.match(b.title,/최근 1분 내 종료 계측 미확인/);
+  assert.doesNotMatch(h.node(p+'OrganicDaySilo').title,/근사|대체|≈/);
+  assert.doesNotMatch(h.node(p+'OrganicStorageSiloA').title,/근사|대체|≈/);
+  assert.equal(h.node(p+'SludgeStatus').textContent,'추정 포함 · 재확인');
+  assert.ok(!h.node(p+'SludgeStatus').className.includes('is-complete'));
+  assert.equal(h.calls.filter(x=>x.url.includes('sourceRequestId=')).length,0);
+});
+test('browser keeps normal Oct23 Day and A plain while stored19.143 estimate and total retain three decimals',async()=>{
+  const date='2026-10-23', primary=recoveryEnvelope(date,[10,20,null]);
+  primary.result.report.organicInventorySamples[0].endTime='2026-10-23T23:59:48+09:00';
+  primary.result.report.organicInventorySamples[1].endTime='2026-10-23T23:59:46+09:00';
+  const h=harness(recoveryBrowserFetch(date,primary,recoveryProvisional(date,{organicStorageSiloB:19.143},currentRecoveryId),null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'OrganicDaySilo').textContent,'10.00 t');
+  assert.equal(h.node(p+'OrganicStorageSiloA').textContent,'20.00 t');
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent,'≈19.143 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'≈49.143 t');
+  assert.equal(h.node(p+'SludgeStatus').textContent,'추정 포함 · 재확인');
+});
+test('browser marks GOOD zero only when recovered from earlier than the normal one-minute window',async()=>{
+  const date='2027-02-09';
+  for(const [time,prefix] of [
+    ['2027-02-09T23:59:59.999+09:00',''],
+    ['2027-02-09T15:00:00Z',''],
+    ['2027-02-10T00:00:59.999+09:00',''],
+    ['2027-02-09T23:59:00+09:00',''],
+    ['2027-02-09T23:58:59.999+09:00','≈'],
+    ['2027-02-09T14:58:59.999Z','≈']
+  ]){
+    const primary=recoveryEnvelope(date,[1,2,0]);primary.result.report.organicInventorySamples[2].endTime=time;
+    const h=harness(recoveryBrowserFetch(date,primary,{ok:true,item:null},null));
+    h.date(date);await h.api.load(date);
+    const p='efficiencyMorningMeetingAutoDaily';
+    assert.equal(h.node(p+'OrganicStorageSiloB').textContent,prefix+'0.00 t');
+    assert.equal(h.node(p+'OrganicSiloTotal').textContent,prefix+'3.00 t');
+    assert.equal(h.node(p+'SludgeStatus').textContent,prefix?'추정 포함 · 재확인':'입고/재고 조회');
+  }
+});
+test('browser also marks an earlier recovered pinned-source reading without changing the measured number',async()=>{
+  const date='2027-02-09',pinned=recoveryEnvelope(date,[1,2,57.83935546875],recoveryId);
+  pinned.result.report.organicInventorySamples[2].endTime='2027-02-09T23:56:12+09:00';
+  const h=harness(recoveryBrowserFetch(date,recoveryEnvelope(date,[1,2,null]),recoveryProvisional(date),pinned));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent,'≈57.84 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'≈60.84 t');
+  assert.equal(h.node(p+'SludgeStatus').textContent,'추정 포함 · 재확인');
+  assert.match(h.node(p+'OrganicStorageSiloB').title,/2027-02-09 23:56:12 KST/);
+  assert.equal(h.calls.filter(x=>x.url.includes('sourceRequestId=')).length,1);
+});
+test('browser keeps all normal end readings and total plain despite unavailable starts and incomplete whole-day coverage',async()=>{
+  const date='2027-02-09',primary=recoveryEnvelope(date,[0,12.5,26.75]);
+  primary.result.report.organicInventorySamples.forEach((sample,i)=>Object.assign(sample,{
+    endTime:['2027-02-09T23:59:48+09:00','2027-02-09T23:59:46+09:00','2027-02-09T15:00:59.999Z'][i],
+    startValue:null,startQuality:'Bad',startTime:null,boundaryValid:false,dataComplete:false,
+    durationGoodSeconds:600,durationBadSeconds:85800,durationCoverageValid:false
+  }));
+  const h=harness(recoveryBrowserFetch(date,primary,{ok:true,item:null},null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  for(const [key,text] of [['OrganicDaySilo','0.00 t'],['OrganicStorageSiloA','12.50 t'],['OrganicStorageSiloB','26.75 t'],['OrganicSiloTotal','39.25 t']]){
+    assert.equal(h.node(p+key).textContent,text);
+    assert.doesNotMatch(h.node(p+key).title,/근사|대체|≈/);
+  }
+  assert.equal(h.node(p+'SludgeStatus').textContent,'입고/재고 조회');
+});
+test('browser applies the recovered-value approximation to all three silos on a generic date with two decimals',async()=>{
+  const date='2027-02-09',primary=recoveryEnvelope(date,[0,12.5,26.75]);
+  primary.result.report.organicInventorySamples.forEach((sample,i)=>{
+    sample.endTime=['2027-02-09T23:56:12+09:00','2027-02-09T23:55:00+09:00','2027-02-09T23:58:59.999+09:00'][i];
+  });
+  const h=harness(recoveryBrowserFetch(date,primary,{ok:true,item:null},null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  for(const [key,text] of [['OrganicDaySilo','≈0.00 t'],['OrganicStorageSiloA','≈12.50 t'],['OrganicStorageSiloB','≈26.75 t'],['OrganicSiloTotal','≈39.25 t']]){
+    assert.equal(h.node(p+key).textContent,text);
+  }
+  assert.equal(h.node(p+'SludgeStatus').textContent,'추정 포함 · 재확인');
+});
+test('browser marks generic-date estimates for all three silos and total',async()=>{
+  const date='2026-11-02',h=harness(recoveryBrowserFetch(date,recoveryEnvelope(date,[null,null,null]),
+    recoveryProvisional(date,{organicDaySilo:1.25,organicStorageSiloA:2.5,organicStorageSiloB:3.75},currentRecoveryId),null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'OrganicDaySilo').textContent,'≈1.250 t');
+  assert.equal(h.node(p+'OrganicStorageSiloA').textContent,'≈2.500 t');
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent,'≈3.750 t');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'≈7.500 t');
+  assert.equal(h.node(p+'SludgeStatus').textContent,'추정 포함 · 재확인');
+  assert.ok(!h.node(p+'SludgeStatus').className.includes('is-complete'));
+});
+test('browser explains unresolved inventory without a fabricated zero or green completion',async()=>{
+  const date='2026-11-02',h=harness(recoveryBrowserFetch(date,recoveryEnvelope(date,[1,2,null]),
+    {ok:true,item:null},null));
+  h.date(date);await h.api.load(date);
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.equal(h.node(p+'OrganicStorageSiloB').textContent,'-');
+  assert.equal(h.node(p+'OrganicSiloTotal').textContent,'-');
+  assert.equal(h.node(p+'SludgeStatus').textContent,'재고 확인 필요');
+  assert.match(h.node(p+'OrganicStorageSiloB').title,/품질/);
+  assert.ok(!h.node(p+'SludgeStatus').className.includes('is-complete'));
+});
+test('changing date during a pinned-source read cannot repaint the new day',async()=>{
+  const date='2026-10-24',late=deferred(),started=deferred();
+  const h=harness(recoveryBrowserFetch(date,recoveryEnvelope(date,[8.099,32.144,null]),
+    recoveryProvisional(date),()=>{started.resolve();return late.promise;}));
+  h.date(date);const loading=h.api.load(date);await started.promise;
+  h.date('2026-10-25');h.api.renderOrganic();
+  late.resolve(recoveryEnvelope(date,[8.099,32.144,57.839],recoveryId));await loading;
+  const p='efficiencyMorningMeetingAutoDaily';
+  assert.notEqual(h.node(p+'OrganicStorageSiloB').textContent,'57.84 t');
+  assert.ok(!h.node(p+'SludgeDate').textContent.includes('2026-10-24'));
 });

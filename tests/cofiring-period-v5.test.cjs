@@ -203,3 +203,20 @@ test('V5.6.2 fast preparation is read-only and never auto-starts a conflicting D
   assert.match(source,/queryWithBusyRetry/);
   assert.match(source,/이전 자동 준비 조회가 아직 종료되지 않았습니다/);
 });
+
+test('forest adds independent heat while Bio mass and numerator remain fixed',()=>{
+ const ref=contract.validatePeriodReport(report(),spec).reference;
+ const manual={start:spec.startLocal+':00+09:00',end:spec.endLocal+':00+09:00',unit1:0,unit2:0};
+ const options={...spec,organic:manual,manure:manual};
+ const base=core.analyzePeriodSummary(ref,options);
+ const forest={...manual,unit1:10};
+ assert.throws(()=>core.analyzePeriodSummary(ref,{...options,forest}),/발열량/);
+ const result=core.analyzePeriodSummary(ref,{...options,forest,calorifics:{unit1:{forest:3000}}});
+ const one=result.units.unit1;
+ assert.equal(one.bio.quantity,base.units.unit1.bio.quantity);
+ assert.equal(one.heats.forest,30);
+ assert.equal(one.heats.total,base.units.unit1.heats.total+30);
+ assert.equal(one.ratios.bio,one.heats.bio/one.heats.total*100);
+ assert.equal(result.combined.heats.forest,30);
+ assert.equal(result.combined.ratios.total,(result.combined.heats.bio+30)/result.combined.heats.total*100);
+});

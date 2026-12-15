@@ -321,3 +321,230 @@
   html:not(.main-floating-notification-mobile-client) #statusView .date-navigation__label { display: none; }
   html:not(.main-floating-notification-mobile-client) #statusView #dateQuickNavigation > button { min-width: 49px !important; padding-inline: 7px !important; }
 }
+
+/* GS_DATE_NAVIGATION_CENTERED_V2_START */
+/* Desktop toolbar: one centered group, with the date as the primary element. */
+@media screen and (min-width: 901px) {
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section {
+    display: grid !important;
+    grid-template-columns: 54px 54px 34px max-content 34px 54px 54px 54px !important;
+    grid-template-rows: 40px !important;
+    grid-template-areas: none !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 8px !important;
+    min-height: 62px !important;
+    padding: 10px 16px !important;
+    margin-bottom: 14px;
+    border: 1px solid #dbe4ee;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: none;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section .date-navigation__center {
+    grid-column: 4 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 0 !important;
+    min-width: 0;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section .date-navigation__label {
+    display: none !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #selectedDateButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #selectedDateButton::after {
+    display: none;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #selectedDateText {
+    color: #173653;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 26px;
+    letter-spacing: -.4px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #selectedShiftBadge {
+    min-width: 35px;
+    min-height: 24px;
+    padding: 0 6px;
+    border: 1px solid #d7e7f7;
+    border-radius: 5px;
+    background: #edf4fc;
+    color: #286caf;
+    font-size: 11px;
+    font-weight: 650;
+    line-height: 22px;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton,
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton {
+    grid-row: 1 !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    max-width: 34px !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    max-height: 36px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #173653;
+    font-size: 26px !important;
+    font-weight: 500 !important;
+    line-height: 1 !important;
+    box-shadow: none;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton {
+    grid-column: 3 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton {
+    grid-column: 5 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation:not([hidden]) {
+    display: contents !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation[hidden] {
+    display: none !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > button {
+    grid-row: 1 !important;
+    width: 54px !important;
+    min-width: 54px !important;
+    max-width: 54px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    margin: 0 !important;
+    padding: 0 4px !important;
+    border: 1px solid transparent !important;
+    border-radius: 6px !important;
+    background: transparent !important;
+    color: #61748a !important;
+    font-size: 12px !important;
+    font-weight: 500 !important;
+    line-height: 1 !important;
+    box-shadow: none !important;
+    transform: none !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > [data-date-jump-days="-30"] {
+    grid-column: 1 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > [data-date-jump-days="-7"] {
+    grid-column: 2 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > [data-date-jump-days="7"] {
+    grid-column: 6 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > [data-date-jump-days="30"] {
+    grid-column: 7 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation #todayButton {
+    grid-column: 8 !important;
+    min-width: 54px !important;
+    width: 54px !important;
+    border-color: #d7e7f7 !important;
+    background: #fff !important;
+    color: #286caf !important;
+    font-weight: 600 !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton:hover:not(:disabled),
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton:hover:not(:disabled),
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #dateQuickNavigation > button:hover:not(:disabled) {
+    background: #f0f5fa !important;
+    color: #286caf !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section button:focus-visible,
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #selectedDateButton:focus-within {
+    outline: 2px solid #277cc8 !important;
+    outline-offset: 2px !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section button:disabled {
+    opacity: .5 !important;
+    cursor: wait !important;
+  }
+}
+/* GS_DATE_NAVIGATION_CENTERED_V2_END */
+
+/* GS_DATE_NAVIGATION_KEYCAP_V3_START */
+/* Desktop shift navigation: pale keycaps with a shallow base and press feedback. */
+@media screen and (min-width: 901px) {
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section {
+    grid-template-columns: 54px 54px 38px max-content 38px 54px 54px 54px !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton,
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton {
+    width: 38px !important;
+    min-width: 38px !important;
+    max-width: 38px !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    max-height: 34px !important;
+    margin: 0 0 3px !important;
+    border: 1px solid #cddff3 !important;
+    border-radius: 7px !important;
+    background: linear-gradient(#fff, #eff4fa) !important;
+    color: #2469ad !important;
+    font-weight: 600 !important;
+    box-shadow: 0 3px 0 #bdcddd, 0 4px 5px #1a568a26 !important;
+    transform: none !important;
+    transition: border-color .16s ease, box-shadow .12s ease, transform .12s ease;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton:hover:not(:disabled),
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton:hover:not(:disabled) {
+    border-color: #2469ad !important;
+    background: linear-gradient(#fff, #eff4fa) !important;
+    color: #2469ad !important;
+  }
+
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton:active:not(:disabled),
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton:active:not(:disabled) {
+    transform: translateY(2px) !important;
+    box-shadow: 0 1px 0 #bdcddd !important;
+  }
+}
+
+@media screen and (min-width: 901px) and (prefers-reduced-motion: reduce) {
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #previousDateButton,
+  html:not(.main-floating-notification-mobile-client) body #statusView > .date-navigation-section #nextDateButton {
+    transition: none !important;
+  }
+}
+/* GS_DATE_NAVIGATION_KEYCAP_V3_END */

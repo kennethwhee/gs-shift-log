@@ -1,23 +1,25 @@
-﻿"use strict";
+"use strict";
 /* SOLID-FUEL-TROUBLE-V3.1.3 · simple time entry + current Silo choices + legacy route preservation */
 /* SOLID_FUEL_RECEIPT_LINK_V1 */
 (function(){
   const API="/api/solid-fuel-trouble",AUTH="gsShiftLog.currentUser";
-  const MOBILE_READ_ONLY_QUERY="(max-width: 760px)";
+  // GS_EFFICIENCY_MOBILE_MENU_V1: screen width does not remove authenticated server permissions.
   const SILO_OPTIONS=[["","선택 안 함"],["#A","Storage #A"],["#B","Storage #B"],["Day","Day Silo"]];
-  const state={troubles:[],unloads:[],companies:[],filterCompanies:[],companyDirectory:[],user:null,permissions:{canCreate:false,canEdit:false,canDelete:false,canUploadPhoto:false,canManageUnloading:false,canManageCompanies:false},loading:false,saving:false,mode:"month",tab:"trouble",photoScale:1};
+  const state={troubles:[],unloads:[],issues:[],companies:[],filterCompanies:[],companyDirectory:[],user:null,permissions:{canCreate:false,canEdit:false,canDelete:false,canUploadPhoto:false,canManageUnloading:false,canManageCompanies:false},loading:false,saving:false,mode:"month",tab:"unload",photoScale:1};
+  const contactsState={rows:[],companies:[],loading:false,saving:false,loaded:false,failed:false,canManage:false,editingId:"",version:0,conflict:false,opener:null};
   const $=id=>document.getElementById(id);
   const e={
-    refresh:$("refreshBtn"),createRecord:$("createRecordBtn"),companyManage:$("companyManageBtn"),
+    refresh:$("refreshBtn"),contactManage:$("contactManageBtn"),createRecord:$("createRecordBtn"),companyManage:$("companyManageBtn"),
     mode:$("queryMode"),form:$("filterForm"),monthBox:$("monthFilterBox"),rangeBox:$("rangeFilterBox"),month:$("filterMonth"),from:$("filterFrom"),to:$("filterTo"),company:$("filterCompany"),vehicle:$("filterVehicle"),search:$("filterSearch"),sort:$("filterSort"),reset:$("resetBtn"),
     troubleKpi:$("troubleKpi"),unloadKpi:$("unloadKpi"),averageKpi:$("averageKpi"),averageUnit:$("averageKpiUnit"),abnormalKpi:$("abnormalKpi"),maxKpi:$("maxKpi"),maxUnit:$("maxKpiUnit"),
     companyStats:$("companyStats"),siloStats:$("siloStats"),analyticsStatus:$("analyticsStatus"),
     tabs:document.querySelector(".tabs"),troublePanel:$("troublePanel"),unloadPanel:$("unloadPanel"),troubleTabCount:$("troubleTabCount"),unloadTabCount:$("unloadTabCount"),
     status:$("statusText"),unloadStatus:$("unloadStatusText"),troubleBody:$("troubleBody"),unloadBody:$("unloadBody"),
-    rModal:$("recordModal"),rClose:$("recordClose"),rCancel:$("recordCancel"),rForm:$("recordForm"),rDate:$("recordDate"),rFuelType:$("recordFuelType"),rReceiptTons:$("recordReceiptTons"),rCompany:$("recordCompany"),rVehicle:$("recordVehicle"),rArrival:$("recordArrival"),rDeparture:$("recordDeparture"),rDuration:$("recordDurationPreview"),rSilo:$("recordSilo"),rNote:$("recordNote"),rTroubleFields:$("recordTroubleFields"),rEquipment:$("recordEquipment"),rFiles:$("recordFiles"),rStatus:$("recordEditorStatus"),rSave:$("recordSave"),
+    rTrouble:$("recordTrouble"),rModal:$("recordModal"),rClose:$("recordClose"),rCancel:$("recordCancel"),rForm:$("recordForm"),rDate:$("recordDate"),rFuelType:$("recordFuelType"),rReceiptTons:$("recordReceiptTons"),rCompany:$("recordCompany"),rVehicle:$("recordVehicle"),rArrival:$("recordArrival"),rDeparture:$("recordDeparture"),rDuration:$("recordDurationPreview"),rSilo:$("recordSilo"),rNote:$("recordNote"),rTroubleFields:$("recordTroubleFields"),rEquipment:$("recordEquipment"),rFiles:$("recordFiles"),rFilesClear:$("recordFilesClear"),rStatus:$("recordEditorStatus"),rSave:$("recordSave"),
     tModal:$("troubleModal"),tTitle:$("troubleEditorTitle"),tClose:$("troubleClose"),tCancel:$("troubleCancel"),tForm:$("troubleForm"),tId:$("troubleId"),tVersion:$("troubleVersion"),tDate:$("troubleDate"),tCompany:$("troubleCompany"),tVehicle:$("troubleVehicle"),tEquipment:$("troubleEquipment"),tNote:$("troubleNote"),tFiles:$("troubleFiles"),existing:$("existingPhotos"),tStatus:$("troubleEditorStatus"),tSave:$("troubleSave"),
     uModal:$("unloadModal"),uTitle:$("unloadEditorTitle"),uClose:$("unloadClose"),uCancel:$("unloadCancel"),uForm:$("unloadForm"),uId:$("unloadId"),uVersion:$("unloadVersion"),uDate:$("unloadDate"),uFuelType:$("unloadFuelType"),uReceiptTons:$("unloadReceiptTons"),uArrival:$("unloadArrival"),uDeparture:$("unloadDeparture"),uDuration:$("unloadDurationPreview"),uCompany:$("unloadCompany"),uVehicle:$("unloadVehicle"),uSilo:$("unloadSilo"),uNote:$("unloadNote"),uStatus:$("unloadEditorStatus"),uSave:$("unloadSave"),
     companyModal:$("companyModal"),companyClose:$("companyClose"),companyCancel:$("companyCancel"),companyAddForm:$("companyAddForm"),companyNameInput:$("companyNameInput"),companyAddButton:$("companyAddButton"),companyManagerList:$("companyManagerList"),companyManagerStatus:$("companyManagerStatus"),
+    cModal:$("contactModal"),cClose:$("contactClose"),cDone:$("contactDone"),cRefresh:$("contactRefresh"),cSearch:$("contactSearch"),cNew:$("contactNew"),cCount:$("contactCount"),cStatus:$("contactStatus"),cList:$("contactList"),cForm:$("contactForm"),cEditorTitle:$("contactEditorTitle"),cCompany:$("contactCompany"),cCompanyList:$("contactCompanyOptions"),cDriver:$("contactDriver"),cPhone:$("contactPhone"),cFormStatus:$("contactFormStatus"),cSave:$("contactSave"),cCancel:$("contactCancel"),
     photoModal:$("photoModal"),photo:$("photoImage"),photoClose:$("photoClose"),photoStage:$("photoStage"),zoomOut:$("zoomOut"),zoomIn:$("zoomIn"),zoomFit:$("zoomFit"),zoomRange:$("zoomRange"),zoomText:$("zoomText")
   };
   function current(){try{return JSON.parse(localStorage.getItem(AUTH)||"null")}catch{return null}}
@@ -55,8 +57,15 @@
   }
   function durationValue(x){if(x?.durationKnown===false||x?.durationMinutes===null||x?.durationMinutes===undefined||x?.durationMinutes==="")return null;const n=Number(x.durationMinutes);return Number.isFinite(n)?n:null}
   function abnormal(x){return Boolean(x?.abnormal)||/Trouble|막힘|문제발생|문제 발생|불량|덩어리/i.test(String(x?.note||""))}
-  function troubleById(id){return state.troubles.find(x=>x.id===id)||null}
-  function unloadById(id){return state.unloads.find(x=>x.id===id)||null}
+  function troubleById(id){return state.troubles.find(x=>x.id===id)||state.issues.find(x=>x.sourceEntity==="trouble"&&x.id===id)?.sourceRecord||null}
+  function unloadById(id){return state.unloads.find(x=>x.id===id)||state.issues.find(x=>x.sourceEntity==="unloading"&&x.id===id)?.sourceRecord||null}
+  async function readTroubleById(id){
+    if(!id)return null;
+    const known=troubleById(id);
+    if(known)return known;
+    const response=await api(`${API}?recordId=${encodeURIComponent(id)}`,{headers:headers()});
+    return response.item||null
+  }
   // SOLID_FUEL_RECEIPT_LINK_V1
   function fuelTypeLabel(value){return value==="organic"?"유기성":value==="manure"?"축분":"-"}
   function receiptTonsValue(value){const raw=String(value??"").trim();if(!raw)return {valid:true,value:null};if(!/^\d+(?:\.\d{1,6})?$/.test(raw))return {valid:false,value:null};const n=Number(raw);return Number.isFinite(n)&&n>0&&n<=1000000?{valid:true,value:n}:{valid:false,value:null}}
@@ -75,9 +84,8 @@
   }
   function setText(el,v){if(el)el.textContent=String(v??"")}
   function setEditorStatus(el,msg,show=true){if(!el)return;delete el.dataset.timeError;el.textContent=msg||"";el.hidden=!show}
-  function isMobileReadOnly(){return Boolean(window.matchMedia?.(MOBILE_READ_ONLY_QUERY).matches)}
   function isAnonymous(){return !state.user}
-  function hasPermission(name){return !isMobileReadOnly()&&!isAnonymous()&&state.permissions?.[name]===true}
+  function hasPermission(name){return !isAnonymous()&&state.permissions?.[name]===true}
   function canCreateRecord(){return hasPermission("canCreate")}
   function canEditTrouble(){return hasPermission("canEdit")}
   function canEditUnloading(){return hasPermission("canEdit")&&hasPermission("canManageUnloading")}
@@ -96,16 +104,18 @@
     }
   }
   function syncAccessMode(){
-    const mobile=isMobileReadOnly(),anonymous=isAnonymous();
+    const anonymous=isAnonymous();
     const rowActions=canEditTrouble()||canEditUnloading()||canDeleteRecord();
     const mutationAccess=canCreateRecord()||rowActions||canUploadPhoto()||canManageCompanies();
-    const readOnly=mobile||anonymous||!mutationAccess;
+    const readOnly=anonymous||!mutationAccess;
     document.body.classList.toggle("solid-fuel-readonly",readOnly);
-    document.body.classList.toggle("solid-fuel-mobile-readonly",mobile);
+    document.body.classList.remove("solid-fuel-mobile-readonly");
     document.body.classList.toggle("solid-fuel-anonymous",anonymous);
     document.body.classList.toggle("solid-fuel-no-row-actions",!rowActions);
     e.createRecord.hidden=!canCreateRecord();
     e.companyManage.hidden=!canManageCompanies();
+    e.contactManage.hidden=anonymous;
+    if(anonymous){contactsState.rows=[];contactsState.loaded=false;contactsState.failed=false;contactsState.canManage=false;if(!e.cModal.hidden&&!contactsState.saving)closeContacts()}
     e.rSave.hidden=!canCreateRecord();
     e.tSave.hidden=!canEditTrouble();
     e.uSave.hidden=!canEditUnloading();
@@ -116,15 +126,17 @@
     if(troublePhotoField)troublePhotoField.hidden=!canUploadPhoto();
     if(readOnly){
       [e.rModal,e.tModal,e.uModal,e.companyModal].forEach(modal=>{if(modal)modal.hidden=true});
-      if(e.photoModal?.hidden)document.body.style.overflow=""
+      if(e.photoModal?.hidden&&e.cModal?.hidden)document.body.style.overflow=""
     }
   }
   function setBusy(){
     const b=state.loading||state.saving;
     if(e.refresh)e.refresh.disabled=b;
+    if(e.contactManage)e.contactManage.disabled=state.saving;
     if(e.createRecord)e.createRecord.disabled=b||!canCreateRecord();
     if(e.companyManage)e.companyManage.disabled=b||!canManageCompanies();
     if(e.rSave)e.rSave.disabled=b||!canCreateRecord();
+    if(e.rFilesClear)e.rFilesClear.disabled=b||!canUploadPhoto();
     if(e.tSave)e.tSave.disabled=b||!canEditTrouble();
     if(e.uSave)e.uSave.disabled=b||!canEditUnloading();
     if(e.companyAddButton)e.companyAddButton.disabled=b||!canManageCompanies()
@@ -208,9 +220,9 @@
 
   function summary(){
     const d=state.unloads.map(durationValue).filter(Number.isFinite),avg=d.length?Math.round(d.reduce((a,b)=>a+b,0)/d.length):null,max=d.length?Math.max(...d):null,ab=state.unloads.filter(abnormal).length;
-    setText(e.troubleKpi,state.troubles.length);setText(e.unloadKpi,state.unloads.length);setText(e.abnormalKpi,ab);
+    setText(e.troubleKpi,state.issues.length);setText(e.unloadKpi,state.unloads.length);setText(e.abnormalKpi,ab);
     setText(e.averageKpi,avg==null?"-":durationShort(avg));setText(e.averageUnit,avg==null?"":"평균");setText(e.maxKpi,max==null?"-":durationShort(max));setText(e.maxUnit,max==null?"":"최장");
-    setText(e.troubleTabCount,state.troubles.length);setText(e.unloadTabCount,state.unloads.length)
+    setText(e.troubleTabCount,state.issues.length);setText(e.unloadTabCount,state.unloads.length)
   }
   function groupStats(){
     const company=new Map(),silo=new Map();
@@ -290,29 +302,59 @@
     if(canDeleteRecord())actions.push(`<button class="btn danger" type="button" data-action="delete-unload" data-id="${esc(x.id)}">삭제</button>`);
     return actions.length?`<div class="row-actions">${actions.join("")}</div>`:""
   }
+  /* SOLID_FUEL_ISSUE_VIEW_V1: source records retain their own edit permissions and IDs. */
+  function issueTextParts(item){
+    const clean=value=>String(value??"").replace(/\r\n?/g,"\n").trim();
+    const equipment=clean(item.equipment),note=clean(item.note),unloadingNote=clean(item.unloadingNote);
+    const detail=equipment||note||unloadingNote||"상세 미입력";
+    const notes=[],seen=new Set([detail]);
+    for(const [label,value] of [["비고 / 조치내용",note],["하역 비고",unloadingNote]]){
+      if(value&&!seen.has(value)){notes.push({label,text:value});seen.add(value)}
+    }
+    return {detail,notes}
+  }
+  function issueActionsHtml(item){
+    if(item.sourceEntity!=="unloading")return troubleActionsHtml(item);
+    // An issue view never turns a remark removal into deletion of the entire receipt.
+    return canEditUnloading()?`<div class="row-actions"><button class="btn ghost" type="button" data-action="edit-unload" data-id="${esc(item.id)}" title="원본 하역 기록 수정">수정</button></div>`:""
+  }
   function troubleTable(){
-    e.troubleBody.replaceChildren();if(!state.troubles.length){e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">조회 조건에 해당하는 Trouble 내역이 없습니다.</td></tr>`;return}
-    state.troubles.forEach((x,i)=>{const tr=document.createElement("tr");tr.innerHTML=`<td class="no">${i+1}</td><td class="date">${esc(String(x.occurrenceDate||"").replace(/-/g,"."))}</td><td class="company">${esc(x.companyName||"-")}</td><td class="vehicle">${esc(x.vehicleNo||"-")}</td><td class="equipment">${esc(x.equipment||"-")}</td><td class="photo">${photoHtml(x)}</td><td class="note">${esc(x.note||"-")}</td><td class="actions">${troubleActionsHtml(x)}</td>`;e.troubleBody.append(tr)})
+    e.troubleBody.replaceChildren();
+    if(!state.issues.length){e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">조회 조건에 해당하는 이슈내역이 없습니다.</td></tr>`;return}
+    state.issues.forEach((x,i)=>{
+      const tr=document.createElement("tr"),parts=issueTextParts(x);
+      const notes=parts.notes.map(part=>`<div class="sf-issue-line"><span class="sf-issue-label">${esc(part.label)}</span><span class="sf-issue-text">${esc(part.text)}</span></div>`).join("")||"-";
+      tr.dataset.issueSource=x.sourceEntity||"trouble";
+      tr.innerHTML=`<td class="no">${i+1}</td><td class="date">${esc(String(x.occurrenceDate||"").replace(/-/g,".")||"-")}</td><td class="company">${esc(x.companyName||"-")}</td><td class="vehicle">${esc(x.vehicleNo||"-")}</td><td class="equipment">${x.sourceEntity==="unloading"?'<span class="sf-issue-source">하역 비고</span>':""}<span class="sf-issue-text">${esc(parts.detail)}</span></td><td class="photo">${photoHtml(x)}</td><td class="note">${notes}</td><td class="actions">${issueActionsHtml(x)}</td>`;
+      e.troubleBody.append(tr)
+    })
   }
   function unloadTable(){
     e.unloadBody.replaceChildren();if(!state.unloads.length){e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">조회 조건에 해당하는 하역시간 내역이 없습니다.</td></tr>`;return}
     state.unloads.forEach((x,i)=>{const tr=document.createElement("tr"),m=durationValue(x),cls=Number.isFinite(m)?(m>=180?"is-very-long":m>=120?"is-long":""):"";if(abnormal(x))tr.classList.add("abnormal-row");tr.innerHTML=`<td class="no">${i+1}</td><td class="date">${esc(String(x.unloadingDate||"").replace(/-/g,".")||"-")}</td><td class="clock">${esc(x.arrivalTime||"-")}</td><td class="clock">${esc(x.departureTime||"-")}</td><td class="duration"><span class="duration-badge ${cls}">${esc(durationShort(m))}</span></td><td class="fuel-type"><span class="fuel-pill ${x.fuelType?"is-"+esc(x.fuelType):""}">${esc(fuelTypeLabel(x.fuelType))}</span></td><td class="receipt-ton">${x.receiptTons==null?"-":esc(Number(x.receiptTons).toLocaleString("ko-KR",{maximumFractionDigits:6}))+" t"}</td><td class="company">${esc(x.companyName||"-")}</td><td class="vehicle">${esc(x.vehicleNo||"-")}</td><td class="silo"><span class="silo-pill">${esc(x.siloRoute||"-")}</span></td><td class="unload-note">${esc(x.note||"-")}</td><td class="actions">${unloadActionsHtml(x)}</td>`;e.unloadBody.append(tr)})
   }
-  function render(){syncAccessMode();companyLists();summary();groupStats();troubleTable();unloadTable();setText(e.status,`${state.troubles.length}건 조회 완료`);setText(e.unloadStatus,`${state.unloads.length}건 조회 완료`);renderCompanyManager();setBusy()}
+  function render(){syncAccessMode();companyLists();summary();groupStats();troubleTable();unloadTable();setText(e.status,`${state.issues.length}건 조회 완료`);setText(e.unloadStatus,`${state.unloads.length}건 조회 완료`);renderCompanyManager();setBusy()}
 
-  async function load(){if(state.loading)return;state.loading=true;setBusy();setText(e.status,"조회 중...");setText(e.unloadStatus,"조회 중...");try{const r=await api(buildUrl(),{headers:headers()});state.troubles=Array.isArray(r.items)?r.items:[];state.unloads=Array.isArray(r.unloadingLogs)?r.unloadingLogs:[];state.companies=Array.isArray(r.companies)?r.companies:[];state.filterCompanies=Array.isArray(r.filterCompanies)?r.filterCompanies:state.companies;state.companyDirectory=Array.isArray(r.companyDirectory)?r.companyDirectory:state.companies.map(name=>({name,isActive:true}));state.user=r.user&&typeof r.user==="object"?r.user:null;state.permissions=normalizePermissions(r.permissions);render()}catch(err){console.error(err);state.troubles=[];state.unloads=[];state.user=null;state.permissions=normalizePermissions(null);render();setText(e.status,"조회 실패");setText(e.unloadStatus,"조회 실패");e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">${esc(err.message||"조회 실패")}</td></tr>`;e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">${esc(err.message||"조회 실패")}</td></tr>`}finally{state.loading=false;setBusy();document.documentElement.dataset.solidFuelLoaded="1";document.dispatchEvent(new Event("solid-fuel:loaded"))}}
+  async function load(){if(state.loading)return;state.loading=true;setBusy();setText(e.status,"조회 중...");setText(e.unloadStatus,"조회 중...");try{const r=await api(buildUrl(),{headers:headers()});state.troubles=Array.isArray(r.items)?r.items:[];state.unloads=Array.isArray(r.unloadingLogs)?r.unloadingLogs:[];state.issues=Array.isArray(r.issueItems)?r.issueItems:state.troubles.map(x=>({...x,sourceEntity:"trouble",sourceRecord:x}));state.companies=Array.isArray(r.companies)?r.companies:[];state.filterCompanies=Array.isArray(r.filterCompanies)?r.filterCompanies:state.companies;state.companyDirectory=Array.isArray(r.companyDirectory)?r.companyDirectory:state.companies.map(name=>({name,isActive:true}));state.user=r.user&&typeof r.user==="object"?r.user:null;state.permissions=normalizePermissions(r.permissions);render()}catch(err){console.error(err);state.troubles=[];state.unloads=[];state.issues=[];state.user=null;state.permissions=normalizePermissions(null);render();setText(e.status,"조회 실패");setText(e.unloadStatus,"조회 실패");e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">${esc(err.message||"조회 실패")}</td></tr>`;e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">${esc(err.message||"조회 실패")}</td></tr>`}finally{state.loading=false;setBusy();document.documentElement.dataset.solidFuelLoaded="1";document.dispatchEvent(new Event("solid-fuel:loaded"))}}
   function switchTab(tab){state.tab=tab;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("is-active",b.dataset.tab===tab));document.querySelectorAll("[data-tab-panel]").forEach(p=>{const active=p.dataset.tabPanel===tab;p.classList.toggle("is-active",active);p.hidden=!active})}
 
 
   function recordKind(){
-    return document.querySelector('input[name="recordKind"]:checked')?.value||"unloading"
+    return e.rTrouble?.checked?"trouble":"unloading"
+  }
+  function hasTroubleDraft(){
+    return Boolean(e.rEquipment.value.trim()||e.rFiles.files.length)
   }
   function syncRecordKind(){
-    const trouble=recordKind()==="trouble";
-    e.rTroubleFields.hidden=!trouble;
+    const trouble=recordKind()==="trouble",active=document.activeElement;
+    // Keep a filled draft visible after unchecking so it can be edited or cleared.
+    e.rTroubleFields.hidden=!trouble&&!hasTroubleDraft();
+    e.rTrouble?.setAttribute("aria-expanded",String(!e.rTroubleFields.hidden));
     e.rEquipment.required=false;
-    e.rFiles.disabled=!trouble||!canUploadPhoto();
-    setText(e.rSave,trouble?"Trouble 기록 저장":"하역 기록 저장")
+    e.rFiles.disabled=!canUploadPhoto();
+    if(e.rFilesClear)e.rFilesClear.hidden=!e.rFiles.files.length||!canUploadPhoto();
+    if(active&&((e.rTroubleFields.hidden&&e.rTroubleFields.contains(active))||(active===e.rFilesClear&&e.rFilesClear.hidden)))e.rTrouble?.focus();
+    setText(e.rSave,"하역 기록 저장")
   }
   function updateRecordDuration(){
     const m=durationBetween(e.rArrival.value,e.rDeparture.value);
@@ -323,8 +365,7 @@
     e.rForm.reset();
     populateSiloSelect(e.rSilo);
     clearTimeInvalid(e.rArrival,e.rStatus);clearTimeInvalid(e.rDeparture,e.rStatus);
-    const defaultKind=document.querySelector('input[name="recordKind"][value="unloading"]');
-    if(defaultKind)defaultKind.checked=true;
+    if(e.rTrouble)e.rTrouble.checked=false;
     e.rDate.value=today();
     e.rFuelType.value="";
     e.rReceiptTons.value="";
@@ -341,13 +382,24 @@
   }
   function closeRecord(){
     e.rModal.hidden=true;
-    if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.companyModal.hidden)document.body.style.overflow="";
+    if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";
     setEditorStatus(e.rStatus,"",false)
   }
   async function saveRecord(ev){
     ev.preventDefault();
     if(state.saving||!canCreateRecord())return;
-    const kind=recordKind();
+    const kind=recordKind(),files=[...e.rFiles.files],fileSelection=e.rFiles.files;
+    if(kind!=="trouble"&&hasTroubleDraft()){
+      syncRecordKind();
+      setEditorStatus(e.rStatus,"작성한 이슈내역 또는 사진이 있습니다. Trouble을 체크하거나 해당 내용을 비운 뒤 저장해 주세요.");
+      e.rTrouble?.focus();
+      return
+    }
+    if(kind==="trouble"&&canUploadPhoto()){
+      if(files.length>4){setEditorStatus(e.rStatus,"샘플 사진은 최대 4장까지 선택해 주세요.");return}
+      const invalid=files.find(file=>!Number(file.size)||file.size>10*1024*1024||! /\.(?:jpe?g|png|webp|heic|heif)$/i.test(file.name));
+      if(invalid){setEditorStatus(e.rStatus,"샘플 사진의 형식과 용량을 확인해 주세요. 사진은 장당 10MB까지 저장할 수 있습니다.");return}
+    }
     const times=validatedEditorTimes(e.rArrival,e.rDeparture,e.rStatus);
     if(!times)return updateRecordDuration();
     const receipt=validateReceiptPair(e.rFuelType,e.rReceiptTons,e.rStatus,{required:true});
@@ -368,33 +420,55 @@
       payload.occurrenceDate=common.unloadingDate;
       payload.equipment=e.rEquipment.value.trim()
     }
+    let saved=null;
     state.saving=true;setBusy();
-    setEditorStatus(e.rStatus,kind==="trouble"?"하역시간과 Trouble을 함께 저장하는 중입니다.":"하역 기록을 저장하는 중입니다.");
+    setEditorStatus(e.rStatus,"하역 기록을 저장하는 중입니다.");
     try{
-      const r=await api(API,{method:"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
-      if(kind==="trouble"&&canUploadPhoto()&&e.rFiles.files.length){
-        const troubleId=r.troubleId||r.recordId||r.id;
-        if(!troubleId)throw new Error("Trouble 사진 연결 ID를 확인하지 못했습니다.");
-        setEditorStatus(e.rStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");
-        await upload(troubleId,e.rFiles.files)
-      }
+      saved=await api(API,{method:"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
       notifyReceiptChanged(common.unloadingDate);
+      if(kind==="trouble"&&canUploadPhoto()&&files.length){
+        const troubleId=saved.troubleId||saved.recordId||saved.id;
+        if(!troubleId)throw new Error("이슈 사진 연결 ID를 확인하지 못했습니다.");
+        setEditorStatus(e.rStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");
+        await upload(troubleId,files)
+      }
       closeRecord();
-      switchTab(kind==="trouble"?"trouble":"unload");
+      switchTab("unload");
       await load()
     }catch(err){
       console.error("통합 기록 저장 실패:",err);
-      setEditorStatus(e.rStatus,err.message||"저장 실패")
+      if(saved){
+        // A photo failure must not leave the new-record form able to POST the receipt again.
+        const troubleId=saved.troubleId||saved.recordId||saved.id;
+        closeRecord();
+        switchTab("trouble");
+        await load();
+        let record=troubleById(troubleId);
+        if(!record){
+          try{
+            record=await readTroubleById(troubleId)
+          }catch(_){/* Keep the successful receipt saved even when recovery cannot be read. */}
+        }
+        if(record&&canEditTrouble()){
+          openTrouble(record);
+          try{e.tFiles.files=fileSelection}catch(_){/* The user may reselect photos in the existing editor. */}
+          setEditorStatus(e.tStatus,`하역 기록은 저장됐습니다. 사진 업로드를 다시 시도해 주세요. ${err.message||""}`)
+        }else{
+          alert("하역 기록은 저장됐지만 사진 업로드에 실패했습니다. 저장된 이슈내역에서 수정하여 사진을 다시 첨부해 주세요.")
+        }
+      }else{
+        setEditorStatus(e.rStatus,err.message||"저장 실패")
+      }
     }finally{
       state.saving=false;setBusy()
     }
   }
 
   function existingPhotos(x){const p=Array.isArray(x?.photos)?x.photos:[];e.existing.replaceChildren();e.existing.hidden=!p.length;p.forEach(v=>{const d=document.createElement("div");d.className="existing-photo";const deleteControl=!v.legacy&&canUploadPhoto()?`<button class="photo-delete" type="button" data-action="delete-photo" data-photo-id="${esc(v.id)}">삭제</button>`:`<span>${v.legacy?"원본":""}</span>`;d.innerHTML=`<button class="thumb" style="width:100%;height:90px;border:0;border-radius:0" type="button" data-action="photo" data-url="${esc(v.url)}"><img src="${esc(v.url)}" alt="샘플 사진"></button><div class="existing-meta"><span>${esc(v.name||"샘플 사진")}</span>${deleteControl}</div>`;e.existing.append(d)})}
-  function openTrouble(x=null){if(!canEditTrouble())return;e.tTitle.textContent="Trouble 수정";e.tId.value=x?.id||"";e.tVersion.value=x?.version||"";e.tDate.value=x?.occurrenceDate||today();companyLists();ensureOption(e.tCompany,x?.companyName||"");e.tCompany.value=x?.companyName||"";e.tVehicle.value=x?.vehicleNo||"";e.tEquipment.value=x?.equipment||"";e.tNote.value=x?.note||"";e.tFiles.value="";e.tFiles.disabled=!canUploadPhoto();existingPhotos(x);setEditorStatus(e.tStatus,"",false);e.tModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.tDate.focus(),0)}
-  function closeTrouble(){e.tModal.hidden=true;if(e.photoModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.companyModal.hidden)document.body.style.overflow="";setEditorStatus(e.tStatus,"",false)}
+  function openTrouble(x=null){if(!canEditTrouble())return;e.tTitle.textContent="이슈내역 수정";e.tId.value=x?.id||"";e.tVersion.value=x?.version||"";e.tDate.value=x?.occurrenceDate||today();companyLists();ensureOption(e.tCompany,x?.companyName||"");e.tCompany.value=x?.companyName||"";e.tVehicle.value=x?.vehicleNo||"";e.tEquipment.value=x?.equipment||"";e.tNote.value=x?.note||"";e.tFiles.value="";e.tFiles.disabled=!canUploadPhoto();existingPhotos(x);setEditorStatus(e.tStatus,"",false);e.tModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.tDate.focus(),0)}
+  function closeTrouble(){e.tModal.hidden=true;if(e.photoModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";setEditorStatus(e.tStatus,"",false)}
   async function upload(id,files){if(!canUploadPhoto())return;const a=[...(files||[])];if(!a.length)return;const f=new FormData();f.set("recordId",id);a.forEach(x=>f.append("files",x));await api(API,{method:"POST",headers:headers(),body:f})}
-  async function saveTrouble(ev){ev.preventDefault();if(state.saving||!canEditTrouble())return;const id=e.tId.value.trim(),editing=!!id,p={entity:"trouble",occurrenceDate:e.tDate.value,companyName:e.tCompany.value.trim(),vehicleNo:e.tVehicle.value.trim(),equipment:e.tEquipment.value.trim(),note:e.tNote.value.trim()};if(editing){p.id=id;p.version=Number(e.tVersion.value||0)}state.saving=true;setBusy();setEditorStatus(e.tStatus,editing?"수정 내용을 저장하는 중입니다.":"Trouble 기록을 저장하는 중입니다.");try{const r=await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(p)});const saved=editing?id:(r.recordId||r.id);if(canUploadPhoto()&&e.tFiles.files.length){setEditorStatus(e.tStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");await upload(saved,e.tFiles.files)}closeTrouble();await load()}catch(err){setEditorStatus(e.tStatus,err.message||"저장 실패");if(err.status===409)await load()}finally{state.saving=false;setBusy()}}
+  async function saveTrouble(ev){ev.preventDefault();if(state.saving||!canEditTrouble())return;const id=e.tId.value.trim(),editing=!!id,p={entity:"trouble",occurrenceDate:e.tDate.value,companyName:e.tCompany.value.trim(),vehicleNo:e.tVehicle.value.trim(),equipment:e.tEquipment.value.trim(),note:e.tNote.value.trim()};if(editing){p.id=id;p.version=Number(e.tVersion.value||0)}state.saving=true;setBusy();setEditorStatus(e.tStatus,editing?"수정 내용을 저장하는 중입니다.":"Trouble 기록을 저장하는 중입니다.");try{const r=await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(p)});const saved=editing?id:(r.recordId||r.id);if(r.version)e.tVersion.value=String(r.version);if(canUploadPhoto()&&e.tFiles.files.length){setEditorStatus(e.tStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");await upload(saved,e.tFiles.files)}closeTrouble();await load()}catch(err){setEditorStatus(e.tStatus,err.message||"저장 실패");if(err.status===409)await load()}finally{state.saving=false;setBusy()}}
 
   function updateUnloadDuration(){const m=durationBetween(e.uArrival.value,e.uDeparture.value);e.uDuration.value=m==null?"미입력":durationText(m)}
   function openUnload(x=null){
@@ -415,7 +489,7 @@
     updateUnloadDuration();setEditorStatus(e.uStatus,"",false);
     e.uModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.uDate.focus(),0)
   }
-  function closeUnload(){e.uModal.hidden=true;if(e.photoModal.hidden&&e.tModal.hidden&&e.rModal.hidden&&e.companyModal.hidden)document.body.style.overflow="";setEditorStatus(e.uStatus,"",false)}
+  function closeUnload(){e.uModal.hidden=true;if(e.photoModal.hidden&&e.tModal.hidden&&e.rModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";setEditorStatus(e.uStatus,"",false)}
   async function saveUnload(ev){
     ev.preventDefault();
     if(state.saving||!canEditUnloading())return;
@@ -486,7 +560,7 @@
 
   function closeCompanyManager(){
     e.companyModal.hidden=true;
-    if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.rModal.hidden)document.body.style.overflow=""
+    if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.cModal.hidden)document.body.style.overflow=""
   }
 
   async function addCompany(ev){
@@ -524,15 +598,174 @@
     }
   }
 
-  async function delRecord(entity,x){if(!x||!canDeleteRecord())return;if(!confirm(`${entity==="unloading"?"하역시간":"Trouble"} 기록을 삭제할까요?`))return;try{const u=new URL(API,location.origin);u.searchParams.set("id",x.id);u.searchParams.set("entity",entity);await api(u,{method:"DELETE",headers:headers()});if(entity==="unloading")notifyReceiptChanged(x.unloadingDate);await load()}catch(err){alert(err.message||"삭제 실패")}}
-  async function delPhoto(id){if(!id||!canUploadPhoto()||!confirm("이 샘플 사진을 삭제할까요?"))return;try{const u=new URL(API,location.origin);u.searchParams.set("photoId",id);await api(u,{method:"DELETE",headers:headers()});const rid=e.tId.value.trim();await load();const x=troubleById(rid);if(x){e.tVersion.value=x.version;existingPhotos(x)}}catch(err){setEditorStatus(e.tStatus,err.message||"사진 삭제 실패")}}
+  /* SOLID_FUEL_CONTACT_PURE_HELPERS_START */
+  function contactDial(value){
+    const source=String(value??"");
+    if(/[\x00-\x1f\x7f]/.test(source))return "";
+    const raw=source.trim();
+    if(raw.length>40||!/^[+]?[0-9 ()-]+$/.test(raw))return "";
+    const digits=raw.replace(/[^0-9]/g,"");
+    return digits.length>=7&&digits.length<=15?(raw.startsWith("+")?"+":"")+digits:""
+  }
+  function contactMatches(row,search){
+    const needle=String(search??"").trim().toLocaleLowerCase("ko");
+    if(!needle)return true;
+    const text=[row.companyName,row.driverName,row.phoneNumber].map(v=>String(v??"").toLocaleLowerCase("ko")).join(" ");
+    if(text.includes(needle))return true;
+    const digits=needle.replace(/[^0-9]/g,"");
+    return /^[+0-9 ()-]+$/.test(needle)&&digits.length>0&&String(row.phoneNumber??"").replace(/[^0-9]/g,"").includes(digits)
+  }
+  /* SOLID_FUEL_CONTACT_PURE_HELPERS_END */
+
+  function contactNotice(message,error=false){
+    setText(e.cStatus,message);e.cStatus.classList.toggle("is-error",error)
+  }
+  function contactFormNotice(message,error=false){
+    setEditorStatus(e.cFormStatus,message,!!message);e.cFormStatus.classList.toggle("is-error",error)
+  }
+  function setContactBusy(){
+    const saving=contactsState.saving,blocked=saving||contactsState.loading;
+    [e.cClose,e.cDone,e.cCancel].forEach(button=>{button.disabled=saving});
+    e.cRefresh.disabled=blocked;e.cNew.disabled=blocked||!contactsState.canManage;
+    e.cSave.disabled=blocked||!contactsState.canManage||contactsState.conflict;
+    [e.cCompany,e.cDriver,e.cPhone].forEach(input=>{input.disabled=saving});
+    e.cList.querySelectorAll("[data-contact-action]").forEach(button=>{button.disabled=blocked||!contactsState.canManage});
+    e.cForm.setAttribute("aria-busy",String(saving));e.cList.setAttribute("aria-busy",String(contactsState.loading))
+  }
+  function renderContacts(){
+    const rows=contactsState.rows.filter(row=>contactMatches(row,e.cSearch.value));
+    setText(e.cCount,contactsState.rows.length);
+    e.cCompanyList.replaceChildren();
+    const companies=[...new Set([...contactsState.companies,...contactsState.rows.map(row=>row.companyName)].filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),"ko"));
+    companies.forEach(name=>{const choice=document.createElement("option");choice.value=String(name);e.cCompanyList.append(choice)});
+    if(contactsState.loading&&!contactsState.loaded){
+      e.cList.innerHTML='<tr><td class="contact-empty" colspan="4">연락처를 불러오는 중입니다.</td></tr>'
+    }else if(contactsState.failed){
+      e.cList.innerHTML='<tr><td class="contact-empty" colspan="4">연락처를 불러오지 못했습니다. 새로고침으로 다시 시도해 주세요.</td></tr>'
+    }else if(!rows.length){
+      e.cList.innerHTML=`<tr><td class="contact-empty" colspan="4">${contactsState.rows.length?"검색 결과가 없습니다.":"아직 등록된 연락처가 없습니다. 위의 연락처 등록 버튼으로 추가해 주세요."}</td></tr>`
+    }else{
+      e.cList.innerHTML=rows.map(row=>{
+        const dial=contactDial(row.phoneNumber);
+        const phone=dial?`<a class="contact-phone" href="tel:${dial}" aria-label="${esc(row.driverName)} ${esc(row.phoneNumber)} 전화 걸기"><span aria-hidden="true">☎</span> ${esc(row.phoneNumber)}</a>`:`<span class="contact-phone is-invalid">${esc(row.phoneNumber)}</span>`;
+        return `<tr><td class="contact-company" data-label="업체"><strong>${esc(row.companyName)}</strong></td><td class="contact-driver" data-label="기사">${esc(row.driverName)}</td><td class="contact-number" data-label="전화번호">${phone}</td><td class="contact-actions" data-label="관리">${contactsState.canManage?`<button class="btn ghost" type="button" data-contact-action="edit" data-contact-id="${esc(row.id)}" aria-label="${esc(row.driverName)} 연락처 수정">수정</button><button class="btn danger" type="button" data-contact-action="delete" data-contact-id="${esc(row.id)}" aria-label="${esc(row.driverName)} 연락처 삭제">삭제</button>`:"-"}</td></tr>`
+      }).join("")
+    }
+    if(!contactsState.loading&&!contactsState.failed)contactNotice(e.cSearch.value.trim()?`${rows.length}명 검색 · 전체 ${contactsState.rows.length}명`:`총 ${contactsState.rows.length}명의 연락처`);
+    e.cNew.hidden=!contactsState.canManage;setContactBusy()
+  }
+  async function loadContacts(){
+    if(contactsState.loading||contactsState.saving)return false;
+    contactsState.loading=true;contactsState.failed=false;
+    contactNotice("연락처 조회 중…");renderContacts();
+    try{
+      const url=new URL(API,location.origin);url.searchParams.set("entity","contact");
+      const response=await api(url,{headers:headers()});
+      contactsState.rows=(Array.isArray(response.contacts)?response.contacts:[]).filter(row=>row&&typeof row==="object").sort((a,b)=>String(a.companyName).localeCompare(String(b.companyName),"ko")||String(a.driverName).localeCompare(String(b.driverName),"ko"));
+      contactsState.companies=Array.isArray(response.companies)?response.companies:[];
+      contactsState.canManage=response.permissions?.canManageContacts===true;contactsState.loaded=true;
+      return true
+    }catch(err){
+      contactsState.failed=true;contactsState.rows=[];contactsState.canManage=false;
+      contactNotice(err.message||"연락처 조회에 실패했습니다.",true);
+      return false
+    }finally{
+      contactsState.loading=false;renderContacts()
+    }
+  }
+  function openContacts(){
+    if(!state.user||state.saving)return;
+    contactsState.opener=document.activeElement;
+    e.cModal.hidden=false;document.body.style.overflow="hidden";
+    setTimeout(()=>{if(!e.cModal.hidden)e.cSearch.focus()},0);
+    loadContacts()
+  }
+  function closeContacts(){
+    if(contactsState.saving)return;
+    e.cModal.hidden=true;e.cForm.hidden=true;contactsState.editingId="";contactsState.conflict=false;
+    e.cForm.reset();contactFormNotice("");
+    if([e.rModal,e.tModal,e.uModal,e.companyModal,e.photoModal].every(modal=>modal.hidden))document.body.style.overflow="";
+    if(contactsState.opener?.isConnected&&!contactsState.opener.hidden)contactsState.opener.focus()
+  }
+  function startContactEditor(row=null){
+    if(contactsState.saving||!contactsState.canManage)return;
+    contactsState.editingId=row?.id||"";contactsState.version=Number(row?.version||0);contactsState.conflict=false;
+    e.cEditorTitle.textContent=row?"연락처 수정":"연락처 등록";
+    e.cCompany.value=row?.companyName||"";e.cDriver.value=row?.driverName||"";e.cPhone.value=row?.phoneNumber||"";
+    contactFormNotice("");e.cForm.hidden=false;setContactBusy();e.cCompany.focus()
+  }
+  function cancelContactEditor(){
+    if(contactsState.saving)return;
+    e.cForm.hidden=true;e.cForm.reset();contactsState.editingId="";contactsState.conflict=false;contactFormNotice("");e.cNew.focus()
+  }
+  async function saveContact(ev){
+    ev.preventDefault();
+    if(contactsState.saving||contactsState.loading||!contactsState.canManage||contactsState.conflict)return;
+    const company=e.cCompany.value.trim(),driver=e.cDriver.value.trim(),phone=e.cPhone.value.trim();
+    if(!company||company.length>80||/[\x00-\x1f\x7f]/.test(company)){contactFormNotice("업체명을 80자 이내로 입력해 주세요.",true);return e.cCompany.focus()}
+    if(!driver||driver.length>80||/[\x00-\x1f\x7f]/.test(driver)){contactFormNotice("기사명을 80자 이내로 입력해 주세요.",true);return e.cDriver.focus()}
+    if(!contactDial(phone)){contactFormNotice("전화번호를 확인해 주세요. 숫자 7~15자리와 +, 공백, 괄호, -만 사용할 수 있습니다.",true);return e.cPhone.focus()}
+    const editing=!!contactsState.editingId,payload={entity:"contact",companyName:company,driverName:driver,phoneNumber:phone};
+    if(editing){payload.id=contactsState.editingId;payload.version=contactsState.version}
+    contactsState.saving=true;setContactBusy();contactFormNotice("연락처를 저장하고 있습니다.");
+    let saved=false,conflict=false;
+    try{
+      await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(payload)});
+      saved=true;e.cForm.hidden=true;e.cForm.reset();contactsState.editingId="";contactFormNotice("")
+    }catch(err){
+      conflict=err.status===409;
+      contactsState.conflict=conflict;
+      contactFormNotice(conflict?"다른 사용자가 변경한 연락처입니다. 입력 내용은 유지했어요. 목록의 수정 버튼을 눌러 최신 내용을 확인해 주세요.":(err.message||"연락처를 저장하지 못했습니다."),true)
+    }finally{contactsState.saving=false;setContactBusy()}
+    if(saved||conflict){await loadContacts();if(saved&&!contactsState.failed){contactNotice("연락처를 저장했습니다.");e.cNew.focus()}}
+  }
+  async function deleteContact(row){
+    if(!row||contactsState.saving||contactsState.loading||!contactsState.canManage)return;
+    if(!confirm(`${row.companyName} · ${row.driverName} 연락처를 삭제할까요?`))return;
+    contactsState.saving=true;setContactBusy();contactNotice("연락처를 삭제하고 있습니다.");
+    let removed=false,conflict=false;
+    try{
+      const url=new URL(API,location.origin);url.searchParams.set("entity","contact");url.searchParams.set("id",row.id);url.searchParams.set("version",String(row.version));
+      await api(url,{method:"DELETE",headers:headers()});removed=true;
+      if(contactsState.editingId===row.id){e.cForm.hidden=true;contactsState.editingId="";e.cForm.reset();contactFormNotice("")}
+    }catch(err){conflict=err.status===409;contactNotice(err.message||"연락처를 삭제하지 못했습니다.",true)}
+    finally{contactsState.saving=false;setContactBusy()}
+    if(removed||conflict){await loadContacts();if(!contactsState.failed)contactNotice(removed?"연락처를 삭제했습니다.":"연락처가 변경되어 목록을 새로 불러왔습니다. 확인 후 다시 시도해 주세요.",conflict)}
+  }
+  function bindContacts(){
+    e.contactManage.addEventListener("click",openContacts);
+    e.cClose.addEventListener("click",closeContacts);e.cDone.addEventListener("click",closeContacts);
+    e.cNew.addEventListener("click",()=>startContactEditor());e.cCancel.addEventListener("click",cancelContactEditor);
+    e.cRefresh.addEventListener("click",loadContacts);e.cSearch.addEventListener("input",renderContacts);
+    e.cForm.addEventListener("submit",saveContact);
+    e.cList.addEventListener("click",ev=>{
+      const button=ev.target.closest("[data-contact-action]");
+      if(!button)return;
+      const row=contactsState.rows.find(item=>item.id===button.dataset.contactId);
+      if(button.dataset.contactAction==="edit")startContactEditor(row);
+      else if(button.dataset.contactAction==="delete")deleteContact(row)
+    });
+    e.cModal.addEventListener("click",ev=>{if(ev.target===e.cModal)closeContacts()});
+    e.cModal.addEventListener("keydown",ev=>{
+      if(ev.key!=="Tab")return;
+      const controls=[...e.cModal.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href],[tabindex="0"]')].filter(el=>!el.closest("[hidden]")&&el.getClientRects().length);
+      if(!controls.length){ev.preventDefault();return}
+      const first=controls[0],last=controls[controls.length-1];
+      if(ev.shiftKey&&document.activeElement===first){ev.preventDefault();last.focus()}
+      else if(!ev.shiftKey&&document.activeElement===last){ev.preventDefault();first.focus()}
+    })
+  }
+
+  async function delRecord(entity,x){if(!x||!canDeleteRecord())return;if(!confirm(entity==="unloading"?"하역시간 기록을 삭제할까요?":"이 Trouble 기록을 삭제할까요?\n하역 기록에 남아 있는 비고는 이슈내역에 계속 표시됩니다."))return;try{const u=new URL(API,location.origin);u.searchParams.set("id",x.id);u.searchParams.set("entity",entity);await api(u,{method:"DELETE",headers:headers()});if(entity==="unloading")notifyReceiptChanged(x.unloadingDate);await load()}catch(err){alert(err.message||"삭제 실패")}}
+  async function delPhoto(id){if(!id||!canUploadPhoto()||!confirm("이 샘플 사진을 삭제할까요?"))return;try{const u=new URL(API,location.origin);u.searchParams.set("photoId",id);await api(u,{method:"DELETE",headers:headers()});const rid=e.tId.value.trim();await load();const x=await readTroubleById(rid);if(x){e.tVersion.value=x.version;existingPhotos(x)}}catch(err){setEditorStatus(e.tStatus,err.message||"사진 삭제 실패")}}
 
   function applyZoom(scale){const s=Math.min(4,Math.max(.25,Number(scale)||1));state.photoScale=s;e.zoomRange.value=String(Math.round(s*100));setText(e.zoomText,`${Math.round(s*100)}%`);if(e.photo.naturalWidth)e.photo.style.width=`${Math.max(1,Math.round(e.photo.naturalWidth*s))}px`}
   function fitPhoto(){if(!e.photo.naturalWidth||!e.photoStage.clientWidth)return;const sx=(e.photoStage.clientWidth-36)/e.photo.naturalWidth,sy=(e.photoStage.clientHeight-36)/e.photo.naturalHeight;applyZoom(Math.min(sx,sy))}
   function showPhoto(src){if(!src)return;e.photoModal.hidden=false;document.body.style.overflow="hidden";e.photo.onload=()=>{fitPhoto();e.photoStage.scrollTo(0,0)};e.photo.src=src}
-  function closePhoto(){e.photoModal.hidden=true;e.photo.removeAttribute("src");e.photo.style.removeProperty("width");if(e.tModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.companyModal.hidden)document.body.style.overflow=""}
+  function closePhoto(){e.photoModal.hidden=true;e.photo.removeAttribute("src");e.photo.style.removeProperty("width");if(e.tModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow=""}
 
   function bind(){
+    bindContacts();
     e.refresh.addEventListener("click",load);
     e.createRecord.addEventListener("click",openRecord);
     e.companyManage.addEventListener("click",openCompanyManager);
@@ -558,7 +791,10 @@
       if(b)switchTab(b.dataset.tab)
     });
 
-    document.querySelectorAll('input[name="recordKind"]').forEach(x=>x.addEventListener("change",syncRecordKind));
+    e.rTrouble?.addEventListener("change",syncRecordKind);
+    e.rEquipment.addEventListener("input",syncRecordKind);
+    e.rFiles.addEventListener("change",syncRecordKind);
+    e.rFilesClear?.addEventListener("click",()=>{e.rFiles.value="";syncRecordKind()});
     [e.rArrival,e.rDeparture].forEach(x=>bindSimpleTimeInput(x,e.rStatus,updateRecordDuration));
     e.rForm.addEventListener("submit",saveRecord);
     e.rClose.addEventListener("click",closeRecord);
@@ -569,6 +805,7 @@
       const t=ev.target.closest("[data-action]");if(!t)return;
       const a=t.dataset.action;
       if(a==="photo")return showPhoto(t.dataset.url);
+      if(a==="edit-unload")return openUnload(unloadById(t.dataset.id));
       const x=troubleById(t.dataset.id);
       if(a==="edit-trouble")openTrouble(x);
       if(a==="delete-trouble")delRecord("trouble",x)
@@ -610,6 +847,7 @@
 
     document.addEventListener("keydown",ev=>{
       if(ev.key!=="Escape")return;
+      if(!e.cModal.hidden){ev.preventDefault();return closeContacts()}
       if(!e.photoModal.hidden)return closePhoto();
       if(!e.rModal.hidden)return closeRecord();
       if(!e.tModal.hidden)return closeTrouble();
@@ -622,14 +860,7 @@
     setMode("month");
     syncAccessMode();
     bind();
-    if(new URLSearchParams(location.search).get("embed")==="cofiring")switchTab("unload");
-    const mobileMedia=window.matchMedia?.(MOBILE_READ_ONLY_QUERY);
-    const handleAccessChange=()=>{
-      if(state.loading)syncAccessMode();
-      else render()
-    };
-    if(mobileMedia?.addEventListener)mobileMedia.addEventListener("change",handleAccessChange);
-    else mobileMedia?.addListener?.(handleAccessChange);
+    switchTab("unload");
     await load()
   }
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init,{once:true});else init();
@@ -698,8 +929,7 @@
   function findTabBar(){
     const navs = [...document.querySelectorAll("nav.tabs")];
     return navs.find(nav=>{
-      const t = text(nav);
-      return t.includes("\uD558\uC5ED") && t.toLowerCase().includes("trouble");
+      return nav.querySelector('[data-tab="unload"]') && nav.querySelector('[data-tab="trouble"]');
     }) || null;
   }
 

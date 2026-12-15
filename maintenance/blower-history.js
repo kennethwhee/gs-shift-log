@@ -20,7 +20,8 @@
   "104HHL60AP611", "104HHL60AP621", "104HHL60AP631",
   "204HHL60AP611", "204HHL60AP621", "204HHL60AP631",
   "104HHL10AN611", "104HHL10AN621", "104HHL10AN631",
-  "204HHL10AN611", "204HHL10AN621", "204HHL10AN631"
+  "204HHL10AN611", "204HHL10AN621", "204HHL10AN631",
+"103HRJ01AN601", "103HRJ01AN602", "203HRJ01AN601", "203HRJ01AN602"
   ]);
   const DATAPARC_RUNTIME_KNOWN_SOURCE = "GSPOGE.ABB_DCS.003ETH03AN602XB04";
 
@@ -39,10 +40,51 @@
     return isDataParcRuntimeAsset(asset) && isDataParcRunSignalTag(saved) && saved !== DATAPARC_RUNTIME_KNOWN_SOURCE ? saved : "";
   }
 
+  // The legacy cycle anchor can represent a confirmed first startup. Keep that
+  // explicit provenance visible instead of inventing a V-Belt replacement.
+  function isInitialStartupBasis(asset) {
+    return asset?.tagNumber === "204LMDF01AN001" && asset.cycleBasisKind === "initial_startup" &&
+      Number.isFinite(Date.parse(asset.initialStartedAt || "")) &&
+      Date.parse(asset.initialStartedAt) === Date.parse(asset.lastReplacementAt || "");
+  }
+
+  function cycleReferenceLabel(asset, short = false) {
+    if ((window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset) || (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset))) || (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset))) return "교체일";
+    if (window.BlowerUnifiedRefresh?.rolePriorityReview?.(asset)) return "상위 보직 교체 기준";
+    if (asset?.replacementAutoCycle?.normalizationVersion === 4 && asset.replacementAutoCycle.registeredRuntimeRange === true) return "RUN 조회기준";
+    return isInitialStartupBasis(asset) ? "최초 기동" : short ? "최근 교체" : "최근 V-Belt 교체";
+  }
+
+  function cycleReferenceDisplay(asset) {
+    if ((window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset) || (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset))) || (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset))) return formatDate(asset.lastReplacementAt);
+    const priority = window.BlowerUnifiedRefresh?.rolePriorityReview?.(asset);
+    if (priority) return priority.selected.timePrecision === "minute"
+      ? formatKstDateTimeDisplay(priority.selected.selectedCompletionAt)
+      : `${priority.selected.selectedWorkDate} · 완료 시각 미기록`;
+    const confirmedAt = asset?.replacementAutoCycle?.confirmedReplacementAt;
+    if (asset?.replacementAutoCycle?.clockKnown === true && asset.replacementAutoCycle.completionClockConflict !== true && Number.isFinite(Date.parse(confirmedAt || "")))
+      return formatKstDateTimeDisplay(confirmedAt);
+    if (asset?.replacementAutoCycle?.normalizationVersion === 4 && asset.replacementAutoCycle.registeredRuntimeRange === true)
+      return formatKstDateTimeDisplay(asset.dataParcRuntimeBasis?.startAt || asset.replacementAutoCycle.rangeStartAt || asset.lastReplacementAt);
+    return isInitialStartupBasis(asset) ? formatKstDateTimeDisplay(asset.initialStartedAt) : formatDate(asset.lastReplacementAt);
+  }
+
+  function initialStartupEvidence(asset) {
+    if (!isInitialStartupBasis(asset)) return null;
+    return getAssetEvents(asset.tagNumber).find(event => event.eventType === "startup" &&
+      event.sourceType === "initial_startup_confirmed" &&
+      Date.parse(event.eventDate) === Date.parse(asset.initialStartedAt)) || null;
+  }
+
   const state = {
     data: null,
     activeType: "all",
     statusFilter: "all",
+    overviewFilter: "all",
+    overviewFilterType: "",
+    overviewResolutionOpen: false,
+    diagnosticToolsVisible: false,
+    diagnosticToolsSession: "",
     historyAssetTag: "",
     subview: "overview",
     busy: false,
@@ -64,14 +106,21 @@
     vibrationPreset: "cycle",
     unifiedRefreshBusy: false,
     unifiedRefreshToken: "",
+    unifiedRefreshClientMode: "",
     unifiedRefreshResults: [],
+    limestoneRunPreviews: Object.create(null), // Session-only RUN observations; never a V-Belt total.
     unifiedRefreshProgressPct: 0,
     unifiedRefreshProgressText: "통합조회 대기",
     unifiedRefreshProgressTarget: 0,
     unifiedRefreshProgressProcessed: 0,
     unifiedLogResume: null,
     unifiedLogResumeOwner: "",
+    unifiedRuntimeResume: null,
+    unifiedRuntimeResumeOwner: "",
+    unifiedFeedbackDismissed: false,
     dataparcRuntimeBusy: false,
+    dataparcConfirmedGapRecovery: null,
+    dataparcRolePriorityRecovery: null,
     dataparcRuntimeTag: "",
     dataparcRuntimeStatus: ""
   };
@@ -93,6 +142,8 @@
       "managementMenu",
       "managementCandidateBadge",
       "advancedManagementTools",
+      "diagnosticToolsToggle",
+      "historyRecoveryTools",
       "historicalBackfillNotice",
       "overviewBackfillCallout",
       "overviewBackfillTitle",
@@ -140,6 +191,10 @@
       "overviewRefreshPanel", "overviewLatestQueryAt", "overviewLatestQueryDetail",
       "refreshButton", "overviewRefreshPercent", "overviewRefreshProgressText", "overviewRefreshProgressTrack", "overviewRefreshProgressBar",
       "unifiedRefreshStatus", "unifiedRefreshText", "unifiedRefreshDetails", "unifiedRefreshSummary", "unifiedRefreshList",
+      "blowerQueryOverlay", "blowerQueryPhase", "blowerQueryElapsed", "blowerQueryProgress",
+      "blowerQueryDismiss", "unifiedRefreshResume",
+      "unifiedRefreshDiagnostics", "unifiedRefreshDiagnosticText",
+      "overviewRefreshInlineStatus", "overviewRefreshCount", "overviewRefreshElapsed", "overviewRefreshButtonLabel",
       "historyRuntimeQueryButton",
       "dataparcRuntimeDialog",
       "dataparcRuntimeForm",
@@ -154,6 +209,7 @@
       "dataparcRuntimeConfirmField",
       "dataparcRuntimeMinimum",
       "dataparcRuntimePreviousBasis",
+      "dataparcRuntimeRangeWarning",
       "dataparcRuntimeSubmitButton",
       "recordDialog",
       "recordForm",
@@ -260,6 +316,9 @@
       "historyCycleSummary",
       "historyRuntimeStateButton",
       "historyRuntimeCorrectionButton",
+      "limestoneBasisButton", "limestoneBasisDialog", "limestoneBasisForm",
+      "limestoneBasisAsset", "limestoneBasisPrevious", "limestoneBasisAt",
+      "limestoneBasisEvidence", "limestoneBasisError", "limestoneBasisSave",
       "assetHistoryList",
       "toast"
     ].forEach(id => {
@@ -293,12 +352,15 @@
     return String(user?.sessionToken || user?.session_token || "").trim();
   }
 
-  function getAuthHeaders(extra = {}) {
+  function getAuthHeaders(extra = {}, unifiedRefresh = false) {
     const token = getSessionToken();
 
     return {
       Accept: "application/json",
-      "X-GS-Client-Mode": isMobileMonitoringView() ? "mobile-monitoring" : "desktop",
+      // An explicitly started desktop query keeps its mode when DevTools or
+      // window resizing changes layout. Session/permission guards remain live.
+      "X-GS-Client-Mode": unifiedRefresh && state.unifiedRefreshBusy && state.unifiedRefreshClientMode === "desktop"
+        ? "desktop" : isMobileMonitoringView() ? "mobile-monitoring" : "desktop",
       ...extra,
       ...(token ? { Authorization: `Bearer ${token}` } : {})
     };
@@ -423,13 +485,14 @@
   }
 
   async function sendApiRequest(options = {}) {
+    if (options.unifiedRefresh === true) assertUnifiedRefreshWritable();
     const method = options.method || "GET";
 
     if (method !== "GET" && !hasAuthenticatedWriteAccess()) {
       throw new Error("공유 조회에서는 변경할 수 없습니다.");
     }
 
-    const timeoutMs = Math.max(0, Number(options.timeoutMs) || 0);
+    const timeoutMs = Math.max(0, Number(options.timeoutMs) || (options.unifiedRefresh === true ? 30000 : 0));
     const controller = timeoutMs > 0 && typeof AbortController !== "undefined"
       ? new AbortController()
       : null;
@@ -437,26 +500,36 @@
     let response;
     let text;
 
-    if (controller && timeoutMs > 0) {
-      timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
-    }
-
     try {
-      response = await fetch(options.url || API_URL, {
-        method,
-        headers: getAuthHeaders(
-          options.body
-            ? { "Content-Type": "application/json; charset=utf-8" }
-            : {}
-        ),
-        cache: "no-store",
-        body: options.body ? JSON.stringify(options.body) : undefined,
-        ...(controller ? { signal: controller.signal } : {})
-      });
-      text = await response.text();
+      // Bound both headers and the response body. The deadline still releases
+      // the UI if an old browser/transport cannot honour AbortController.
+      const read = async () => {
+        const received = await fetch(options.url || API_URL, {
+          method,
+          headers: getAuthHeaders(
+            options.body ? { "Content-Type": "application/json; charset=utf-8" } : {},
+            options.unifiedRefresh === true
+          ),
+          cache: "no-store",
+          body: options.body ? JSON.stringify(options.body) : undefined,
+          ...(controller ? { signal: controller.signal } : {})
+        });
+        return { response: received, text: await received.text() };
+      };
+      const deadline = timeoutMs > 0 ? new Promise((_, reject) => {
+        timeoutId = window.setTimeout(() => {
+          const timeout = new Error("서버 응답 시간이 초과되었습니다.");
+          timeout.name = "AbortError";
+          reject(timeout);
+          controller?.abort();
+        }, timeoutMs);
+      }) : null;
+      const received = await (deadline ? Promise.race([read(), deadline]) : read());
+      response = received.response;
+      text = received.text;
     } catch (cause) {
       const timedOut = cause?.name === "AbortError" && timeoutMs > 0;
-      const error = new Error(timedOut ? "서버 응답 시간이 초과되었습니다. 자동으로 다시 시도합니다." : "서버에 연결할 수 없습니다.");
+      const error = new Error(timedOut ? "서버 응답 시간이 초과되었습니다." : "서버에 연결할 수 없습니다.");
       error.status = timedOut ? 504 : 0;
       error.code = timedOut ? "REQUEST_TIMEOUT" : "NETWORK_ERROR";
       error.retryable = true;
@@ -466,6 +539,7 @@
       if (timeoutId !== null) window.clearTimeout(timeoutId);
     }
 
+    if (options.unifiedRefresh === true) assertUnifiedRefreshWritable();
     let result = {};
     let invalidJson = false;
 
@@ -479,12 +553,48 @@
     }
 
     if (!response.ok || result.ok === false) {
-      const error = new Error(result.message || `요청 실패 (HTTP ${response.status})`);
+      // Cloudflare RFC 9457 responses use title/detail/error_code, not message.
+      const cfProblem = result.cloudflare_error === true;
+      const safeText = value => {
+        const text = typeof value === "string" ? value : "";
+        const token = getSessionToken();
+        return (token ? text.replaceAll(token, "[인증정보 숨김]") : text).replace(/[\u0000-\u001f]/g, " ").slice(0, 600);
+      };
+      const headerCode = response.headers.get("CF-Error-Type") || "";
+      const cfCode = headerCode || (cfProblem ? String(result.error_code || "") : "") ||
+        (invalidJson ? text.match(/(?:error\s*code\s*:?|error\s*)\s*(1[0-9]{3})\b/i)?.[1] || "" : "");
+      const error = new Error(safeText(result.message) || (cfProblem ? safeText(result.title) : "") || `요청 실패 (HTTP ${response.status})`);
       error.status = response.status;
-      error.code = String(result.code || "HTTP_ERROR");
-      error.retryable = result.retryable === true || [429, 502, 503, 504].includes(response.status);
+      error.cloudflareCode = /^(?:1[0-9]{3}|5[0-9]{2})$/.test(cfCode) ? cfCode : "";
+      error.code = safeText(result.code).slice(0, 120) || (error.cloudflareCode ? "CLOUDFLARE_" + error.cloudflareCode : "HTTP_ERROR");
+      if (error.code === "SILO_BASIS_STORAGE_FAILED" &&
+          ["LOOKUP", "LOAD_PROOF", "VALIDATE_PREFIX", "BUILD_CERTIFICATE", "DERIVE_APPEND_BASE", "ATOMIC_BATCH", "REPLAY_CHECK"].includes(result.diagnostic?.stage) &&
+          ["UNKNOWN", "D1_CONSTRAINT", "D1_QUERY_LIMIT", "D1_QUERY_INVALID", "D1_REQUEST_LIMIT", "D1_CAPACITY_LIMIT", "D1_TIMEOUT", "D1_BUSY", "D1_UNAVAILABLE"].includes(result.diagnostic?.reason)) {
+        error.diagnostic = { stage: result.diagnostic.stage, reason: result.diagnostic.reason };
+      }
+      error.retryable = result.retryable === false ? false : result.retryable === true || [429, 502, 503, 504].includes(response.status);
       error.retryAfterMs = parseRetryAfterMs(response.headers.get("Retry-After"));
-      error.cfRay = String(response.headers.get("CF-Ray") || "");
+      if (!error.retryAfterMs && cfProblem && Number.isFinite(result.retry_after) && result.retry_after >= 0) error.retryAfterMs = Math.min(30000, result.retry_after * 1000);
+      error.cfRay = safeText(response.headers.get("CF-Ray") || (cfProblem ? result.ray_id || result.instance : ""));
+      error.responseKind = !text.trim() ? "empty" : invalidJson ? (/^\s*</.test(text) ? "HTML" : "text") : "JSON";
+      error.serverDetail = cfProblem ? safeText(result.detail) : "";
+      error.serverCategory = cfProblem ? safeText(result.error_category) : "";
+      // Pass only the typed server candidate for this exact failed request.
+      // The shared runner and server still revalidate before a full requery.
+      const boundary = result.boundaryRecovery;
+      const boundaryText = value => typeof value === "string" && value.length > 0 && value.length <= 200 &&
+        !/[\u0000-\u0020]/.test(value);
+      const boundaryInstant = value => boundaryText(value) && /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+      if (error.code === "DATAPARC_APPEND_BOUNDARY_CHANGED" && boundary?.version === 1 && boundary.eligible === true &&
+          boundaryText(boundary.requestId) && boundary.requestId === options.body?.requestId &&
+          boundaryText(boundary.assetTag) && /^[A-Z0-9]+$/.test(boundary.assetTag) && boundary.assetTag.length <= 40 &&
+          boundaryText(boundary.dataParcTag) && /^GSPOGE\.ABB_DCS\.[A-Z0-9][A-Z0-9._-]*$/.test(boundary.dataParcTag) &&
+          boundaryInstant(boundary.startAt) && boundaryInstant(boundary.endAt) &&
+          Date.parse(boundary.startAt) < Date.parse(boundary.endAt) &&
+          Date.parse(boundary.endAt) - Date.parse(boundary.startAt) <= 366 * 86400000) {
+        error.boundaryRecovery = Object.freeze({ version: 1, eligible: true, requestId: boundary.requestId,
+          assetTag: boundary.assetTag, dataParcTag: boundary.dataParcTag, startAt: boundary.startAt, endAt: boundary.endAt });
+      }
       error.payload = result;
       throw error;
     }
@@ -798,6 +908,8 @@
   }
 
   function formatSignedRemaining(asset) {
+    const coverage = typeof commonRunCoverage === "function" ? commonRunCoverage(asset) : null;
+    if (coverage) return coverage.warning;
     if (!asset.lastReplacementAt) return "확정된 V-Belt 교체 이력이 없습니다.";
     if (asset.cycleStartState === "pending" && asset.runRuntime?.verified !== true)
       return isDataParcRuntimeAsset(asset) ? "RUN 조회 후 주기 계산" : "기동 등록 전 · 주기 계산 대기";
@@ -821,16 +933,77 @@
       warning: "교체 예정",
       critical: "교체 임박",
       overdue: "교체주기 초과",
+      deferred: "기계팀 확인 · 교체 유예",
       startup_pending: "기동 대기",
-      runtime_unknown: "운전시간 확인 필요",
-      unset: "기준 미설정",
+      runtime_unknown: "기준·구간 확인",
+      unset: "교체주기 미설정",
       unknown: "교체일 미확인"
     }[severity] || "확인 필요";
   }
 
+  // Acknowledgment is separate from the raw overdue severity and RUN proof.
+  function activeMechanicalCheck(asset) {
+    const p=asset?.mechanicalCheck;
+    const eligible=asset?.severity==='overdue' && !asset.measurementRequired && !asset.cycleSourceReview && p?.version===1 && p.active===true && p.decision==='confirm';
+    if(!eligible)return false;
+    if(p.mode==='recorded')return !p.recheckDay && Number.isFinite(Date.parse(p.checkedAt));
+    // Existing dated V1 approvals keep their original expiry, even across a mixed deployment.
+    return /^\d{4}-\d{2}-\d{2}$/.test(p.recheckDay||'') && p.recheckDay>formatKstDateInput(currentServerDate());
+  }
+  function mechanicalCheckCard(asset, compact = false) {
+    if (!asset || !['overdue','deferred'].includes(displaySeverity(asset))) return '';
+    const active=activeMechanicalCheck(asset), p=asset.mechanicalCheck;
+    const canWrite=hasAuthenticatedWriteAccess()&&!isMobileMonitoringView()&&Boolean(asset.cycleStartRevision)&&Boolean(asset.lastReplacementAt);
+    const tag=escapeHtml(asset.tagNumber);
+    const stamp=p?.inspectionDay|| (p?.checkedAt?formatKstDateTimeDisplay(p.checkedAt).slice(0,10):'');
+    const detail=active?`${stamp} 점검 완료${p?.registeredBy?` · 등록 ${p.registeredBy}`:''}${p?.recheckDay?` · 기존 유예 기한 ${p.recheckDay}`:''}`:'V-Belt 교체주기 초과 · 실제 기계팀 점검 및 계속 사용 확인 후 체크';
+    const status=active?`${stamp.slice(5).replace('-','/')}${compact?'':' 점검 완료'}`:'주기 초과';
+    if(!canWrite)return active?`<div class="mechanical-check is-deferred" title="${escapeHtml(detail)}"><strong>✓ 기계팀 확인</strong><small>${escapeHtml(status)}</small></div>`:'';
+    return `<div class="mechanical-check${active?' is-deferred':''}" data-mechanical-panel="${tag}" title="${escapeHtml(detail)}"><label class="mechanical-check-label"><input type="checkbox" data-mechanical-check="${tag}" aria-label="${tag} 기계팀 확인" ${active?'checked':''} ${state.busy||state.unifiedRefreshBusy?'disabled':''}><strong>기계팀 확인</strong></label>${active?`<button type="button" class="mechanical-date-edit" data-mechanical-edit="${tag}" aria-label="${tag} 실제 점검일 변경" title="클릭하여 실제 점검일 변경" ${state.busy||state.unifiedRefreshBusy?'disabled':''}>${escapeHtml(status)} <span aria-hidden="true">✎</span></button>`:compact?'':`<small>${escapeHtml(status)}</small>`}</div>`;
+  }
+  function openMechanicalDateEditor(button) {
+    const tag=button.dataset.mechanicalEdit,asset=findAsset(tag);
+    if(!asset||!activeMechanicalCheck(asset)||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView())return;
+    const panel=button.closest('[data-mechanical-panel]');
+    if(!panel)return;
+    const day=asset.mechanicalCheck.inspectionDay||formatKstDateTimeDisplay(asset.mechanicalCheck.checkedAt).slice(0,10);
+    const anchor=Date.parse(asset.lastReplacementAt);
+    const min=Number.isFinite(anchor)?formatKstDateInput(new Date(anchor)):'';
+    const wrapper=document.createElement('span');wrapper.className='mechanical-date-editor';
+    wrapper.innerHTML=`<input type="date" data-mechanical-inspection-date aria-label="실제 점검일" value="${escapeHtml(day)}" min="${escapeHtml(min)}" max="${escapeHtml(formatKstDateInput(currentServerDate()))}"><button type="button" data-mechanical-save="${escapeHtml(tag)}">저장</button><button type="button" data-mechanical-cancel aria-label="점검일 변경 취소">×</button>`;
+    button.replaceWith(wrapper);wrapper.querySelector('input')?.focus();
+  }
+  async function changeMechanicalCheck(input, inspectionDay) {
+    const edit=inspectionDay!==undefined;
+    const tag=input.dataset.mechanicalCheck||input.dataset.mechanicalSave, asset=findAsset(tag), checked=edit?true:input.checked, wasActive=activeMechanicalCheck(asset);
+    // Revert the transient input immediately: no optimistic alarm suppression.
+    if(!edit)input.checked=wasActive;
+    if (!asset||state.busy||state.unifiedRefreshBusy||!hasAuthenticatedWriteAccess()||isMobileMonitoringView()||(edit?!wasActive:checked===wasActive)) return;
+    if(edit){
+      const anchor=Date.parse(asset.lastReplacementAt),today=formatKstDateInput(currentServerDate());
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(inspectionDay)||inspectionDay>today||!Number.isFinite(anchor)||inspectionDay<formatKstDateInput(new Date(anchor))){showToast('현재 교체 기준일 이후, 오늘까지의 실제 점검일을 선택해 주세요.','warning');return;}
+      if(inspectionDay===(asset.mechanicalCheck.inspectionDay||formatKstDateTimeDisplay(asset.mechanicalCheck.checkedAt).slice(0,10))){renderAll();return;}
+    }
+    const setting=state.data?.settings?.[asset.blowerType];
+    if(!setting){showToast('교체주기 설정을 확인하지 못했습니다.','warning');return;}
+    input.disabled=true;setBusy(true);
+    try{
+      const result=await apiRequest({method:'POST',body:{action:'mechanical_check',tagNumber:tag,checked,...(edit?{inspectionDay,editInspectionDay:true}:{}),expectedCycleRevision:asset.cycleStartRevision,expectedReplacementAt:asset.lastReplacementAt,expectedRecordId:asset.mechanicalCheck?.recordId||'',expectedSettingUpdatedAt:setting.updatedAt||''}});
+      if(result?.ok!==true)throw Error(result?.message||'점검 등록 결과를 확인하지 못했습니다.');
+      await loadData({silent:true,syncOperations:false,strict:true});
+      showToast(result.message);
+    }catch(error){
+      // A lost response may follow a successful write. Read back, never retry the write.
+      try{await loadData({silent:true,syncOperations:false,strict:true});}catch(_){}
+      showToast(error.message||'점검 저장 결과를 확인하지 못했습니다. 다시 조회해 주세요.','error');
+    }finally{setBusy(false);input.disabled=false;renderAll();}
+  }
+
   function displaySeverity(asset) {
+    if (typeof commonRunCoverage === "function" && commonRunCoverage(asset)) return "runtime_unknown";
     if (!asset?.lastReplacementAt) return "unknown";
     if (isAssetAwaitingBackfill(asset)) return "unknown";
+    if (typeof activeMechanicalCheck === "function" && activeMechanicalCheck(asset)) return "deferred";
     return ["normal", "warning", "critical", "overdue", "startup_pending", "runtime_unknown", "unset"].includes(asset.severity)
       ? asset.severity
       : "normal";
@@ -839,6 +1012,8 @@
   function eventLabel(type) {
     return {
       replacement: "V-Belt 교체",
+      cycle_source_reconcile: "교체 근거 정정",
+      basis_confirmation: "교체 기준 확정",
       startup: "기동",
       operation_start: "재기동",
       operation_stop: "정지",
@@ -877,13 +1052,15 @@
       seal_pot: "Seal Pot",
       organic_fuel: "유기성",
       flyash_bag: "BAG",
-      flyash_silo: "SILO"
+      flyash_silo: "SILO",
+      limestone: "Limestone"
     };
 
     const displayLabels = {
       all: "전체 현황",
       fbhe: "FBHE Blower", seal_pot: "Seal Pot Blower", organic_fuel: "유기성 Blower",
-      flyash_bag: "Fly Ash Bag Filter", flyash_silo: "Fly Ash Silo"
+      flyash_bag: "Fly Ash Bag Filter", flyash_silo: "Fly Ash Silo",
+      limestone: "Limestone Blower"
     };
     const types = [{ key: "all", label: "전체 Blower 현황", important: true }, ...(state.data.types || [])];
     elements.typeTabs.innerHTML = types
@@ -918,6 +1095,12 @@
   }
 
   function renderStatusFilters() {
+    if (state.activeType === "all" && window.BlowerRuntimeAssessment) {
+      const toolbar = elements.statusFilters.closest?.(".status-toolbar");
+      if (toolbar) toolbar.hidden = true;
+      elements.statusFilters.innerHTML = "";
+      return;
+    }
     const assets = getActiveAssets();
     const missingSlots = getActiveMissingSlots();
     const counts = assets.reduce((result, asset) => {
@@ -931,9 +1114,11 @@
       ["warning", "교체 예정", counts.warning || 0],
       ["critical", "교체 임박", counts.critical || 0],
       ["overdue", "주기 초과", counts.overdue || 0],
+      ["deferred", "교체 유예", counts.deferred || 0],
       ["startup_pending", "기동 대기", counts.startup_pending || 0],
+      ["runtime_unknown", "기준·구간 확인", counts.runtime_unknown || 0],
       ["unknown", "교체일 미확인", counts.unknown || 0],
-      ["unset", "기준 미설정", counts.unset || 0]
+      ["unset", "교체주기 미설정", counts.unset || 0]
     ];
 
     const visibleDefinitions = definitions.filter(([key, , count]) => (
@@ -984,6 +1169,26 @@
       ? "공유 조회" : isMobileMonitoringView() ? "조회 전용" : "";
   }
 
+  function diagnosticToolsAvailable() {
+    return hasAuthenticatedWriteAccess() && !isMobileMonitoringView() &&
+      state.data?.user?.isSuperAdmin === true && Boolean(getSessionToken());
+  }
+
+  function diagnosticToolsEnabled() {
+    return state.diagnosticToolsVisible === true && diagnosticToolsAvailable() &&
+      state.diagnosticToolsSession === getSessionToken();
+  }
+
+  function setDiagnosticToolsVisible(visible) {
+    state.diagnosticToolsVisible = visible === true && diagnosticToolsAvailable();
+    state.diagnosticToolsSession = state.diagnosticToolsVisible ? getSessionToken() : "";
+    renderHeaderActions();
+    if (state.diagnosticToolsVisible && elements.historyDialog?.open && state.historyAssetTag) {
+      elements.historyDialog.close();
+      openAssetHistory(state.historyAssetTag);
+    }
+  }
+
   function renderHeaderActions() {
     const canManage = hasAuthenticatedWriteAccess() && !isMobileMonitoringView();
     const canDiagnose = canManage && Boolean(state.data?.user?.isSuperAdmin);
@@ -993,6 +1198,20 @@
       if (!canManage) elements.managementMenu.open = false;
     }
     if (elements.advancedManagementTools) elements.advancedManagementTools.hidden = !canDiagnose;
+    const diagnosticsVisible = diagnosticToolsEnabled();
+    if (!diagnosticsVisible) {
+      state.diagnosticToolsVisible = false;
+      state.diagnosticToolsSession = "";
+    }
+    if (elements.diagnosticToolsToggle) {
+      elements.diagnosticToolsToggle.checked = diagnosticsVisible;
+      elements.diagnosticToolsToggle.disabled = !diagnosticToolsAvailable();
+    }
+    if (elements.historyRecoveryTools) {
+      elements.historyRecoveryTools.hidden = !diagnosticsVisible;
+      if (!diagnosticsVisible) elements.historyRecoveryTools.replaceChildren();
+    }
+    window.BlowerR9Signal?.setDiagnosticsVisible(diagnosticsVisible, state.data);
   }
 
   function renderMissingTags() {
@@ -1093,6 +1312,73 @@
     return null;
   }
 
+  // The retained number is measured within this receipt, not a certified whole-cycle total.
+  function commonRunCoverage(asset) {
+    if ((window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset) || (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset))) || (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset))) return null;
+    const automatic = asset?.replacementAutoCycle;
+    const rolePriority = window.BlowerUnifiedRefresh?.rolePriorityReview?.(asset) || null;
+    const rangeTracking = window.BlowerUnifiedRefresh?.replacementRangeTracking?.(asset) === true;
+    const registeredRuntimeRange = automatic?.schemaVersion === 3 && automatic.normalizationVersion === 4 && automatic.registeredRuntimeRange === true;
+    if (automatic?.schemaVersion === 3 && automatic.requiresRunRefresh === true && !rangeTracking) return null;
+    const automaticClockUnknown = automatic?.schemaVersion === 3 && automatic.clockKnown !== true && automatic.registeredBaseline !== true;
+    const basis = asset?.dataParcRuntimeBasis || (asset?.tagNumber ? getLatestDataParcRuntimeBasis(asset.tagNumber) : null);
+    const sourceReview = asset?.cycleSourceReview;
+    const replacementClockConfirmed = sourceReview?.code === "CONFIRMED_REPLACEMENT_RUN_GAP" &&
+      sourceReview.cycleBasisConfirmed === true && automatic?.clockKnown === true && automatic.completionClockConflict !== true &&
+      Number.isFinite(Date.parse(automatic.confirmedReplacementAt || ""));
+    if (basis?.coverageComplete !== false && !sourceReview && !automaticClockUnknown && !rangeTracking && !registeredRuntimeRange && !rolePriority) return null;
+    const storedHours = asset.cycleElapsedHours ?? asset.runtimeHours;
+    const stale = basis?.runtimeHours !== null && basis?.runtimeHours !== undefined && basis?.runtimeHours !== "" &&
+        storedHours !== null && storedHours !== undefined && storedHours !== "" &&
+        Number.isFinite(Number(basis.runtimeHours)) && Number.isFinite(Number(storedHours)) &&
+        Math.abs(Number(basis.runtimeHours) - Number(storedHours)) > 0.000001;
+    if (stale && !sourceReview && !rangeTracking && !registeredRuntimeRange && !rolePriority) return null;
+    const manual = asset.runRuntime?.verified === true && asset.runRuntime.source === "manual";
+    const pendingRange = rangeTracking && automatic.requiresRunRefresh === true;
+    const selectedHours = pendingRange ? null : stale || manual ? storedHours : basis?.runtimeHours ?? storedHours;
+    const hours = selectedHours === null || selectedHours === undefined ||
+      typeof selectedHours === "string" && selectedHours.trim() === "" ||
+      typeof selectedHours === "boolean" ? NaN : Number(selectedHours);
+    const runState = pendingRange ? "unknown" : [asset.runRuntime?.state, asset.cycleRuntimeState].find(value => ["running", "stopped"].includes(value)) || "unknown";
+    return { basis: stale ? null : basis, sourceReview, rangeTracking, registeredRuntimeRange, replacementClockConfirmed, rolePriority,
+      automaticRecovery: window.BlowerUnifiedRefresh?.runtimeRecoveryPlan?.(asset, state.data?.generatedAt || currentServerDate().toISOString()) || null,
+      completionClockConflict: automatic?.completionClockConflict === true,
+      rangeStartAt: rangeTracking ? automatic.rangeStartAt : "",
+      automaticReplacement: automaticClockUnknown && !rangeTracking && !registeredRuntimeRange && !rolePriority,
+      state: runState, stateLabel: pendingRange ? "RUN 조회 대기" : runState === "running" ? "기동중" : runState === "stopped" ? "정지중" : "확인 필요",
+      hours: Number.isFinite(hours) && hours >= 0 ? hours : null,
+      runtime: Number.isFinite(hours) && hours >= 0
+        ? `${hours.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간` : pendingRange ? "RUN 조회 대기" : "확인 필요",
+      warning: rolePriority ? rolePriority.label : replacementClockConfirmed ? "일부 기간 RUN 누적 · 교체 시각 확인 완료 · 누락 구간 확인 필요"
+        : rangeTracking ? pendingRange ? "교체 기록 자동반영 · 확인 구간 RUN 조회 대기" : "확인 구간 RUN 누적 · 교체 기록 이후 확인된 RUN · 완료 시각 미기록"
+        : registeredRuntimeRange ? "확인 구간 누적 · RUN 조회기준 · 실제 교체 기준 미확정"
+        : automaticClockUnknown ? "교체 자동반영 완료 · 완료 시각 미기록 · 새 벨트 RUN 기준 확인 필요" : sourceReview ? "확인 구간 누적 · 교체 기준 확인 필요" : "일부 기간 RUN 누적 · 교체 기준 확인 필요" };
+  }
+
+  function commonRunCoverageNotice(coverage) {
+    if (!coverage) return "";
+    if (coverage.automaticRecovery) {
+      const recovery = coverage.automaticRecovery;
+      const action = recovery.recoveryMode === "role_priority" ? "선택한 교체 완료시각부터 다시 계산합니다."
+        : recovery.recoveryMode === "confirmed_gap" ? "확정된 교체 완료시각부터 앞쪽 누락 구간을 함께 조회합니다."
+          : recovery.recoveryMode === "seal_first_run" ? "등록 기준 이후의 앞 구간과 실제 최초 기동을 확인합니다."
+            : recovery.recoveryMode === "seal_registered_range" ? "등록 기준부터 전체 구간을 확인합니다. 실제 최초 기동시각을 확정하는 조회는 아닙니다."
+              : recovery.recoveryMode === "append_boundary_full" ? "연결 상태 불일치가 확인된 저장 구간 전체를 한 번 다시 검증합니다."
+                : "교체 완료 가능 구간 내내 정지했는지 검증합니다. 실제 완료시각은 미기록으로 유지합니다.";
+      return `<div class="run-history-note" data-run-coverage="partial"${coverage.rolePriority ? ' data-role-priority-selection="true"' : ""}>
+        <strong>${escapeHtml(coverage.warning)}</strong><small>보완 조회 시작 ${escapeHtml(formatKstDateTimeDisplay(recovery.startAt))}</small>
+        <small>${escapeHtml(action)} 전체 최신화에서 근거와 결과를 검증해 보완합니다. 성공한 결과가 저장되기 전까지 기존 조회값을 유지합니다.</small></div>`;
+    }
+    if (coverage.rolePriority) {
+      const { selected, label } = coverage.rolePriority;
+      const completion = selected.timePrecision === "minute" ? formatKstDateTimeDisplay(selected.selectedCompletionAt)
+        : `${selected.selectedWorkDate} · 완료 시각 미기록`;
+      return `<div class="run-history-note" data-run-coverage="partial" data-role-priority-selection="true"><strong>${escapeHtml(label)}</strong><small>선택 근거 ${escapeHtml(selected.selectedRole)} 업무일지 · ${escapeHtml(completion)}</small><small>기존 RUN 등록 기준 ${escapeHtml(formatKstDateTimeDisplay(selected.registeredReplacementAt))}</small><small>근거 업무일지 ${escapeHtml(selected.selectedSourceLogId)}</small>${coverage.basis?.startAt && coverage.basis?.observedAt ? `<small>보존된 조회구간 ${escapeHtml(formatKstDateTimeDisplay(coverage.basis.startAt))} → ${escapeHtml(formatKstDateTimeDisplay(coverage.basis.observedAt))}</small>` : ""}<small>${selected.timePrecision === "minute" ? "상위 보직 완료시각을 선택했습니다. 기존 조회값과 원본 이력은 보존하며, 선택된 기준으로 RUN을 다시 측정하기 전에는 새 기준의 전체 누적시간으로 확정하지 않습니다. 이어조회는 기존 조회구간만 연장합니다." : "상위 보직 업무일지를 선택했지만 완료 시각은 기록되지 않았습니다. 하위 보직의 시각을 대신 사용하지 않으며, 기존 조회값과 원본 이력은 보존합니다."}</small></div>`;
+    }
+    const required = coverage.basis?.requiredStartAt;
+    return `<div class="run-history-note" data-run-coverage="partial"><strong>${escapeHtml(coverage.warning)}</strong>${coverage.sourceReview?.message ? `<small>${escapeHtml(coverage.sourceReview.message)}</small>` : ""}${required && !coverage.automaticReplacement ? `<small>${coverage.replacementClockConfirmed ? "교체 완료" : coverage.registeredRuntimeRange ? "RUN 조회기준" : coverage.rangeTracking ? "기록된 교체일" : "등록 기준"} ${escapeHtml(coverage.rangeTracking ? formatDate(required) : formatKstDateTimeDisplay(required))}</small>` : ""}${coverage.rangeStartAt ? `<small>확인 구간 시작 ${escapeHtml(formatKstDateTimeDisplay(coverage.rangeStartAt))} · 교체 완료시각 아님</small>` : ""}${coverage.replacementClockConfirmed && required && coverage.basis?.startAt ? `<small>미조회 앞 구간 ${escapeHtml(formatKstDateTimeDisplay(required))} → ${escapeHtml(formatKstDateTimeDisplay(coverage.basis.startAt))}</small>` : ""}<small>${coverage.replacementClockConfirmed ? "교체 완료시각은 확인됐습니다. 앞쪽 미조회 구간을 추정하거나 현재 조회값에 더하지 않으며, 전체 벨트 누적으로 확정하지 않습니다. 검증된 조회구간은 마지막 성공 이후를 이어서 확인합니다." : coverage.rangeTracking ? "기록된 교체일 이후의 확인 구간에서 RUN=1만 합산합니다. 조회 시작은 실제 교체 완료시각이 아니며 전체 벨트 누적·교체주기로 확정하지 않습니다. 검증된 구간은 마지막 성공 이후를 이어서 확인합니다." : coverage.automaticReplacement ? "교체 사실은 자동 반영했으며 기존 조회구간 누적은 보존합니다. 완료 시각 확인 전에는 새 벨트 RUN 계산을 시작하지 않습니다." : "조회된 구간의 RUN=1만 합산합니다. 교체 기준 확인 전에는 전체 Cycle 누적·주기 계산으로 확정하지 않습니다. 검증된 조회구간은 마지막 성공 이후를 이어서 확인합니다."}</small></div>`;
+  }
+
   function shouldHideAutomaticData(backfill = state.data?.backfill) {
     return !hasCanonicalBackfill(backfill) && !backfill?.requiresCatchUp;
   }
@@ -1100,7 +1386,7 @@
   function getVisibleEvents() {
     const events = state.data?.events || [];
     return shouldHideAutomaticData()
-      ? events.filter(event => !isShiftLogEvent(event))
+      ? events.filter(event => !isShiftLogEvent(event) || event.replacementAutoV3 === true || event.sourceType === "shift_log_auto_v3")
       : events;
   }
 
@@ -1131,6 +1417,8 @@
   }
 
   function isAssetAwaitingBackfill(asset) {
+    if (asset?.replacementAutoCycle?.schemaVersion === 3) return false;
+    if (isInitialStartupBasis(asset)) return false;
     if (!shouldHideAutomaticData()) return false;
 
     const latestRecordedReplacement = asset?.lastReplacementAt
@@ -1143,6 +1431,7 @@
   function isShiftLogEvent(event) {
     return [
       "shift_log_auto",
+      "shift_log_auto_v3",
       "shift_log_history_auto",
       "shift_log_history_v12",
       "shift_log_history_v13",
@@ -1166,6 +1455,7 @@
     if (sourceType === "shift_log_history_auto") {
       return { label: "과거 업무일지", className: "history" };
     }
+    if (sourceType === "shift_log_auto_v3") return { label: "업무일지 교체 자동반영", className: "auto" };
     if (sourceType === "shift_log_auto") {
       return { label: "업무일지 자동감지", className: "auto" };
     }
@@ -1175,6 +1465,9 @@
     if (sourceType === "ois_runtime_refresh") return { label: "OIS 최신화", className: "dataparc" };
     if (sourceType === "dataparc_runtime") {
       return { label: "DataPARC 조회", className: "dataparc" };
+    }
+    if (sourceType === "initial_startup_confirmed") {
+      return { label: "확인된 최초 기동", className: "manual" };
     }
     if (sourceType === "manual") {
       return { label: "수동 등록", className: "manual" };
@@ -1265,30 +1558,85 @@
     return text.length > 240 ? `${text.slice(0, 237).trim()}…` : text;
   }
 
+  /* LIMESTONE_SAFE_CHECKPOINT_DISPLAY_V3I: preserve last-known belt-cycle hours; RUN ledger remains separate. */
+  const LIMESTONE_DISPUTED_RUN_TAGS = new Set(['103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602']);
+  function isLimestoneDisputedAsset(asset) {
+    if (asset?.blowerType !== 'limestone' || !LIMESTONE_DISPUTED_RUN_TAGS.has(String(asset.tagNumber || ''))) return false;
+    if (asset.limestoneAutoApply === true) return false;
+    if (typeof asset.limestoneRunDisputed === 'boolean') return asset.limestoneRunDisputed;
+    // An older server cannot certify a disputed cycle. Keep its previous checkpoint.
+    return asset.limestoneBasisConfirmed !== true;
+  }
+
+  function verifiedLimestoneRunDisplay(asset) {
+    const tag = String(asset?.tagNumber || '');
+    if (typeof isLimestoneDisputedAsset === 'function' ? !isLimestoneDisputedAsset(asset) : asset.limestoneAutoApply === true || asset.limestoneBasisConfirmed === true || asset.limestoneRunDisputed === false) return null;
+    const entries = state.data?.limestoneRunTracking;
+    if (!Array.isArray(entries)) return null;
+    const entry = entries.find(item => item?.tagNumber === tag);
+    if (!entry || entry.dataParcTag !== `GSPOGE.ABB_DCS.${tag}XB04` ||
+        !Number.isSafeInteger(entry.totalRunningSeconds) || entry.totalRunningSeconds < 0 ||
+        !Number.isSafeInteger(entry.segmentCount) || entry.segmentCount < 1 ||
+        !['running', 'stopped'].includes(entry.endState) ||
+        String(entry.cycleStartRevision || '') !== String(asset.cycleStartRevision || '')) return null;
+    const begin = Date.parse(entry.coverageStartAt || '');
+    const end = Date.parse(entry.observedAt || '');
+    const replacement = Date.parse(asset.lastReplacementAt || '');
+    const savedReplacement = Date.parse(entry.lastReplacementAt || '');
+    if (![begin, end, replacement, savedReplacement].every(Number.isFinite) ||
+        replacement !== savedReplacement || begin < replacement || end <= begin ||
+        entry.totalRunningSeconds * 1000 > end - begin + 2000) return null;
+    return {
+      runtime: `${(entry.totalRunningSeconds / 3600).toLocaleString('ko-KR', {
+        minimumFractionDigits: 1, maximumFractionDigits: 1
+      })}시간`,
+      state: entry.endState,
+      stateLabel: entry.endState === 'running' ? '기동중' : '정지중',
+      basis: { startAt: entry.coverageStartAt, observedAt: entry.observedAt },
+      source: entry
+    };
+  }
+
+  function replacementAutoDateText(asset) {
+    const proof = asset?.replacementAutoCycle;
+    return proof?.clockKnown === true
+      ? formatKstDateTimeDisplay(proof.requiredStartAt || asset.lastReplacementAt)
+      : `${formatDate(asset?.lastReplacementAt)} · 완료 시각 미기록`;
+  }
+
   function renderAssetCard(asset, setting) {
+    const partialCoverage = typeof commonRunCoverage === "function" ? commonRunCoverage(asset) : null;
+    const coverageStatus = partialCoverage ? compactRunCoverageStatus(partialCoverage) : null;
+    const manualRuntime = asset.runRuntime?.verified === true && asset.runRuntime.source === "manual";
+    // The disputed belt-cycle total stays provisional even if a RUN ledger is temporarily unavailable.
+    const disputedLimestone = typeof isLimestoneDisputedAsset === 'function' ? isLimestoneDisputedAsset(asset) : asset?.blowerType === 'limestone' && asset.limestoneAutoApply !== true && asset.limestoneBasisConfirmed !== true && typeof LIMESTONE_DISPUTED_RUN_TAGS !== 'undefined' && LIMESTONE_DISPUTED_RUN_TAGS.has(String(asset.tagNumber || ''));
+    // Tests/legacy isolated renderers may execute only this function body.
+    // The complete page always provides the validated helper above.
+    const verifiedLimestone = typeof verifiedLimestoneRunDisplay === 'function' ? verifiedLimestoneRunDisplay(asset) : null;
     const runView = window.BlowerUnifiedRefresh?.fbheSealRunView(asset, getLatestDataParcRuntimeBasis(asset.tagNumber));
     // Fail closed during a mixed deployment; never display the legacy value as a RUN measurement.
-    if (runView && !runView.verified && !runView.pending) asset = { ...asset,
+    if (runView && !runView.verified && !runView.pending && !partialCoverage) asset = { ...asset,
       measurementRequired: true, cycleElapsedHours: null, severity: "runtime_unknown" };
     const intermittent = asset.blowerType === "organic_fuel" || asset.assetGroup === "manure";
     const cycleDays = Number(setting?.cycleDays);
     const cycleElapsedHours = roundHours(asset.cycleElapsedHours);
-    const replacementEvent = asset.lastReplacementAt ? getLatestReplacementEvent(asset) : null;
+    const replacementEvent = isInitialStartupBasis(asset) ? initialStartupEvidence(asset)
+      : asset.lastReplacementAt ? getLatestReplacementEvent(asset) : null;
     const awaitingBackfill = isAssetAwaitingBackfill(asset);
     const confirmed = Boolean(asset.lastReplacementAt) && !awaitingBackfill;
     const cycleStartState = String(asset.cycleStartState || "legacy");
-    const startupPending = confirmed && cycleStartState === "pending";
-    const effectiveStartupPending = startupPending && !runView?.verified;
+    const startupPending = confirmed && cycleStartState === "pending" && !(window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset));
+    const effectiveStartupPending = startupPending && !runView?.verified && !partialCoverage;
     const actualStarted = confirmed && cycleStartState === "started" && Boolean(asset.cycleStartedAt);
     const cycleRuntimeTracked = confirmed && !effectiveStartupPending && Boolean(asset.cycleRuntimeTracked);
     const runtimeUnknown = confirmed && (asset.cycleRuntimeState === "unknown" || asset.measurementRequired === true ||
       (intermittent && asset.cycleElapsedHours === null && !effectiveStartupPending));
     const operationKnown = !runtimeUnknown && cycleRuntimeTracked && asset.operationState !== "unknown" && asset.cycleRuntimeState !== "unknown";
     const operationRunning = operationKnown && Boolean(asset.isRunning);
-    const operationState = intermittent ? "measured" : confirmed
-      ? (effectiveStartupPending ? "startup_pending" : (runView?.verified && ["running", "stopped"].includes(runView.state) ? runView.state : (operationKnown ? (operationRunning ? "running" : "stopped") : "unknown")))
+    const operationState = runView?.automaticReplacement && runView.clockUnknown ? "unknown" : verifiedLimestone ? verifiedLimestone.state : intermittent ? "measured" : confirmed
+      ? (effectiveStartupPending ? "startup_pending" : ((runView?.verified || runView?.rangeTracking || runView?.registeredRuntimeRange) && ["running", "stopped"].includes(runView.state) ? runView.state : (operationKnown ? (operationRunning ? "running" : "stopped") : "unknown")))
       : "unconfirmed";
-    const operationStateLabel = runView?.stateLabel || {
+    const operationStateLabel = verifiedLimestone?.stateLabel || runView?.stateLabel || {
       running: "기동중",
       stopped: "정지중",
       startup_pending: "기동 대기",
@@ -1300,7 +1648,7 @@
     const evidence = readableEvidence(replacementEvent);
     const fullEvidence = fullEvidenceText(replacementEvent);
     const evidenceMeta = evidenceSourceMeta(replacementEvent);
-    const cycleHours = !intermittent && cycleDays > 0 ? cycleDays * 24 : null;
+    const cycleHours = !partialCoverage && !runView?.automaticReplacement && !intermittent && cycleDays > 0 ? cycleDays * 24 : null;
     const rawProgress = cycleHours ? (cycleElapsedHours / cycleHours) * 100 : 0;
     const progress = Math.max(0, Math.min(100, rawProgress));
     const nextReplacementAt = !cycleHours || runtimeUnknown
@@ -1313,8 +1661,10 @@
         ? formatOperatingDday(asset.remainingHours)
         : formatRemainingDday(nextReplacementAt))
       : "-";
-    const remainingDetail = cycleHours ? formatSignedRemaining(asset) : "교체주기 미설정";
-    const evidenceText = fullEvidence || emptyEvidenceMessage(replacementEvent);
+    const remainingDetail = partialCoverage ? partialCoverage.warning : cycleHours ? formatSignedRemaining(asset) : "교체주기 미설정";
+    const evidenceText = fullEvidence || (isInitialStartupBasis(asset)
+      ? `${cycleReferenceDisplay(asset)} 최초 기동을 RUN 조회 시작 기준으로 사용합니다.`
+      : emptyEvidenceMessage(replacementEvent));
     const cardPosition = formatCardPosition(asset);
     const unitAttribute = ["1", "2", "shared"].includes(String(asset.unitNo || ""))
       ? ` data-unit="${escapeHtml(asset.unitNo)}"`
@@ -1326,15 +1676,27 @@
       : "미설정";
     const isDataparcRuntimeAsset = isDataParcRuntimeAsset(asset);
     const dataparcRuntimeBasis = isDataparcRuntimeAsset ? getLatestDataParcRuntimeBasis(asset.tagNumber) : null;
+    const transition = typeof verifiedRunTransition === 'function' ? verifiedRunTransition(asset, runView?.basis || dataparcRuntimeBasis) : null;
+    const firstRunPeriod = typeof sealPotFirstRunPeriod === 'function' ? sealPotFirstRunPeriod(asset, runView?.basis) : '';
+    const maintenance = typeof stopMaintenanceText === 'function' ? stopMaintenanceText(asset) : '';
+    const preview = state.limestoneRunPreviews?.[asset.tagNumber];
+    // The old parallel tracking strip is intentionally hidden: the card now
+    // displays the proven RUN hours in the single primary metric.
+    const trackingDetail = '';
+    const previewDetail = disputedLimestone && !verifiedLimestone && preview?.previewOnly === true && ['running','stopped'].includes(preview.previewState)
+      ? `<div class="dataparc-runtime-row" data-limestone-run-preview="true"><div class="dataparc-runtime-basis"><span>최근 RUN 확인 · 누적 미반영</span><strong>${escapeHtml(preview.previewState === 'running' ? 'RUN=1 · 기동' : 'RUN=0 · 정지')} · ${escapeHtml(formatKstDateTimeDisplay(preview.previewObservedAt))}</strong><small>조회 구간 ${escapeHtml(formatKstDateTimeDisplay(preview.previewStartAt))} → ${escapeHtml(formatKstDateTimeDisplay(preview.previewObservedAt))} · RUN=1 합 ${escapeHtml(Number(preview.previewHours).toFixed(1))}h · 실제 교체시각 확인 전 누적시간에 더하지 않음</small></div></div>`
+      : '';
+    // The saved V-Belt checkpoint and its own observed interval must remain paired.
+    // A newer RUN ledger observation cannot certify the entire belt-cycle total.
     const dataparcRuntimeBasisLine = runView
       ? `<div class="dataparc-runtime-row run-source-row" data-run-source="${escapeHtml(asset.runRuntime?.source || "unverified")}">
           <div class="dataparc-runtime-basis">
-            <span>데이터 조회 기간</span>
-            ${runView.basis ? `<strong>${escapeHtml(formatKstDateTimeDisplay(runView.basis.startAt))} → ${escapeHtml(formatKstDateTimeDisplay(runView.basis.observedAt))}</strong>`
+            <span>${runView.automaticReplacement ? "교체 자동반영" : manualRuntime ? "수동 보정 기준시각" : firstRunPeriod ? "RUN 누적 기간" : "데이터 조회 기간"}</span>
+            ${runView.automaticReplacement ? `<strong>${escapeHtml(replacementAutoDateText(asset))}</strong>` : runView.basis ? `<strong>${escapeHtml(firstRunPeriod || `${formatKstDateTimeDisplay(runView.basis.startAt)} → ${formatKstDateTimeDisplay(runView.basis.observedAt)}`)}</strong>`
               : runView.manual ? `<strong>${escapeHtml(formatKstDateTimeDisplay(runView.measuredAt))} 기준</strong>` : ""}
-            <small>${escapeHtml(runView.message)}</small>
+            ${partialCoverage ? "" : `<small title="${escapeHtml(runView.message)}">${escapeHtml(runView.automaticReplacement ? runView.clockUnknown ? "완료 시각 미기록" : "RUN 조회 대기" : runView.message)}</small>`}
           </div>
-          <div class="run-source-mobile"><span>데이터 조회 기간</span><small>${escapeHtml(runView.basis ? `${formatKstDateTimeDisplay(runView.basis.startAt).slice(5)} → ${formatKstDateTimeDisplay(runView.basis.observedAt).slice(5)}` : runView.manual && !asset.dataParcTag ? "RUN 연결 필요" : runView.measuredAt ? `${formatKstDateTimeDisplay(runView.measuredAt).slice(5)} 기준` : "이력에서 확인")}</small></div>
+          <div class="run-source-mobile"><span>${runView.automaticReplacement ? "교체 자동반영" : manualRuntime ? "수동 보정 기준시각" : firstRunPeriod ? "RUN 누적 기간" : "데이터 조회 기간"}</span><small>${escapeHtml(runView.automaticReplacement ? replacementAutoDateText(asset) : firstRunPeriod || (runView.basis ? `${formatKstDateTimeDisplay(runView.basis.startAt).slice(5)} → ${formatKstDateTimeDisplay(runView.basis.observedAt).slice(5)}` : runView.manual && !asset.dataParcTag ? "RUN 연결 필요" : runView.measuredAt ? `${formatKstDateTimeDisplay(runView.measuredAt).slice(5)} 기준` : "이력에서 확인"))}</small></div>
         </div>`
       : dataparcRuntimeBasis
       ? `<div class="dataparc-runtime-row">
@@ -1344,22 +1706,22 @@
           </div>
         </div>`
       : "";
-    const cyclePrimaryLabel = isDataparcRuntimeAsset && !effectiveStartupPending ? "누적 기동시간" : effectiveStartupPending
+    const cyclePrimaryLabel = manualRuntime ? "수동 보정 누적" : partialCoverage ? partialCoverage.rangeTracking ? "확인 구간 RUN 누적" : partialCoverage.automaticReplacement || partialCoverage.sourceReview || partialCoverage.registeredRuntimeRange ? "확인 구간 누적" : "일부 기간 RUN 누적" : disputedLimestone ? "이전 저장 누적" : isDataparcRuntimeAsset && !effectiveStartupPending ? "누적 기동시간" : effectiveStartupPending
       ? "주기 상태"
       : (cycleRuntimeTracked ? "누적 운전" : (actualStarted ? "기동 경과" : "교체 경과"));
-    const cyclePrimaryMobileLabel = isDataparcRuntimeAsset && !effectiveStartupPending ? "누적 기동" : effectiveStartupPending
+    const cyclePrimaryMobileLabel = manualRuntime ? "수동 보정" : partialCoverage ? partialCoverage.rangeTracking ? "확인 구간 RUN" : partialCoverage.automaticReplacement || partialCoverage.sourceReview || partialCoverage.registeredRuntimeRange ? "확인 구간" : "일부 기간 RUN" : disputedLimestone ? "이전 누적" : isDataparcRuntimeAsset && !effectiveStartupPending ? "누적 기동" : effectiveStartupPending
       ? "상태"
       : (cycleRuntimeTracked ? "누적" : (actualStarted ? "기동" : "교체"));
     const measuredLabel = `${(effectiveStartupPending ? 0 : cycleElapsedHours).toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간`;
-    const cyclePrimaryValue = runView ? runView.primary : runtimeUnknown ? "최신화 필요" : intermittent ? measuredLabel : effectiveStartupPending ? "기동 대기" : formatDaysHours(cycleElapsedHours);
-    const cyclePrimaryMobileValue = runView ? runView.primary : runtimeUnknown ? "최신화 필요" : intermittent ? measuredLabel : effectiveStartupPending ? "기동 대기" : formatCompactDaysHours(cycleElapsedHours);
+    const cyclePrimaryValue = partialCoverage ? partialCoverage.runtime : disputedLimestone ? allOverviewOperation(asset).runtime : runView ? runView.primary : runtimeUnknown ? "최신화 필요" : intermittent ? measuredLabel : effectiveStartupPending ? "기동 대기" : formatDaysHours(cycleElapsedHours);
+    const cyclePrimaryMobileValue = partialCoverage ? partialCoverage.runtime : disputedLimestone ? allOverviewOperation(asset).runtime : runView ? runView.primary : runtimeUnknown ? "최신화 필요" : intermittent ? measuredLabel : effectiveStartupPending ? "기동 대기" : formatCompactDaysHours(cycleElapsedHours);
 
     return `
-      <article class="asset-card" data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-tag="${escapeHtml(asset.tagNumber)}"${unitAttribute}${runView ? ` data-run-view="${runView.verified ? "verified" : "unverified"}"` : ""}>
+      <article class="asset-card" data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-tag="${escapeHtml(asset.tagNumber)}"${unitAttribute}${runView ? ` data-run-view="${runView.verified ? "verified" : "unverified"}"` : ""}${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}>
         <div class="asset-card-header">
           <div class="asset-identity">
             <strong class="asset-position" data-mobile-position="${escapeHtml(String(asset.positionLabel || "").trim() || cardPosition)}">${escapeHtml(cardPosition)}</strong>
-            <span class="asset-tag">${escapeHtml(asset.tagNumber)}</span>
+            <span class="asset-tag">${escapeHtml(asset.tagNumber)}</span>${asset.limestoneAutoApply === true && asset.limestoneBasisReviewRequired === true ? '<small data-limestone-saved-basis="true">저장된 교체 기준으로 계산</small>' : ''}
           </div>
           ${intermittent ? "" : `<div class="asset-status-group">
             <span class="operation-pill ${escapeHtml(operationState)}">${escapeHtml(operationStateLabel)}</span>
@@ -1367,6 +1729,11 @@
         </div>
 
         ${dataparcRuntimeBasisLine}
+        ${transition ? `<div class="run-history-note" data-run-transition="true"><strong>${escapeHtml(transition.label)}</strong><small>${escapeHtml(transition.period)}</small></div>` : ""}
+        ${maintenance ? `<div class="run-history-note" data-stop-maintenance="true"><strong>${escapeHtml(maintenance)}</strong></div>` : ""}
+        ${coverageStatus ? `<div class="run-history-note" data-run-coverage="partial" data-run-basis-status="${escapeHtml(coverageStatus.key)}" title="${escapeHtml(partialCoverage.warning)}"><strong>${escapeHtml(coverageStatus.label)}</strong></div>` : ""}
+        ${trackingDetail}
+        ${previewDetail}
 
         ${confirmed ? `
           <div class="cycle-overview${effectiveStartupPending ? " is-startup-pending" : ""}${!cycleHours ? " is-policy-unset" : ""}" title="${escapeHtml(remainingDetail)}">
@@ -1374,7 +1741,7 @@
               <span data-mobile-label="${escapeHtml(cyclePrimaryMobileLabel)}">${escapeHtml(cyclePrimaryLabel)}</span>
               <strong data-mobile-value="${escapeHtml(cyclePrimaryMobileValue)}">${escapeHtml(cyclePrimaryValue)}</strong>
             </div>
-            ${cycleHours ? `<div class="cycle-deadline-metric ${escapeHtml(severity)}">
+            ${cycleHours && !disputedLimestone ? `<div class="cycle-deadline-metric ${escapeHtml(severity)}">
               <span>${["warning", "critical", "overdue"].includes(severity) ? escapeHtml(severityLabel(severity)) : (cycleRuntimeTracked && !operationRunning && !runtimeUnknown ? "D-day · 정지" : "D-day")}</span>
               <strong>${escapeHtml(remainingLabel)}</strong>
             </div>
@@ -1384,7 +1751,7 @@
             </div>` : ""}
           </div>
 
-          ${cycleHours && !effectiveStartupPending && !runtimeUnknown ? `
+          ${cycleHours && !disputedLimestone && !effectiveStartupPending && !runtimeUnknown ? `
             <div class="cycle-progress-block">
               <div
                 class="progress-track"
@@ -1399,8 +1766,8 @@
             </div>
           ` : (effectiveStartupPending && cycleHours ? `<div class="cycle-progress-block is-placeholder" aria-hidden="true"><div class="progress-track"></div></div>` : "")}
 
-          ${intermittent ? `<div class="cycle-date-line"><span><em>최근 교체</em><strong>${escapeHtml(formatDate(asset.lastReplacementAt))}</strong></span></div>` : runView ? `
-            <div class="cycle-date-line run-cycle-date"><span><em>최근 교체</em><strong>${escapeHtml(formatDate(asset.lastReplacementAt))}</strong></span>
+          ${intermittent ? `<div class="cycle-date-line"><span><em>${escapeHtml(cycleReferenceLabel(asset, true))}</em><strong>${escapeHtml(cycleReferenceDisplay(asset))}</strong></span></div>` : runView ? `
+            <div class="cycle-date-line run-cycle-date"><span><em>${partialCoverage?.rolePriority ? "상위 보직 교체 기준" : partialCoverage?.replacementClockConfirmed ? "최근 V-Belt 교체" : partialCoverage?.registeredRuntimeRange ? "RUN 조회기준" : runView.automaticReplacement ? "교체 자동반영" : partialCoverage?.sourceReview ? "등록기준 · 교체 기준 확인 필요" : "최근 교체"}</em><strong>${escapeHtml(cycleReferenceDisplay(asset))}</strong></span>
               ${cycleHours ? `<span title="조회 시점부터 연속 운전한다고 가정한 예상일입니다."><em>예상</em><strong>${escapeHtml(nextReplacementAt)}</strong></span><small>기준 ${cycleBasisLabel}</small>` : ""}
             </div>` : actualStarted || startupPending ? `
             <div class="cycle-date-line${startupPending ? " is-startup-pending" : " has-cycle-start"}">
@@ -1419,10 +1786,11 @@
 
           <details class="asset-evidence${evidence ? "" : " is-empty"}">
             <summary class="evidence-heading">
-              <span>교체 등록 근거</span>
+              <span>${partialCoverage?.rolePriority ? "기존 등록 근거 · 원본 보존" : runView?.automaticReplacement ? "교체 자동반영 근거" : partialCoverage?.replacementClockConfirmed ? "교체 완료 근거 · 누락 구간 확인 필요" : partialCoverage?.sourceReview ? "등록 기준 근거 · 교체 기준 확인 필요" : isInitialStartupBasis(asset) ? "최초 기동 등록 근거" : "교체 등록 근거"}</span>
               <em class="evidence-source-badge ${escapeHtml(evidenceMeta.className)}">${escapeHtml(evidenceMeta.label)}</em>
             </summary>
             <p>${escapeHtml(evidenceText)}</p>
+            ${partialCoverage ? commonRunCoverageNotice(partialCoverage) : ""}
           </details>
         ` : awaitingBackfill ? `
           <div class="unknown-cycle is-rebuild-pending">
@@ -1438,6 +1806,7 @@
           </div>
         `}
 
+        ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset) : ""}
         <div class="asset-actions">
           <button type="button" class="asset-action ${confirmed ? "" : "primary"}" data-mobile-write data-asset-action="replacement" data-tag="${escapeHtml(asset.tagNumber)}">V-Belt 교체 등록</button>
           <button type="button" class="asset-action" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}" aria-label="${escapeHtml(`${cardPosition} 이력 보기`)}">이력 보기</button>
@@ -1495,7 +1864,7 @@
   }
 
   function usesUnitRows(blowerType) {
-    return ["fbhe", "seal_pot"].includes(String(blowerType || ""));
+    return ["fbhe", "seal_pot", "limestone"].includes(String(blowerType || ""));
   }
 
   function unitRowLabel(unitNo, items) {
@@ -1566,6 +1935,7 @@
       const blowerType = inventoryItems.find(item => item?.blowerType)?.blowerType || state.activeType;
 
       if (usesUnitRows(blowerType)) {
+        const unitSections = [];
         const entriesByUnit = new Map();
         for (const entry of standardEntries) {
           const unitNo = String(entry.item?.unitNo || "other");
@@ -1584,13 +1954,16 @@
           const unitItems = unitEntries.map(entry => entry.item);
           const cards = unitEntries.map(entry => renderDisplayEntry(entry, setting)).join("");
 
-          sections.push(`
+          unitSections.push(`
             <section class="unit-group is-unit-assets" data-unit-group="${escapeHtml(unitNo)}">
               <h3 class="unit-heading">${escapeHtml(unitRowLabel(unitNo, unitItems))} <span>${unitEntries.length}대</span></h3>
               <div class="asset-grid is-unit-grid">${cards}</div>
             </section>
           `);
         }
+        sections.push(blowerType === "limestone"
+          ? `<div class="limestone-unit-layout">${unitSections.join("")}</div>`
+          : unitSections.join(""));
       } else {
         const entriesByUnit = new Map();
         for (const entry of standardEntries) {
@@ -1617,7 +1990,7 @@
           .join("");
 
         sections.push(`
-          <section class="unit-group is-unified-assets">
+          <section class="unit-group is-unified-assets"${blowerType === "flyash_bag" ? ' data-blower-type="flyash_bag"' : ""}>
             <h3 class="unit-heading">${escapeHtml(unifiedGroupLabel(inventoryItems))} <span>${standardEntries.length}대</span></h3>
             <div class="asset-grid is-unified-grid">${unitRows}</div>
           </section>
@@ -1649,6 +2022,10 @@
 
   function allOverviewOperation(asset) {
     const intermittent = asset.blowerType === "organic_fuel" || asset.assetGroup === "manure";
+    const coverage = typeof commonRunCoverage === "function" ? commonRunCoverage(asset) : null;
+    if (coverage) return { state: coverage.automaticReplacement ? "unknown" : coverage.state,
+      label: coverage.automaticReplacement ? "완료 시각 미기록" : coverage.stateLabel,
+      runtime: coverage.runtime, basis: coverage.basis, intermittent };
     const runView = window.BlowerUnifiedRefresh?.fbheSealRunView(asset, getLatestDataParcRuntimeBasis(asset.tagNumber));
     if (runView) {
       return {
@@ -1683,35 +2060,487 @@
     return `${formatKstDateTimeDisplay(basis.startAt)} → ${formatKstDateTimeDisplay(basis.observedAt)}`;
   }
 
-  function renderAllOverviewCard(asset) {
-    const view = allOverviewOperation(asset);
+  function verifiedRunTransition(asset, basis) {
+    const runtime = asset.runRuntime;
+    const start = Date.parse(basis?.startAt);
+    const observed = Date.parse(basis?.observedAt);
+    const transition = Date.parse(basis?.trailingStateStartedAt);
+    if (runtime?.verified !== true || runtime.source !== 'dataparc' ||
+        observed !== Date.parse(runtime.measuredAt) || !(start < transition && transition < observed)) return null;
+    const date = formatKstDateTimeDisplay(basis.trailingStateStartedAt);
+    if (runtime.state === 'running') return { label: '최근 연속 기동 구간', period: `${date} → ${formatKstDateTimeDisplay(basis.observedAt)}` };
+    if (runtime.state === 'stopped') return { label: '최근 RUN 정지 시각', period: date };
+    return null;
+  }
+
+  function sealPotFirstRunBasis(asset) {
+    const tag = asset?.tagNumber;
+    const basis = asset?.dataParcRuntimeBasis;
+    const origin = Date.parse('2026-05-11T00:00:00+09:00');
+    if (!/^204HHL10AN(?:611|631)$/.test(tag) || asset.blowerType !== 'seal_pot' || asset.cycleStartState !== 'legacy' ||
+        Date.parse(asset.lastReplacementAt) !== origin || Date.parse(basis?.requiredStartAt) !== origin ||
+        !(Date.parse(basis?.startAt) >= origin) || basis?.dataParcTag !== `GSPOGE.ABB_DCS.${tag}XB04` ||
+        asset.runRuntime?.verified !== true || asset.runRuntime.source !== 'dataparc' ||
+        Date.parse(asset.runRuntime.measuredAt) !== Date.parse(basis?.observedAt)) return null;
+    return basis;
+  }
+
+  function sealPotFirstRunPeriod(asset, basis) {
+    if (!basis || basis !== sealPotFirstRunBasis(asset) || basis.coverageComplete !== true) return '';
+    const start = Date.parse(basis.firstRunStartedAt), end = Date.parse(basis.observedAt);
+    if (!(Date.parse(basis.startAt) < start && start < end)) return '';
+    const exactStart = `${formatKstDateTimeDisplay(start)}:${String(new Date(start).getUTCSeconds()).padStart(2, '0')}`;
+    return `${exactStart} → ${formatKstDateTimeDisplay(end)}`;
+  }
+
+  function runCoverageGap(basis) {
+    const required = Date.parse(basis?.requiredStartAt), measured = Date.parse(basis?.startAt);
+    return basis?.coverageComplete === false && required < measured
+      ? `등록 기준과 조회 시작 사이 ${formatKstDateTimeDisplay(basis.requiredStartAt)} → ${formatKstDateTimeDisplay(basis.startAt)} 미조회`
+      : '';
+  }
+
+  function stopMaintenanceText(asset) {
+    const note = asset.stopMaintenance;
+    const action = note?.kind === 'oil_fill_pipe' ? '오일 주입구 연결 파이프 교체'
+      : note?.kind === 'oil_change' ? '오일 교체 완료' : '';
+    return action && asset.runRuntime?.state === 'stopped' && /^\d{4}-\d{2}-\d{2}$/.test(note.workDate)
+      ? `${note.workDate.slice(5).replace('-', '/')} 업무일지 · ${action} · V-Belt 누적 유지` : '';
+  }
+
+  function compactRunCoverageStatus(coverage) {
+    if (!coverage) return null;
+    if (coverage.rolePriority) return { key: coverage.rolePriority.key, label: coverage.rolePriority.label };
+    if (coverage.completionClockConflict) return { key: "completion-time-conflict", label: "교체 시각 불일치" };
+    if (coverage.replacementClockConfirmed) return { key: "leading-gap", label: "누적 구간 확인" };
+    if (coverage.rangeTracking || coverage.automaticReplacement) return { key: "completion-time-missing", label: "완료 시각 미기록" };
+    if (coverage.sourceReview || coverage.registeredRuntimeRange) return { key: "replacement-basis-review", label: "교체 기준 확인" };
+    return { key: "coverage-gap", label: "누적 구간 확인" };
+  }
+
+  // The overview shares one presentation assessment for its values, review
+  // filters and counts. It never changes the saved runtime or its receipt.
+  function overviewManualTimestamp(asset) {
+    const evidence = asset.runtimeCoverageEvidence;
+    if (evidence?.version !== 1 && asset.runRuntime?.verified === true && asset.runRuntime.source === "manual" &&
+        Number.isFinite(Date.parse(asset.runRuntime.measuredAt || ""))) return asset.runRuntime.measuredAt;
+    const stored = asset.cycleElapsedHours ?? asset.runtimeHours;
+    const ownerAt = asset.runRuntime?.measuredAt || asset.runtimeMeasuredAt || asset.cycleRuntimeAnchorAt;
+    return evidence?.version === 1 && evidence.source === "manual" && evidence.measurementVerified === true &&
+      stored !== null && stored !== undefined && typeof stored !== "boolean" &&
+      !(typeof stored === "string" && !stored.trim()) && typeof evidence.hours === "number" &&
+      Number.isFinite(Number(stored)) && Math.abs(evidence.hours - Number(stored)) <= 0.000001 &&
+      Number.isFinite(Date.parse(evidence.observedAt || "")) && Date.parse(evidence.observedAt) === Date.parse(ownerAt || "")
+      ? evidence.observedAt : "";
+  }
+
+  function allOverviewRuntimeAssessment(asset, view = allOverviewOperation(asset), referenceObservedAt = null) {
+    const assessor = window.BlowerRuntimeAssessment;
+    if (!assessor?.assess) return null;
+    const coverage = commonRunCoverage(asset);
+    const basis = asset.dataParcRuntimeBasis || view.basis;
+    const manualAt = overviewManualTimestamp(asset);
+    const manual = Boolean(manualAt);
+    const rawHours = manual ? asset.cycleElapsedHours ?? asset.runtimeHours
+      : coverage ? coverage.hours : asset.cycleElapsedHours ?? asset.runtimeHours;
+    const hours = rawHours === null || rawHours === undefined || typeof rawHours === "boolean" ||
+      typeof rawHours === "string" && !rawHours.trim() ? null
+      : Number.isFinite(Number(rawHours)) && Number(rawHours) >= 0 ? Number(rawHours) : null;
+    const evidence = asset.runtimeCoverageEvidence;
+    const ownerAt = asset.runRuntime?.measuredAt || asset.runtimeMeasuredAt || asset.cycleRuntimeAnchorAt;
+    const linkedEvidence = evidence?.version === 1 && evidence.source === "dataparc" &&
+      evidence.measurementVerified === true && hours !== null && typeof evidence.hours === "number" &&
+      Math.abs(evidence.hours - hours) <= 0.000001 && typeof evidence.requestId === "string" &&
+      evidence.requestId.length > 0 && evidence.requestId === basis?.requestId &&
+      Number.isFinite(Date.parse(evidence.observedAt || "")) &&
+      Date.parse(evidence.observedAt) === Date.parse(basis?.observedAt || "") &&
+      (!ownerAt || Date.parse(evidence.observedAt) === Date.parse(ownerAt)) &&
+      (!asset.runRuntime || asset.runRuntime.verified === true && asset.runRuntime.source === "dataparc");
+    const measuredBasis = linkedEvidence ? evidence : view.basis;
+    let review = compactRunCoverageStatus(coverage);
+    const explicitReview = Boolean(coverage?.sourceReview || coverage?.rolePriority || coverage?.completionClockConflict ||
+      coverage?.automaticReplacement || coverage?.rangeTracking || coverage?.registeredRuntimeRange);
+    if (linkedEvidence && review?.key === "coverage-gap" && !explicitReview &&
+        evidence.wholeCycleVerified === true) review = null;
+    else if (linkedEvidence && review?.key === "coverage-gap" && evidence.coverageComplete === true &&
+        evidence.missingLeadingSeconds === 0 && evidence.cycleBasisConfirmed !== true) {
+      review = { key: "replacement-basis-review", label: "교체 기준 확인" };
+    }
+    // An independent Limestone RUN ledger does not certify the old belt
+    // checkpoint. Keep that physical-basis review even on an older API that
+    // supplies dates without canonical coverage evidence, or after a manual
+    // correction that establishes only a value, not a replacement boundary.
+    if (!review && isLimestoneDisputedAsset(asset) && !(window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset))) {
+      review = { key: "replacement-basis-review", label: "교체 기준 확인" };
+    }
+    const pending = asset.replacementAutoCycle?.requiresRunRefresh === true || hours === null ||
+      asset.measurementRequired === true && asset.runRuntime?.verified !== true;
+    // A canonical rejection must not be promoted again by legacy date-only or
+    // family-specific fallback projections. Those fallbacks serve older APIs.
+    const measured = !manual && (linkedEvidence || evidence?.version !== 1 &&
+      (asset.runRuntime?.verified === true && asset.runRuntime.source === "dataparc" ||
+        !review && !pending && isDataParcRuntimeAsset(asset) && measuredBasis?.startAt && measuredBasis?.observedAt));
+    const canManage = hasAuthenticatedWriteAccess() && !isMobileMonitoringView() &&
+      !state.busy && !state.unifiedRefreshBusy && !state.dataparcRuntimeBusy && !state.backfillRunning;
+    let action = { key: "history", label: "근거 보기", available: true };
+    if (canManage) {
+      const firstRun = sealPotFirstRunBasis(asset);
+      if (review?.key === "role-priority-run-rebuild" && rolePriorityRecoveryProof(asset)) {
+        action = { key: "selected_basis_recovery", label: "선택 기준으로 다시 계산", available: true };
+      } else if (review && firstRun && !sealPotFirstRunPeriod(asset, firstRun)) {
+        action = { key: "seal_pot_first_run", label: "실제 기동 기준 확인", available: true };
+      } else if (review && confirmedGapRecoveryProof(asset)) {
+        action = { key: "confirmed_gap_recovery", label: "누락 구간 보완", available: true };
+      } else if (review?.key === "replacement-basis-review" && asset.blowerType === "limestone" &&
+          LIMESTONE_DISPUTED_RUN_TAGS.has(asset.tagNumber)) {
+        action = { key: "limestone_basis_confirm", label: "교체 기준 확인", available: true };
+      } else if (pending && asset.lastReplacementAt && isDataParcRuntimeAsset(asset)) {
+        action = { key: "runtime_query", label: "조회 기준 확인", available: true };
+      }
+    }
+    const trackedRun = manual ? null : verifiedLimestoneRunDisplay(asset);
+    return assessor.assess({
+      tagNumber: asset.tagNumber, enabled: asset.enabled, hours,
+      provenance: manual ? "manual" : measured ? "measured" : hours !== null ? "retained" : "unknown",
+      pending, wholeCycleVerified: linkedEvidence && evidence.wholeCycleVerified === true,
+      durationEquivalent: linkedEvidence && Boolean((window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset) || (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset))) || (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset))),
+      coverage: manual ? { complete: null, startAt: null, observedAt: null, requiredStartAt: null, missingLeadingSeconds: null } : {
+        complete: linkedEvidence ? evidence.coverageComplete : measuredBasis?.coverageComplete,
+        startAt: measuredBasis?.startAt, observedAt: measuredBasis?.observedAt,
+        requiredStartAt: measuredBasis?.requiredStartAt,
+        missingLeadingSeconds: linkedEvidence ? evidence.missingLeadingSeconds : null
+      },
+      review, action,
+      operation: { state: manual ? asset.runRuntime?.state || asset.cycleRuntimeState : trackedRun?.state || view.state,
+        intermittent: view.intermittent,
+        observedAt: manualAt || trackedRun?.basis?.observedAt || ownerAt || view.basis?.observedAt },
+      referenceObservedAt: referenceObservedAt || allOverviewQueryStats().latest?.observedAt
+    });
+  }
+
+  function overviewSeparateRunObservedAt(assessment) {
+    const operation = assessment?.operation;
+    return assessment?.scope !== "manual" && ["running", "stopped"].includes(operation?.state) &&
+      operation.observedAt && Date.parse(operation.observedAt) !== Date.parse(assessment.coverage?.observedAt || "")
+      ? operation.observedAt : "";
+  }
+
+  function matchesOverviewFilter(asset, assessment, filter = state.overviewFilter || "all", type = state.overviewFilterType || "") {
+    if (type && asset.blowerType !== type) return false;
+    if (!assessment) return true;
+    if (!assessment.enabled) return false;
+    if (filter === "review") return assessment.requiresReview;
+    if (["basis", "range", "measurement"].includes(filter)) return assessment.requiresReview && assessment.reviewGroup === filter;
+    if (filter === "query") return Boolean(window.BlowerResolutionGuide?.currentQueryResult?.(asset, state.unifiedRefreshResults));
+    if (filter === "behind") return assessment.freshness.state === "behind";
+    if (filter === "running" || filter === "stopped") return !assessment.operation.intermittent && assessment.operation.state === filter;
+    if (filter === "intermittent") return assessment.operation.intermittent;
+    if (filter === "deferred") return displaySeverity(asset) === "deferred";
+    if (filter === "alerts") return ["warning", "critical", "overdue"].includes(displaySeverity(asset));
+    return true;
+  }
+
+  function renderRuntimeAssessmentOverviewCard(asset, info) {
+    const { assessment, view, position, replacement, severity, disputedLimestone, transition, maintenance, partialCoverage, preview } = info;
+    const operation = assessment.operation;
+    const operationState = operation.intermittent ? "intermittent" : operation.state;
+    const operationLabel = operation.state === "running" ? "기동중" : operation.state === "stopped" ? "정지중" : "상태 미확인";
+    const completionWindow = window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset);
+    const limestoneFirstRun = (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset));
+    const standbyProof = (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset));
+    const runtimeProof = window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset);
+    const referenceLabel = completionWindow || limestoneFirstRun || standbyProof || runtimeProof ? "교체일" : isInitialStartupBasis(asset) ? "최초 기동" : partialCoverage?.registeredRuntimeRange ? "조회 기준" : "교체 기준";
+    const referenceValue = replacement.split(" · ")[0];
+    const manual = assessment.scope === "manual";
+    const startText = manual ? formatKstDateTimeDisplay(overviewManualTimestamp(asset))
+      : assessment.coverage.startAt ? formatKstDateTimeDisplay(assessment.coverage.startAt) : "조회 전";
+    const observedText = manual ? "직접 입력값" : assessment.coverage.observedAt
+      ? formatKstDateTimeDisplay(assessment.coverage.observedAt) : "조회 전";
+    const behind = assessment.freshness.state === "behind";
+    const resolutionGuide = blowerResolutionGuide(asset, assessment);
+    const queryResult = resolutionGuide?.queryResult;
+    const shortMaintenance = maintenance ? maintenance.replace(/^.*?업무일지 · /, "") : "";
+    const shortTransition = transition ? `${operation.state === "stopped" ? "최근 정지" : "최근 연속 기동"} ${transition.period.split(" → ")[0]}` : "";
+    const note = resolutionGuide?.failure?.title || assessment.reasonLabel ||
+      (runtimeProof || standbyProof || limestoneFirstRun || completionWindow ? "교체 후 누적 검증 완료" : behind ? "다른 설비보다 이전 조회값" : shortMaintenance || shortTransition || "");
+    const separateRunAt = overviewSeparateRunObservedAt(assessment);
+    const previewAt = !manual && preview ? preview.previewObservedAt : "";
+    const separateRunNote = previewAt
+      ? `최근 RUN 확인 ${preview.previewState === "running" ? "기동중" : "정지중"} · ${formatKstDateTimeDisplay(previewAt)} · 누적 미반영`
+      : separateRunAt ? `최근 RUN 확인 ${formatKstDateTimeDisplay(separateRunAt)} · 누적 미반영` : "";
+    const separateRunAttributes = previewAt ? ' data-limestone-run-preview="true"'
+      : ` data-operation-observed-at="${escapeHtml(separateRunAt)}"${disputedLimestone ? ' data-limestone-run-asof="true"' : ''}`;
+    const noteTitle = [resolutionGuide?.failure?.detail, assessment.reasonLabel, maintenance,
+      transition ? `${transition.label} ${transition.period}` : "", separateRunNote].filter(Boolean).join(" · ");
+    const exactPeriod = manual ? `수동 보정 기준시각 ${startText}` : `데이터 조회 기간 ${startText} → ${observedText}`;
+    const runtimeText = assessment.hours === null ? "조회 대기"
+      : `${assessment.hours.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간`;
+    const resolutionAction = queryResult || resolutionGuide?.windowReview ||
+      ["freshness"].includes(resolutionGuide?.kind) || ["seal_registered_range", "append_boundary_full"].includes(resolutionGuide?.recoveryMode);
+    const actionLabel = resolutionAction ? queryResult ? "조회 결과 보기" : resolutionGuide?.kind === "freshness" ? "반영 시각 확인" : "확인 방법"
+      : assessment.nextActionKey === "history" && !assessment.requiresReview ? "이력 보기" : assessment.nextActionLabel;
+    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}${operation.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
+      <button type="button" class="all-overview-card is-assessed" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
+        data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-operation-mode="${operation.intermittent ? "intermittent" : "standard"}"
+        ${disputedLimestone ? 'data-limestone-display="previous-checkpoint"' : ''} aria-label="${escapeHtml(`${position} 상세 이력 보기`)}">
+        <span class="all-overview-card-head">
+          <span class="all-overview-identity"><strong>${escapeHtml(position)}</strong><small>${escapeHtml(asset.tagNumber)}</small></span>
+          <span class="all-overview-status-badges">${operation.intermittent
+            ? '<span class="operation-mode-pill intermittent">간헐운전</span>' : ''}${!operation.intermittent || operation.state === "stopped"
+            ? `<span class="operation-pill ${escapeHtml(operation.state)}">${escapeHtml(operationLabel)}</span>` : ''}</span>
+        </span>
+        <span class="overview-runtime-heading"><small>누적 운전시간</small><span class="overview-runtime-scope" data-scope="${escapeHtml(assessment.scope)}">${escapeHtml(assessment.scopeLabel)}</span></span>
+        <strong class="overview-runtime-value${assessment.scope === "pending" ? " is-pending" : ""}">${escapeHtml(runtimeText)}</strong>
+        <span class="overview-fact-row overview-reference" title="${escapeHtml(`${referenceLabel} ${replacement}`)}"><small>${escapeHtml(referenceLabel)}</small><strong>${escapeHtml(referenceValue)}</strong></span>
+        <span class="overview-query-facts" aria-label="${escapeHtml(exactPeriod)}" title="${escapeHtml(exactPeriod)}">
+          <span class="overview-fact-row"><small>${manual ? "보정 시각" : "조회 시작"}</small><strong>${escapeHtml(startText)}</strong></span>
+          <span class="overview-fact-row" data-freshness="${escapeHtml(assessment.freshness.state)}"><small>${manual ? "입력 방식" : "반영 시각"}</small><strong>${escapeHtml(observedText)}</strong>${behind ? '<em title="다른 설비의 가장 최근 조회 종료시각보다 앞선 값입니다. 조회 실패를 뜻하지 않습니다.">이전</em>' : ""}</span>
+        </span>
+        <span class="overview-card-note"${assessment.requiresReview ? ` data-run-coverage="partial" data-run-basis-status="${escapeHtml(assessment.reasonKey)}"` : ""}${queryResult ? ` data-query-result="${escapeHtml(queryResult.status)}"` : ""} title="${escapeHtml(noteTitle)}">${note ? escapeHtml(note) : '<span aria-hidden="true">&nbsp;</span>'}${separateRunNote ? `<small class="overview-run-asof"${separateRunAttributes}>${escapeHtml(separateRunNote)}</small>` : ""}</span>
+      </button>
+      <div class="overview-card-footer">
+      ${typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : ""}
+      <button type="button" class="overview-next-action" data-asset-action="overview_review" data-tag="${escapeHtml(asset.tagNumber)}" data-overview-next="${escapeHtml(assessment.nextActionKey)}"
+        aria-label="${escapeHtml(`${position} ${actionLabel}`)}"><span>${escapeHtml(actionLabel)}</span><span aria-hidden="true">→</span></button>
+      </div>
+    </article>`;
+  }
+
+  function openOverviewAssessmentAction(tagNumber) {
+    const asset = findAsset(tagNumber);
+    if (!asset) return;
+    const assessment = allOverviewRuntimeAssessment(asset);
+    const guide = blowerResolutionGuide(asset, assessment);
+    if (guide?.queryResult || guide?.windowReview || guide?.kind === "freshness" ||
+        ["seal_registered_range", "append_boundary_full"].includes(guide?.recoveryMode)) { openAssetHistory(tagNumber); return; }
+    if (!assessment || assessment.nextActionKey === "history") { openAssetHistory(tagNumber); return; }
+    // Re-evaluate the existing permission and proof helpers at click time.
+    if (!hasAuthenticatedWriteAccess() || isMobileMonitoringView() || state.busy || state.unifiedRefreshBusy ||
+        state.dataparcRuntimeBusy || state.backfillRunning) { openAssetHistory(tagNumber); return; }
+    if (assessment.nextActionKey === "selected_basis_recovery" && rolePriorityRecoveryProof(asset)) {
+      openDataParcRuntimeDialog(tagNumber, { rolePriority: true });
+      return;
+    }
+    if (assessment.nextActionKey === "confirmed_gap_recovery" && confirmedGapRecoveryProof(asset)) {
+      openDataParcRuntimeDialog(tagNumber, { confirmedGap: true });
+      return;
+    }
+    if (assessment.nextActionKey === "limestone_basis_confirm") { openLimestoneBasisDialog(tagNumber); return; }
+    if (assessment.nextActionKey === "runtime_query") { openDataParcRuntimeDialog(tagNumber); return; }
+    // The first-run workflow starts a query from its explicit history button.
+    // Opening an overview card only opens and focuses that existing workflow.
+    openAssetHistory(tagNumber);
+    if (assessment.nextActionKey === "seal_pot_first_run") {
+      const button = elements.historyCycleSummary.querySelector?.('[data-history-action="seal_pot_first_run"]');
+      button?.scrollIntoView?.({ block: "nearest" });
+      button?.focus?.();
+    }
+  }
+
+  function blowerResolutionGuide(asset, assessment = allOverviewRuntimeAssessment(asset)) {
+    const guide = window.BlowerResolutionGuide;
+    if (!guide?.describe || !asset || !assessment) return null;
+    const now = state.data?.generatedAt || currentServerDate().toISOString();
+    const recovery = window.BlowerUnifiedRefresh?.runtimeRecoveryPlan?.(asset, now) || null;
+    return guide.describe(asset, assessment, { recovery, events: getRawAssetEvents(asset.tagNumber), results: state.unifiedRefreshResults });
+  }
+
+  function blowerResolutionAccess() {
+    if (!hasAuthenticatedWriteAccess()) return { writable: false, message: "조회 전용 화면입니다. 회사 PC에서 로그인한 뒤 전체 최신화를 실행해 주세요." };
+    if (isMobileMonitoringView()) return { writable: false, message: "모바일은 조회 전용입니다. 회사 PC에서 보완 조회를 실행해 주세요." };
+    if (state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning || state.auditRunning)
+      return { writable: false, message: "현재 작업이 끝나면 보완 조회를 실행할 수 있습니다." };
+    return { writable: true, message: "기존 전체 최신화에서 보완 대상과 나머지 설비를 함께 확인합니다." };
+  }
+
+  function blowerResolutionActionAccess(guide) {
+    const access = blowerResolutionAccess();
+    if (!access.writable || !guide || !["refresh", "resume"].includes(guide.action)) return { ...access, writable: false };
+    if (guide.action === "resume") {
+      const rows = state.unifiedRuntimeResume?.createdBatch?.results;
+      const resumable = guide.queryResult?.requestId && Array.isArray(rows) && rows.some(row =>
+        row?.assetTag === guide.tagNumber && row.item?.id === guide.queryResult.requestId);
+      if (!resumable) return { writable: false,
+        message: "현재 탭에 이어 확인할 요청 정보가 없습니다. 원래 조회를 실행한 화면에서 접수된 결과를 확인해 주세요." };
+    }
+    return access;
+  }
+
+  async function runBlowerResolutionRefresh(tagNumber = "") {
+    if (!blowerResolutionAccess().writable) return false;
+    const assets = tagNumber ? [findAsset(tagNumber)] : state.data?.assets || [];
+    // Re-read the current canonical assessment and current plan at click time.
+    // Opening the guide or changing the filter never creates a RUN request.
+    const actionable = assets.some(asset => {
+      if (!asset) return false;
+      const guide = blowerResolutionGuide(asset);
+      return guide && blowerResolutionActionAccess(guide).writable;
+    });
+    if (!actionable) return false;
+    if (elements.historyDialog?.open) elements.historyDialog.close();
+    await refreshAllBlowers();
+    return true;
+  }
+
+  function renderBlowerResolutionCenter(assets, assessments, missingSlots = []) {
+    if (!window.BlowerResolutionGuide?.summarize) return "";
+    const guides = assets.map(asset => blowerResolutionGuide(asset, assessments.get(asset.tagNumber))).filter(Boolean);
+    const summary = window.BlowerResolutionGuide.summarize(guides, missingSlots.length);
+    const access = blowerResolutionAccess();
+    const counts = [["누적 근거 확인", summary.requiresReview], ["최신 반영 확인", summary.latest]]
+      .filter(([, count]) => count > 0).map(([label, count]) => `${label} ${count}대`).join(" · ");
+    const actionGuides = guides.filter(guide => ["refresh", "resume"].includes(guide.action));
+    const actionAccess = actionGuides.map(blowerResolutionActionAccess);
+    const canRun = actionAccess.some(item => item.writable);
+    const actionMessage = access.writable ? actionAccess.find(item => !item.writable)?.message || access.message : access.message;
+    const actionLabel = actionGuides.length && actionGuides.every(guide => guide.action === "resume")
+      ? "조회 결과 다시 확인" : summary.automatic ? "전체 최신화로 보완" : "전체 최신화";
+    const rows = guides.map(guide => `<li class="blower-resolution-row" data-resolution-kind="${escapeHtml(guide.kind)}">
+      <div><strong>${escapeHtml(guide.name)}</strong><small>${escapeHtml(guide.tagNumber)}</small></div>
+      <p><span>${escapeHtml(guide.kindLabel)}</span>${escapeHtml(guide.title)}${guide.queryResult && guide.kind !== "query"
+        ? `<small>${escapeHtml(guide.failure.title)}</small>` : ""}${guide.behind
+        ? `<small>저장된 조회 종료 ${escapeHtml(formatKstDateTimeDisplay(guide.measuredEndAt))}</small>` : ""}</p>
+      <button type="button" class="button" data-resolution-action="open" data-tag="${escapeHtml(guide.tagNumber)}"
+        aria-label="${escapeHtml(`${guide.name} 확인 방법`)}">확인 방법<span aria-hidden="true"> →</span></button>
+    </li>`).join("");
+    const generated = Number.isFinite(Date.parse(state.data?.generatedAt || ""))
+      ? `${formatKstDateTimeDisplay(state.data.generatedAt)}에 불러온 저장값 기준` : "현재 불러온 저장값 기준";
+    return `<section class="blower-resolution-center" aria-label="확인 항목 해결 안내">
+      <button type="button" class="blower-resolution-toggle" data-resolution-action="toggle"
+        aria-expanded="${state.overviewResolutionOpen ? "true" : "false"}" aria-controls="blowerResolutionItems">
+        <strong>확인할 설비 <b>${summary.total}대</b></strong><span>${escapeHtml(counts || "확인할 항목 없음")}</span>
+        <em>${state.overviewResolutionOpen ? "접기" : "확인 방법 보기"}</em>
+      </button>
+      <div id="blowerResolutionItems" class="blower-resolution-items"${state.overviewResolutionOpen ? "" : " hidden"}>
+        <div class="blower-resolution-toolbar"><p>${escapeHtml(generated)}<small>${summary.overlap
+          ? `두 확인사항이 겹치는 ${summary.overlap}대는 한 번만 표시합니다.` : "누적 근거와 최신 반영 상태를 구분해 표시합니다."}</small></p>
+          ${actionGuides.length ? `<button type="button" class="button primary" data-mobile-write data-resolution-action="refresh"${canRun ? "" : " disabled"}>${escapeHtml(actionLabel)}</button>` : ""}</div>
+        ${summary.automatic ? `<p class="blower-resolution-plan">보완 검증 가능 ${summary.automatic}대 · 저장된 검증 결과로 해소 여부를 확인합니다.</p>` : ""}
+        ${summary.failed || summary.waiting ? `<p class="blower-resolution-query-count">${summary.failed ? `최근 조회 미반영 ${summary.failed}대` : ""}${summary.failed && summary.waiting ? " · " : ""}${summary.waiting ? `결과 확인 대기 ${summary.waiting}대` : ""}</p>` : ""}
+        ${actionGuides.length ? `<p class="blower-resolution-access">${escapeHtml(actionMessage)}</p>` : ""}
+        ${rows ? `<ul class="blower-resolution-list">${rows}</ul>` : ""}
+        ${missingSlots.length ? `<p class="blower-resolution-missing">TAG 연결이 필요한 ${missingSlots.length}대는 설비 등록 정보를 확인해 주세요.</p>` : ""}
+        ${summary.total === 0 ? '<p class="blower-resolution-complete">현재 저장된 값에 남아 있는 확인 항목이 없습니다.</p>' : ""}
+      </div>
+    </section>`;
+  }
+
+  function renderBlowerResolutionHistoryGuide(guide) {
+    if (!guide) return "";
+    const access = blowerResolutionActionAccess(guide), source = guide.source;
+    const context = [source.workDate, source.shift, source.role].filter(Boolean).join(" · ");
+    const action = ["refresh", "resume"].includes(guide.action);
+    const actionLabel = guide.action === "resume" ? "조회 결과 다시 확인" : guide.kind === "automatic" ? "전체 최신화로 보완" : "전체 최신화";
+    const result = guide.queryResult, review = guide.windowReview;
+    const stage = { create: "요청 접수", query: "자료 조회", apply: "저장 전 검증" }[result?.failureStage];
+    const queryPeriod = result?.startAt && result?.endAt
+      ? `${formatKstDateTimeDisplay(result.startAt)} → ${formatKstDateTimeDisplay(result.endAt)}` : "";
+    const longSource = source.excerpt.length > 240 || source.excerpt.split(/\r?\n/).length > 3;
+    const quote = !source.excerpt ? '<p>상세 이력과 원래 업무일지에서 작업 내용을 확인해 주세요.</p>'
+      : longSource ? `<details class="blower-resolution-source-quote"><summary>긴 원문 발췌 보기</summary><p>${escapeHtml(source.excerpt)}</p></details>`
+        : `<p>${escapeHtml(source.excerpt)}</p>`;
+    return `<section class="blower-resolution-guide" data-resolution-kind="${escapeHtml(guide.kind)}" aria-label="이 설비의 확인 방법">
+      <header><strong>해결할 항목</strong><span>${escapeHtml(guide.kindLabel)}</span></header>
+      <h4>${escapeHtml(guide.title)}</h4><p>${escapeHtml(guide.detail)}</p>
+      ${result ? `<div class="blower-resolution-result" data-query-result="${escapeHtml(result.status)}">
+        ${guide.kind !== "query" ? `<strong>${escapeHtml(guide.failure.title)}</strong>` : ""}
+        ${result.completedAt ? `<small>조회 결과 시각 ${escapeHtml(formatKstDateTimeDisplay(result.completedAt))}</small>` : ""}
+        ${queryPeriod ? `<small>요청 구간 ${escapeHtml(queryPeriod)}</small>` : ""}
+        <details><summary>조회 오류 정보${stage ? ` · ${escapeHtml(stage)}` : ""}</summary>
+          ${result.errorCode ? `<code>${escapeHtml(result.errorCode)}</code>` : ""}${result.message ? `<p>${escapeHtml(result.message)}</p>` : ""}</details></div>` : ""}
+      ${guide.requiresReview && !["query", "freshness"].includes(guide.kind)
+        ? `<div class="blower-resolution-source"><span>${escapeHtml(source.label)}</span>${context ? `<strong>${escapeHtml(context)}</strong>` : ""}${quote}</div>` : ""}
+      ${review ? `<p class="blower-resolution-query" data-completion-window-review="true">검토한 작업 구간
+        <strong>${escapeHtml(formatKstDateTimeDisplay(review.windowStartAt))} → ${escapeHtml(formatKstDateTimeDisplay(review.windowEndAt))}</strong>
+        ${review.reasonCode === "RUN_OBSERVED" ? `<small>확인된 RUN ${escapeHtml(String(review.runningSeconds))}초</small>` : ""}</p>` : ""}
+      ${guide.behind || result ? `<p class="blower-resolution-last">현재 저장된 조회 종료 <strong>${escapeHtml(formatKstDateTimeDisplay(guide.measuredEndAt))}</strong></p>` : ""}
+      ${guide.queryStartAt ? `<p class="blower-resolution-query">검증 조회 시작 <strong>${escapeHtml(formatKstDateTimeDisplay(guide.queryStartAt))}</strong></p>` : ""}
+      ${guide.steps.length ? `<ol>${guide.steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : ""}
+      <p class="blower-resolution-next">${escapeHtml(guide.nextStep)}</p>
+      ${action ? `<footer><button type="button" class="button primary" data-mobile-write data-history-action="resolution_refresh"${access.writable ? "" : " disabled"}>${escapeHtml(actionLabel)}</button><small>${escapeHtml(access.message)}</small></footer>` : ""}
+    </section>`;
+  }
+
+  function renderCompletionWindowProof(asset) {
+    const proof = window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset);
+    if (!proof) return "";
+    return `<div class="run-history-note completion-window-proof" data-completion-window-proof="true"><strong>교체 후 누적시간 검증 완료</strong>
+      <small>정지 확인 구간 ${escapeHtml(formatKstDateTimeDisplay(proof.windowStartAt))} → ${escapeHtml(formatKstDateTimeDisplay(proof.windowEndAt))}</small>
+      <span>이 구간 내내 정지한 것을 확인해 교체 후 누적시간을 검증했습니다. 실제 교체 완료시각은 미기록입니다.</span></div>`;
+  }
+
+  function renderAllOverviewCard(asset, runtimeAssessment = null) {
+    const partialCoverage = typeof commonRunCoverage === "function" ? commonRunCoverage(asset) : null;
+    const coverageStatus = compactRunCoverageStatus(partialCoverage);
+    const manualRuntime = asset.runRuntime?.verified === true && asset.runRuntime.source === "manual";
+    const automaticReplacement = asset.replacementAutoCycle?.schemaVersion === 3 && !partialCoverage?.rolePriority && !partialCoverage?.registeredRuntimeRange && (asset.replacementAutoCycle.requiresRunRefresh === true ||
+      asset.replacementAutoCycle.clockKnown !== true && asset.replacementAutoCycle.registeredBaseline !== true && !partialCoverage?.rangeTracking);
+    const disputedLimestone = typeof isLimestoneDisputedAsset === 'function' ? isLimestoneDisputedAsset(asset) : asset?.blowerType === 'limestone' && asset.limestoneAutoApply !== true && asset.limestoneBasisConfirmed !== true && typeof LIMESTONE_DISPUTED_RUN_TAGS !== 'undefined' && LIMESTONE_DISPUTED_RUN_TAGS.has(String(asset.tagNumber || ''));
+    const trackedRun = verifiedLimestoneRunDisplay(asset);
+    const underlyingView = allOverviewOperation(asset);
+    // Only the current RUN state is from the latest ledger. The large number and
+    // displayed period must BOTH remain from the same previous V-Belt checkpoint.
+    const view = trackedRun ? { ...underlyingView, state: trackedRun.state,
+      label: trackedRun.stateLabel } : underlyingView;
+    const transition = typeof verifiedRunTransition === 'function' ? verifiedRunTransition(asset, view.basis) : null;
+    const firstRunPeriod = typeof sealPotFirstRunPeriod === 'function' ? sealPotFirstRunPeriod(asset, view.basis) : '';
+    const gap = typeof runCoverageGap === 'function' ? runCoverageGap(partialCoverage?.basis) : '';
+    const maintenance = typeof stopMaintenanceText === 'function' ? stopMaintenanceText(asset) : '';
     const severity = displaySeverity(asset);
     const position = formatCardPosition(asset);
     const replacement = asset.lastReplacementAt && !isAssetAwaitingBackfill(asset)
-      ? formatDate(asset.lastReplacementAt) : "미확인";
+      ? automaticReplacement
+        ? replacementAutoDateText(asset) : cycleReferenceDisplay(asset) : "미확인";
     const intermittentInstantState = view.intermittent && ["running", "stopped"].includes(view.state);
     const overviewOperationState = intermittentInstantState ? "intermittent" : view.state;
     const showOperationStateBadge = !intermittentInstantState;
-    return `
+    const preview = state.limestoneRunPreviews?.[asset.tagNumber];
+    // V3-K UI: latest observed RUN time is informative only. It must never
+    // replace or extend the prior verified whole-cycle cumulative checkpoint.
+    const latestRunAsOf = disputedLimestone && trackedRun
+      ? `<small class="limestone-run-asof" data-limestone-run-asof="true" title="최근 RUN 신호의 별도 검증 종료시각입니다. 이전 누적시간·교체 기준 및 기존 측정 범위는 갱신되지 않았습니다.">최근 RUN 확인 ${escapeHtml(formatKstDateTimeDisplay(trackedRun.basis.observedAt))} · 누적 미반영</small>`
+      : '';
+    // Never draw a second counter under the compact overview card.
+    const trackingLine = '';
+    const previewLine = disputedLimestone && !trackedRun && preview?.previewOnly === true && ['running','stopped'].includes(preview.previewState)
+      ? `<span class="all-overview-query-period" data-limestone-run-preview="true"><small>최근 RUN 확인 (누적 미반영)</small><strong>${escapeHtml(preview.previewState === 'running' ? 'RUN=1 · 기동' : 'RUN=0 · 정지')} · ${escapeHtml(formatKstDateTimeDisplay(preview.previewObservedAt))} · 구간 ${escapeHtml(Number(preview.previewHours).toFixed(1))}h</strong></span>`
+      : '';
+    const assessment = runtimeAssessment || allOverviewRuntimeAssessment(asset, view);
+    if (assessment) return renderRuntimeAssessmentOverviewCard(asset, {
+      assessment, view, position, replacement, severity, disputedLimestone, transition, maintenance, partialCoverage,
+      preview: disputedLimestone && !trackedRun && preview?.previewOnly === true &&
+        ["running", "stopped"].includes(preview.previewState) && typeof preview.previewObservedAt === "string" &&
+        /(?:Z|[+-]\d{2}:\d{2})$/.test(preview.previewObservedAt) && Number.isFinite(Date.parse(preview.previewObservedAt))
+        ? preview : null
+    });
+    const checkCard = typeof mechanicalCheckCard === "function" ? mechanicalCheckCard(asset, true) : "";
+    return `<article class="all-overview-card-shell${view.state === "stopped" ? " is-stopped" : ""}${view.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}">
       <button type="button" class="all-overview-card" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
-        data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"
+        data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(overviewOperationState)}" data-operation-mode="${view.intermittent ? "intermittent" : "standard"}"${disputedLimestone ? ' data-limestone-display="previous-checkpoint"' : ''}
         aria-label="${escapeHtml(`${position} 이력 보기`)}">
         <span class="all-overview-card-head">
-          <span class="all-overview-identity"><strong>${escapeHtml(position)}</strong><small>${escapeHtml(asset.tagNumber)}</small></span>
+          <span class="all-overview-identity"><strong>${escapeHtml(position)}</strong><small>${escapeHtml(asset.tagNumber)}</small>${asset.limestoneAutoApply === true && asset.limestoneBasisReviewRequired === true ? '<small data-limestone-saved-basis="true" title="현재 저장된 교체 기준부터 실제 RUN을 계산합니다. 실제 교체 완료시각이 새로 확정된 것은 아닙니다.">저장된 교체 기준으로 계산</small>' : ''}${disputedLimestone ? '<small title="표시된 큰 숫자는 이전 저장 누적값이며, 최신 RUN 추적 누적과 합산하지 않았습니다. 정확한 V-Belt 교체시각 확인 후 재산정이 필요합니다.">이전 저장값 · 교체 기준 확인 필요</small>' : asset.limestoneSignalCandidate && !asset.dataParcRuntimeBasis ? `<small title="${escapeHtml(asset.limestoneSignalCandidate)} / RUN=1·0 신호 실측 확인 전">RUN 신호 확인 대기</small>` : ""}${latestRunAsOf}</span>
           <span class="all-overview-status-badges">
             ${view.intermittent ? '<span class="operation-mode-pill intermittent">간헐운전</span>' : ''}
             ${showOperationStateBadge ? `<span class="operation-pill ${escapeHtml(view.state)}">${escapeHtml(view.label)}</span>` : ''}
           </span>
         </span>
         <span class="all-overview-metrics">
-          <span><small>누적 기동시간</small><strong>${escapeHtml(view.runtime)}</strong></span>
-          <span><small>최근 V-Belt 교체</small><strong>${escapeHtml(replacement)}</strong></span>
+          <span><small>${manualRuntime ? '수동 보정 누적' : partialCoverage?.rangeTracking ? '확인 구간 RUN 누적' : automaticReplacement ? asset.replacementAutoCycle.requiresRunRefresh === true ? '교체 자동반영' : '확인 구간 누적' : partialCoverage ? partialCoverage.automaticReplacement || partialCoverage.sourceReview || partialCoverage.registeredRuntimeRange ? '확인 구간 누적' : '일부 기간 RUN 누적' : disputedLimestone ? '이전 저장 누적' : '누적 기동시간'}</small><strong>${escapeHtml(view.runtime)}</strong></span>
+          <span><small>${partialCoverage?.rolePriority ? '상위 보직 교체 기준' : partialCoverage?.replacementClockConfirmed ? '최근 V-Belt 교체' : partialCoverage?.registeredRuntimeRange ? 'RUN 조회기준' : automaticReplacement ? '교체 자동반영' : partialCoverage?.rangeTracking ? '교체일' : partialCoverage?.sourceReview ? '등록기준' : escapeHtml(cycleReferenceLabel(asset))}</small><strong>${escapeHtml(replacement)}</strong></span>
         </span>
         <span class="all-overview-query-period">
-          <small>데이터 조회 기간</small>
-          <strong>${escapeHtml(allOverviewBasisText(view.basis))}</strong>
+          <small>${manualRuntime ? "수동 보정 기준시각" : firstRunPeriod ? "RUN 누적 기간" : transition ? "V-Belt 누적 조회 기간" : "데이터 조회 기간"}</small>
+          <strong>${escapeHtml(manualRuntime ? formatKstDateTimeDisplay(asset.runRuntime.measuredAt) : firstRunPeriod || allOverviewBasisText(view.basis))}</strong>
         </span>
-      </button>`;
+        ${transition ? `<span class="all-overview-query-period" data-run-transition="true"><small>${escapeHtml(transition.label)}</small><strong>${escapeHtml(transition.period)}</strong></span>` : ""}
+        ${maintenance ? `<span class="all-overview-query-period" data-stop-maintenance="true"><strong>${escapeHtml(maintenance)}</strong></span>` : ""}
+        ${coverageStatus ? `<span class="all-overview-query-period" data-run-coverage="partial" data-run-basis-status="${escapeHtml(coverageStatus.key)}" title="${escapeHtml([partialCoverage.warning, gap].filter(Boolean).join(' · '))}"><strong>${escapeHtml(coverageStatus.label)}</strong></span>` : ""}
+        ${trackingLine}
+        ${previewLine}
+      </button>
+      <div class="overview-card-footer">${checkCard}<button type="button" class="overview-next-action" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}" aria-label="${escapeHtml(`${position} 이력 보기`)}"><span>이력 보기</span><span aria-hidden="true">→</span></button></div>
+    </article>`;
   }
 
   function renderAllOverviewMissingCard(slot) {
@@ -1727,26 +2556,60 @@
   }
 
   function renderAllOverviewDashboard(assets, missingSlots) {
-    const filteredAssets = assets.filter(asset => state.statusFilter === "all" || displaySeverity(asset) === state.statusFilter);
-    const filteredMissing = ["all", "unknown"].includes(state.statusFilter) ? missingSlots : [];
+    const assessmentEnabled = Boolean(window.BlowerRuntimeAssessment?.assess);
+    if (assessmentEnabled) assets = assets.filter(asset => asset.enabled !== false && asset.enabled !== 0);
+    const referenceObservedAt = assessmentEnabled ? allOverviewQueryStats().latest?.observedAt : null;
+    const assessments = new Map(assessmentEnabled ? assets.map(asset =>
+      [asset.tagNumber, allOverviewRuntimeAssessment(asset, allOverviewOperation(asset), referenceObservedAt)]) : []);
+    const filteredAssets = assets.filter(asset => (state.statusFilter === "all" || displaySeverity(asset) === state.statusFilter) &&
+      (!assessmentEnabled || matchesOverviewFilter(asset, assessments.get(asset.tagNumber))));
+    const filteredMissing = ["all", "unknown"].includes(state.statusFilter) &&
+      (!assessmentEnabled || ["all", "review", "measurement"].includes(state.overviewFilter || "all"))
+      ? missingSlots.filter(slot => !assessmentEnabled || !state.overviewFilterType || slot.blowerType === state.overviewFilterType) : [];
     const types = state.data?.types || [];
     const operationViews = assets.map(allOverviewOperation);
     // Intermittent organic/manure Blowers have their own operating-mode bucket.
     // Their instantaneous RUN 1/0 end-state must not appear as a dashboard 기동중/정지중 status.
     const running = operationViews.filter(view => !view.intermittent && view.state === "running").length;
     const stopped = operationViews.filter(view => !view.intermittent && view.state === "stopped").length;
-    const needsCheck = operationViews.filter(view => ["unknown", "unconfirmed", "startup_pending"].includes(view.state)).length + missingSlots.length;
+    const needsCheck = assets.filter((asset, index) =>
+      (typeof commonRunCoverage === "function" && commonRunCoverage(asset)) ||
+      ["unknown", "unconfirmed", "startup_pending"].includes(operationViews[index].state)
+    ).length + missingSlots.length;
     const intermittentCount = assets.filter(asset => asset.blowerType === "organic_fuel" || asset.assetGroup === "manure").length;
     const replacementAlerts = assets.filter(asset => ["warning", "critical", "overdue"].includes(displaySeverity(asset))).length;
-    const summary = `
+    const deferredCount = assets.filter(asset => displaySeverity(asset) === "deferred").length;
+    let summary = `
       <section class="all-overview-summary" aria-label="전체 Blower 요약">
         <div><span>전체</span><strong>${(assets.length + missingSlots.length).toLocaleString("ko-KR")}대</strong></div>
         <div><span>현재 기동</span><strong>${running.toLocaleString("ko-KR")}대</strong></div>
         <div><span>현재 정지</span><strong>${stopped.toLocaleString("ko-KR")}대</strong></div>
         <div title="유기성 고형연료 및 축분 Blower처럼 운전 특성상 기동·정지를 반복하는 설비입니다. 간헐운전 대상은 현재 기동/정지 표시와 집계에서 제외합니다."><span>간헐운전 대상</span><strong>${intermittentCount.toLocaleString("ko-KR")}대</strong></div>
         <div><span>확인 필요</span><strong>${needsCheck.toLocaleString("ko-KR")}대</strong></div>
-        <div><span>교체 알림</span><strong>${replacementAlerts.toLocaleString("ko-KR")}대</strong></div>
+        <div><span>교체 알림</span><strong>${replacementAlerts.toLocaleString("ko-KR")}대</strong>${deferredCount ? `<small>교체 유예 ${deferredCount}대</small>` : ""}</div>
       </section>`;
+    if (assessmentEnabled) {
+      const counts = window.BlowerRuntimeAssessment.summarize([...assessments.values()]);
+      const queryCount = assets.filter(asset => window.BlowerResolutionGuide?.currentQueryResult?.(asset, state.unifiedRefreshResults)).length;
+      const filter = state.overviewFilter || "all";
+      const summaryButton = (key, label, count, title = "") => `<button type="button" class="overview-count-filter${filter === key && !state.overviewFilterType ? " is-active" : ""}"
+        data-overview-filter="${escapeHtml(key)}" aria-pressed="${filter === key && !state.overviewFilterType ? "true" : "false"}"${title ? ` title="${escapeHtml(title)}"` : ""}><span>${escapeHtml(label)}</span><strong>${count.toLocaleString("ko-KR")}대</strong></button>`;
+      const reviewButtons = [["deferred", "교체 유예", deferredCount], ["basis", "교체 기준", counts.basisReview], ["range", "조회 구간", counts.rangeReview],
+        ["measurement", "조회 필요", counts.measurementReview + missingSlots.length], ["query", "조회 결과 확인", queryCount],
+        ["behind", "조회 시각 차이", counts.behind]]
+        .filter(([key, , count]) => count > 0 || filter === key)
+        .map(([key, label, count]) => `<button type="button" class="overview-review-filter${filter === key && !state.overviewFilterType ? " is-active" : ""}" data-overview-filter="${key}" aria-pressed="${filter === key && !state.overviewFilterType ? "true" : "false"}">${label}<strong>${count}대</strong></button>`).join("");
+      const filteredNote = filter !== "all" || state.overviewFilterType
+        ? `<span class="overview-filter-result">${filteredAssets.length + filteredMissing.length} / ${assets.length + missingSlots.length}대 표시</span>` : "";
+      summary = `<section class="all-overview-summary is-assessed" aria-label="전체 Blower 요약 및 필터">
+        ${summaryButton("all", "전체", counts.total + missingSlots.length)}
+        ${summaryButton("running", "기동", counts.running, "각 카드의 RUN 확인 시각 기준입니다.")}
+        ${summaryButton("stopped", "정지", counts.stopped, "각 카드의 RUN 확인 시각 기준입니다.")}
+        ${summaryButton("intermittent", "간헐운전", counts.intermittent, "유기성·축분 Blower의 운전 특성입니다. 기동·정지 집계와 구분합니다.")}
+        ${summaryButton("review", "확인 필요", counts.requiresReview + missingSlots.length, "교체 기준·조회 구간·측정 근거를 확인할 설비입니다. 조회 시각 차이는 별도로 표시합니다.")}
+        ${summaryButton("alerts", "교체 알림", replacementAlerts)}
+      </section><div class="overview-assessment-context"><div class="overview-review-filters">${reviewButtons}${filteredNote}</div><small>누적 반영 시각과 RUN 확인 시각이 다르면 카드에 따로 표시합니다.</small></div>`;
+    }
     const unitGroupMeta = (item, blowerType) => {
       const groupKey = String(item?.assetGroup || item?.groupKey || "").trim().toLowerCase();
       const unitNo = String(item?.unitNo || "").trim().toLowerCase();
@@ -1789,25 +2652,30 @@
               </header>
               <div class="all-overview-unit-card-grid" data-card-count="${cardCountClass}">
                 ${entries.map(entry => entry.kind === "asset"
-                  ? renderAllOverviewCard(entry.item)
+                  ? renderAllOverviewCard(entry.item, assessments.get(entry.item.tagNumber))
                   : renderAllOverviewMissingCard(entry.item)).join("")}
               </div>
             </section>`;
         }).join("");
 
+      const typeReviewCount = assessmentEnabled ? assets.filter(asset => asset.blowerType === type.key && assessments.get(asset.tagNumber)?.requiresReview).length
+        + missingSlots.filter(slot => slot.blowerType === type.key).length : 0;
+      const typeReviewButton = typeReviewCount ? `<button type="button" class="overview-group-review" data-overview-filter="review" data-overview-filter-type="${escapeHtml(type.key)}">확인 ${typeReviewCount}대</button>` : "";
       return `
         <section class="all-overview-group" data-overview-type="${escapeHtml(type.key)}">
-          <header><h3>${escapeHtml(type.label)}</h3><span>${total.toLocaleString("ko-KR")}대</span></header>
+          <header><h3>${escapeHtml(type.label)}</h3><span class="overview-group-count">${typeReviewButton}<span>${total.toLocaleString("ko-KR")}대</span></span></header>
           <div class="all-overview-unit-layout" data-unit-count="${unitGroups.size}">
             ${unitPanels}
           </div>
         </section>`;
     }).join("");
-    return `<div class="all-overview-dashboard">${summary}${groups || '<div class="empty-state compact">선택한 상태의 Blower가 없습니다.</div>'}</div>`;
+    const resolutionCenter = assessmentEnabled ? renderBlowerResolutionCenter(assets, assessments, missingSlots) : "";
+    return `<div class="all-overview-dashboard${assessmentEnabled ? " has-runtime-assessment" : ""}">${summary}${resolutionCenter}${groups || '<div class="empty-state compact">선택한 상태의 Blower가 없습니다.</div>'}</div>`;
   }
 
   function allOverviewQueryStats() {
     const rows = (state.data?.assets || []).map(asset => {
+      if (window.BlowerRuntimeAssessment && (asset.enabled === false || asset.enabled === 0 || overviewManualTimestamp(asset))) return null;
       const basis = getLatestDataParcRuntimeBasis(asset.tagNumber);
       const observedAt = String(basis?.observedAt || "").trim();
       const observedTime = Date.parse(observedAt);
@@ -1816,9 +2684,360 @@
     rows.sort((left, right) => left.observedTime - right.observedTime);
     return {
       queriedCount: rows.length,
+      latestCount: rows.length ? rows.filter(row => row.observedTime === rows[rows.length - 1].observedTime).length : 0,
       latest: rows[rows.length - 1] || null,
       oldest: rows[0] || null
     };
+  }
+
+  /* BLOWER_QUERY_FEEDBACK_V1: one stable viewport status, details kept out of layout. */
+  // Only accepted request IDs and their original cycle snapshots are retained.
+  // No session token or runtime result is written to sessionStorage.
+  function saveUnifiedRuntimeResume(value) {
+    state.unifiedRuntimeResume = value;
+    state.unifiedRuntimeResumeOwner = value ? getSessionToken() : "";
+    try {
+      const key = "gsShiftLog.blowerRuntimeResume.v4";
+      const owner = String(state.data?.user?.employeeNo || "");
+      if (!value) window.sessionStorage?.removeItem(key);
+      else if (owner) window.sessionStorage?.setItem(key, JSON.stringify({ owner, checkpoint: value }));
+    } catch (_) { /* The current tab can still resume if storage is unavailable. */ }
+    if (elements.unifiedRefreshResume) elements.unifiedRefreshResume.hidden = !value;
+  }
+  function restoreUnifiedRuntimeResume() {
+    const token = getSessionToken();
+    if (state.unifiedRuntimeResume && state.unifiedRuntimeResumeOwner === token) return;
+    state.unifiedRuntimeResume = null;
+    state.unifiedRuntimeResumeOwner = "";
+    try {
+      const raw = window.sessionStorage?.getItem("gsShiftLog.blowerRuntimeResume.v4");
+      if (!raw || raw.length > 131072 || !hasAuthenticatedWriteAccess()) return;
+      const saved = JSON.parse(raw), value = saved?.checkpoint;
+      const owner = String(state.data?.user?.employeeNo || "");
+      if (!owner || saved.owner !== owner || value?.version !== 1 || !Array.isArray(value.tasks) ||
+          !value.tasks.length || value.tasks.length > 27 || !Array.isArray(value.createdBatch?.results) ||
+          value.createdBatch.results.length !== value.tasks.length ||
+          value.tasks.some(task => !task?.snapshot?.tagNumber || !task.asset?.displayName)) return;
+      // A stored success is never trusted: reread server status and use the
+      // server's idempotent apply operation for every accepted request.
+      saveUnifiedRuntimeResume({ ...value, outcomes: [] });
+    } catch (_) {}
+  }
+  let unifiedFeedbackTimer = null;
+  let unifiedFeedbackStartedAt = 0;
+  function unifiedRefreshPhaseLabel(phase) {
+    if (phase === "업무일지") return "교체 이력을 확인하고 있습니다";
+    if (phase === "조회 계획") return "조회 기준을 확인하고 있습니다";
+    if (phase === "DataPARC 일괄 조회") return "운전시간을 조회하고 있습니다";
+    if (phase === "결과 확인") return "조회 결과를 확인하고 있습니다";
+    return "필요한 자료를 준비하고 있습니다";
+  }
+  function setUnifiedRefreshPhase(phase) {
+    state.unifiedRefreshPhase = phase;
+    if (elements.blowerQueryProgress) elements.blowerQueryProgress.hidden = phase !== "업무일지";
+    const label = unifiedRefreshPhaseLabel(phase);
+    if (elements.blowerQueryPhase && elements.blowerQueryPhase.textContent !== label) elements.blowerQueryPhase.textContent = label;
+    if (typeof renderInlineRefreshStatus === 'function') renderInlineRefreshStatus();
+  }
+  function renderUnifiedLogProgress(value) {
+    state.unifiedRefreshLogCounts = {
+      replacement: Math.max(0, Math.floor(Number(value?.scannedReplacementLogs) || 0)),
+      operation: Math.max(0, Math.floor(Number(value?.scannedOperationLogs) || 0))
+    };
+    if (typeof renderInlineRefreshStatus === 'function') renderInlineRefreshStatus();
+    if (!elements.blowerQueryProgress) return;
+    const count = key => Math.max(0, Math.floor(Number(value?.[key]) || 0)).toLocaleString("ko-KR");
+    elements.blowerQueryProgress.textContent = `교체 ${count("scannedReplacementLogs")}건 · 운전 ${count("scannedOperationLogs")}건 확인`;
+  }
+  function inlineRefreshResults() {
+    const byTag = new Map();
+    for (const item of state.unifiedRefreshResults || []) {
+      if (item && typeof item.tagNumber === 'string' && item.tagNumber &&
+          ['complete', 'failed', 'waiting', 'skipped'].includes(item.status)) byTag.set(item.tagNumber, item);
+    }
+    return [...byTag.values()];
+  }
+  function inlineRefreshKeptResult(result) {
+    if (result?.recoveryMode === 'completion_window_zero') return false;
+    if (result?.unchanged === true) return true;
+    let replayed = false, applied = false;
+    for (const item of Object.values(state.unifiedRefreshAppliedRequests || {})) {
+      if (!item || item.previewOnly || item.certificateOnly || item.tagNumber !== result?.tagNumber) continue;
+      replayed = replayed || item.replayed === true;
+      applied = applied || item.applied === true;
+    }
+    return replayed && !applied;
+  }
+  function inlineRefreshApplied() {
+    const byTag = new Map();
+    for (const item of Object.values(state.unifiedRefreshAppliedRequests || {})) {
+      if (!item || item.previewOnly || item.certificateOnly || !item.tagNumber) continue;
+      const prior = byTag.get(item.tagNumber);
+      byTag.set(item.tagNumber, { ...item, applied: item.applied === true || prior?.applied === true });
+    }
+    return [...byTag.values()].filter(item => item.applied === true).length;
+  }
+  function renderInlineRefreshStatus() {
+    const host = elements.overviewRefreshInlineStatus;
+    if (!host) return;
+    host.hidden = false;
+    const results = inlineRefreshResults();
+    const target = Math.max(0, Math.floor(Number(state.unifiedRefreshProgressTarget) || 0));
+    const applied = inlineRefreshApplied();
+    const outcome = state.unifiedRefreshInlineOutcome || (state.unifiedRefreshBusy ? 'running' : 'idle');
+    const running = state.unifiedRefreshBusy && outcome === 'running';
+    let visual = running ? 'running' : outcome;
+    let label = '조회 대기', count = '';
+    const counts = {
+      applied: results.filter(item => item.status === 'complete' && !inlineRefreshKeptResult(item) && !item.previewOnly && item.recoveryMode !== 'completion_window_zero').length,
+      kept: results.filter(item => item.status === 'complete' && inlineRefreshKeptResult(item) && !item.previewOnly).length,
+      preview: results.filter(item => item.status === 'complete' && item.previewOnly).length,
+      certificate: results.filter(item => item.status === 'complete' && item.recoveryMode === 'completion_window_zero').length,
+      waiting: results.filter(item => item.status === 'waiting').length,
+      failed: results.filter(item => item.status === 'failed').length,
+      skipped: results.filter(item => item.status === 'skipped').length
+    };
+    const missing = Math.max(0, target - results.length);
+    if (running) {
+      label = { '업무일지': '교체 이력 확인 중', '조회 계획': '조회 기준 확인 중',
+        'DataPARC 일괄 조회': '운전시간 조회 중', '결과 확인': '결과 확인 중' }[state.unifiedRefreshPhase] || '조회 준비 중';
+      // Batch calculations often finish together. A live denominator or zero
+      // counter looks stalled even when the worker is active; show phase/time
+      // only, and retain observations for the terminal factual result below.
+      count = '';
+    } else if (outcome !== 'idle' && state.unifiedRefreshRuntimePlanned === false) {
+      // No runtime plan exists yet: these assets have not failed a RUN query.
+      // Show source-analysis progress rather than inventing 27 missing results.
+      label = state.unifiedRefreshPhase === '조회 계획' ? '조회 기준 확인 중단'
+        : visual === 'failed' ? '교체 원문 확인 중단' : '교체 원문 확인 대기';
+      const scanned = Math.max(0, Number(state.unifiedRefreshLogCounts?.replacement) ||
+        Number(state.unifiedLogResume?.totals?.scannedReplacementLogs) || 0);
+      count = `교체 원문 ${scanned.toLocaleString('ko-KR')}건 확인 · RUN 요청 전`;
+    } else if (outcome !== 'idle') {
+      const incomplete = counts.waiting + counts.failed + counts.skipped + missing;
+      if (outcome === 'complete' && incomplete) visual = 'partial';
+      label = visual === 'failed' ? (state.unifiedRefreshPhase === '결과 확인' && applied > 0
+          ? '저장 반영 · 화면 갱신 실패' : '조회 중단')
+        : counts.waiting ? '조회 결과 확인 대기' : visual === 'partial' ? '부분 완료'
+        : target === 0 ? '조회 대상 없음' : '조회 완료';
+      const parts = [];
+      const reflected = Math.max(applied, counts.applied);
+      if (reflected || !results.length) parts.push(`반영 ${reflected}대`);
+      if (counts.kept) parts.push(`유지 ${counts.kept}대`);
+      if (counts.preview) parts.push(`RUN 확인 ${counts.preview}대`);
+      if (counts.certificate) parts.push(`근거 검증 ${counts.certificate}대${results.some(item => item.status === 'complete' && item.completionFollowupInitialRequestId) ? " · 기본 RUN 반영 후 검증 포함" : " · 반영 시각 유지"}`);
+      if (counts.waiting) parts.push(`대기 ${counts.waiting}대`);
+      if (counts.failed) parts.push(`실패 ${counts.failed}대`);
+      if (counts.skipped) parts.push(`보류 ${counts.skipped}대`);
+      if (missing) parts.push(`미확인 ${missing}대`);
+      count = parts.join(' · ');
+    }
+    host.dataset.state = visual;
+    if (elements.overviewRefreshProgressText && elements.overviewRefreshProgressText.textContent !== label) elements.overviewRefreshProgressText.textContent = label;
+    if (elements.overviewRefreshCount) {
+      if (elements.overviewRefreshCount.textContent !== count) elements.overviewRefreshCount.textContent = count;
+      elements.overviewRefreshCount.hidden = !count;
+    }
+    if (elements.overviewRefreshElapsed) {
+      const seconds = Math.max(0, Math.floor(Number(state.unifiedRefreshElapsedSeconds) || 0));
+      elements.overviewRefreshElapsed.hidden = outcome === 'idle';
+      elements.overviewRefreshElapsed.textContent = `경과 ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    }
+  }
+  function observeUnifiedRefreshStatuses(items) {
+    try {
+      const byId = new Map();
+      for (const item of Array.isArray(items) ? items : []) {
+        if (item && typeof item.id === 'string' && item.id &&
+            ['pending', 'processing', 'complete', 'failed'].includes(item.status)) byId.set(item.id, item);
+      }
+      state.unifiedRefreshQueryStatuses = [...byId.values()];
+      renderInlineRefreshStatus();
+    } catch (_) { /* Presentation cannot invalidate a successful request. */ }
+  }
+  function observeUnifiedRefreshApply(options, result) {
+    try {
+      const body = options?.body, action = body?.action;
+      if (!['dataparc_runtime_sync', 'limestone_run_track_apply', 'apply_role_priority_runtime_recovery', 'apply_completion_window_runtime_recovery'].includes(action) || result?.ok !== true ||
+          typeof body.requestId !== 'string' || !body.requestId ||
+          (result.requestId && result.requestId !== body.requestId) ||
+          (result.applied !== true && result.replayed !== true) ||
+          (action === 'apply_completion_window_runtime_recovery' && result.certificateOnly !== true)) return;
+      const tagNumber = String(result.assetTag || result.tagNumber || '');
+      if (!tagNumber) return;
+      if (!state.unifiedRefreshAppliedRequests) state.unifiedRefreshAppliedRequests = Object.create(null);
+      const prior = state.unifiedRefreshAppliedRequests[body.requestId];
+      state.unifiedRefreshAppliedRequests[body.requestId] = {
+        tagNumber, applied: prior?.applied === true || result.applied === true,
+        replayed: result.replayed === true, previewOnly: action === 'limestone_run_track_apply',
+        certificateOnly: action === 'apply_completion_window_runtime_recovery'
+      };
+      renderInlineRefreshStatus();
+    } catch (_) { /* Presentation cannot turn a committed write into failure. */ }
+  }
+
+  function startUnifiedRefreshFeedback() {
+    renderUnifiedLogProgress(null);
+    if (unifiedFeedbackTimer !== null) window.clearInterval(unifiedFeedbackTimer);
+    unifiedFeedbackStartedAt = performance.now();
+    state.unifiedFeedbackDismissed = false;
+    const tick = () => {
+      const seconds = Math.max(0, Math.floor((performance.now() - unifiedFeedbackStartedAt) / 1000));
+      if (elements.blowerQueryElapsed) elements.blowerQueryElapsed.textContent = `경과 ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+      state.unifiedRefreshElapsedSeconds = seconds;
+      if (elements.overviewRefreshElapsed) {
+        elements.overviewRefreshElapsed.textContent = `경과 ${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+      }
+    };
+    tick();
+    unifiedFeedbackTimer = window.setInterval(tick, 1000);
+    if (elements.blowerQueryOverlay) elements.blowerQueryOverlay.hidden = true;
+    document.body.classList.remove("blower-query-active");
+    if (elements.unifiedRefreshDiagnostics) { elements.unifiedRefreshDiagnostics.hidden = true; elements.unifiedRefreshDiagnostics.open = false; }
+    if (elements.unifiedRefreshDiagnosticText) elements.unifiedRefreshDiagnosticText.textContent = "";
+    setUnifiedRefreshPhase("업무일지");
+  }
+  function dismissUnifiedRefreshFeedback() {
+    state.unifiedFeedbackDismissed = true;
+    if (elements.blowerQueryOverlay) elements.blowerQueryOverlay.hidden = true;
+    document.body.classList.remove("blower-query-active");
+    if (elements.unifiedRefreshStatus) elements.unifiedRefreshStatus.hidden = false;
+    if (typeof renderInlineRefreshStatus === 'function') renderInlineRefreshStatus();
+  }
+  function finishUnifiedRefreshFeedback() {
+    if (unifiedFeedbackTimer !== null) window.clearInterval(unifiedFeedbackTimer);
+    unifiedFeedbackTimer = null;
+    if (elements.blowerQueryOverlay) elements.blowerQueryOverlay.hidden = true;
+    document.body.classList.remove("blower-query-active");
+  }
+  function renderUnifiedRefreshOutcome(status, message, details) {
+    state.unifiedRefreshInlineOutcome = status;
+    if (elements.unifiedRefreshText) elements.unifiedRefreshText.textContent = message;
+    if (elements.unifiedRefreshStatus) { elements.unifiedRefreshStatus.hidden = false; elements.unifiedRefreshStatus.dataset.state = status; }
+    if (elements.unifiedRefreshDiagnosticText) elements.unifiedRefreshDiagnosticText.textContent = String(details || "");
+    if (elements.unifiedRefreshDiagnostics) { elements.unifiedRefreshDiagnostics.hidden = !details; elements.unifiedRefreshDiagnostics.open = status === 'failed' && Boolean(details); }
+    if (typeof renderInlineRefreshStatus === 'function') renderInlineRefreshStatus();
+  }
+  async function initializeConfirmedManureRun(io, logResult) {
+    if (logResult?.complete !== true) return null;
+    const asset = (state.data?.assets || []).find(item => item.tagNumber === "204LMDF01AN001");
+    if (!asset || asset.enabled === false || asset.enabled === 0 || asset.lastReplacementAt) return null;
+    io.assertWritable();
+    io.progress("축분 Blower 최초 기동 기준 확인 중");
+    const result = await io.api({ method: "POST", body: { action: "initialize_manure_run", unifiedRefresh: true } });
+    io.assertWritable();
+    if (result?.ok !== true || result.tagNumber !== asset.tagNumber ||
+        !["initialized", "already_initialized", "existing_cycle"].includes(result.disposition)) {
+      throw new Error("축분 Blower 최초 기동 기준의 저장 결과를 확인하지 못했습니다. 새로고침 후 확인해 주세요.");
+    }
+    return result;
+  }
+  // A completed source scan can change ownership after the displayed cards
+  // were loaded. Use the fully validated planning read for this run only;
+  // never replace the display payload with the smaller planning projection.
+  function createUnifiedRuntimeAssetResolver() {
+    let planning = null;
+    const displayedData = state.data, displayedAssets = displayedData?.assets || [];
+    const displayed = new Map(displayedAssets.map(asset => [asset.tagNumber,
+      { asset, fingerprint: JSON.stringify(asset) }]));
+    return {
+      adopt(assets) {
+        planning = new Map(assets.map(asset => [asset.tagNumber, asset]));
+      },
+      current(tagNumber) {
+        const current = (state.data?.assets || []).find(asset => asset.tagNumber === tagNumber) || null;
+        if (!planning || state.data !== displayedData || state.data?.assets !== displayedAssets) return current;
+        const baseline = displayed.get(tagNumber);
+        // A later reload, edit or deletion wins over the captured plan. The
+        // server still checks the request's exact cycle/revision at create/apply.
+        if (!baseline || current !== baseline.asset || JSON.stringify(current) !== baseline.fingerprint) return current;
+        return planning.get(tagNumber) || null;
+      }
+    };
+  }
+  async function readUnifiedRefreshPlan(core, io) {
+    let cursor = "", snapshot = null;
+    const deadline = Date.now() + 60000;
+    const assets = [], seen = new Set();
+    for (let pageIndex = 0; pageIndex < 64; pageIndex++) {
+      const page = await core.readWithRetry(() => io.api({
+        url: API_URL + "?action=refresh_state_page&limit=2&cursor=" + encodeURIComponent(cursor), timeoutMs: Math.max(1, Math.min(20000, deadline - Date.now()))
+      }), io, "조회 기준 확인", { deadline });
+      assertUnifiedRefreshWritable();
+      if (!hasAuthenticatedWriteAccess(page)) {
+        const error = new Error("로그인 또는 조회 권한이 변경되었습니다."); error.status = 403; throw error;
+      }
+      if (page?.ok !== true || page.version !== "blower-refresh-state-page-v1" ||
+          !Array.isArray(page.assets) || page.assets.length > 2 || typeof page.done !== "boolean" ||
+          !Number.isFinite(Date.parse(page.generatedAt || "")) ||
+          page.assets.some(asset => !asset || typeof asset.tagNumber !== "string" || asset.tagNumber <= cursor ||
+            typeof asset.hasUnverifiedDataParcHistory !== "boolean" || !Object.prototype.hasOwnProperty.call(asset, "dataParcRuntimeBasis")) ||
+          page.assets.some((asset, i) => seen.has(asset.tagNumber) || (i > 0 && asset.tagNumber <= page.assets[i - 1].tagNumber)) ||
+          (!page.done && (!page.assets.length || page.nextCursor !== page.assets.at(-1).tagNumber)) ||
+          (page.done && page.nextCursor !== null)) {
+        const error = new Error("최신 조회 기준을 확인할 수 없습니다. 새로고침 후 다시 조회해 주세요."); error.code = "INVALID_REFRESH_STATE"; throw error;
+      }
+      for (const asset of page.assets) { seen.add(asset.tagNumber); assets.push(asset); }
+      if (page.done) { snapshot = { ...page, assets }; break; }
+      cursor = page.nextCursor;
+    }
+    if (!snapshot) {
+      const error = new Error("조회 기준의 이어보기 한도를 초과했습니다. 기존 값은 유지합니다."); error.code = "INVALID_REFRESH_STATE"; throw error;
+    }
+    // No cached browser basis may replace an explicitly empty server basis.
+    const basis = new Map(snapshot.assets.map(asset => [asset.tagNumber, asset.dataParcRuntimeBasis]));
+    const freshReplacement = asset => Boolean(core.freshReplacementQuery?.(asset, new Date(snapshot.generatedAt)));
+    // V3-F: the three disputed Limestone assets may run a bounded, read-only
+    // RUN probe even when the server does not trust their old cumulative basis.
+    const isPreviewCandidate = asset => !freshReplacement(asset) && (typeof isLimestoneDisputedAsset === 'function'
+      ? isLimestoneDisputedAsset(asset) : asset.blowerType === 'limestone' && asset.limestoneAutoApply !== true && asset.limestoneBasisConfirmed !== true && asset.limestoneRunDisputed !== false &&
+        ['103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602'].includes(asset.tagNumber));
+    // V3-G R2: Only held Limestone assets need the separate ledger read.
+    // Do not inject this API call into the ordinary 24-asset refresh path:
+    // it changes accepted-request timing and error/resume semantics.
+    // When the held assets ARE present, fetch the fresh server-owned ledger
+    // rather than trusting an old browser snapshot. Final apply still uses
+    // the D1 compare-and-swap guard to prevent duplicate/overlapping RUN.
+    let tracked = new Map(), ledgerWarning = '';
+    if (snapshot.assets.some(isPreviewCandidate)) {
+      try {
+        const ledger = await core.readWithRetry(() => io.api({
+          url: API_URL + '?action=limestone_run_tracking', timeoutMs: Math.max(1, Math.min(20000, deadline - Date.now()))
+        }), io, '저장된 Limestone RUN 추적 기준 확인', { deadline });
+        if (ledger?.ok !== true || ledger.version !== 'limestone-run-ledger-v1' ||
+            !Array.isArray(ledger.items) || ledger.items.length > 3 ||
+            ledger.items.some(item => !item || !['103HRJ01AN602','203HRJ01AN601','203HRJ01AN602'].includes(item.tagNumber)) ||
+            new Set(ledger.items.map(item => item.tagNumber)).size !== ledger.items.length) {
+          throw new Error('Limestone RUN 저장 기준을 검증할 수 없습니다. 기존 값은 유지합니다.');
+        }
+        tracked = new Map(ledger.items.map(item => [item.tagNumber, item]));
+      } catch (cause) {
+        // A Limestone-specific ledger outage must not stop the other
+        // twenty-four already-protected runtime updates. Fail closed for
+        // only those three assets, unless access/identity was revoked.
+        if ([401, 403].includes(Number(cause?.status || 0)) ||
+            cause?.code === 'WRITE_ACCESS_CHANGED' || cause?.code === 'READ_DEADLINE') throw cause;
+        ledgerWarning = 'RUN 추적 저장 기준 확인 실패 · 기존 누적시간 유지 · 이번 조회 보류';
+      }
+    }
+    const automaticSavedBaseline = asset => asset.blowerType === 'limestone' && asset.limestoneAutoApply === true &&
+      ['103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602'].includes(asset.tagNumber);
+    const blocked = snapshot.assets.filter(asset =>
+      (asset.hasUnverifiedDataParcHistory && !isPreviewCandidate(asset) && !automaticSavedBaseline(asset) && !freshReplacement(asset)) ||
+      (ledgerWarning && isPreviewCandidate(asset)));
+    const planned = core.plan(snapshot.assets.filter(asset =>
+      (!asset.hasUnverifiedDataParcHistory || isPreviewCandidate(asset) || automaticSavedBaseline(asset) || freshReplacement(asset)) &&
+      !(ledgerWarning && isPreviewCandidate(asset))),
+      new Date(snapshot.generatedAt), tag => basis.get(tag) || null,
+      tag => tracked.get(tag) || null);
+    planned.skipped.push(...blocked.map(asset => ({ tagNumber: asset.tagNumber,
+      displayName: asset.displayName || asset.tagNumber, status: "skipped",
+      message: ledgerWarning && isPreviewCandidate(asset) ? ledgerWarning :
+        "기존 조회값 보호 · 증분 이어조회 기준 확인 필요 · 전체 재조회하지 않음" })));
+    planned.targetCount += blocked.length;
+    // Publish atomically only after every page, permission and plan guard passes.
+    io.runtimePlanningAssets?.(snapshot.assets);
+    return planned;
   }
 
   function updateOverviewRefreshProgress(percent = state.unifiedRefreshProgressPct, text = state.unifiedRefreshProgressText) {
@@ -1826,20 +3045,24 @@
     const safe = Number.isFinite(numeric) ? Math.max(0, Math.min(100, Math.floor(numeric))) : 0;
     state.unifiedRefreshProgressPct = safe;
     state.unifiedRefreshProgressText = String(text || (state.unifiedRefreshBusy ? "통합조회 중" : "통합조회 대기"));
-    if (elements.overviewRefreshPercent) elements.overviewRefreshPercent.textContent = `${safe}%`;
-    if (elements.overviewRefreshProgressText) elements.overviewRefreshProgressText.textContent = state.unifiedRefreshProgressText;
+    if (elements.overviewRefreshPercent) { elements.overviewRefreshPercent.hidden = true; elements.overviewRefreshPercent.textContent = ""; }
     if (elements.overviewRefreshProgressTrack) {
-      elements.overviewRefreshProgressTrack.setAttribute("aria-valuenow", String(safe));
-      elements.overviewRefreshProgressTrack.setAttribute("aria-valuetext", `${safe}% · ${state.unifiedRefreshProgressText}`);
+      elements.overviewRefreshProgressTrack.setAttribute("aria-hidden", "true");
+      for (const name of ["role", "aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-valuetext"]) elements.overviewRefreshProgressTrack.removeAttribute(name);
     }
-    if (elements.overviewRefreshProgressBar) elements.overviewRefreshProgressBar.style.width = `${safe}%`;
+    if (elements.overviewRefreshProgressBar) elements.overviewRefreshProgressBar.style.width = "";
+    if (typeof renderInlineRefreshStatus === 'function') renderInlineRefreshStatus();
+    if (elements.overviewRefreshButtonLabel) {
+      const buttonText = state.unifiedRefreshBusy ? "조회 중…" : "전체 최신화";
+      if (elements.overviewRefreshButtonLabel.textContent !== buttonText) elements.overviewRefreshButtonLabel.textContent = buttonText;
+    }
     if (elements.refreshButton) {
       elements.refreshButton.classList.toggle("is-spinning", state.unifiedRefreshBusy);
       elements.refreshButton.setAttribute("aria-label", state.unifiedRefreshBusy
-        ? `전체 Blower 통합조회 중 ${safe}%`
-        : "전체 Blower 통합조회");
+        ? "전체 최신화 조회 중"
+        : "전체 최신화");
       elements.refreshButton.title = state.unifiedRefreshBusy
-        ? `통합조회 ${safe}% · ${state.unifiedRefreshProgressText}`
+        ? "Blower 조회 중"
         : "전체 Blower를 저장된 마지막 조회시각 이후부터 통합조회";
     }
   }
@@ -1864,17 +3087,31 @@
       ? formatKstDateTimeDisplay(stats.latest.observedAt)
       : "조회 이력 없음";
     let detail = stats.queriedCount
-      ? `저장된 조회 결과 ${stats.queriedCount.toLocaleString("ko-KR")}대 · 다음 통합조회는 각 설비의 마지막 조회 종료시각 이후 구간만 이어서 조회합니다.`
-      : "저장된 조회 결과가 없습니다. 최초 조회가 완료되면 이후부터는 마지막 조회 종료시각 이후 구간만 이어서 조회합니다.";
+      ? `저장된 조회 결과 ${stats.queriedCount.toLocaleString("ko-KR")}대 · 마지막 성공 이후를 이어 조회하고, 근거가 확인된 기준·누락 구간은 함께 보완합니다.`
+      : "저장된 조회 결과가 없습니다. 등록 기준과 근거를 확인한 뒤 운전시간을 조회합니다.";
     if (stats.oldest && stats.latest && stats.latest.observedTime - stats.oldest.observedTime >= 60000) {
       detail += ` · 가장 오래된 조회 ${formatKstDateTimeDisplay(stats.oldest.observedAt)}`;
     }
+    if (window.BlowerRuntimeAssessment && stats.queriedCount) {
+      const earlier = stats.queriedCount - stats.latestCount;
+      detail = `조회 이력 ${stats.queriedCount}대 · 같은 종료시각 ${stats.latestCount}대` +
+        (earlier ? ` · 이전 조회 ${earlier}대 (${formatKstDateTimeDisplay(stats.oldest.observedAt)})` : " · 전체 시각 일치") +
+        " · 전체 최신화는 이어조회와 근거가 확인된 기준·누락 구간 보완을 함께 실행합니다.";
+    }
+    const queryResults = (state.data?.assets || []).map(asset =>
+      window.BlowerResolutionGuide?.currentQueryResult?.(asset, state.unifiedRefreshResults)).filter(Boolean);
+    const failed = queryResults.filter(result => result.status === "failed").length;
+    const waiting = queryResults.filter(result => result.status === "waiting").length;
+    if (failed || waiting) detail += ` · 최근 조회 결과: ${[failed ? `미반영 ${failed}대` : "",
+      waiting ? `확인 대기 ${waiting}대` : ""].filter(Boolean).join(" · ")} (조회 상세에서 확인)`;
     elements.overviewLatestQueryDetail.textContent = detail;
     updateOverviewRefreshProgress();
   }
 
   function renderAssets() {
-    const assets = getActiveAssets();
+    const activeAssets = getActiveAssets();
+    const assets = state.activeType === "all" && window.BlowerRuntimeAssessment
+      ? activeAssets.filter(asset => asset.enabled !== false && asset.enabled !== 0) : activeAssets;
     const missingSlots = getActiveMissingSlots();
     const setting = getActiveSetting();
     const html = state.activeType === "all"
@@ -1882,13 +3119,19 @@
       : buildAssetSectionsHtml(assets, missingSlots, setting, state.statusFilter);
 
     const total = assets.length + missingSlots.length;
-    const visible = state.statusFilter === "all"
+    const overviewFiltered = state.activeType === "all" && window.BlowerRuntimeAssessment &&
+      (state.overviewFilter !== "all" || state.overviewFilterType);
+    const visible = overviewFiltered
+      ? assets.filter(asset => matchesOverviewFilter(asset, allOverviewRuntimeAssessment(asset))).length +
+        (["all", "review", "measurement"].includes(state.overviewFilter) ? missingSlots.filter(slot =>
+          !state.overviewFilterType || slot.blowerType === state.overviewFilterType).length : 0)
+      : state.statusFilter === "all"
       ? total
       : assets.filter(asset => displaySeverity(asset) === state.statusFilter).length
         + (state.statusFilter === "unknown" ? missingSlots.length : 0);
 
-    elements.visibleAssetCount.hidden = state.statusFilter === "all";
-    elements.visibleAssetCount.textContent = state.statusFilter === "all"
+    elements.visibleAssetCount.hidden = state.statusFilter === "all" && !overviewFiltered;
+    elements.visibleAssetCount.textContent = state.statusFilter === "all" && !overviewFiltered
       ? ""
       : `${visible.toLocaleString("ko-KR")} / ${total.toLocaleString("ko-KR")}대`;
     elements.assetGroups.innerHTML = html || `
@@ -2038,7 +3281,18 @@
   }
 
   function historySourceLabel(event) {
+    if (event?.sourceType === "limestone_basis_confirmed") return "교체 기준 확인";
     return evidenceSourceMeta(event).label;
+  }
+
+  function historyEventDateDisplay(event) {
+    if (event?.replacementAutoV3 === true && event.eventType === "replacement") {
+      return event.sourceTimePrecision === "day"
+        ? `${formatDate(event.eventDate)} · 완료 시각 미기록`
+        : formatKstDateTimeDisplay(event.eventDate);
+    }
+    return ["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event?.eventType)
+      ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate);
   }
 
   function historyRuntimeLabel(event) {
@@ -2095,10 +3349,9 @@
     elements.historyEmpty.textContent = shouldHideAutomaticData()
       ? "초기 재구성 완료 전에는 수동 등록 이력만 표시합니다."
       : "등록된 이력이 없습니다.";
-    elements.historyBody.innerHTML = events
-      .map(event => `
+    const renderHistoryRow = event => `
         <tr>
-          <td>${escapeHtml(["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType) ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate))}</td>
+          <td>${escapeHtml(typeof historyEventDateDisplay === "function" ? historyEventDateDisplay(event) : ["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType) ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate))}</td>
           <td>
             <strong>${escapeHtml(event.displayName || event.positionLabel)}</strong><br>
             <span class="history-tag">${escapeHtml(event.tagNumber)}</span>
@@ -2110,8 +3363,10 @@
           <td>${escapeHtml(displayEventContent(event))}</td>
           <td>${escapeHtml(historySourceLabel(event))}${event.createdByName ? `<br><small>${escapeHtml(event.createdByName)}</small>` : ""}</td>
         </tr>
-      `)
-      .join("");
+      `;
+    elements.historyBody.innerHTML = typeof window.BlowerHistoryTimeline?.renderHistoryTable === "function"
+      ? window.BlowerHistoryTimeline.renderHistoryTable(events, { renderRow: renderHistoryRow, formatDateTime: formatKstDateTimeDisplay, columnCount: 8 })
+      : events.map(renderHistoryRow).join("");
   }
 
   function openAssetHistory(tagNumber) {
@@ -2119,24 +3374,35 @@
     if (!asset || !elements.historyDialog) return;
 
     state.historyAssetTag = tagNumber;
+    const partialCoverage = commonRunCoverage(asset);
+    const overviewView = allOverviewOperation(asset);
+    const runtimeAssessment = allOverviewRuntimeAssessment(asset, overviewView);
+    const resolutionGuide = blowerResolutionGuide(asset, runtimeAssessment);
+    const savedCoverageStatus = compactRunCoverageStatus(partialCoverage);
+    const differentCoverageAssessment = Boolean(runtimeAssessment && partialCoverage &&
+      (!runtimeAssessment.requiresReview || runtimeAssessment.reasonKey !== savedCoverageStatus?.key));
     const severity = displaySeverity(asset);
     const awaitingBackfill = isAssetAwaitingBackfill(asset);
     const cycleStartState = String(asset.cycleStartState || "legacy");
-    const startupPending = cycleStartState === "pending";
+    const startupPending = cycleStartState === "pending" &&
+      !(asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:")) &&
+      !(asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:"));
     const actualStarted = cycleStartState === "started" && Boolean(asset.cycleStartedAt);
     const events = getAssetEvents(tagNumber)
-      .filter(event => ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction", "problem"].includes(event.eventType));
+      .filter(event => ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction", "problem", "basis_confirmation", "cycle_source_reconcile"].includes(event.eventType));
     const latestRuntimeEvent = latestExplicitRuntimeEvent(asset);
     const runView = window.BlowerUnifiedRefresh?.fbheSealRunView(asset, getLatestDataParcRuntimeBasis(tagNumber));
+    const trackedRun = verifiedLimestoneRunDisplay(asset);
+    const disputedLimestone = typeof isLimestoneDisputedAsset === 'function' ? isLimestoneDisputedAsset(asset) : asset?.blowerType === 'limestone' && asset.limestoneAutoApply !== true && asset.limestoneBasisConfirmed !== true && typeof LIMESTONE_DISPUTED_RUN_TAGS !== 'undefined' && LIMESTONE_DISPUTED_RUN_TAGS.has(String(asset.tagNumber || ''));
 
     elements.historyDialogTitle.textContent = `${asset.positionLabel} 이력`;
     elements.historyDialogAsset.textContent = `${asset.displayName} · ${asset.tagNumber}`;
     elements.historyCycleSummary.innerHTML = asset.lastReplacementAt && !awaitingBackfill
       ? `
         <span class="status-pill ${escapeHtml(severity)}">${escapeHtml(severityLabel(severity))}</span>
-        <div><span>최근 V-Belt 교체</span><strong>${escapeHtml(formatDate(asset.lastReplacementAt))}</strong></div>
+        <div><span>${partialCoverage?.rolePriority ? "상위 보직 교체 기준" : partialCoverage?.replacementClockConfirmed ? "최근 V-Belt 교체" : partialCoverage?.registeredRuntimeRange ? "RUN 조회기준" : runView?.automaticReplacement ? "교체 자동반영" : partialCoverage?.rangeTracking ? "교체일 · 완료 시각 미기록" : partialCoverage?.sourceReview ? "등록기준 · 교체 기준 확인 필요" : escapeHtml(cycleReferenceLabel(asset))}</span><strong>${escapeHtml(cycleReferenceDisplay(asset))}</strong></div>
         ${runView ? `<div><span>확인 상태</span><strong>${escapeHtml(runView.stateLabel)}</strong></div>` : asset.runtimeAccumulationMode === "measured_only" || asset.blowerType === "organic_fuel" ? "" : `<div><span>현재 운전상태</span><strong>${startupPending ? "기동 대기" : asset.cycleRuntimeState === "unknown" ? "확인 필요" : asset.isRunning ? "기동중" : "정지중"}</strong></div>`}
-        <div><span>${runView || asset.blowerType === "organic_fuel" ? "누적 기동시간" : "누적 운전시간"}</span><strong>${runView ? escapeHtml(runView.primary) : startupPending ? "0시간" : asset.cycleRuntimeState === "unknown" || asset.measurementRequired ? "최신화 필요" : escapeHtml(formatDaysHours(asset.cycleElapsedHours))}</strong></div>
+        <div><span>${partialCoverage ? partialCoverage.rangeTracking ? "확인 구간 RUN 누적" : partialCoverage.automaticReplacement || partialCoverage.sourceReview || partialCoverage.registeredRuntimeRange ? "확인 구간 누적" : "일부 기간 RUN 누적" : disputedLimestone ? "이전 저장 누적" : runView || asset.blowerType === "organic_fuel" ? "누적 기동시간" : "누적 운전시간"}</span><strong>${partialCoverage ? escapeHtml(partialCoverage.runtime) : disputedLimestone ? escapeHtml(allOverviewOperation(asset).runtime) : runView ? escapeHtml(runView.primary) : startupPending ? "0시간" : asset.cycleRuntimeState === "unknown" || asset.measurementRequired ? "최신화 필요" : escapeHtml(formatDaysHours(asset.cycleElapsedHours))}</strong></div>
       `
       : awaitingBackfill
         ? `
@@ -2148,9 +3414,75 @@
         <div class="history-unknown"><strong>확정된 V-Belt 교체 이력이 없습니다.</strong><span>검토 대기 후보를 확인하거나 최초 이력을 직접 등록해 주세요.</span></div>
       `;
 
-    if (runView && asset.lastReplacementAt) {
-      const legacy = asset.runRuntime?.legacyStoredHours;
-      elements.historyCycleSummary.innerHTML += `<div class="run-history-note"><strong>${escapeHtml(runView.sourceLabel)}</strong>${runView.basis ? `<small>${escapeHtml(formatKstDateTimeDisplay(runView.basis.startAt))} → ${escapeHtml(formatKstDateTimeDisplay(runView.basis.observedAt))}</small>` : runView.manual ? `<small>${escapeHtml(formatKstDateTimeDisplay(runView.measuredAt))} 기준</small>` : ""}<span>${escapeHtml(runView.message)}</span>${!runView.verified && !runView.pending && Number.isFinite(legacy) ? `<small>기존 저장값 ${Number(legacy).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}시간은 RUN 확인값이 아닙니다. 원본 이력과 변경 기록은 보존됩니다.</small>` : ""}</div>`;
+    if (runtimeAssessment && asset.lastReplacementAt && !awaitingBackfill) {
+      const manualAt = overviewManualTimestamp(asset);
+      const period = manualAt ? formatKstDateTimeDisplay(manualAt)
+        : runtimeAssessment.coverage.startAt && runtimeAssessment.coverage.observedAt
+          ? `${formatKstDateTimeDisplay(runtimeAssessment.coverage.startAt)} → ${formatKstDateTimeDisplay(runtimeAssessment.coverage.observedAt)}` : "조회 이력 없음";
+      const operation = runtimeAssessment.operation;
+      const stateLabel = operation.state === "running" ? "기동중" : operation.state === "stopped" ? "정지중" : "미확인";
+      const operationText = `${manualAt ? "기록 상태" : "최근 RUN 상태"} ${stateLabel}` +
+        (operation.observedAt ? ` · ${formatKstDateTimeDisplay(operation.observedAt)}` : "") +
+        (overviewSeparateRunObservedAt(runtimeAssessment) ? " · 누적 미반영" : "");
+      const runtimeText = runtimeAssessment.hours === null ? "조회 대기"
+        : `${runtimeAssessment.hours.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간`;
+      const policyAlert = ["warning", "critical", "overdue"].includes(severity);
+      elements.historyCycleSummary.innerHTML = `
+        <span class="status-pill ${runtimeAssessment.requiresReview ? "runtime_unknown" : policyAlert ? escapeHtml(severity) : "unset"}" data-runtime-assessment="${escapeHtml(runtimeAssessment.scope)}">${escapeHtml(runtimeAssessment.reasonLabel || (policyAlert ? severityLabel(severity) : runtimeAssessment.scopeLabel))}</span>
+        <div><span>${(window.BlowerUnifiedRefresh?.verifiedCompletionWindow?.(asset) || (window.BlowerUnifiedRefresh?.verifiedFbhe1bStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe2cStandby?.(asset) || window.BlowerUnifiedRefresh?.verifiedFbhe1aRuntime?.(asset))) || (window.BlowerUnifiedRefresh?.verifiedLimestone2aFirstRun?.(asset) || window.BlowerUnifiedRefresh?.verifiedLimestone1bFirstRun?.(asset)) ? "교체일 · 완료시각 미기록" : isInitialStartupBasis(asset) ? "최초 기동" : partialCoverage?.registeredRuntimeRange ? "조회 기준" : "교체 기준"}</span><strong>${escapeHtml(cycleReferenceDisplay(asset))}</strong></div>
+        <div><span>누적 범위</span><strong>${escapeHtml(runtimeAssessment.scopeLabel)}</strong></div>
+        <div><span>누적 운전시간</span><strong>${escapeHtml(runtimeText)}</strong></div>
+        <div class="run-history-note" data-runtime-assessment-period="true"><strong>${manualAt ? "보정 시각" : "데이터 조회 기간"}</strong><small>${escapeHtml(period)}</small><span>${escapeHtml(operationText)}</span>${runtimeAssessment.freshness.state === "behind" ? '<span>다른 설비의 최신 조회와 반영 시각이 다릅니다.</span>' : ""}</div>`;
+    }
+    const legacyHours = asset.runRuntime?.legacyStoredHours;
+    const runSourceMessage = differentCoverageAssessment ? runtimeAssessment.reasonLabel || "현재 누적의 측정 근거입니다."
+      : partialCoverage?.replacementClockConfirmed ? partialCoverage.warning : runView?.message;
+    const runSourceNote = runView && asset.lastReplacementAt
+      ? `<div class="run-history-note"><strong>${escapeHtml(runView.sourceLabel)}</strong>${runView.automaticReplacement ? `<small>${escapeHtml(replacementAutoDateText(asset))}</small>` : runView.basis ? `<small>${escapeHtml(formatKstDateTimeDisplay(runView.basis.startAt))} → ${escapeHtml(formatKstDateTimeDisplay(runView.basis.observedAt))}</small>` : runView.manual ? `<small>${escapeHtml(formatKstDateTimeDisplay(runView.measuredAt))} 기준</small>` : ""}<span>${escapeHtml(runSourceMessage)}</span>${!runView.verified && !runView.pending && !runView.partial && Number.isFinite(legacyHours) ? `<small>기존 저장값 ${Number(legacyHours).toLocaleString("ko-KR", { maximumFractionDigits: 1 })}시간은 RUN 확인값이 아닙니다. 원본 이력과 변경 기록은 보존됩니다.</small>` : ""}</div>` : "";
+    elements.historyCycleSummary.innerHTML += renderCompletionWindowProof(asset);
+    elements.historyCycleSummary.innerHTML += renderBlowerResolutionHistoryGuide(resolutionGuide);
+    if (partialCoverage) {
+      const notice = commonRunCoverageNotice(partialCoverage) + (resolutionGuide ? runSourceNote : "");
+      elements.historyCycleSummary.innerHTML += differentCoverageAssessment || resolutionGuide
+        ? `<details class="runtime-source-details"><summary>기존 저장 구간 정보</summary><small>저장된 조회 기준과 검토 정보를 보존합니다. 현재 누적 범위는 상단의 측정 근거를 기준으로 표시합니다.</small>${notice}</details>`
+        : notice;
+    }
+    const transition = verifiedRunTransition(asset, runView?.basis || getLatestDataParcRuntimeBasis(asset.tagNumber));
+    const maintenance = stopMaintenanceText(asset);
+    const firstRunBasis = sealPotFirstRunBasis(asset);
+    const firstRunPeriod = sealPotFirstRunPeriod(asset, firstRunBasis);
+    if (firstRunPeriod) {
+      elements.historyCycleSummary.innerHTML += `<div class="run-history-note"><strong>확인된 기동부터 RUN 누적</strong><small>${escapeHtml(firstRunPeriod)}</small><small>검증 조회 기간 ${escapeHtml(allOverviewBasisText(firstRunBasis))}</small></div>`;
+    } else if (firstRunBasis && !resolutionGuide && hasAuthenticatedWriteAccess() && !isMobileMonitoringView()) {
+      elements.historyCycleSummary.innerHTML += `<div class="run-history-note"><strong>실제 기동 기준 확인</strong><small>5월 11일 00:00부터 RUN 신호를 다시 읽습니다. 앞 구간이 정지이고 첫 기동이 확인되면 새 기준으로 저장합니다.</small><button type="button" class="button" data-mobile-write data-history-action="seal_pot_first_run" ${state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy ? "disabled" : ""}>실제 기동 기준 확인</button></div>`;
+    }
+    if (transition) elements.historyCycleSummary.innerHTML += `<div class="run-history-note" data-run-transition="true"><strong>${escapeHtml(transition.label)}</strong><small>${escapeHtml(transition.period)}</small></div>`;
+    if (maintenance) elements.historyCycleSummary.innerHTML += `<div class="run-history-note" data-stop-maintenance="true"><strong>${escapeHtml(maintenance)}</strong></div>`;
+    const selectedBasisRecovery = rolePriorityRecoveryProof(asset);
+    if (selectedBasisRecovery && !resolutionGuide && hasAuthenticatedWriteAccess() && !isMobileMonitoringView()) {
+      elements.historyCycleSummary.innerHTML += `<div class="run-history-note" data-selected-basis-recovery="true"><strong>선택한 교체시각으로 다시 계산 가능</strong><small>${escapeHtml(formatKstDateTimeDisplay(selectedBasisRecovery.startAt))}부터 RUN을 다시 측정합니다. 근거와 결과가 검증되면 교체 기준과 누적시간을 함께 갱신합니다.</small><button type="button" class="button" data-mobile-write data-history-action="selected_basis_recovery" ${state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning ? "disabled" : ""}>선택 기준으로 다시 계산</button></div>`;
+    }
+    if (!resolutionGuide && confirmedGapRecoveryProof(asset) && hasAuthenticatedWriteAccess() && !isMobileMonitoringView()) {
+      elements.historyCycleSummary.innerHTML += `<div class="run-history-note" data-confirmed-gap-recovery="true"><strong>확정된 교체시각부터 보완 조회 가능</strong><small>교체시각부터 현재까지 RUN을 다시 측정합니다. 성공하면 새 측정값으로 갱신하며 기존 조회 이력은 남습니다.</small><button type="button" class="button" data-mobile-write data-history-action="confirmed_gap_recovery" ${state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy ? "disabled" : ""}>누적 구간 보완 조회</button></div>`;
+    }
+    if (trackedRun) {
+      const originalHours = Number(asset.cycleElapsedHours);
+      elements.historyCycleSummary.innerHTML += `<div class="run-history-note" data-limestone-run-audit="true">
+        <strong>DataPARC RUN 검증구간 누적: ${escapeHtml(trackedRun.runtime)}</strong>
+        <small>${escapeHtml(allOverviewBasisText(trackedRun.basis))} · ${escapeHtml(String(trackedRun.source.segmentCount))}개 저장 구간</small>
+        <span>기존 V-Belt 이력 누적: ${Number.isFinite(originalHours) && originalHours >= 0 ? escapeHtml(`${originalHours.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간`) : '확인 필요'} (별도 보존)</span>
+        <small>기존 V-Belt 누적은 최신 검증 RUN 누적과 서로 다른 기간·기준의 기록입니다. 실제 교체시각과 미조회 구간을 확인하기 전까지 합산하거나 전체 누적시간으로 확정하지 않습니다. 주기 사용률과 교체 알림에도 합산값을 사용하지 않습니다.</small>
+      </div>`;
+    }
+    if (!(resolutionGuide && partialCoverage)) elements.historyCycleSummary.innerHTML += runSourceNote;
+    if (elements.limestoneBasisButton) {
+      const allowed = hasAuthenticatedWriteAccess() && !isMobileMonitoringView() &&
+        asset.blowerType === 'limestone' && LIMESTONE_DISPUTED_RUN_TAGS.has(asset.tagNumber) &&
+        !(asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:")) &&
+      !(asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:"));
+      elements.limestoneBasisButton.hidden = !allowed;
+      elements.limestoneBasisButton.textContent = asset.limestoneAutoApply === true || asset.limestoneBasisConfirmed === true ? '교체 기준 정정' : '교체 기준 확정';
+      elements.limestoneBasisButton.disabled = state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy;
     }
     if (elements.historyRuntimeQueryButton) {
       const allowed = hasAuthenticatedWriteAccess() && !isMobileMonitoringView() &&
@@ -2174,13 +3506,16 @@
     }
 
     if (elements.historyRuntimeCorrectionButton) {
-      const canCorrectRuntime = hasAuthenticatedWriteAccess() && Boolean(asset.lastReplacementAt) && !awaitingBackfill && !startupPending;
+      const canCorrectRuntime = hasAuthenticatedWriteAccess() && Boolean(asset.lastReplacementAt) && !awaitingBackfill && !startupPending &&
+        !(asset.tagNumber === "104ETH03AN602" && String(asset.cycleStartRevision || "").startsWith("silo-prefix-basis-v1:")) &&
+        !(asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:")) &&
+      !(asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:")) &&
+        !(asset.tagNumber === "104HHL60AP611" && String(asset.cycleStartRevision || "").startsWith("fbhe1a-runtime-v1:"));
       elements.historyRuntimeCorrectionButton.hidden = !canCorrectRuntime;
       elements.historyRuntimeCorrectionButton.disabled = !canCorrectRuntime;
     }
 
-    elements.assetHistoryList.innerHTML = events.length
-      ? events.map(event => {
+    const renderAssetHistoryEvent = event => {
           const content = displayEventContent(event) || "등록 내용 없음";
           const detail = [event.issueType, event.actionType].filter(Boolean).join(" → ");
           const editableEvent = canEditAnyHistoryEvent(asset, event);
@@ -2189,7 +3524,7 @@
 
           return `
             <article class="asset-history-item">
-              <div class="asset-history-date">${escapeHtml(["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType) ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate))}</div>
+              <div class="asset-history-date">${escapeHtml(typeof historyEventDateDisplay === "function" ? historyEventDateDisplay(event) : ["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType) ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate))}</div>
               <div class="asset-history-content">
                 <div class="asset-history-heading">
                   <span class="event-badge ${escapeHtml(event.eventType)}">${escapeHtml(eventLabel(event.eventType))}</span>
@@ -2205,10 +3540,168 @@
               </div>
             </article>
           `;
-        }).join("")
+    };
+    elements.assetHistoryList.innerHTML = events.length
+      ? typeof window.BlowerHistoryTimeline?.renderAssetTimeline === "function"
+        ? window.BlowerHistoryTimeline.renderAssetTimeline(events, { renderEvent: renderAssetHistoryEvent, formatDateTime: formatKstDateTimeDisplay })
+        : events.map(renderAssetHistoryEvent).join("")
       : `<div class="empty-state compact">등록된 이력이 없습니다.</div>`;
 
+    if (elements.historyRecoveryTools) {
+      elements.historyRecoveryTools.replaceChildren();
+      elements.historyRecoveryTools.hidden = !diagnosticToolsEnabled();
+    }
+    if (!diagnosticToolsEnabled()) {
+      elements.historyDialog.showModal();
+      return;
+    }
+    window.BlowerSiloBasisRecovery?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView,
+      session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key),
+        setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      nonce: () => window.crypto.randomUUID(),
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); },
+      api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        const saved = findAsset(tagNumber);
+        return window.BlowerSiloBasisRecovery.verifyReadback(saved, view);
+      }
+    });
+    window.BlowerLimestone2aFirstRun?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView, session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key), setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); }, api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        return window.BlowerLimestone2aFirstRun.verifyReadback(findAsset(tagNumber), view);
+      }
+    });
+    window.BlowerLimestone1bFirstRun?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView, session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key), setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      nonce: () => window.crypto.randomUUID(),
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); }, api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        return window.BlowerLimestone1bFirstRun.verifyReadback(findAsset(tagNumber), view);
+      }
+    });
+    window.BlowerFbhe1bStandby?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView, session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key), setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); }, api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        return window.BlowerFbhe1bStandby.verifyReadback(findAsset(tagNumber), view);
+      }
+    });
+    window.BlowerFbhe2cStandby?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView, session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key), setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); }, api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        return window.BlowerFbhe2cStandby.verifyReadback(findAsset(tagNumber), view);
+      }
+    });
+    window.BlowerFbhe1aRuntime?.mount({
+      container: elements.historyRecoveryTools, asset, document,
+      getAsset: () => findAsset(tagNumber),
+      canWrite: () => hasAuthenticatedWriteAccess() && state.data?.permissions?.canAdmin === true,
+      isMobile: isMobileMonitoringView, session: getSessionToken,
+      storage: { getItem: key => window.sessionStorage.getItem(key), setItem: (key, value) => window.sessionStorage.setItem(key, value) },
+      nonce: () => window.crypto.randomUUID(),
+      isBusy: () => state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy || state.backfillRunning,
+      setBusy: value => { state.dataparcRuntimeBusy = value; setBusy(value); }, api: apiRequest,
+      reload: async view => {
+        await loadData({ silent: true, syncOperations: false, strict: true });
+        return window.BlowerFbhe1aRuntime.verifyReadback(findAsset(tagNumber), view);
+      }
+    });
     elements.historyDialog.showModal();
+  }
+
+  function openLimestoneBasisDialog(tagNumber) {
+    if (stopMobileMutation() || !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy) return;
+    const asset = findAsset(tagNumber);
+    if (!asset || asset.blowerType !== 'limestone' || !LIMESTONE_DISPUTED_RUN_TAGS.has(tagNumber) || !elements.limestoneBasisDialog) return;
+    if (asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:") ||
+        asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:")) return;
+    state.limestoneBasisSnapshot = Object.freeze({
+      tagNumber, expectedLastReplacementAt: String(asset.lastReplacementAt || ''),
+      expectedCycleStartRevision: String(asset.cycleStartRevision || ''),
+      expectedCycleRuntimeRevision: String(asset.cycleRuntimeRevision || '')
+    });
+    elements.limestoneBasisAsset.textContent = `${asset.displayName} · ${tagNumber}`;
+    elements.limestoneBasisPrevious.textContent = `현재 저장 기준: ${formatKstDateTimeDisplay(asset.lastReplacementAt)}${asset.limestoneBasisConfirmed === true ? '' : ' (미확정)'}`;
+    elements.limestoneBasisAt.value = '';
+    elements.limestoneBasisAt.max = formatKstDateTimeInput();
+    elements.limestoneBasisEvidence.value = '';
+    elements.limestoneBasisError.hidden = true;
+    elements.limestoneBasisSave.disabled = false;
+    elements.historyDialog.close();
+    elements.limestoneBasisDialog.showModal();
+    elements.limestoneBasisAt.focus();
+  }
+
+  async function saveLimestoneBasis(event) {
+    event.preventDefault();
+    if (stopMobileMutation(event) || !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy) return;
+    const saved = state.limestoneBasisSnapshot;
+    if (!saved || !elements.limestoneBasisDialog.open) return;
+    elements.limestoneBasisError.hidden = true;
+    let replacementAt, evidence;
+    try {
+      replacementAt = replacementEditTimestamp(elements.limestoneBasisAt.value);
+      evidence = elements.limestoneBasisEvidence.value.trim();
+      if (!replacementAt || new Date(replacementAt) > currentServerDate()) throw new Error('실제 교체 완료일시를 한국시간으로 입력해 주세요.');
+      if (evidence.length < 10) throw new Error('교체 완료를 확인한 기록이나 현장 확인 근거를 10자 이상 입력해 주세요.');
+    } catch (error) {
+      elements.limestoneBasisError.textContent = error.message;
+      elements.limestoneBasisError.hidden = false;
+      return;
+    }
+    setBusy(true);
+    elements.limestoneBasisSave.disabled = true;
+    try {
+      const result = await apiRequest({ method: 'POST', body: {
+        action: 'limestone_basis_confirm', ...saved, replacementAt, evidence
+      }});
+      if (result?.ok !== true || result.limestoneBasisConfirmed !== true || result.requiresFullRunRefresh !== true) throw new Error('교체 기준 저장 응답을 확인하지 못했습니다. 다시 조회해 주세요.');
+      elements.limestoneBasisDialog.close();
+      state.limestoneBasisSnapshot = null;
+      await loadData({ silent: true, syncOperations: false });
+      showToast('교체 기준을 확정했습니다. [전체 최신화]를 누르면 확정 시각부터 RUN을 다시 계산합니다.');
+      openAssetHistory(saved.tagNumber);
+    } catch (error) {
+      elements.limestoneBasisError.textContent = error.message || '교체 기준을 저장하지 못했습니다.';
+      elements.limestoneBasisError.hidden = false;
+    } finally {
+      elements.limestoneBasisSave.disabled = false;
+      setBusy(false);
+    }
   }
 
   // [BLOWER-HISTORY-OPEN-EDIT-V1]
@@ -2229,7 +3722,14 @@
     state.historyEventEditSnapshot = snapshot;
     elements.historyEventEditAsset.textContent = `${asset.displayName} · ${asset.tagNumber}`;
     elements.historyEventEditSource.textContent = `${eventLabel(event.eventType)} · ${historySourceLabel(event)}${event.sourceLogId ? ` · 원본 ${event.sourceLogId}` : ""}`;
-    elements.historyEventEditType.value = ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction", "problem"].includes(event.eventType) ? event.eventType : "problem";
+    elements.historyEventEditType.value = ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction", "problem", "basis_confirmation"].includes(event.eventType) ? event.eventType : "problem";
+    elements.historyEventEditType.disabled = asset.tagNumber === "104ETH03AN602" &&
+      String(asset.cycleStartRevision || "").startsWith("silo-prefix-basis-v1:") ||
+      asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:") ||
+      asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:") ||
+      asset.tagNumber === "104HHL60AP611" && String(asset.cycleStartRevision || "").startsWith("fbhe1a-runtime-v1:");
+    elements.historyEventEditType.title = elements.historyEventEditType.disabled
+      ? "복구한 측정 근거를 유지하기 위해 이력 종류는 변경할 수 없습니다." : "";
     elements.historyEventEditDate.value = historyEditDateInput(event.eventDate);
     elements.historyEventEditDate.max = formatKstDateTimeInput();
     elements.historyEventEditRuntime.value = Number.isFinite(Number(event.runtimeHours)) ? String(Number(event.runtimeHours)) : "0";
@@ -2291,6 +3791,20 @@
   // [BLOWER-MANUAL-HISTORY-DELETE-V1]
   function canEditAnyHistoryEvent(asset, event) {
     return Boolean(hasAuthenticatedWriteAccess() && !isMobileMonitoringView() && asset && event &&
+      event.sourceType !== "dataparc_silo_basis_v1" && !String(event.id || "").startsWith("dataparc_silo_basis:") &&
+      event.sourceType !== "dataparc_limestone2a_first_run_v1" && !String(event.id || "").startsWith("dataparc_limestone2a_first_run:") &&
+      event.sourceType !== "dataparc_fbhe1a_runtime_v1" && !String(event.id || "").startsWith("dataparc_fbhe1a_runtime:") &&
+      event.sourceType !== "dataparc_limestone1b_first_run_v1" && !String(event.id || "").startsWith("dataparc_limestone1b_first_run:") &&
+      !(asset.tagNumber === "104ETH03AN602" && String(asset.cycleStartRevision || "").startsWith("silo-prefix-basis-v1:") &&
+        ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType)) &&
+      !(asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:") &&
+        ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType)) &&
+      !(asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:") &&
+        ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType)) &&
+      !(asset.tagNumber === "104HHL60AP611" && String(asset.cycleStartRevision || "").startsWith("fbhe1a-runtime-v1:") &&
+        ["replacement", "startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType)) &&
+      event.sourceType !== "initial_startup_confirmed" && event.sourceType !== "limestone_basis_confirmed" &&
+      (!isInitialStartupBasis(asset) || event.eventType === "problem") &&
       event.tagNumber === asset.tagNumber && event.id && event.updatedAt);
   }
 
@@ -8879,6 +10393,12 @@
   function renderBusyState() {
     state.busy = actionBusy || blockingDataLoad !== 0 || pendingDataMutations > 0;
     elements.refreshButton.disabled = isMobileMonitoringView() || !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy;
+    if (elements.unifiedRefreshResume) {
+      const logResume = state.unifiedLogResume?.replacementAutoVersion === 3;
+      elements.unifiedRefreshResume.hidden = !state.unifiedRuntimeResume && !logResume;
+      elements.unifiedRefreshResume.textContent = state.unifiedRuntimeResume ? "조회 결과 다시 확인" : "업무일지 이어서 확인";
+      elements.unifiedRefreshResume.disabled = elements.refreshButton.disabled;
+    }
     const writeBlocked = !hasAuthenticatedWriteAccess();
     elements.scanButton.disabled = writeBlocked || state.busy || shouldHideAutomaticData();
     elements.historicalBackfillButton.disabled = writeBlocked || state.busy || state.backfillRunning;
@@ -8939,7 +10459,7 @@
 
     try {
       if (!isCurrentLoad()) return discardLoad();
-      let data = await apiRequest({ timeoutMs: Number(options.timeoutMs) || 0 });
+      let data = await apiRequest({ timeoutMs: Number(options.timeoutMs) || 20000 });
       if (!isCurrentLoad()) return discardLoad();
       const applyServerClock = payload => {
         const serverGeneratedAt = Date.parse(payload?.generatedAt || "");
@@ -8979,7 +10499,7 @@
           blockingDataLoad = sequence;
           renderBusyState();
         }
-        data = await apiRequest({ timeoutMs: Number(options.timeoutMs) || 0 });
+        data = await apiRequest({ timeoutMs: Number(options.timeoutMs) || 20000 });
         if (!isCurrentLoad()) return discardLoad();
         applyServerClock(data);
         state.data = data;
@@ -9321,7 +10841,9 @@
       return;
     }
 
-    const startupPending = String(asset.cycleStartState || "legacy") === "pending";
+    const startupPending = String(asset.cycleStartState || "legacy") === "pending" &&
+      !(asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:")) &&
+      !(asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:"));
     const targetRunning = startupPending || !asset.isRunning;
     const eventDate = currentServerDate().toISOString();
     const body = startupPending
@@ -9435,6 +10957,25 @@
     setDataparcRuntimeStatus(normalizedTag, "요청 중");
 
     try {
+      const recovery = signalOptions.confirmedGapRecovery;
+      const roleRecovery = signalOptions.rolePriorityRecovery;
+      if (roleRecovery && (recovery || signalOptions.requireFirstRunStart === true)) {
+        throw new Error("교체 기준 보완과 다른 조회를 함께 요청할 수 없습니다.");
+      }
+      if (roleRecovery) {
+        if (roleRecovery.proof.tagNumber !== normalizedTag || roleRecovery.proof.dataParcTag !== dataParcTag ||
+            Date.parse(requestedStartAt) !== Date.parse(roleRecovery.proof.startAt)) {
+          throw new Error("다시 계산할 설비·신호·교체시각이 변경됐습니다.");
+        }
+        await verifyFreshRolePriorityRecovery(roleRecovery.proof, roleRecovery.owner);
+      }
+      if (recovery) {
+        if (recovery.proof.tagNumber !== normalizedTag || recovery.proof.dataParcTag !== dataParcTag ||
+            Date.parse(requestedStartAt) !== Date.parse(recovery.proof.startAt)) {
+          throw new Error("보완 조회의 설비·신호·교체시각이 변경됐습니다.");
+        }
+        await verifyFreshConfirmedGapRecovery(recovery.proof, recovery.owner);
+      }
       const createBody = {
         action: "create_blower_runtime_probe"
       };
@@ -9445,6 +10986,23 @@
       }
       const normalizedStartAt = String(requestedStartAt || "").trim();
       if (normalizedStartAt) createBody.startAt = normalizedStartAt;
+      if (recovery) Object.assign(createBody, {
+        unifiedRefresh: true, incrementalRefresh: false, requireIncrementalAppend: false,
+        expectedLastReplacementAt: recovery.proof.lastReplacementAt,
+        expectedCycleStartState: recovery.proof.cycleStartState,
+        expectedCycleStartedAt: recovery.proof.cycleStartedAt,
+        expectedCycleStartRevision: recovery.proof.cycleStartRevision,
+        expectedCycleRuntimeRevision: recovery.proof.cycleRuntimeRevision
+      });
+      if (roleRecovery) Object.assign(createBody, {
+        rolePriorityRecovery: true, selectedCompletionAt: roleRecovery.proof.startAt,
+        unifiedRefresh: true, incrementalRefresh: false, requireIncrementalAppend: false,
+        expectedLastReplacementAt: roleRecovery.proof.lastReplacementAt,
+        expectedCycleStartState: roleRecovery.proof.cycleStartState,
+        expectedCycleStartedAt: roleRecovery.proof.cycleStartedAt,
+        expectedCycleStartRevision: roleRecovery.proof.cycleStartRevision,
+        expectedCycleRuntimeRevision: roleRecovery.proof.cycleRuntimeRevision
+      });
 
       const created = await apiRequest({
         method: "POST",
@@ -9464,13 +11022,27 @@
 
       setDataparcRuntimeStatus(normalizedTag, "대기 중");
       await waitForDataparcRuntimeProbe(requestId, normalizedTag);
+      if (recovery) await verifyFreshConfirmedGapRecovery(recovery.proof, recovery.owner);
+      if (roleRecovery) await verifyFreshRolePriorityRecovery(roleRecovery.proof, roleRecovery.owner);
+      if (signalOptions.requireFirstRunStart === true) {
+        const completed = await apiRequest({ method: "GET",
+          url: `${OIS_REQUEST_API_URL}?action=status_batch&ids=${encodeURIComponent(requestId)}&_=${Date.now()}` });
+        const result = completed?.items?.find(item => item.id === requestId && item.status === "complete")?.result;
+        const first = Date.parse(result?.firstRunStartedAt);
+        if (result?.assetTag !== normalizedTag || result.dataParcTag !== dataParcTag ||
+            Date.parse(result.startAt) !== Date.parse(requestedStartAt) ||
+            !(Date.parse(requestedStartAt) < first && first < Date.parse(result.observedAt))) {
+          throw new Error("첫 RUN 전환을 확인하지 못했습니다. 기존 누적시간과 조회 기준을 유지했습니다.");
+        }
+      }
       setDataparcRuntimeStatus(normalizedTag, "저장 중");
 
       const applied = await apiRequest({
         method: "POST",
         body: {
-          action: "dataparc_runtime_sync",
-          requestId
+          action: roleRecovery ? "apply_role_priority_runtime_recovery" : "dataparc_runtime_sync",
+          requestId,
+          ...(signalOptions.requireFirstRunStart === true ? { requireFirstRunStart: true } : {})
         }
       });
 
@@ -9488,11 +11060,140 @@
     }
   }
 
-  function openDataParcRuntimeDialog(tagNumber) {
+  // A partial measured interval is not enough to authorize a full-cycle query.
+  // This first recovery path is limited to Bag Filter clocks independently
+  // reconciled by the server from approved, minute-precision completion proof.
+  function confirmedGapRecoveryProof(asset) {
+    const basis = asset?.dataParcRuntimeBasis;
+    const automatic = asset?.replacementAutoCycle;
+    const coverage = asset ? commonRunCoverage(asset) : null;
+    const clock = Date.parse(automatic?.confirmedReplacementAt || "");
+    const start = Date.parse(basis?.startAt || "");
+    const end = Date.parse(basis?.observedAt || "");
+    const storedHours = asset?.cycleElapsedHours ?? asset?.runtimeHours;
+    if (asset?.blowerType !== "flyash_bag" || asset.enabled === false || asset.enabled === 0 ||
+        !isDataParcRuntimeAsset(asset) || asset.hasUnverifiedDataParcHistory !== false ||
+        !coverage?.replacementClockConfirmed || !coverage.basis ||
+        automatic?.timePrecision !== "minute" || automatic.completionClockConflict === true ||
+        basis?.coverageComplete !== false || basis.cycleBasisConfirmed !== true || basis.appendReady !== true ||
+        basis.confirmedGapRecoveryEligible !== true ||
+        !Number.isFinite(clock) || clock % 60000 !== 0 || !(clock < start && start < end) ||
+        clock !== Date.parse(basis.requiredStartAt || "") || clock !== Date.parse(asset.actualLastReplacementAt || "") ||
+        clock !== Date.parse(asset.lastReplacementAt || "") ||
+        !["legacy", "started"].includes(asset.cycleStartState) ||
+        !String(asset.cycleStartRevision || "").trim() || !String(asset.cycleRuntimeRevision || "").trim() ||
+        !String(basis.requestId || "").trim() || !isDataParcRunSignalTag(basis.dataParcTag) ||
+        basis.dataParcTag !== asset.dataParcTag ||
+        !Number.isSafeInteger(basis.runningSeconds) || basis.runningSeconds < 0 ||
+        !Number.isFinite(basis.runtimeHours) || Math.abs(basis.runtimeHours * 3600 - basis.runningSeconds) > 2 ||
+        !Number.isFinite(storedHours) || Math.abs(storedHours - basis.runtimeHours) > 0.000001) return null;
+    return {
+      tagNumber: asset.tagNumber, dataParcTag: basis.dataParcTag,
+      startAt: automatic.confirmedReplacementAt, lastReplacementAt: asset.lastReplacementAt,
+      cycleStartState: asset.cycleStartState,
+      cycleStartedAt: String(asset.cycleStoredStartedAt ?? asset.cycleStartedAt ?? ""),
+      cycleStartRevision: asset.cycleStartRevision, cycleRuntimeRevision: asset.cycleRuntimeRevision,
+      previousRequestId: basis.requestId, previousStartAt: basis.startAt, previousObservedAt: basis.observedAt,
+      previousRunningSeconds: basis.runningSeconds,
+      clockEventId: String(automatic.confirmedClockEventId || automatic.eventId || ""),
+      clockSourceHash: String(automatic.confirmedClockSourceSnapshotSha256 || automatic.sourceSnapshotSha256 || "")
+    };
+  }
+
+  function rolePriorityRecoveryProof(asset) {
+    const automatic = asset?.replacementAutoCycle;
+    const selected = window.BlowerUnifiedRefresh?.rolePriorityReview(asset)?.selected;
+    const basis = asset?.dataParcRuntimeBasis;
+    const storedHours = asset?.cycleElapsedHours ?? asset?.runtimeHours;
+    const target = Date.parse(selected?.selectedCompletionAt || "");
+    const prior = Date.parse(asset?.lastReplacementAt || "");
+    const observed = Date.parse(basis?.observedAt || "");
+    if (asset?.tagNumber !== "103HRJ01AN601" || asset.blowerType !== "limestone" ||
+        asset.enabled === false || asset.enabled === 0 || !["legacy", "pending"].includes(asset.cycleStartState) ||
+        String(asset.cycleStoredStartedAt ?? asset.cycleStartedAt ?? "").trim() ||
+        automatic?.rolePriorityRecoveryEligible !== true || automatic.rolePrioritySourceRevoked === true ||
+        selected?.timePrecision !== "minute" || selected.requiredRebuild !== true ||
+        asset.hasUnverifiedDataParcHistory !== false || basis?.appendReady !== true ||
+        !Number.isFinite(target) || target % 60000 !== 0 || !(prior < target && target < observed) ||
+        Date.parse(basis.startAt || "") !== prior || basis.dataParcTag !== asset.dataParcTag ||
+        !isDataParcRunSignalTag(basis.dataParcTag) || !String(basis.requestId || "").trim() ||
+        !String(asset.cycleStartRevision || "").trim() || !String(asset.cycleRuntimeRevision || "").trim() ||
+        !Number.isSafeInteger(basis.runningSeconds) || basis.runningSeconds < 0 ||
+        !Number.isFinite(basis.runtimeHours) || Math.abs(basis.runtimeHours * 3600 - basis.runningSeconds) > 2 ||
+        !Number.isFinite(storedHours) || Math.abs(storedHours - basis.runtimeHours) > 0.000001) return null;
+    return {
+      tagNumber: asset.tagNumber, dataParcTag: basis.dataParcTag, startAt: selected.selectedCompletionAt,
+      lastReplacementAt: asset.lastReplacementAt, cycleStartState: asset.cycleStartState,
+      cycleStartedAt: String(asset.cycleStoredStartedAt ?? asset.cycleStartedAt ?? ""),
+      cycleStartRevision: asset.cycleStartRevision, cycleRuntimeRevision: asset.cycleRuntimeRevision,
+      previousRequestId: basis.requestId, previousStartAt: basis.startAt,
+      previousObservedAt: basis.observedAt, previousRunningSeconds: basis.runningSeconds,
+      selectedRole: selected.selectedRole, selectedSourceLogId: selected.selectedSourceLogId,
+      selectedSourceKey: selected.selectedSourceKey,
+      selectedSourceSnapshotSha256: selected.selectedSourceSnapshotSha256
+    };
+  }
+
+  async function verifyFreshConfirmedGapRecovery(proof, owner) {
+    return verifyFreshRuntimeRecovery(proof, owner, confirmedGapRecoveryProof);
+  }
+
+  async function verifyFreshRolePriorityRecovery(proof, owner) {
+    return verifyFreshRuntimeRecovery(proof, owner, rolePriorityRecoveryProof);
+  }
+
+  async function verifyFreshRuntimeRecovery(proof, owner, currentProof) {
+    const assertOwner = () => {
+      if (!owner || getSessionToken() !== owner || !hasAuthenticatedWriteAccess() || isMobileMonitoringView() ||
+          state.busy || state.unifiedRefreshBusy || state.backfillRunning ||
+          JSON.stringify(currentProof(findAsset(proof.tagNumber))) !== JSON.stringify(proof)) {
+        throw new Error("조회 기준 또는 로그인 상태가 변경됐습니다. 새로고침 후 보완 조회를 다시 열어 주세요.");
+      }
+    };
+    assertOwner();
+    // Start at a known predecessor, then follow the server's sorted page cursor.
+    // This avoids re-reading all 27 assets for a single recovery.
+    let cursor = (state.data.assets || []).map(a => a.tagNumber).filter(tag => tag < proof.tagNumber).sort().at(-1) || "";
+    for (let pageIndex = 0; pageIndex < 64; pageIndex++) {
+      const page = await apiRequest({ url: API_URL + "?action=refresh_state_page&limit=2&cursor=" + encodeURIComponent(cursor), timeoutMs: 20000 });
+      assertOwner();
+      if (page?.ok !== true || page.version !== "blower-refresh-state-page-v1" || page.permissions?.canWrite !== true ||
+          !Array.isArray(page.assets) || page.assets.length > 2 || typeof page.done !== "boolean" ||
+          !Number.isFinite(Date.parse(page.generatedAt || "")) ||
+          page.assets.some((a, i) => !a || typeof a.tagNumber !== "string" || a.tagNumber <= cursor ||
+            (i > 0 && a.tagNumber <= page.assets[i - 1].tagNumber)) ||
+          (page.done ? page.nextCursor !== null : !page.assets.length || page.nextCursor !== page.assets.at(-1).tagNumber)) {
+        throw new Error("서버의 최신 교체 기준과 권한을 확인하지 못했습니다. 기존 값은 유지합니다.");
+      }
+      const asset = page.assets.find(a => a.tagNumber === proof.tagNumber);
+      if (asset) {
+        if (JSON.stringify(currentProof(asset)) !== JSON.stringify(proof)) {
+          throw new Error("서버의 교체 기준 또는 누적값이 변경됐습니다. 새로고침 후 보완 조회를 다시 열어 주세요.");
+        }
+        return;
+      }
+      if (page.done || page.assets.some(a => a.tagNumber > proof.tagNumber)) break;
+      cursor = page.nextCursor;
+    }
+    throw new Error("보완 조회 대상 설비를 확인하지 못했습니다. 기존 값은 유지합니다.");
+  }
+
+  function openDataParcRuntimeDialog(tagNumber, options = {}) {
     if (stopMobileMutation() || state.dataparcRuntimeBusy) return;
 
     const normalizedTag = String(tagNumber || "").trim().toUpperCase();
     const asset = findAsset(normalizedTag);
+    const roleRecovery = options.rolePriority === true ? rolePriorityRecoveryProof(asset) : null;
+    const recovery = options.rolePriority === true ? roleRecovery
+      : options.confirmedGap === true ? confirmedGapRecoveryProof(asset) : null;
+    state.dataparcConfirmedGapRecovery = null;
+    state.dataparcRolePriorityRecovery = null;
+    if ((options.confirmedGap === true || options.rolePriority === true) &&
+        (options.confirmedGap === true && options.rolePriority === true || !recovery || !hasAuthenticatedWriteAccess() ||
+        state.busy || state.unifiedRefreshBusy || state.backfillRunning || !getSessionToken())) {
+      showToast("교체시각의 근거와 보완 조회 조건을 확인할 수 없습니다.", "error");
+      return;
+    }
 
     if (
       !isDataParcRuntimeAsset(asset) ||
@@ -9514,7 +11215,8 @@
     const minimumDate = explicitStartDate && !Number.isNaN(explicitStartDate.getTime()) && replacementMinuteCeiling
       ? new Date(Math.max(replacementMinuteCeiling.getTime(), Math.ceil(explicitStartDate.getTime() / 60000) * 60000))
       : replacementMinuteCeiling;
-    const minimumInput = minimumDate ? formatKstDateTimeInput(minimumDate) : "";
+    const minimumInput = recovery ? formatKstDateTimeInput(new Date(recovery.startAt))
+      : minimumDate ? formatKstDateTimeInput(minimumDate) : "";
     const previousBasis = getLatestDataParcRuntimeBasis(normalizedTag);
     const previousBasisDate = previousBasis
       ? new Date(previousBasis.startAt)
@@ -9526,31 +11228,51 @@
     elements.dataparcRuntimeDialogTag.value = normalizedTag;
     elements.dataparcRuntimeDialogAsset.textContent =
       `${asset.displayName} · ${asset.tagNumber}`;
-    elements.dataparcRuntimeStartAt.value = previousInput || minimumInput;
+    elements.dataparcRuntimeStartAt.value = recovery ? minimumInput : previousInput || minimumInput;
+    elements.dataparcRuntimeStartAt.readOnly = Boolean(recovery);
     elements.dataparcRuntimeStartAt.min = minimumInput;
     elements.dataparcRuntimeStartAt.max = formatKstDateTimeInput();
     elements.dataparcRuntimeMinimum.textContent = minimumInput
-      ? `현재 V-Belt 교체 이후(${formatKstDateTimeDisplay(asset.lastReplacementAt)})의 시각만 선택할 수 있습니다.`
+      ? `현재 ${isInitialStartupBasis(asset) ? "최초 기동" : "V-Belt 교체"} 이후(${formatKstDateTimeDisplay(asset.lastReplacementAt)})의 시각만 선택할 수 있습니다.`
       : "현재 V-Belt 교체 이후의 시각을 선택해 주세요.";
     elements.dataparcRuntimePreviousBasis.hidden = !previousBasis;
     elements.dataparcRuntimePreviousBasis.textContent = previousBasis
-      ? `최근 조회: ${formatKstDateTimeDisplay(previousBasis.startAt)} → ${formatKstDateTimeDisplay(previousBasis.observedAt)}`
+      ? `최근 조회: ${formatKstDateTimeDisplay(previousBasis.startAt)} → ${formatKstDateTimeDisplay(previousBasis.observedAt)}${previousBasis.coverageComplete === false ? " · 일부 기간 RUN 누적 · 교체 기준 확인 필요" : ""}`
       : "";
 
     const savedSignal = savedDataParcRunSignal(asset);
     const fixedSignal = normalizedTag === DATAPARC_RUNTIME_PILOT_TAG;
     elements.dataparcRuntimeSourceTag.value = savedSignal;
-    elements.dataparcRuntimeSourceTag.readOnly = fixedSignal;
+    elements.dataparcRuntimeSourceTag.readOnly = fixedSignal || Boolean(recovery);
     elements.dataparcRuntimeSourceTag.dataset.savedSignal = savedSignal;
     elements.dataparcRuntimeSourceSummary.textContent = savedSignal ? "운전 신호 설정 · 연결됨" : "운전 신호 설정 · 최초 1회";
     elements.dataparcRuntimeSourceSettings.open = !savedSignal;
     elements.dataparcRuntimeConfirmSignal.checked = Boolean(savedSignal);
+    elements.dataparcRuntimeConfirmSignal.disabled = Boolean(recovery);
     elements.dataparcRuntimeConfirmField.hidden = fixedSignal;
-    elements.dataparcRuntimeSourceHelp.textContent = fixedSignal
+    if (elements.dataparcRuntimeRangeWarning) {
+      elements.dataparcRuntimeRangeWarning.textContent = roleRecovery
+        ? "선택한 교체 완료시각부터 RUN을 다시 측정합니다. 근거와 결과가 검증되면 교체 기준과 누적시간을 함께 갱신합니다."
+        : "선택한 시각 이후의 RUN 누적시간과 현재 상태를 갱신합니다. V-Belt 교체일은 유지됩니다.";
+    }
+    elements.dataparcRuntimeSourceHelp.textContent = previousBasis?.coverageComplete === false || asset.cycleSourceReview
+      ? "저장된 조회구간을 표시합니다. [최신화]로 마지막 성공 이후 RUN을 이어서 확인하며, 교체 기준 확인 전에는 전체 Cycle 누적으로 확정하지 않습니다."
+      : fixedSignal
       ? "Silo #B에서 확인된 운전 신호입니다."
+      : isInitialStartupBasis(asset)
+        ? "확인된 최초 기동 시각부터 실제 RUN=1 구간만 합산합니다. 최초 조회에 성공하면 통합조회에서 마지막 성공 시각 이후를 이어서 조회합니다."
       : window.BlowerUnifiedRefresh?.fbheSealRunAsset(asset)
         ? "현재 설비 TAG는 이력의 식별번호입니다. 임의로 AP/AN 또는 XB04를 바꾸지 말고 실제 1=기동·0=정지 RUN 전체 TAG를 입력해 주세요. 첫 조회는 확인된 실제 기동일이 있으면 그 시각부터, 없으면 교체일부터 RUN=1 구간만 합산합니다. 성공 후에는 [최신화]만 사용합니다."
         : "DataPARC에서 해당 설비의 RUN 신호 전체 TAG를 복사해 주세요. 조회·저장에 성공하면 다음부터 자동 입력됩니다.";
+    if (recovery) {
+      if (roleRecovery) state.dataparcRolePriorityRecovery = { proof: recovery, owner: getSessionToken() };
+      else state.dataparcConfirmedGapRecovery = { proof: recovery, owner: getSessionToken() };
+      elements.dataparcRuntimeMinimum.textContent = `${roleRecovery ? "업무일지에서 선택한 교체 완료" : "확정된 교체 완료"} ${formatKstDateTimeDisplay(recovery.startAt)}부터 현재까지 다시 측정합니다.`;
+      elements.dataparcRuntimePreviousBasis.textContent = `기존 측정 구간: ${formatKstDateTimeDisplay(recovery.previousStartAt)} → ${formatKstDateTimeDisplay(recovery.previousObservedAt)}`;
+      elements.dataparcRuntimeSourceHelp.textContent = roleRecovery
+        ? "선택한 완료시각부터 RUN을 다시 측정합니다. 업무일지 근거와 새 결과가 모두 검증된 뒤 교체 기준과 누적시간을 함께 갱신합니다. 조회 중에는 기존 값이 유지되며, 변경 전 이력은 보존됩니다."
+        : "누락 구간을 포함한 전체 기간의 RUN을 다시 측정합니다. 새 결과가 검증되면 누적값을 갱신합니다. 기존 값에 중복해서 더하지 않으며, 조회 실패 시 기존 값과 이력은 유지합니다.";
+    }
     elements.dataparcRuntimeDialog.showModal();
     window.setTimeout(() => (savedSignal ? elements.dataparcRuntimeStartAt : elements.dataparcRuntimeSourceTag).focus(), 0);
   }
@@ -9561,6 +11283,19 @@
 
     const tagNumber = String(elements.dataparcRuntimeDialogTag.value || "").trim().toUpperCase();
     const startAt = kstDateTimeInputToIso(elements.dataparcRuntimeStartAt.value);
+    const confirmedGapRecovery = state.dataparcConfirmedGapRecovery;
+    const rolePriorityRecovery = state.dataparcRolePriorityRecovery;
+    const selectedRecovery = rolePriorityRecovery || confirmedGapRecovery;
+    const currentProof = !selectedRecovery ? null
+      : rolePriorityRecovery ? rolePriorityRecoveryProof : confirmedGapRecoveryProof;
+    if (selectedRecovery && (rolePriorityRecovery && confirmedGapRecovery || selectedRecovery.owner !== getSessionToken() ||
+        !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy || state.backfillRunning ||
+        JSON.stringify(currentProof(findAsset(tagNumber))) !== JSON.stringify(selectedRecovery.proof) ||
+        Date.parse(startAt) !== Date.parse(selectedRecovery.proof.startAt) ||
+        elements.dataparcRuntimeSourceTag.value !== selectedRecovery.proof.dataParcTag)) {
+      showToast("보완 조회 기준이 변경됐습니다. 새로고침 후 다시 열어 주세요.", "error");
+      return;
+    }
 
     if (!startAt) {
       showToast("계획정비 이후 DataPARC 조회 시작일시를 선택해 주세요.", "error");
@@ -9578,7 +11313,7 @@
         selectedTime < replacementTime
       )
     ) {
-      showToast("DataPARC 조회 시작은 현재 V-Belt 교체 이후로 선택해 주세요.", "error");
+      showToast(`DataPARC 조회 시작은 현재 ${isInitialStartupBasis(asset) ? "최초 기동" : "V-Belt 교체"} 이후로 선택해 주세요.`, "error");
       elements.dataparcRuntimeStartAt.focus();
       return;
     }
@@ -9608,13 +11343,23 @@
       return;
     }
     elements.dataparcRuntimeDialog.close();
-    await syncDataParcBlowerRuntime(tagNumber, startAt, { dataParcTag, confirmRunSignal: true });
+    state.dataparcConfirmedGapRecovery = null;
+    state.dataparcRolePriorityRecovery = null;
+    await syncDataParcBlowerRuntime(tagNumber, startAt, { dataParcTag, confirmRunSignal: true, confirmedGapRecovery, rolePriorityRecovery });
   }
 
   function openRecordDialog(mode, tagNumber, candidate = null) {
     if (stopMobileMutation()) return;
     const asset = findAsset(tagNumber);
     if (!asset || !elements.recordDialog) return;
+    if (mode === "runtime" && (asset.tagNumber === "104ETH03AN602" &&
+        String(asset.cycleStartRevision || "").startsWith("silo-prefix-basis-v1:") ||
+        asset.tagNumber === "203HRJ01AN601" && String(asset.cycleStartRevision || "").startsWith("lime2a-first-run-v1:") ||
+        asset.tagNumber === "103HRJ01AN602" && String(asset.cycleStartRevision || "").startsWith("lime1b-first-run-v1:") ||
+        asset.tagNumber === "104HHL60AP611" && String(asset.cycleStartRevision || "").startsWith("fbhe1a-runtime-v1:"))) {
+      showToast("검증된 누적시간은 RUN 최신화로 갱신합니다.", "error");
+      return;
+    }
 
     resetRecordDialogVisibility();
 
@@ -10515,35 +12260,13 @@
 
   async function scanShiftLogs() {
     if (stopMobileMutation()) return;
-    if (state.busy) return;
-    setBusy(true);
-    elements.scanButton.textContent = "분석 중...";
-
+    if (state.busy || state.unifiedRefreshBusy) return;
+    elements.scanButton.textContent = "교체 반영 및 조회 중...";
     try {
-      const days = Number(elements.scanDays.value) || 180;
-      const result = await apiRequest({
-        method: "POST",
-        body: {
-          action: "scan",
-          days
-        }
-      });
-      const operationResult = await apiRequest({
-        method: "POST",
-        body: {
-          action: "operation_sync",
-          days
-        }
-      });
-
-      state.operationSyncCompleted = true;
-      showToast(`${result.message} 새 후보 ${result.insertedCount || 0}건 · 교체운전 상태 ${operationResult.appliedStateChanges || 0}건`);
-      await loadData({ silent: true, syncOperations: false });
-    } catch (error) {
-      showToast(error.message || "업무일지 분석에 실패했습니다.", "error");
+      // One controller owns approval analysis, the new Cycle snapshot and RUN requests.
+      await refreshAllBlowers();
     } finally {
       elements.scanButton.textContent = "업무일지 분석";
-      setBusy(false);
     }
   }
 
@@ -10574,20 +12297,43 @@
   /* BLOWER_UNIFIED_REFRESH_V1 */
   function renderUnifiedRefreshProgress(text, results = state.unifiedRefreshResults || []) {
     if (!elements.unifiedRefreshStatus) return;
-    elements.unifiedRefreshStatus.hidden = false;
-    elements.unifiedRefreshText.textContent = text;
+    elements.unifiedRefreshStatus.hidden = results.length === 0;
+    elements.unifiedRefreshText.textContent = state.unifiedRefreshBusy
+      ? `${unifiedRefreshPhaseLabel(state.unifiedRefreshPhase)} · 저장된 이력을 볼 수 있습니다.` : text;
     elements.unifiedRefreshDetails.hidden = results.length === 0;
+    /* BLOWER_RESULT_REASON_SPLIT_V1: intentional guards are not runtime failures. */
     const complete = results.filter(x => x.status === "complete").length;
     const failed = results.filter(x => x.status === "failed").length;
     const skipped = results.filter(x => x.status === "skipped").length;
-    const unchanged = results.filter(x => x.status === "complete" && x.unchanged === true).length;
-    elements.unifiedRefreshSummary.textContent = `통합조회 결과 · 반영 ${complete - unchanged}대${unchanged ? ` · 유지 ${unchanged}대` : ""} · 미반영 ${failed + skipped}대`;
-    elements.unifiedRefreshList.innerHTML = results.map(item => `<div class="unified-refresh-result" data-result="${escapeHtml(item.status)}">
-      <strong>${escapeHtml(item.displayName || item.tagNumber)}<small class="refresh-result-tag">${escapeHtml(item.tagNumber || "")}</small></strong><span>${escapeHtml(item.message)}</span></div>`).join("");
+    const waiting = results.filter(x => x.status === "waiting").length;
+    const previews = results.filter(x => x.status === 'complete' && x.previewOnly === true).length;
+    const certificates = results.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero').length;
+    const combinedCertificates = results.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero' && x.completionFollowupInitialRequestId).length;
+    const recovered = results.filter(x => x.status === 'complete' && x.recoveryApplied === true &&
+      ['role_priority', 'confirmed_gap', 'seal_first_run', 'seal_registered_range', 'completion_window_zero', 'append_boundary_full'].includes(x.recoveryMode)).length;
+    const partialContinued = window.BlowerRuntimeAssessment && Array.isArray(state.data?.assets)
+      ? state.data.assets.filter(asset => asset.enabled !== false && asset.enabled !== 0 &&
+          allOverviewRuntimeAssessment(asset)?.requiresReview === true).length
+      : results.filter(x => x.status === 'complete' && x.partialRange === true).length;
+    const unchanged = results.filter(x => x.status === "complete" && (typeof inlineRefreshKeptResult === "function" ? inlineRefreshKeptResult(x) : x.unchanged === true) && x.previewOnly !== true && x.recoveryMode !== 'completion_window_zero').length;
+    elements.unifiedRefreshSummary.textContent = `통합조회 결과 · 반영 ${complete - unchanged - previews - certificates + combinedCertificates}대${recovered ? ` · 보완 반영 ${recovered}대` : ""}${certificates ? ` · 근거 검증 ${certificates}대${combinedCertificates ? `(${combinedCertificates}대 기본 RUN 반영 후 검증)` : "(누적값·반영 시각 유지)"}` : ""}${previews ? ` · RUN 확인(누적 미반영) ${previews}대` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""}${partialContinued ? ` · 기준·구간 확인 ${partialContinued}대` : ""}${waiting ? ` · 확인 대기 ${waiting}대` : ""}${skipped || partialContinued ? ` · 조회 보류 ${skipped}대` : ""}${failed ? ` · 실패 ${failed}대` : ""}`;
+    // Presentation only: keep the original result array, requests, and receipts intact.
+    // Surface true failures above protected skipped assets, with stable order inside groups.
+    const priority = { failed: 0, waiting: 1, skipped: 2, complete: 3 };
+    const displayResults = [...results].sort((a, b) => (priority[a.status] ?? 4) - (priority[b.status] ?? 4));
+    elements.unifiedRefreshList.innerHTML = displayResults.map(item => {
+      const failure = window.BlowerResolutionGuide?.queryFailure?.(item);
+      const stage = { create: "요청 접수", query: "자료 조회", apply: "저장 전 검증" }[item.failureStage];
+      const period = item.startAt && item.endAt && Number.isFinite(Date.parse(item.startAt)) && Number.isFinite(Date.parse(item.endAt))
+        ? `${formatKstDateTimeDisplay(item.startAt)} → ${formatKstDateTimeDisplay(item.endAt)}` : "";
+      return `<div class="unified-refresh-result" data-result="${escapeHtml(item.status)}">
+      <strong>${escapeHtml(item.displayName || item.tagNumber)}<small class="refresh-result-tag">${escapeHtml(item.tagNumber || "")}</small></strong><span>${failure ? `<b class="refresh-result-reason">${escapeHtml(failure.title)}</b>` : ""}${escapeHtml(item.message)}${failure && (period || item.errorCode)
+        ? `<details class="refresh-result-error"><summary>조회 오류 정보${stage ? ` · ${escapeHtml(stage)}` : ""}</summary>${period ? `<small>요청 구간 ${escapeHtml(period)}</small>` : ""}${item.errorCode ? `<code>${escapeHtml(item.errorCode)}</code>` : ""}</details>` : ""}</span></div>`;
+    }).join("");
   }
 
   function assertUnifiedRefreshWritable() {
-    if (!state.unifiedRefreshBusy || isMobileMonitoringView() || !hasAuthenticatedWriteAccess() ||
+    if (!state.unifiedRefreshBusy || state.unifiedRefreshClientMode !== "desktop" || !hasAuthenticatedWriteAccess() ||
         !getSessionToken() || getSessionToken() !== state.unifiedRefreshToken) {
       const error = new Error("로그인 또는 조회 권한이 변경되어 최신화를 중단했습니다. 완료된 값은 유지합니다.");
       error.status = 403; error.code = "WRITE_ACCESS_CHANGED"; throw error;
@@ -10602,9 +12348,23 @@
     }
     const run = async () => {
       if (state.busy || state.unifiedRefreshBusy) return;
+      // Recheck admission after acquiring the cross-tab lock. Mobile/public
+      // views may read saved results but cannot start a desktop query.
+      if (isMobileMonitoringView() || !hasAuthenticatedWriteAccess()) { await loadData({ syncOperations: false }); return; }
+      restoreUnifiedRuntimeResume();
+      const runtimeResume = state.unifiedRuntimeResume;
+      state.unifiedRefreshClientMode = "desktop";
       state.unifiedRefreshBusy = true;
       state.unifiedRefreshToken = getSessionToken();
       state.unifiedRefreshResults = [];
+      state.unifiedRefreshInlineOutcome = 'running';
+      state.unifiedRefreshQueryStatuses = [];
+      state.unifiedRefreshAppliedRequests = Object.create(null);
+      state.unifiedRefreshLogCounts = null;
+      state.unifiedRefreshRequestedCount = 0;
+      state.unifiedRefreshRuntimePlanned = false;
+      state.unifiedRefreshElapsedSeconds = 0;
+      state.limestoneRunPreviews = Object.create(null);
       state.unifiedRefreshProgressPct = 0;
       state.unifiedRefreshProgressTarget = (state.data?.assets || []).filter(asset => asset.enabled !== false && asset.enabled !== 0).length;
       state.unifiedRefreshProgressProcessed = 0;
@@ -10614,8 +12374,13 @@
       updateOverviewRefreshProgress(0, "통합조회 준비 중");
       if (elements.unifiedRefreshStatus) elements.unifiedRefreshStatus.dataset.state = "running";
       const core = window.BlowerUnifiedRefresh;
-      let phase = "업무일지", stopped = false, partial = false, logNote = "";
+      let phase = "업무일지", stopped = false, partial = false, logNote = "", v3LogStarted = false;
       const progress = text => {
+        setUnifiedRefreshPhase(phase);
+        if (phase === "DataPARC 일괄 조회" && elements.blowerQueryProgress) {
+          elements.blowerQueryProgress.hidden = false;
+          elements.blowerQueryProgress.textContent = String(text || "").slice(0, 80);
+        }
         renderUnifiedRefreshProgress(`${phase} · ${text}`);
         updateOverviewRefreshProgress(state.unifiedRefreshProgressPct, text);
       };
@@ -10625,23 +12390,72 @@
         state.unifiedLogResume = null;
       }
       state.unifiedLogResumeOwner = state.unifiedRefreshToken;
-      const io = { api: apiRequest, assertWritable: assertUnifiedRefreshWritable, progress,
+      const runtimeAssets = createUnifiedRuntimeAssetResolver();
+      const io = { runtimeResume, currentAssetFor: tagNumber => runtimeAssets.current(tagNumber),
+        runtimePlanningAssets: assets => runtimeAssets.adopt(assets), runtimeCheckpoint: value => saveUnifiedRuntimeResume(value ? {
+          ...value, logNote, logPartial: partial,
+          skipped: state.unifiedRefreshResults.filter(item => item.status === "skipped" || item.unchanged === true),
+          targetCount: state.unifiedRefreshProgressTarget
+        } : null), api: async options => {
+          assertUnifiedRefreshWritable();
+          const result = await apiRequest({ ...options, unifiedRefresh: true });
+          observeUnifiedRefreshApply(options, result);
+          return result;
+        }, onStatuses: observeUnifiedRefreshStatuses, assertWritable: assertUnifiedRefreshWritable, progress, logProgress: renderUnifiedLogProgress,
         checkpoint: value => { state.unifiedLogResume = value; },
         reload: () => core.readWithRetry(() => loadData({ silent: true, syncOperations: false, strict: true, timeoutMs: 20000 }), io) };
+      // All exit paths share the same committed-state read, including a rejected
+      // read. A later catch must never issue a second full payload request.
+      let committedReadPromise = null;
+      const readCommittedOnce = () => {
+        if (!committedReadPromise) committedReadPromise = (async () => {
+          await io.reload();
+          return state.data;
+        })();
+        return committedReadPromise;
+      };
       try {
+        startUnifiedRefreshFeedback();
         if (!core) throw new Error("통합조회 모듈이 없습니다. Ctrl+F5 후 다시 확인해 주세요.");
         assertUnifiedRefreshWritable();
-        progress("새로 등록·수정된 업무일지에서 V-Belt 교체 확인 중 · 기존 DataPARC 조회값 유지 · 확정 교체는 Cycle 0시간으로 반영 후 DataPARC 조회");
-        // Preserve V13 candidate review, without parsing 365 days in a single request.
-        const logResult = await core.refreshLogsForRuntime(io, { resume: state.unifiedLogResume });
-        partial = !logResult.complete;
-        state.operationSyncCompleted = logResult.complete;
-        logNote = logResult.complete
-          ? `업무일지 신규·변경분 확인 · 확정 V-Belt 교체 자동반영 포함 · 감지 ${Number(logResult.totals.insertedCount || 0)}건 · 교체운전 ${Number(logResult.totals.appliedStateChanges || 0)}건`
-          : `업무일지 확인 미완료 · ${logResult.warning} · 운전시간은 저장된 교체 기준`;
-        phase = "조회 계획";
-        await io.reload();
-        const planned = core.plan(state.data?.assets || [], currentServerDate(), getLatestDataParcRuntimeBasis);
+        let planned;
+        if (runtimeResume) {
+          // Do not rescan logs or create a new plan before reconciling accepted
+          // IDs: either could change the original cycle or queue ownership.
+          partial = runtimeResume.logPartial === true;
+          logNote = runtimeResume.logNote || "이전 조회 요청의 결과를 확인했습니다.";
+          planned = { tasks: runtimeResume.tasks, skipped: runtimeResume.skipped || [],
+            targetCount: runtimeResume.targetCount || runtimeResume.tasks.length };
+        } else {
+          progress("새로 등록·수정된 업무일지에서 V-Belt 교체 확인 중 · 기존 DataPARC 조회값 유지 · 확정 교체는 Cycle 0시간으로 반영 후 DataPARC 조회");
+          // Preserve V13 candidate review, without parsing 365 days in a single request.
+          v3LogStarted = true;
+          const logResult = await core.refreshLogsForRuntime(io, { resume: state.unifiedLogResume,
+            replacementAutoVersion: 3, ...(state.data?.replacementNormalizationVersion === 4
+              ? { normalizationVersion: 4, autoContinue: true } : {}) });
+          partial = !logResult.complete;
+          state.operationSyncCompleted = logResult.complete;
+          const replacements = logResult.totals || {};
+          const replacementSummary = `교체 자동반영 ${Number(replacements.autoAppliedReplacementCount || 0)}건 · 확정 근거 반영 ${Number(replacements.autoConfirmedReplacementCount || 0)}건 · 근거 정정 ${Number(replacements.autoCorrectedReplacementCount || 0)}건 · 오귀속 철회 ${Number(replacements.autoRetractedReplacementCount || 0)}건 · 과거 이력 ${Number(replacements.autoHistoricalReplacementCount || 0)}건 · 기존 이력 연결 ${Number(replacements.autoLinkedReplacementCount || 0)}건`;
+          logNote = logResult.complete
+            ? `업무일지 신규·변경분 확인 · ${replacementSummary} · 교체운전 ${Number(replacements.appliedStateChanges || 0)}건`
+            : `업무일지 확인 미완료 · ${replacementSummary} · ${logResult.warning}`;
+          if (logResult.runtimeAllowed === false) {
+            await readCommittedOnce();
+            partial = true;
+            renderUnifiedRefreshProgress(`교체 기록 확인 미완료 · RUN 조회 보류 · ${logNote}`);
+            renderUnifiedRefreshOutcome("partial", "교체 원문 자동 이어처리 한도에 도달했습니다. 완료된 위치는 보존했으며 RUN 요청은 시작하지 않았습니다.", logNote);
+            showToast("교체 원문 확인 대기 · 처리 위치 보존 · RUN 요청 전", "warning");
+            return;
+          }
+          const initialManure = await initializeConfirmedManureRun(io, logResult);
+          if (initialManure?.initialized === true) logNote += " · 축분 최초 기동 기준 등록";
+          phase = "조회 계획";
+          setUnifiedRefreshPhase(phase);
+          planned = await readUnifiedRefreshPlan(core, io);
+        }
+        state.unifiedRefreshRuntimePlanned = true;
+        state.unifiedRefreshRequestedCount = planned.tasks.length;
         state.unifiedRefreshResults.push(...planned.skipped);
         setOverviewRefreshProcessed(state.unifiedRefreshResults.length, planned.targetCount,
           planned.tasks.length ? `증분조회 시작 · ${state.unifiedRefreshResults.length}/${planned.targetCount}대 처리` : "새 조회 구간 확인 완료");
@@ -10649,46 +12463,100 @@
           assertUnifiedRefreshWritable();
           phase = "DataPARC 일괄 조회";
           const incrementalCount = planned.tasks.filter(task => task.incremental).length;
-          const initialCount = planned.tasks.length - incrementalCount;
-          progress(`증분 ${incrementalCount}대${initialCount ? ` · 최초/재설정 ${initialCount}대` : ""} 요청 일괄 전달 · 기존 저장값 유지`);
+          const repairCount = planned.tasks.filter(task => task.kind === 'dataparc_repair').length;
+          const initialCount = planned.tasks.length - incrementalCount - repairCount;
+          progress(`이어조회 ${incrementalCount}대${repairCount ? ` · 기준·구간 보완 ${repairCount}대` : ""}${initialCount ? ` · 최초 조회 ${initialCount}대` : ""} 요청 일괄 전달 · 검증 완료 전 기존 저장값 유지`);
           try {
-            const batchResults = await core.executeDataParcBatch(planned.tasks, io);
+            const batchResults = await (core.executeDataParcBatchWithCompletionWindow
+              ? core.executeDataParcBatchWithCompletionWindow(planned.tasks, io, () => readUnifiedRefreshPlan(core, io))
+              : core.executeDataParcBatch(planned.tasks, io));
             state.unifiedRefreshResults.push(...batchResults);
+            for (const result of batchResults) {
+              if (result.previewOnly === true && result.status === 'complete') {
+                state.limestoneRunPreviews[result.tagNumber] = result;
+              }
+            }
           } catch (e) {
-            if ([401,403].includes(Number(e.status))) throw e;
+            if ([401,403].includes(Number(e.status)) || e.code === "CREATE_RESULT_UNCONFIRMED") throw e;
             state.unifiedRefreshResults.push(...planned.tasks.map(task => ({
               tagNumber: task.asset.tagNumber,
               displayName: task.asset.displayName,
               status: "failed",
+              dataParcTag: task.dataParcTag,
+              cycleSnapshot: { ...task.snapshot },
+              recoveryMode: task.recoveryMode || "",
+              startAt: task.queryStartAt || task.startAt || "",
+              endAt: task.endAt || "",
+              errorCode: typeof e.code === "string" ? e.code : "",
               message: core.errorLabel(e) + " · 기존 값 유지"
             })));
           }
-          setOverviewRefreshProcessed(state.unifiedRefreshResults.length, planned.targetCount,
+          setOverviewRefreshProcessed(state.unifiedRefreshResults.filter(item => item.status !== "waiting").length, planned.targetCount,
             `${state.unifiedRefreshResults.length}/${planned.targetCount}대 처리 · 일괄 조회 결과 반영`);
           renderUnifiedRefreshProgress(`${phase} · ${state.unifiedRefreshResults.length}/${planned.targetCount}대 처리`);
         }
-        // Read the committed append-only results exactly once.  The former
+        phase = "결과 확인";
+        setUnifiedRefreshPhase(phase);
+        // Read the committed Cycle and RUN results exactly once. The former
         // in-branch read was immediately followed by this identical full
         // payload read and added an avoidable render/API round trip.
-        await io.reload();
-        const counts = state.unifiedRefreshResults;
-        const failures = counts.filter(x => x.status !== "complete").length;
-        const unchanged = counts.filter(x => x.status === "complete" && x.unchanged === true).length;
-        const completion = `${formatKstDateTimeDisplay(currentServerDate().toISOString())} · 반영 ${counts.length - failures - unchanged}대${unchanged ? ` · 유지 ${unchanged}대` : ""} / 전체 ${planned.targetCount}대`;
+        await readCommittedOnce();
+        const counts = inlineRefreshResults();
+        const missingCount = Math.max(0, planned.targetCount - counts.length);
+        const failures = counts.filter(x => x.status !== "complete").length + missingCount;
+        const waitingCount = counts.filter(x => x.status === "waiting").length;
+        const failedCount = counts.filter(x => x.status === "failed").length;
+        const skippedCount = counts.filter(x => x.status === "skipped").length;
+        const issueSummary = [skippedCount ? `조회 보류 ${skippedCount}대` : "", failedCount ? `실패 ${failedCount}대` : "", missingCount ? `미확인 ${missingCount}대` : ""].filter(Boolean).join(" · ");
+        const previewCount = counts.filter(x => x.status === 'complete' && x.previewOnly === true).length;
+        const certificateCount = counts.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero').length;
+        const combinedCertificateCount = counts.filter(x => x.status === 'complete' && x.recoveryMode === 'completion_window_zero' && x.completionFollowupInitialRequestId).length;
+        const unchanged = counts.filter(x => x.status === "complete" && inlineRefreshKeptResult(x) && x.previewOnly !== true).length;
+        const completion = `${formatKstDateTimeDisplay(currentServerDate().toISOString())} · 반영 ${counts.filter(x => x.status === "complete").length - unchanged - previewCount - certificateCount + combinedCertificateCount}대${certificateCount ? ` · 근거 검증 ${certificateCount}대${combinedCertificateCount ? `(${combinedCertificateCount}대 기본 RUN 반영 후 검증)` : "(누적값·반영 시각 유지)"}` : ""}${previewCount ? ` · RUN 확인 ${previewCount}대(누적 미반영)` : ""}${unchanged ? ` · 유지 ${unchanged}대` : ""} / 전체 ${planned.targetCount}대`;
         partial = partial || failures > 0;
-        setOverviewRefreshProcessed(planned.targetCount, planned.targetCount, partial ? "부분 완료 · 결과 확인" : "통합조회 완료");
-        renderUnifiedRefreshProgress(`${partial ? "부분 통합조회" : "통합조회 완료"} · ${completion} · ${logNote}${failures ? " · 미반영 설비는 결과 확인" : ""}`);
-        showToast(partial ? "부분 통합조회 · 업무일지 또는 미반영 설비의 결과를 확인해 주세요." : "전체 Blower 통합조회를 완료했습니다.");
+        setOverviewRefreshProcessed(counts.filter(x => x.status !== "waiting").length, planned.targetCount, waitingCount ? "조회 결과 확인 대기" : partial ? "부분 완료 · 결과 확인" : "통합조회 완료");
+        renderUnifiedRefreshProgress(`${partial ? "부분 통합조회" : "통합조회 완료"} · ${completion} · ${logNote}${issueSummary ? ` · ${issueSummary}` : ""}`);
+        renderUnifiedRefreshOutcome(partial ? "partial" : "complete",
+          waitingCount ? `${waitingCount}대의 결과를 기다리고 있습니다. 저장된 이력을 보면서 ‘조회 결과 다시 확인’을 눌러 주세요.`
+            : failedCount ? "일부 설비 조회에 실패했습니다. 상세 결과의 실패 항목을 먼저 확인해 주세요."
+            : skippedCount ? "교체 기준 등의 근거가 미확정인 설비는 조회를 보류했습니다. 기존 값은 유지됩니다."
+            : partial ? "업무일지 확인이 완료되지 않았습니다. 상세 결과를 확인해 주세요."
+            : "Blower 조회가 완료됐습니다.",
+          `${completion}\n${logNote}${issueSummary ? "\n" + issueSummary + " · 상세 결과를 확인해 주세요." : ""}`);
+        showToast(waitingCount ? "조회 결과 확인 대기 · 기존 이력은 확인할 수 있습니다."
+          : failedCount ? "실패 설비가 있습니다. 상세 결과 맨 위를 확인해 주세요."
+          : skippedCount ? "근거 미확정 설비 조회 보류 · 기존 값 유지"
+          : partial ? "업무일지 확인 미완료 · 상세 결과 확인" : "전체 Blower 통합조회를 완료했습니다.");
       } catch (e) {
         stopped = true;
+        if (v3LogStarted && phase === "업무일지" && ![401, 403].includes(Number(e.status)) && e.code !== "WRITE_ACCESS_CHANGED") {
+          try { await readCommittedOnce(); } catch (_) { /* Preserve the original analysis error. */ }
+        }
         const detail = core?.errorLabel ? core.errorLabel(e) : (e.message || "연결 오류");
         updateOverviewRefreshProgress(state.unifiedRefreshProgressPct, `중단 · ${phase}`);
         renderUnifiedRefreshProgress(`통합조회 중단 · ${phase} · ${detail}${logNote ? ` · ${logNote}` : ""}`);
-        showToast(`${phase} · ${detail}`, "error");
-        await loadData({ silent: true, syncOperations: false, timeoutMs: 15000 }).catch(() => null);
+        const summary = e.code === "CREATE_RESULT_UNCONFIRMED"
+          ? "조회 요청의 접수 결과를 확인하지 못했습니다. 회사 PC에서 이미 처리 중일 수 있습니다. 자동 재요청은 하지 않았습니다."
+          : e.code === "WRITE_ACCESS_CHANGED" || ([401, 403].includes(Number(e.status)) && !e.cloudflareCode)
+          ? "로그인 상태 또는 조회 권한이 변경되어 중단됐습니다. 업무일지에서 로그인 상태를 확인해 주세요."
+          : e.cloudflareCode === "1102"
+          ? "서버 처리 한도를 초과해 조회가 중단됐습니다. 조회 상세의 오류 내용을 확인해 주세요."
+          : e.cloudflareCode
+          ? `서버에서 요청을 처리하지 못했습니다 (Cloudflare ${e.cloudflareCode}). 조회 상세를 확인해 주세요.`
+          : [502, 503, 504].includes(Number(e.status))
+          ? `서버 응답 오류로 조회하지 못했습니다 (HTTP ${Number(e.status)}). 기존 조회 결과를 표시합니다.`
+          : "조회가 완료되지 않았습니다. 기존 조회 결과를 표시합니다.";
+        renderUnifiedRefreshOutcome("failed", summary,
+          `${phase} · ${detail}\n${logNote}${e.responseKind ? "\n응답 형식: " + e.responseKind : ""}${e.cloudflareCode ? "\nCloudflare 코드: " + e.cloudflareCode : ""}${e.serverCategory ? "\n서버 분류: " + e.serverCategory : ""}${e.serverDetail ? "\n서버 설명: " + e.serverDetail : ""}`);
+        showToast(summary, "error");
+        // The bounded read already exhausted retries. Keep the visible snapshot;
+        // an extra full read here used to overwrite the useful failure notice.
       } finally {
+        finishUnifiedRefreshFeedback();
+        state.unifiedRefreshInlineOutcome = stopped ? "failed" : partial ? "partial" : "complete";
         state.unifiedRefreshBusy = false;
         state.unifiedRefreshToken = "";
+        state.unifiedRefreshClientMode = "";
         elements.refreshButton.removeAttribute("aria-busy");
         setBusy(false);
         if (elements.unifiedRefreshStatus) elements.unifiedRefreshStatus.dataset.state = stopped ? "failed" : partial ? "partial" : "complete";
@@ -10755,6 +12623,13 @@
     window.addEventListener?.("beforeunload", event => {
       if (state.unifiedRefreshBusy) { event.preventDefault(); event.returnValue = ""; }
     });
+    window.addEventListener?.("storage", event => {
+      if (event.key === AUTH_STORAGE_KEY || event.key === null) renderHeaderActions();
+    });
+    window.addEventListener?.("focus", () => renderHeaderActions());
+    elements.diagnosticToolsToggle?.addEventListener("change", () => {
+      setDiagnosticToolsVisible(elements.diagnosticToolsToggle.checked);
+    });
     elements.managementMenu?.addEventListener("click", event => {
       if (event.target.closest("button")) elements.managementMenu.open = false;
     });
@@ -10776,6 +12651,8 @@
       const button = event.target.closest("[data-status-filter]");
       if (!button) return;
       state.statusFilter = button.dataset.statusFilter || "all";
+      state.overviewFilter = "all";
+      state.overviewFilterType = "";
       renderStatusFilters();
       renderAssets();
     });
@@ -10784,9 +12661,52 @@
       button.addEventListener("click", () => switchSubview(button.dataset.subview));
     });
 
+    elements.assetGroups.addEventListener("change", event => {
+      const input=event.target.closest?.("[data-mechanical-check]");
+      if(input)void changeMechanicalCheck(input);
+    });
+    // Re-enable alerts at the KST date boundary without RUN queries or writes.
+    // Isolated read-only render/event adapters may not provide browser timers.
+    if (typeof window.setInterval === "function") {
+      let mechanicalDisplayDay=formatKstDateInput(currentServerDate());
+      window.setInterval(()=>{
+        const today=formatKstDateInput(currentServerDate());
+        if(today!==mechanicalDisplayDay&&!state.busy&&state.data){mechanicalDisplayDay=today;renderAll();}
+      },60000);
+    }
     elements.assetGroups.addEventListener("click", event => {
+      const edit=event.target.closest?.('[data-mechanical-edit]');
+      if(edit){openMechanicalDateEditor(edit);return;}
+      const save=event.target.closest?.('[data-mechanical-save]');
+      if(save){const date=save.closest('.mechanical-date-editor')?.querySelector('[data-mechanical-inspection-date]');if(date?.reportValidity())void changeMechanicalCheck(save,date.value);return;}
+      if(event.target.closest?.('[data-mechanical-cancel]')){renderAll();return;}
+      const resolutionAction = event.target.closest("[data-resolution-action]");
+      if (resolutionAction) {
+        const action = resolutionAction.dataset.resolutionAction;
+        if (action === "toggle") {
+          state.overviewResolutionOpen = !state.overviewResolutionOpen;
+          renderAssets();
+        } else if (action === "open") openAssetHistory(resolutionAction.dataset.tag);
+        else if (action === "refresh") void runBlowerResolutionRefresh();
+        return;
+      }
+      const overviewFilter = event.target.closest("[data-overview-filter]");
+      if (overviewFilter?.dataset.overviewFilter) {
+        const filter = overviewFilter.dataset.overviewFilter;
+        if (!["all", "running", "stopped", "intermittent", "review", "alerts", "deferred", "basis", "range", "measurement", "query", "behind"].includes(filter)) return;
+        state.overviewFilter = filter;
+        state.overviewFilterType = overviewFilter.dataset.overviewFilterType || "";
+        state.statusFilter = "all";
+        renderStatusFilters();
+        renderAssets();
+        return;
+      }
       const button = event.target.closest("[data-asset-action]");
       if (!button) return;
+      if (button.dataset.assetAction === "overview_review") {
+        openOverviewAssessmentAction(button.dataset.tag);
+        return;
+      }
       if (button.dataset.assetAction === "history") {
         openAssetHistory(button.dataset.tag);
         return;
@@ -10813,6 +12733,34 @@
       if (!button || !state.historyAssetTag) return;
       const action = button.dataset.historyAction;
       const tagNumber = state.historyAssetTag;
+      if (action === "resolution_refresh") {
+        void runBlowerResolutionRefresh(tagNumber);
+        return;
+      }
+      if (action === "seal_pot_first_run") {
+        const basis = sealPotFirstRunBasis(findAsset(tagNumber));
+        if (!basis || !hasAuthenticatedWriteAccess() || stopMobileMutation(event) ||
+            state.busy || state.unifiedRefreshBusy || state.backfillRunning || state.dataparcRuntimeBusy) return;
+        elements.historyDialog.close();
+        void syncDataParcBlowerRuntime(tagNumber, basis.requiredStartAt, {
+          dataParcTag: basis.dataParcTag, confirmRunSignal: true, requireFirstRunStart: true
+        });
+        return;
+      }
+      if (action === "selected_basis_recovery") {
+        elements.historyDialog.close();
+        openDataParcRuntimeDialog(tagNumber, { rolePriority: true });
+        return;
+      }
+      if (action === "confirmed_gap_recovery") {
+        elements.historyDialog.close();
+        openDataParcRuntimeDialog(tagNumber, { confirmedGap: true });
+        return;
+      }
+      if (action === 'limestone_basis_confirm') {
+        openLimestoneBasisDialog(tagNumber);
+        return;
+      }
       if (action === "runtime_query_settings") {
         elements.historyDialog.close();
         const asset = findAsset(tagNumber);
@@ -10870,7 +12818,10 @@
     elements.settingsButton.addEventListener("click", openSettingsDialog);
     elements.assetManagerButton.addEventListener("click", openAssetManagerDialog);
     elements.auditHistoryButton.addEventListener("click", downloadHistoricalAudit);
+    elements.limestoneBasisForm?.addEventListener("submit", saveLimestoneBasis);
     elements.refreshButton.addEventListener("click", refreshAllBlowers);
+    elements.unifiedRefreshResume?.addEventListener("click", refreshAllBlowers);
+    elements.blowerQueryDismiss?.addEventListener("click", dismissUnifiedRefreshFeedback);
     elements.vibrationQueryButton.addEventListener("click", handleFbheVibrationQuery);
 
     const vibrationRunButton =
@@ -11023,6 +12974,11 @@
 
     switchSubview("overview");
     await loadData();
+    restoreUnifiedRuntimeResume();
+    if (state.unifiedRuntimeResume && hasAuthenticatedWriteAccess() && !isMobileMonitoringView()) {
+      renderUnifiedRefreshOutcome("partial", "이전에 접수된 조회가 있습니다. ‘조회 결과 다시 확인’으로 이어서 확인해 주세요.", "");
+      renderBusyState();
+    }
   }
 
   if (document.readyState === "loading") {
@@ -11039,3 +12995,307 @@
 /* FBHE_OIS_QUERY_WINDOW_V862 */
 
 /* FBHE_OIS_RESULT_CACHE_V863 */
+
+/* GS_BLOWER_204SDF01AN002_BOUNDARY_RECOVERY_V1
+ * One-asset, operator-initiated, verified full-cycle recovery for a documented
+ * DataPARC append-state boundary mismatch. Does NOT bypass server 409 guards.
+ * No automatic query and no automatic apply. Existing receipts retained.
+ */
+;(function (root) {
+  'use strict';
+  const MARKER = 'GSBlowerBoundaryRecoveryV1';
+  if (root[MARKER]) return;
+  const TAG = '204SDF01AN002';
+  const PREVIOUS_TAG = '204SDF01AN001';
+  const STORAGE_KEY = 'gsShiftLog.boundaryRecovery.204SDF01AN002.v1';
+  const SESSION_KEY = 'gsShiftLog.currentUser';
+  const API = '/api/ois-data-requests';
+  const HISTORY = '/api/blower-history';
+  const MAX_TOTAL_MINUTES = 20;
+  const MAX_GAP_SECONDS = 15 * 60;
+  let busy = false;
+  let controls = null;
+  const time = value => Date.parse(value || '');
+  const secondsValid = number => Number.isSafeInteger(number) && number >= 0;
+  const safeHours = n => (Number(n) / 3600).toLocaleString('ko-KR', { maximumFractionDigits: 4, minimumFractionDigits: 4 });
+  const delay = ms => new Promise(resolve => root.setTimeout(resolve, ms));
+  function fail(message, code = 'RECOVERY_GUARD') {
+    return Object.assign(new Error(message), { code });
+  }
+  function getToken() {
+    let user;
+    try { user = JSON.parse(root.localStorage?.getItem(SESSION_KEY) || 'null'); } catch { user = null; }
+    const token = String(user?.sessionToken || user?.session_token || '').trim();
+    if (!token || token.length > 8192) throw fail('로그인한 PC 화면에서만 복구할 수 있습니다.', 'AUTH_REQUIRED');
+    return token;
+  }
+  async function api(method, url, body) {
+    const headers = {
+      Accept: 'application/json', Authorization: 'Bearer ' + getToken(),
+      'X-GS-Client-Mode': 'desktop', ...(body ? { 'Content-Type': 'application/json; charset=utf-8' } : {})
+    };
+    let response;
+    try { response = await root.fetch(url, {
+      method, credentials: 'same-origin', cache: 'no-store', headers,
+      ...(body ? { body: JSON.stringify(body) } : {})
+    }); } catch { throw fail('서버 연결을 확인하지 못했습니다. 기존 요청을 자동 재생성하지 않습니다.', 'NETWORK_UNCERTAIN'); }
+    let data;
+    try { data = await response.json(); } catch { throw fail('서버 응답 형식을 확인할 수 없습니다.', 'INVALID_RESPONSE'); }
+    if (!response.ok || data?.ok !== true) {
+      throw fail(String(data?.message || '서버 요청 실패').slice(0, 350), String(data?.code || response.status));
+    }
+    return data;
+  }
+  function modeAllowed() {
+    const media = root.matchMedia?.('(max-width: 700px), (max-width: 1024px) and (hover: none) and (pointer: coarse)');
+    if (media?.matches) throw fail('모바일에서는 RUN 복구를 실행할 수 없습니다.', 'READ_ONLY_MOBILE');
+    if (root.document?.querySelector('[aria-label="전체 Blower 조회 중"]')) {
+      throw fail('전체 Blower 조회가 진행 중입니다. 완료 후 복구를 시작해 주세요.', 'PARALLEL_REFRESH');
+    }
+  }
+  async function readTarget() {
+    const params = new URLSearchParams({ action: 'refresh_state_page', cursor: PREVIOUS_TAG, limit: '2' });
+    const data = await api('GET', HISTORY + '?' + params);
+    if (data.version !== 'blower-refresh-state-page-v1' || data.permissions?.canWrite !== true || !Array.isArray(data.assets)) {
+      throw fail('최신 조회 기준 또는 로그인된 쓰기 권한을 확인할 수 없습니다.', 'READ_PERMISSION');
+    }
+    const target = data.assets.find(item => item?.tagNumber === TAG);
+    if (!target || target.enabled === false || target.enabled === 0) {
+      throw fail('대상 설비의 등록·사용 상태를 확인할 수 없습니다.', 'TARGET_MISSING');
+    }
+    return target;
+  }
+  function proofOf(asset) {
+    if (!asset || asset.tagNumber !== TAG || asset.blowerType !== 'organic_fuel' || String(asset.unitNo) !== '2') {
+      throw fail('설비 식별 정보가 예상과 다릅니다.', 'WRONG_ASSET');
+    }
+    const base = asset.dataParcRuntimeBasis;
+    if (!base || base.coverageComplete === false || base.appendReady !== true || asset.hasUnverifiedDataParcHistory === true) {
+      throw fail('서버에서 이전 DataPARC 누적 기준을 검증하지 못했습니다. 기존 값은 유지합니다.', 'UNVERIFIED_BASE');
+    }
+    if (!secondsValid(Number(base.runningSeconds)) || !Number.isFinite(Number(base.runtimeHours)) ||
+        Math.abs(Number(base.runtimeHours) * 3600 - Number(base.runningSeconds)) > 2 ||
+        !Number.isFinite(time(base.startAt)) || !Number.isFinite(time(base.observedAt)) ||
+        !Number.isFinite(time(asset.lastReplacementAt)) || time(base.startAt) < time(asset.lastReplacementAt) ||
+        time(base.observedAt) <= time(base.startAt) ||
+        time(base.startAt) > Date.now() || !/^GSPOGE\.ABB_DCS\.[A-Z0-9._-]+$/.test(String(base.dataParcTag || '')) ||
+        base.dataParcTag !== asset.dataParcTag || !String(asset.cycleRuntimeRevision || '') ||
+        !['legacy','started'].includes(asset.cycleStartState)) {
+      throw fail('확정된 교체·기동·원본 RUN 기준이 맞지 않습니다.', 'BASE_CONFLICT');
+    }
+    if (Number.isFinite(Number(asset.cycleRuntimeHours)) &&
+        Math.abs(Number(asset.cycleRuntimeHours) - Number(base.runtimeHours)) > 0.000001) {
+      throw fail('설비 저장 누적시간과 DataPARC 영수증의 누적시간이 다릅니다.', 'HOURS_CONFLICT');
+    }
+    return Object.freeze({
+      tagNumber: TAG, dataParcTag: base.dataParcTag,
+      lastReplacementAt: String(asset.lastReplacementAt),
+      cycleStartState: String(asset.cycleStartState),
+      cycleStartedAt: String(asset.cycleStoredStartedAt ?? asset.cycleStartedAt ?? ''),
+      cycleStartRevision: String(asset.cycleStartRevision || ''),
+      cycleRuntimeRevision: String(asset.cycleRuntimeRevision),
+      baseRequestId: String(base.requestId),
+      startAt: String(base.startAt), observedAt: String(base.observedAt),
+      runningSeconds: Number(base.runningSeconds), runtimeHours: Number(base.runtimeHours)
+    });
+  }
+  function sameProof(a, b) {
+    return !!a && !!b && Object.keys(a).every(key => b[key] === a[key]) &&
+      Object.keys(b).every(key => a[key] === b[key]);
+  }
+  function bodyFor(proof, incremental) {
+    return {
+      action: 'create_blower_runtime_probe', unifiedRefresh: true,
+      incrementalRefresh: incremental === true, requireIncrementalAppend: incremental === true,
+      assetTag: TAG, dataParcTag: proof.dataParcTag, confirmRunSignal: true,
+      startAt: proof.startAt, expectedLastReplacementAt: proof.lastReplacementAt,
+      expectedCycleStartState: proof.cycleStartState, expectedCycleStartedAt: proof.cycleStartedAt,
+      expectedCycleStartRevision: proof.cycleStartRevision,
+      expectedCycleRuntimeRevision: proof.cycleRuntimeRevision
+    };
+  }
+  function verifiedProbe(item, requestId, proof, expectedStartAt) {
+    if (!item || item.id !== requestId || item.status !== 'complete' || item.requestType !== 'blower_runtime_probe') {
+      throw fail('DataPARC 완료 요청의 ID와 상태를 확인하지 못했습니다.', 'NOT_COMPLETE');
+    }
+    const r = item.result;
+    if (!r || r.schemaVersion !== 1 || r.ok !== true || r.readOnly !== true ||
+        r.assetTag !== TAG || r.dataParcTag !== proof.dataParcTag || r.requestId !== requestId ||
+        time(r.startAt) !== time(expectedStartAt) || !Number.isFinite(time(r.endAt)) ||
+        time(r.endAt) !== time(r.observedAt) || time(r.endAt) <= time(r.startAt) ||
+        !secondsValid(r.runningSeconds) || !Number.isFinite(r.totalRunningHours) ||
+        Math.abs(r.runningSeconds - r.totalRunningHours * 3600) > 2 ||
+        !Number.isInteger(r.chunkCount) || r.chunkCount < 1 || r.completedChunkCount !== r.chunkCount ||
+        !Array.isArray(r.chunks) || r.chunks.length !== r.chunkCount ||
+        !['running','stopped'].includes(r.startState) || !['running','stopped'].includes(r.endState)) {
+      throw fail('DataPARC 원본의 TAG·기간·RUN 초·분할구간 중 일치하지 않는 항목이 있습니다.', 'INVALID_RUN_PROOF');
+    }
+    return r;
+  }
+  function compareRecovery(proof, delta, full) {
+    if (!proof || !delta || !full || delta.assetTag !== TAG || full.assetTag !== TAG ||
+        delta.dataParcTag !== proof.dataParcTag || full.dataParcTag !== proof.dataParcTag ||
+        time(delta.startAt) !== time(proof.observedAt) || time(full.startAt) !== time(proof.startAt)) {
+      return { ok: false, reason: '조회 시작·종료 기준 또는 TAG가 다릅니다.' };
+    }
+    const gapSeconds = (time(full.observedAt) - time(delta.observedAt)) / 1000;
+    if (!Number.isFinite(gapSeconds) || gapSeconds < 0 || gapSeconds > MAX_GAP_SECONDS) {
+      return { ok: false, reason: '두 독립 측정의 종료시각 간격이 너무 큽니다. 다시 비교해야 합니다.' };
+    }
+    if (!secondsValid(proof.runningSeconds) || !secondsValid(delta.runningSeconds) || !secondsValid(full.runningSeconds)) {
+      return { ok: false, reason: '누적 RUN 초 값이 올바르지 않습니다.' };
+    }
+    const expected = proof.runningSeconds + delta.runningSeconds;
+    if (!Number.isSafeInteger(expected) ||
+        full.runningSeconds < expected - 2 || full.runningSeconds > expected + Math.ceil(gapSeconds) + 2) {
+      return { ok: false, reason: '이전 누적 + 이후 구간 RUN 초와 전체 Cycle 재측정 RUN 초가 일치하지 않습니다.',
+        previousSeconds: proof.runningSeconds, deltaSeconds: delta.runningSeconds,
+        fullSeconds: full.runningSeconds, gapSeconds };
+    }
+    if (full.runningSeconds < proof.runningSeconds - 2) {
+      return { ok: false, reason: '전체 재계산 값이 기존 누적보다 작아 자동 반영할 수 없습니다.' };
+    }
+    return { ok: true, previousSeconds: proof.runningSeconds,
+      deltaSeconds: delta.runningSeconds, fullSeconds: full.runningSeconds,
+      gapSeconds, deltaEndAt: delta.observedAt, fullEndAt: full.observedAt };
+  }
+  function restore() {
+    try {
+      const record = JSON.parse(root.sessionStorage?.getItem(STORAGE_KEY) || 'null');
+      return record?.version === 1 && record?.tagNumber === TAG && record?.proof &&
+        typeof record.phase === 'string' &&
+        Number.isFinite(record.startedAt) && (Date.now() - record.startedAt) < 2 * 60 * 60 * 1000
+        ? record : null;
+    } catch { return null; }
+  }
+  function store(record) {
+    root.sessionStorage?.setItem(STORAGE_KEY, JSON.stringify(record));
+  }
+  function clearRecord() { root.sessionStorage?.removeItem(STORAGE_KEY); }
+  function report(message, detail = '') {
+    if (controls) {
+      controls.status.textContent = message;
+      controls.detail.textContent = detail;
+    }
+    root.console?.info?.('[Blower Boundary Recovery]', message, detail);
+  }
+  async function queue(proof, incremental, record) {
+    const phase = incremental ? 'delta' : 'full';
+    let requestId = incremental ? record.deltaId : record.fullId;
+    if (!requestId) {
+      report(incremental ? '1/2 마지막 성공 이후 RUN 재조회 요청' : '2/2 현재 Cycle 전체 RUN 재측정 요청');
+      const response = await api('POST', API, bodyFor(proof, incremental));
+      const item = response.item;
+      if (!item?.id || item.requestType !== 'blower_runtime_probe' || item.probe?.assetTag !== TAG ||
+          !['pending','processing','complete'].includes(item.status)) {
+        throw fail('접수 결과를 확인하지 못했습니다. 중복 요청은 자동 생성하지 않습니다.', 'CREATE_UNCERTAIN');
+      }
+      requestId = item.id;
+      if (incremental) record.deltaId = requestId;
+      else record.fullId = requestId;
+      record.phase = phase;
+      store(record);
+    }
+    return waitRequest(requestId, proof, incremental ? proof.observedAt : proof.startAt);
+  }
+  async function waitRequest(requestId, proof, expectedStartAt) {
+    const start = Date.now();
+    for (let polls = 0; polls < 180; polls++) {
+      if (Date.now() - start > MAX_TOTAL_MINUTES * 60 * 1000) {
+        throw fail('조회가 진행 중일 수 있습니다. 새 요청을 만들지 말고 같은 화면에서 이어서 확인하세요.', 'POLL_TIMEOUT');
+      }
+      if (root.document?.hidden) { await delay(10000); continue; }
+      const response = await api('GET', API + '?id=' + encodeURIComponent(requestId));
+      const item = response.item;
+      if (!item || item.id !== requestId || item.requestType !== 'blower_runtime_probe') {
+        throw fail('서버에서 해당 RUN 요청 ID를 찾지 못했습니다.', 'REQUEST_MISSING');
+      }
+      if (item.status === 'complete') return verifiedProbe(item, requestId, proof, expectedStartAt);
+      if (item.status === 'failed') throw fail('회사 PC DataPARC 조회 실패: ' + String(item.errorMessage || '').slice(0, 200), 'PROBE_FAILED');
+      if (!['pending','processing'].includes(item.status)) throw fail('알 수 없는 조회 상태입니다.', 'UNKNOWN_STATUS');
+      report('DataPARC ' + (expectedStartAt === proof.observedAt ? '이후 구간' : '전체 Cycle') + ' 조회 중 · ' + item.status,
+        '요청 ID: ' + requestId + ' · 이 단계에서는 기존 누적시간을 수정하지 않습니다.');
+      await delay(polls < 8 ? 2500 : 8000);
+    }
+    throw fail('조회 확인 시간 초과 · 기존 요청 ID로 이어서 확인해 주세요.', 'POLL_LIMIT');
+  }
+  async function run() {
+    if (busy) return;
+    busy = true;
+    if (controls) controls.button.disabled = true;
+    try {
+      modeAllowed();
+      const asset = await readTarget();
+      const proof = proofOf(asset);
+      let record = restore();
+      if (record?.phase === 'apply_attempted') {
+        if (proof.baseRequestId === record.fullId) {
+          clearRecord(); report('이미 전체 RUN 재측정이 저장되어 있습니다.'); return;
+        }
+        throw fail('저장 응답이 불확실합니다. 재저장하지 말고 최신 이력과 요청 ID를 확인해 주세요: ' + record.fullId, 'APPLY_UNCERTAIN');
+      }
+      if (record && !sameProof(record.proof, proof)) {
+        throw fail('이전 복구 요청 이후 Cycle 또는 누적시간이 변경됐습니다. 자동 진행하지 않습니다.', 'PROOF_CHANGED');
+      }
+      if (!record) {
+        if (typeof root.confirm !== 'function' || !root.confirm(
+          '#2 유기성 고형연료 Blower #B (' + TAG + ')만 경계 RUN을 검증합니다.\n' +
+          '기존 ' + safeHours(proof.runningSeconds) + '시간은 유지됩니다.\n' +
+          'DataPARC 읽기 전용 요청 2건을 순차 생성합니다. 계속할까요?')) return;
+        record = {version:1,tagNumber:TAG,proof,phase:'begin',deltaId:'',fullId:'',startedAt:Date.now()};
+        store(record);
+      }
+      const delta = await queue(proof, true, record);
+      const afterDelta = proofOf(await readTarget());
+      if (!sameProof(afterDelta, proof)) throw fail('이후 구간 조회 중 기존 누적·교체 기준이 변경됐습니다.', 'CYCLE_CHANGED');
+      const full = await queue(proof, false, record);
+      const evidence = compareRecovery(proof, delta, full);
+      if (!evidence.ok) {
+        report('RUN 정합성 확인 실패 · 저장하지 않았습니다.', JSON.stringify(evidence, null, 2));
+        throw fail(evidence.reason, 'MEASUREMENT_MISMATCH');
+      }
+      report('RUN 정합성 검증 통과 · 최종 저장 승인 대기',
+        '기존: ' + safeHours(evidence.previousSeconds) + 'h\n이후: ' + safeHours(evidence.deltaSeconds) +
+        'h\n전체 재계산: ' + safeHours(evidence.fullSeconds) + 'h\n측정 종료 차이: ' +
+        evidence.gapSeconds.toFixed(0) + '초\n대상: ' + TAG + ' 한 대');
+      const freshProof = proofOf(await readTarget());
+      if (!sameProof(freshProof, proof)) throw fail('최종 적용 전 Cycle·이력이 바뀌었습니다. 저장하지 않습니다.', 'CYCLE_CHANGED');
+      if (typeof root.prompt !== 'function' || root.prompt(
+        '기존 기록을 유지하면서 ' + TAG + '의 새 전체 RUN 재측정 결과만 반영합니다.\n' +
+        '기존 ' + safeHours(proof.runningSeconds) + 'h → 전체 ' + safeHours(full.runningSeconds) +
+        'h\n본인이 직접 승인하려면 APPLY ' + TAG + ' 입력:', '') !== 'APPLY ' + TAG) {
+        report('운영자 승인 취소 · 새 측정 결과는 저장하지 않았습니다.', '이전 누적값 ' + safeHours(proof.runningSeconds) + '시간 유지');
+        return;
+      }
+      record.phase = 'apply_attempted';
+      store(record); // an uncertain POST is never replayed automatically.
+      report('검증된 전체 RUN 결과를 단일 설비에 반영하는 중', '요청 ID: ' + record.fullId);
+      const applied = await api('POST', HISTORY, { action:'dataparc_runtime_sync', requestId:record.fullId });
+      if (applied.requestId !== record.fullId || applied.assetTag !== TAG || !Number.isFinite(applied.runtimeHours) ||
+          Math.abs(applied.runtimeHours * 3600 - full.runningSeconds) > 2) {
+        throw fail('적용 응답을 확인하지 못했습니다. 다시 저장하지 말고 이력을 확인해 주세요.', 'APPLY_RESPONSE_UNCERTAIN');
+      }
+      const post = await readTarget();
+      const newBasis = post.dataParcRuntimeBasis;
+      if (!newBasis || newBasis.requestId !== record.fullId ||
+          Math.abs(Number(newBasis.runningSeconds) - full.runningSeconds) > 2) {
+        throw fail('서버 저장 응답은 성공했지만 최종 이력 재확인은 실패했습니다. 재저장하지 마세요.', 'POST_VERIFY_UNCERTAIN');
+      }
+      clearRecord();
+      report('복구 완료 · ' + TAG + ' 한 대의 전체 RUN 검증값만 반영',
+        '기존 ' + safeHours(proof.runningSeconds) + 'h → 검증된 ' + safeHours(full.runningSeconds) +
+        'h\n이전 이력은 삭제하지 않았습니다. Blower 현황을 새로고침해 주세요.');
+    } catch (error) {
+      report('RUN 경계 복구 중단 · 기존 누적시간 보호',
+        String(error?.code || 'ERROR') + ': ' + String(error?.message || '알 수 없는 오류').slice(0, 350));
+    } finally {
+      busy = false;
+      if (controls) controls.button.disabled = false;
+    }
+  }
+  // V3-K UI cleanup: retire the standalone 204SDF01AN002 recovery banner.
+  // Keep the existing guarded recovery contract available for an explicitly
+  // authorized maintenance workflow; NEVER attach a main-page button,
+  // initiate a DataPARC probe, or write to D1 during page initialization.
+  root[MARKER] = Object.freeze({ TAG, proofOf, sameProof, bodyFor, verifiedProbe, compareRecovery, run, version: 1 });
+})(typeof window !== 'undefined' ? window : globalThis);

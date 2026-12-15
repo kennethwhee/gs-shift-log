@@ -235,7 +235,7 @@
   function manualFuel(input, unit, period, coefficient, fuelName) {
     const issues = [];
     let value = null;
-    const label = fuelName === 'manure' ? 'manure' : 'organic';
+    const label = fuelName;
     if (!input || input[unit] == null || input[unit] === '') issues.push(label + '_not_entered');
     else {
       let matchingPeriod = false;
@@ -279,7 +279,12 @@
   function heatResult(quantities, calorifics) {
     const heats = {};
     FUELS.forEach(function (fuel) { heats[fuel] = quantities[fuel] === null ? null : quantities[fuel] * calorifics[fuel] / 1000; });
-    heats.total = sumKnown(FUELS.map(function (fuel) { return heats[fuel]; }));
+    const keys = [...FUELS];
+    if (Object.hasOwn(quantities, 'forest')) {
+      heats.forest = quantities.forest === 0 ? 0 : quantities.forest * calorifics.forest / 1000;
+      keys.push('forest');
+    }
+    heats.total = sumKnown(keys.map(fuel => heats[fuel]));
     // Keep the legacy ratios keys stable. `organic` now means the organic group
     // (organic solid fuel + manure), while detailed shares are exposed separately.
     const ratios = { bio: null, organic: null, total: null };
@@ -288,8 +293,8 @@
       fuelRatios.bio = heats.bio / heats.total * 100;
       fuelRatios.organic = heats.organic / heats.total * 100;
       fuelRatios.manure = heats.manure / heats.total * 100;
-      fuelRatios.organicGroup = (heats.organic + heats.manure) / heats.total * 100;
-      fuelRatios.total = (heats.bio + heats.organic + heats.manure) / heats.total * 100;
+      fuelRatios.organicGroup = (heats.organic + heats.manure + (heats.forest || 0)) / heats.total * 100;
+      fuelRatios.total = (heats.bio + heats.organic + heats.manure + (heats.forest || 0)) / heats.total * 100;
       ratios.bio = fuelRatios.bio;
       ratios.organic = fuelRatios.organicGroup;
       ratios.total = fuelRatios.total;
@@ -376,7 +381,71 @@
     };
   }
 
+  // COFIRING_TOTALIZER_STATE_CORE_V1_BEGIN
+  // State applies only after the shared validator certifies the paired read.
+  // Keep the historian's actual source timestamp separate from the as-of time.
+  function periodTotalizerStateCounter(definition, item, period) {
+    const requested=!!item&&(item.usageBasis==='end_minus_start_totalizer_asof'||item.totalizerStateVerified===true||item.startBoundaryRead!=null||item.endBoundaryRead!=null||item.constantNoInteriorSamples===true);
+    if(!requested)return null;
+    const issues=[];
+    const finite=function(value){return typeof value==='number'&&Number.isFinite(value);};
+    const rawGood=function(value){return typeof value==='string'&&/^(?:raw\s*,\s*good|good\s*,\s*raw)$/i.test(value.trim());};
+    const startValue=finite(item.startValue)?item.startValue:null,endValue=finite(item.endValue)?item.endValue:null;
+    const min=finite(item.min)?item.min:null,max=finite(item.max)?item.max:null,delta=finite(item.delta)?item.delta:null;
+    const usage=finite(item.usageTon)?item.usageTon:null;
+    const goodSeconds=finite(item.durationGoodSeconds)?item.durationGoodSeconds:null,badSeconds=finite(item.durationBadSeconds)?item.durationBadSeconds:null;
+    const expected=period&&finite(period.durationMinutes)?period.durationMinutes*60:null;
+    if(!definition||item.key!==definition.id||item.unit!==definition.unit||item.fuel!==definition.fuel||item.tag!==definition.queryTag)issues.push('summary_identity_mismatch');
+    if(item.totalizerStateVerified!==true||item.usageBasis!=='end_minus_start_totalizer_asof')issues.push('totalizer_state_not_validated');
+    if(item.startBoundaryFallbackApplied!==false||item.endBoundaryFallbackApplied!==false||item.startBoundaryRecovered===true||item.endBoundaryRecovered===true||item.constantBioCounterBothNoDataFallbackApplied===true)issues.push('totalizer_state_fallback_conflict');
+    if(startValue===null||endValue===null||usage===null)issues.push('summary_number_missing');
+    if(startValue!==null&&startValue<0||endValue!==null&&endValue<0)issues.push('negative_counter');
+    if(!finite(item.effectiveStartValue)||!finite(item.effectiveEndValue)||item.effectiveStartValue!==startValue||item.effectiveEndValue!==endValue)issues.push('totalizer_state_effective_mismatch');
+    function validRead(side,target) {
+      const read=item[side+'BoundaryRead'],value=item[side+'Value'],quality=item[side+'Quality'];
+      if(!read||typeof read!=='object'||Array.isArray(read)||read.schemaVersion!==1||read.sourceFunction!=='fnAtTimeArray'||!['State','Exact'].includes(read.method)||!finite(target)||!finite(value)||value<0||read.value!==value||read.quality!==quality||!rawGood(quality))return false;
+      const source=typeof read.sourceTime==='string'?Date.parse(read.sourceTime):NaN;
+      const original=typeof item[side+'Time']==='string'?Date.parse(item[side+'Time']):NaN;
+      const asOf=typeof read.asOfTime==='string'?Date.parse(read.asOfTime):NaN;
+      return Number.isFinite(source)&&Number.isFinite(original)&&source===original&&asOf===target&&(read.method==='Exact'?source===target:source<=target);
+    }
+    const startValid=validRead('start',period&&period.startMs),endValid=validRead('end',period&&period.endMs);
+    if(!startValid)issues.push('start_state_read_invalid');
+    if(!endValid)issues.push('end_state_read_invalid');
+    if(startValid&&endValid){
+      const first=Date.parse(item.startBoundaryRead.sourceTime),last=Date.parse(item.endBoundaryRead.sourceTime);
+      if(last<first||last===first&&startValue!==endValue)issues.push('totalizer_state_source_conflict');
+      // If the end observation already existed at the start boundary, it also
+      // proves that a different earlier start observation was not the latest.
+      if(last<=period.startMs&&first!==last)issues.push('totalizer_state_source_conflict');
+    }
+    const durationValid=expected!==null&&expected>0&&goodSeconds!==null&&badSeconds!==null&&goodSeconds>=0&&badSeconds>=0&&Math.abs(goodSeconds+badSeconds-expected)<=2;
+    if(!durationValid||item.durationCoverageValid!==true)issues.push('duration_coverage_invalid');
+    if(item.boundaryValid!==true)issues.push('summary_boundary_invalid');
+    const startRead=item.startBoundaryRead,endRead=item.endBoundaryRead;
+    const constantNoInterior=item.constantNoInteriorSamples===true&&startValid&&endValid&&startRead.method==='State'&&endRead.method==='State'&&Date.parse(startRead.sourceTime)===Date.parse(endRead.sourceTime)&&startValue===endValue&&item.min===null&&item.max===null&&item.delta===null&&item.rangeSpread===null&&usage===0&&durationValid&&badSeconds===0&&Math.abs(goodSeconds-expected)<=2;
+    if(item.constantNoInteriorSamples===true&&!constantNoInterior)issues.push('constant_no_interior_invalid');
+    if(!constantNoInterior){
+      if(min===null||max===null||delta===null)issues.push('summary_number_missing');
+      if(min!==null&&min<0||max!==null&&max<0)issues.push('negative_counter');
+      if(min!==null&&max!==null&&delta!==null){
+        const spread=max-min;
+        if(spread<-.001||Math.abs(spread-delta)>.001)issues.push('summary_delta_mismatch');
+        if(item.rangeSpread!==null&&item.rangeSpread!==undefined&&(!finite(item.rangeSpread)||Math.abs(spread-item.rangeSpread)>.001))issues.push('summary_range_mismatch');
+        if(startValue!==null&&min+.001<startValue||endValue!==null&&max-.001>endValue)issues.push('summary_bounds_mismatch');
+      }
+    }
+    const derived=startValue===null||endValue===null?null:endValue-startValue;
+    if(derived!==null&&(derived<-.001||usage===null||Math.abs(derived-usage)>.001))issues.push('summary_usage_mismatch');
+    const complete=issues.length===0;
+    const qualityGapSeconds=badSeconds===null?0:Math.max(0,badSeconds);
+    return {id:definition&&definition.id||item.key,quantity:complete?Math.max(0,derived):null,referenceQuantity:complete?Math.max(0,derived):null,complete,missingSamples:complete?0:1,observedSamples:complete?2:0,qualityVerified:complete&&qualityGapSeconds<=.001,qualityGapSeconds,issues:Array.from(new Set(issues)),summary:item,startBoundaryRecovered:false,endBoundaryRecovered:false,constantCounterRecovered:false,totalizerStateCounter:complete,constantNoInteriorSamples:complete&&constantNoInterior};
+  }
+  // COFIRING_TOTALIZER_STATE_CORE_V1_END
+
   function periodSummaryCounter(definition, item, period) {
+    const totalizerState=periodTotalizerStateCounter(definition,item,period);
+    if(totalizerState)return totalizerState;
     // COFIRING_BIO_BOUNDARY_NODATA_CORE_V4
     // COFIRING_BIO_CONSTANT_ZERO_CORE_V1: require both canonical recovery flags
     // and exact zero/constant evidence; never reinterpret missing values as zero.
@@ -456,22 +525,25 @@
       const bio=aggregateFuel(counters.filter(function(item){return item.id===unit+'Bio';}),coefficients.bio,period.durationHours);
       const organic=manualFuel(options.organic,unit,period,coefficients.organic,'organic');
       const manure=manualFuel(options.manure,unit,period,coefficients.manure,'manure');
-      const result=heatResult({coal:coal.quantity,bio:bio.quantity,organic:organic.quantity,manure:manure.quantity},calorifics);
-      units[unit]={coal,bio,organic,manure,calorifics,heats:result.heats,ratios:result.ratios,fuelRatios:result.fuelRatios,complete:coal.complete&&bio.complete&&organic.complete&&manure.complete,referenceOnly:true};
+      const forest = options.forest ? manualFuel(options.forest,unit,period,1,'forest') : implicitZeroFuel(period,1);
+      if (!forest.complete) throw new Error('미이용산림 사용량을 확인해 주세요.');
+      if (forest.quantity > 0 || options.calorifics?.[unit]?.forest) calorifics.forest = positiveSetting(options.calorifics,reference.calorifics,unit,'forest','미이용산림 발열량');
+      const result=heatResult({forest:forest.quantity,coal:coal.quantity,bio:bio.quantity,organic:organic.quantity,manure:manure.quantity},calorifics);
+      units[unit]={coal,bio,organic,manure,forest,calorifics,heats:result.heats,ratios:result.ratios,fuelRatios:result.fuelRatios,complete:coal.complete&&bio.complete&&organic.complete&&manure.complete,referenceOnly:true};
       if(!coal.complete)warnings.push((index+1)+'호기 석탄: 기간 경계/품질/누적값 검증을 통과하지 못했습니다.');
       if(!bio.complete)warnings.push((index+1)+'호기 바이오: 기간 경계/품질/누적값 검증을 통과하지 못했습니다.');
       if(!organic.complete)warnings.push((index+1)+'호기 유기성 고형연료: 선택 기간 사용량 입력이 필요합니다.');
       if(!manure.complete)warnings.push((index+1)+'호기 축분: 선택 기간 사용량 입력이 필요합니다.');
     });
     const combinedHeats={};
-    FUELS.concat(['total']).forEach(function(fuel){combinedHeats[fuel]=sumKnown(UNIT_IDS.map(function(unit){return units[unit].heats[fuel];}));});
+    FUELS.concat(['forest','total']).forEach(function(fuel){combinedHeats[fuel]=sumKnown(UNIT_IDS.map(function(unit){return units[unit].heats[fuel];}));});
     const combinedRatios={bio:null,organic:null,total:null},combinedFuelRatios={bio:null,organic:null,manure:null,organicGroup:null,total:null};
     if(combinedHeats.total!==null&&combinedHeats.total>0){
       combinedFuelRatios.bio=combinedHeats.bio/combinedHeats.total*100;
       combinedFuelRatios.organic=combinedHeats.organic/combinedHeats.total*100;
       combinedFuelRatios.manure=combinedHeats.manure/combinedHeats.total*100;
-      combinedFuelRatios.organicGroup=(combinedHeats.organic+combinedHeats.manure)/combinedHeats.total*100;
-      combinedFuelRatios.total=(combinedHeats.bio+combinedHeats.organic+combinedHeats.manure)/combinedHeats.total*100;
+      combinedFuelRatios.organicGroup=(combinedHeats.organic+combinedHeats.manure+combinedHeats.forest)/combinedHeats.total*100;
+      combinedFuelRatios.total=(combinedHeats.bio+combinedHeats.organic+combinedHeats.manure+combinedHeats.forest)/combinedHeats.total*100;
       combinedRatios.bio=combinedFuelRatios.bio;combinedRatios.organic=combinedFuelRatios.organicGroup;combinedRatios.total=combinedFuelRatios.total;
     }
     const qualityVerified=counters.every(function(c){return c.qualityVerified;});

@@ -8,6 +8,7 @@
   const VERSION='COFIRING_CLOSED_HISTORY_READABLE_V1';
   const UNITS=['unit1','unit2'];
   const FUELS=['coal','bio','organic','manure'];
+  const estimates=root.CofiringEstimateV1||(typeof require==='function'?require('./cofiring-estimate-v1.js'):null);
 
   const number=value=>{
     if(value===null||value===undefined||typeof value==='boolean'||(typeof value==='string'&&!value.trim()))return null;
@@ -55,6 +56,50 @@
     return payload;
   }
 
+  // GS_COFIRING_HYPOTHESIS_MONTHLY_V1: validated saved hypotheses join the
+  // visible date table; same-day official records always take precedence.
+  const PROVISIONAL_API='/api/cofiring-provisional-v12';
+  function validHypothesisItem(item){
+    return estimates?.validItem?.(item)===true;
+  }
+  async function provisionalApi(path=''){
+    const response=await root.fetch(PROVISIONAL_API+path,{
+      method:'GET',credentials:'same-origin',cache:'no-store',headers:{...authHeaders(),Accept:'application/json'}
+    });
+    let payload=null;try{payload=await response.json();}catch(_){}
+    if(!response.ok||payload?.ok!==true)throw new Error(payload?.message||'추정 계산 기록을 불러오지 못했습니다.');
+    return payload;
+  }
+  function checkedHypotheses(payload){
+    if(!Array.isArray(payload?.items))throw new Error('추정 계산 목록의 응답 형식을 확인하지 못했습니다.');
+    const items=payload.items.filter(validHypothesisItem);
+    return {items,warning:items.length!==payload.items.length?'일부 추정 계산 기록의 날짜·구분 정보를 확인하지 못했습니다.':''};
+  }
+  function mergeHistoryItems(official,provisional,month){
+    const merged=new Map();
+    for(const item of provisional){
+      if(!validHypothesisItem(item)||(month&&item.targetDate.slice(0,7)!==month))continue;
+      const previous=merged.get(item.targetDate);
+      if(!previous||item.revision>previous.revision)merged.set(item.targetDate,item);
+    }
+    for(const item of official){
+      if(typeof item?.targetDate==='string'&&(!month||item.targetDate.slice(0,7)===month))merged.set(item.targetDate,item);
+    }
+    return [...merged.values()].sort((a,b)=>b.targetDate.localeCompare(a.targetDate));
+  }
+  // Keep the existing public monthly API while using the strict validator.
+  function isHypothesis(item){return validHypothesisItem(item);}
+  function mergeOfficialAndHypothesis(official,hypothesis){return mergeHistoryItems(official||[],hypothesis||[]);}
+  function hypothesisWarning(message){
+    return message?'<p class="cfh-hypothesis-warning" role="status">'+escapeHtml(message)+'</p>':'';
+  }
+  function mountHypothesisStyle(){
+    const doc=root.document;if(!doc||doc.getElementById('gs-cofiring-hypothesis-monthly-v1'))return;
+    const style=doc.createElement('style');style.id='gs-cofiring-hypothesis-monthly-v1';
+    style.textContent='.cfh-hypothesis-day{background:#fff9eb}#efficiencyCofiringDraftView .cfh-readable-panel .cfh-hypothesis-day .cfh-date-meta{display:flex!important;align-items:center;justify-content:center;gap:4px;white-space:nowrap!important;line-height:1.2!important}#efficiencyCofiringDraftView .cfh-readable-panel .cfh-hypothesis-day .cfh-date-meta .cfh-hypothesis-label{display:inline-flex;align-items:center;flex:0 0 auto;margin:0;padding:1px 4px;border:1px solid #e3c379;border-radius:4px;background:#fff5d6;color:#8c5a07;font-size:10px;font-weight:600;line-height:1.2;white-space:nowrap}.cfh-hypothesis-warning{margin:8px 0;font-size:12px;line-height:1.5;color:#925e11}.cfh-hypothesis-detail-note{margin:0 0 12px;color:#8c5a07;font-size:12px;line-height:1.5}';
+    doc.head?.append(style);
+  }
+
   // COFIRING_TOTAL_HEAT_BASIS_V2_R3: read the canonical total-heat Bio ratio from the stored result.
   function unitBioRatio(unit){
     const direct=number(unit?.fuelRatios?.bio)??number(unit?.ratios?.bio);
@@ -86,6 +131,19 @@
   }
 
   function deriveSnapshot(item){
+    if(item?.recordKind==='hypothesis'){
+      if(!validHypothesisItem(item))throw new Error('추정 계산 기록의 날짜·구분 정보를 확인하지 못했습니다.');
+      return {
+        targetDate:item.targetDate,
+        unit1:unitSnapshot({},'unit1',item.summary.unit1),
+        unit2:unitSnapshot({},'unit2',item.summary.unit2),
+        combined:{bioRatio:item.summary.combined.bioRatio,organicGroupRatio:item.summary.combined.organicGroupRatio,totalRatio:item.summary.combined.totalRatio},
+        settings:item.record?.settings||{},manual:{},capturedAt:item.savedAt,
+        sourceRequestId:item.sourceRequestId,savedByName:String(item.savedByName||''),updatedAt:item.savedAt,
+        hypothesis:true,isHypothesis:true,assumption:item.assumption,estimation:item.estimation,
+        adjustmentApplied:!!item.adjustment,revision:item.revision
+      };
+    }
     const snapshot=item?.snapshot||{};
     const result=item?.effectiveResult||snapshot?.result||{};
     const fallback=snapshot?.summary||item?.summary||{};
@@ -179,7 +237,8 @@
 
   function detailMarkup(item,row){
     return `
-      <div class="cfh-readable-detail-head"><strong>${escapeHtml(row.targetDate)} 마감 상세</strong><button type="button" data-cfh-detail-close>접기</button></div>
+      <div class="cfh-readable-detail-head"><strong>${escapeHtml(row.targetDate)} ${row.hypothesis?'추정 계산':'마감'} 상세</strong><button type="button" data-cfh-detail-close>접기</button></div>
+      ${row.hypothesis?'<p class="cfh-hypothesis-detail-note">'+escapeHtml(estimates.description(item))+'</p>':''}
       <div class="cfh-readable-detail-units">${UNITS.map((key,index)=>`
         <section class="cfh-readable-detail-unit"><h4>${index+1}호기</h4>
           <dl class="cfh-readable-detail-ratios">${[['바이오',row[key].bioRatio],['유기성·축분',row[key].organicGroupRatio],['종합 혼소율',row[key].totalRatio]].map(([label,value])=>`<div><dt>${label}</dt><dd>${fmtPct(value)}</dd></div>`).join('')}</dl>
@@ -188,7 +247,7 @@
       <div class="cfv15-detail-shell">
         <div class="cfv15-detail-grid">
           <section>
-            <h4>마감 당시 발열량 · 보정계수</h4>
+            <h4>${row.hypothesis?'저장 당시':'마감 당시'} 발열량 · 보정계수</h4>
             <div class="cfv15-detail-table-wrap">
               <table>
                 <thead><tr><th>연료</th><th>1호기 발열량</th><th>1호기 보정</th><th>2호기 발열량</th><th>2호기 보정</th></tr></thead>
@@ -197,10 +256,10 @@
             </div>
           </section>
           <section>
-            <h4>마감 정보</h4>
+            <h4>${row.hypothesis?'추정 계산 저장 정보':'마감 정보'}</h4>
             <dl class="cfv15-detail-meta">
-              <div><dt>마감자</dt><dd>${escapeHtml(row.savedByName||'—')}</dd></div>
-              <div><dt>마감 시각</dt><dd>${dateTime(row.updatedAt)}</dd></div>
+              <div><dt>${row.hypothesis?'저장자':'마감자'}</dt><dd>${escapeHtml(row.savedByName||'—')}</dd></div>
+              <div><dt>${row.hypothesis?'저장 시각':'마감 시각'}</dt><dd>${dateTime(row.updatedAt)}</dd></div>
               <div><dt>Revision</dt><dd>${escapeHtml(row.revision||'—')}</dd></div>
               <div><dt>스냅샷 생성</dt><dd>${dateTime(row.capturedAt)}</dd></div>
               <div class="is-wide"><dt>DataPARC 요청</dt><dd title="${escapeHtml(row.sourceRequestId)}">${escapeHtml(row.sourceRequestId||'—')}</dd></div>
@@ -230,13 +289,15 @@
     const date=String(row.targetDate||'');
     const valid=/^20\d{2}-\d{2}-\d{2}$/.test(date);
     const weekday=valid?['일','월','화','수','목','금','토'][new Date(date+'T00:00:00Z').getUTCDay()]:'';
-    const adjusted=row?.adjustmentApplied===true;
+    const adjusted=row?.adjustmentApplied===true,hypothesis=row.hypothesis===true;
     const adjustmentMark=adjusted?'<span class="cfh-list-adjust-dot" aria-label="혼소조정 적용" title="혼소조정 적용"></span>':'';
-    return `<tbody class="cfh-day-group${adjusted?' cfh-list-adjusted-day':''}" data-cfh-date="${escapeHtml(date)}" data-cfh-list-adjustment="1">
+    const viewAttribute=hypothesis?'data-cfv24-provisional-view':'data-cfv15-view';
+    const savedTitle=hypothesis?' title="'+escapeHtml('추정 계산 · 미확정 · 저장 '+row.updatedAt)+'"':'';
+    return `<tbody class="cfh-day-group${adjusted?' cfh-list-adjusted-day':''}${hypothesis?' cfh-hypothesis-day':''}" data-cfh-date="${escapeHtml(date)}" data-cfh-list-adjustment="1"${hypothesis?' data-cfv24-hypothesis="1"':''}>
       <tr data-cfv15-row="${escapeHtml(date)}">
-        <th class="cfh-date" scope="rowgroup" rowspan="2" aria-label="${escapeHtml(date)}"><span class="cfh-date-line"><strong>${escapeHtml(valid?date.slice(5).replace('-','.'):date)}</strong>${adjustmentMark}</span><small>${weekday?weekday+'요일':''}</small></th>
+        <th class="cfh-date" scope="rowgroup" rowspan="2" aria-label="${escapeHtml(date+(hypothesis?' · 추정 계산 · 미확정':''))}"${savedTitle}><span class="cfh-date-line"><strong>${escapeHtml(valid?date.slice(5).replace('-','.'):date)}</strong>${adjustmentMark}</span>${hypothesis?'<small class="cfh-date-meta"><span title="'+escapeHtml(weekday?weekday+'요일':'')+'">'+escapeHtml(weekday)+'</span><span class="cfh-hypothesis-label" title="추정 계산 · 미확정">추정</span></small>':'<small>'+(weekday?weekday+'요일':'')+'</small>'}</th>
         ${numericCells(row.unit1,0)}${combinedCell(row.combined)}
-        <td class="cfh-actions" rowspan="2"><button type="button" data-cfv15-view="${escapeHtml(date)}" aria-label="${escapeHtml(date)} 마감 상세 보기" aria-controls="cfh-readable-detail" aria-expanded="false">보기</button><button type="button" class="danger" data-cfv15-delete="${escapeHtml(date)}" aria-label="${escapeHtml(date)} 마감 데이터 삭제">삭제</button></td>
+        <td class="cfh-actions" rowspan="2"><button type="button" ${viewAttribute}="${escapeHtml(date)}" aria-label="${escapeHtml(date)} ${hypothesis?'추정 계산':'마감'} 상세 보기" aria-controls="cfh-readable-detail" aria-expanded="false">보기</button>${hypothesis?'':`<button type="button" class="danger" data-cfv15-delete="${escapeHtml(date)}" aria-label="${escapeHtml(date)} 마감 데이터 삭제">삭제</button>`}</td>
       </tr><tr>${numericCells(row.unit2,1)}</tr>
     </tbody>`;
   }
@@ -261,7 +322,7 @@
           <thead>
             <tr>
               <th rowspan="2" scope="col">일자</th><th rowspan="2" scope="col">호기</th>
-              <th colspan="4" scope="colgroup">연료 실사용량 · t</th>
+              <th colspan="4" scope="colgroup">연료 사용량 · t</th>
               <th colspan="3" scope="colgroup" class="cfh-rate-start">혼소율 · %</th>
               <th rowspan="2" scope="col" class="cfh-combined-head">1·2호기 종합</th>
               <th rowspan="2" scope="col">관리</th>
@@ -273,7 +334,7 @@
           </thead>
           ${rows.map(rowMarkup).join('')}${averageMarkup(rows)}
         </table>
-      </div><div class="cfh-readable-notes"><span>유·축 = 유기성·축분 혼소율 · 일별 종합: 열량 가중</span><span>월평균: 저장일별 산술평균 · 누락값 제외</span></div>`;
+      </div><div class="cfh-readable-notes"><span>유·축 = 유기성·축분 혼소율 · 일별 종합: 열량 가중</span><span>월평균: 저장일별 산술평균 · 누락값 제외${rows.some(row=>row.hypothesis)?' · 추정 계산 '+rows.filter(row=>row.hypothesis).length+'일 포함':''}</span></div>`;
   }
 
   async function mapLimit(items,limit,worker){
@@ -295,6 +356,7 @@
     const head=panel.querySelector('.cfv12-history-head');
     if(!head)return false;
 
+    mountHypothesisStyle();
     panel.dataset.cfv15Mounted='1';
     panel.classList.add('cfv15-monthly','cfh-readable-panel');
 
@@ -322,17 +384,28 @@
     let listItems=[];
     let selectedMonth='';
     let loadEpoch=0;
+// D1_READ_BUDGET_V1: de-duplicate background panel opens; explicit updates are immediate.
+let lastMonthLoadAt=0;
+let lastMonthLoaded="";
+const MONTH_RECHECK_MIN_MS=60000;
     let openDate='';
+    let provisionalWarning='';
 
     async function getDetail(item){
-      const date=String(item?.targetDate||'');
-      if(detailCache.has(date))return detailCache.get(date);
-      const promise=api('?targetDate='+encodeURIComponent(date)).then(payload=>{
+      const date=String(item?.targetDate||''),hypothesis=validHypothesisItem(item);
+      const cacheKey=(hypothesis?'hypothesis:':'official:')+date;
+      if(detailCache.has(cacheKey))return detailCache.get(cacheKey);
+      const read=hypothesis?provisionalApi:api;
+      const promise=read('?targetDate='+encodeURIComponent(date)).then(payload=>{
         if(payload?.item&&payload.item.targetDate!==date)throw new Error('마감 상세 자료의 날짜가 다릅니다.');
+        if(hypothesis&&(!validHypothesisItem(payload?.item)||payload.item.targetDate!==date||!payload.item.record||
+          payload.item.record.targetDate!==date||payload.item.record.recordKind!=='hypothesis'||
+          payload.item.record.verificationStatus!=='unverified'||payload.item.record.officialClose!==false))
+          throw new Error('추정 계산 상세 기록의 날짜·구분 정보를 확인하지 못했습니다.');
         return payload?.item||null;
       });
-      detailCache.set(date,promise);
-      try{return await promise;}catch(error){if(detailCache.get(date)===promise)detailCache.delete(date);throw error;}
+      detailCache.set(cacheKey,promise);
+      try{return await promise;}catch(error){if(detailCache.get(cacheKey)===promise)detailCache.delete(cacheKey);throw error;}
     }
 
     function setMonth(month){
@@ -342,23 +415,48 @@
       void loadList({keepMonth:true});
     }
 
-    async function loadList({keepMonth=true}={}){
-      const epoch=++loadEpoch;
-      detailCache.clear();
+    async function loadList({keepMonth=true,force=false}={}){
+const now=Date.now();
+if(!force&&!selectedMonth&&lastMonthLoaded==='__initial__'&&now-lastMonthLoadAt<MONTH_RECHECK_MIN_MS)return;
+if(keepMonth&&!force&&selectedMonth&&lastMonthLoaded===selectedMonth&&now-lastMonthLoadAt<MONTH_RECHECK_MIN_MS)return;
+if(!selectedMonth){lastMonthLoaded='__initial__';lastMonthLoadAt=now;}
+if(keepMonth&&selectedMonth){lastMonthLoaded=selectedMonth;lastMonthLoadAt=now;}
+const epoch=++loadEpoch;
+      detailCache.clear();provisionalWarning='';
       host.innerHTML='<div class="cfv15-state">마감 데이터 목록을 확인하는 중입니다...</div>';
       try{
         if(!keepMonth||!selectedMonth){
-          const latest=await api('?limit=1');if(epoch!==loadEpoch)return;
-          selectedMonth=normalizeMonth(latest.items?.[0]?.targetDate?.slice?.(0,7))||koreanCurrentMonth();
+          const results=await Promise.allSettled([api('?limit=1'),provisionalApi('?limit=1')]);
+          if(epoch!==loadEpoch)return;
+          if(results[0].status==='rejected')throw results[0].reason;
+          let dates=(results[0].value.items||[]).map(item=>String(item?.targetDate||''));
+          if(results[1].status==='fulfilled'){
+            try{dates=dates.concat(checkedHypotheses(results[1].value).items.map(item=>item.targetDate));}catch(_){}
+          }
+          dates=dates.filter(date=>/^20\d{2}-\d{2}-\d{2}$/.test(date)).sort().reverse();
+          selectedMonth=normalizeMonth(dates[0]?.slice(0,7))||koreanCurrentMonth();
         }
         const month=selectedMonth;
-        const payload=await api('?month='+encodeURIComponent(month));
+        const results=await Promise.allSettled([
+          api('?month='+encodeURIComponent(month)),
+          provisionalApi('?month='+encodeURIComponent(month))
+        ]);
         if(epoch!==loadEpoch||month!==selectedMonth)return;
-        listItems=Array.isArray(payload?.items)?payload.items:[];
+        if(results[0].status==='rejected')throw results[0].reason;
+        let savedHypotheses=[];
+        const result=results[1];
+        if(result.status==='fulfilled'){
+          try{const checked=checkedHypotheses(result.value);savedHypotheses=checked.items;provisionalWarning=checked.warning;}
+          catch(error){provisionalWarning='추정 계산 기록 확인 실패 · '+error.message;}
+        }else provisionalWarning='추정 계산 기록 확인 실패 · '+String(result.reason?.message||'다시 조회해 주세요.');
+        const payload=results[0].value;
+        listItems=mergeHistoryItems(Array.isArray(payload?.items)?payload.items:[],savedHypotheses,month);
         monthInput.value=selectedMonth;monthText.textContent=monthLabel(selectedMonth);
         await renderMonth(epoch);
+if(epoch===loadEpoch&&month===selectedMonth){lastMonthLoaded=month;lastMonthLoadAt=Date.now();}
       }catch(error){
         if(epoch!==loadEpoch)return;
+        countText.textContent='목록 조회 실패';
         host.innerHTML=`<div class="cfv15-state is-error">${escapeHtml(error.message)}</div>`;
       }
     }
@@ -367,12 +465,16 @@
       openDate='';
       const month=selectedMonth;
       const items=listItems.filter(item=>String(item?.targetDate||'').slice(0,7)===month);
-      countText.textContent=`${items.length}일 저장`;
+      const hypothesisCount=items.filter(validHypothesisItem).length;
+      countText.textContent=`${items.length}일 저장`+(hypothesisCount?` · 추정 ${hypothesisCount}일 포함`:'');
       monthText.textContent=monthLabel(selectedMonth);
-      if(!items.length){host.innerHTML=tableMarkup([],selectedMonth);return;}
+      if(!items.length){host.innerHTML=hypothesisWarning(provisionalWarning)+tableMarkup([],selectedMonth);return;}
 
-      host.innerHTML=`<div class="cfv15-state"><strong>${escapeHtml(monthLabel(selectedMonth))}</strong><span>${items.length}일의 마감 스냅샷을 표로 정리하는 중입니다...</span></div>`;
+      host.innerHTML=`<div class="cfv15-state"><strong>${escapeHtml(monthLabel(selectedMonth))}</strong><span>${items.length}일의 저장값을 표로 정리하는 중입니다...</span></div>`;
       const rows=await mapLimit(items,6,async item=>{
+        // The verified list already contains the complete saved hypothesis summary.
+        // Fetch its settings/evidence only when the operator opens its detail.
+        if(validHypothesisItem(item))return deriveSnapshot(item);
         try{
           const detail=await getDetail(item);
           return deriveSnapshot(detail||item);
@@ -382,7 +484,7 @@
       });
       if(epoch!==loadEpoch||month!==selectedMonth||month!==monthInput.value)return;
       rows.sort((a,b)=>String(b.targetDate).localeCompare(String(a.targetDate)));
-      host.innerHTML=tableMarkup(rows,selectedMonth);
+      host.innerHTML=hypothesisWarning(provisionalWarning)+tableMarkup(rows,selectedMonth);
     }
 
     async function toggleDetail(date){
@@ -392,11 +494,11 @@
       if(existing){
         const was=existing.getAttribute('data-cfv15-detail-row');
         existing.remove();
-        host.querySelector(`[data-cfv15-view="${was}"]`)?.setAttribute('aria-expanded','false');
+        host.querySelector(`[data-cfv15-view="${was}"],[data-cfv24-provisional-view="${was}"]`)?.setAttribute('aria-expanded','false');
         if(was===date){openDate='';return;}
       }
 
-      const button=host.querySelector(`[data-cfv15-view="${date}"]`);
+      const button=host.querySelector(`[data-cfv15-view="${date}"],[data-cfv24-provisional-view="${date}"]`);
       button?.setAttribute('aria-expanded','true');
       const detailRow=root.document.createElement('section');
       detailRow.className='cfh-readable-detail';
@@ -423,6 +525,7 @@
       if(!root.confirm?.(date+' 마감 데이터를 삭제하시겠습니까?'))return;
       try{
         const item=listItems.find(row=>row.targetDate===date);
+        if(item?.recordKind==='hypothesis')throw new Error('추정 계산 기록은 공식 마감 삭제 기능을 사용하지 않습니다.');
         if(!item||!Number.isSafeInteger(item.revision)||!/^[a-f0-9]{64}$/.test(item.version||''))throw new Error('마감 목록을 새로고침하고 다시 확인해 주세요.');
         const query=new URLSearchParams({targetDate:date,expectedRevision:item.revision,expectedVersion:item.version});
         await api('?'+query.toString(),{method:'DELETE'});
@@ -453,12 +556,14 @@
       if(event.target.closest?.('[data-cfh-detail-close]')){
         const date=openDate;
         host.querySelector('[data-cfv15-detail-row]')?.remove();
-        const button=host.querySelector(`[data-cfv15-view="${date}"]`);
+        const button=host.querySelector(`[data-cfv15-view="${date}"],[data-cfv24-provisional-view="${date}"]`);
         button?.setAttribute('aria-expanded','false');
         button?.focus({preventScroll:true});
         openDate='';
         return;
       }
+      const provisionalView=event.target.closest?.('[data-cfv24-provisional-view]');
+      if(provisionalView){void toggleDetail(provisionalView.getAttribute('data-cfv24-provisional-view')||'');return;}
       const view=event.target.closest?.('[data-cfv15-view]');
       const del=event.target.closest?.('[data-cfv15-delete]');
       const go=event.target.closest?.('[data-cfv15-go]');
@@ -467,14 +572,21 @@
       if(go)goDate(go.getAttribute('data-cfv15-go')||'');
     });
 
-    panel.querySelector('[data-cfv12-refresh]')?.addEventListener('click',()=>void loadList({keepMonth:true}));
+    panel.querySelector('[data-cfv12-refresh]')?.addEventListener('click',()=>void loadList({keepMonth:true,force:true}));
     root.addEventListener?.('cofiring:closed-history-changed',()=>{
-      detailCache.clear();if(!panel.hidden)void loadList({keepMonth:true});
+      detailCache.clear();if(!panel.hidden)void loadList({keepMonth:true,force:true});
+    });
+
+    root.addEventListener?.('cofiring:provisional-inline-updated',event=>{
+      const date=event?.detail?.targetDate;
+      if(typeof date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(date)&&date.slice(0,7)===selectedMonth){
+        detailCache.clear();if(!panel.hidden)void loadList({keepMonth:true,force:true});
+      }
     });
 
     root.addEventListener?.('cofiring:period-adjustment-changed',()=>{
       detailCache.clear();
-      if(!panel.hidden)void loadList({keepMonth:true});
+      if(!panel.hidden)void loadList({keepMonth:true,force:true});
     });
 
     const observer=root.MutationObserver?new root.MutationObserver(()=>{if(!panel.hidden)void loadList({keepMonth:true});}):null;
@@ -491,7 +603,7 @@
     observer.observe(root.document.body,{childList:true,subtree:true});
   }
 
-  const exported={VERSION,deriveSnapshot,averageRows,normalizeMonth,shiftMonth,unitBioRatio,combinedBioRatio};
+  const exported={VERSION,deriveSnapshot,averageRows,normalizeMonth,shiftMonth,unitBioRatio,combinedBioRatio,isHypothesis,mergeOfficialAndHypothesis,rowMarkup,tableMarkup,detailMarkup};
   root.CofiringClosedHistoryMonthlyV3=exported;
   if(typeof module==='object'&&module.exports)module.exports=exported;
 

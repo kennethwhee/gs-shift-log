@@ -1,6 +1,23 @@
+import { calculateLimestoneUsage, limestoneNumber, nonnegativeLimestoneUsage, truncateLimestoneTons } from "../_shared/limestone-usage.js";
 import dailyOperationQueryContract from "../../daily-operation/daily-operation-query-contract.js";
+import { runBlowerScheduleStep } from "../_shared/blower-agent-schedule-v1.js";
+import { blowerScheduleOperations } from "./blower-history.js";
 import { prepareScheduledBatch, scheduledBatchStatements, isScheduledBatchConflict } from "../_shared/blower-schedule-v1.js";
-import { loadAppendBase, verifiedAppendBase, ensureAppendSchema, appendIntentStatement } from "../_shared/blower-incremental.js";
+import { loadAppendBase, verifiedAppendBase, ensureAppendSchema, appendIntentStatement, BLOWER_LIMESTONE_INCREMENTAL_VERSION,
+  SILO_BASIS_TAG, SILO_BASIS_CYCLE_PREFIX, LIMESTONE2A_FIRST_RUN_TAG, LIMESTONE2A_FIRST_RUN_CYCLE_PREFIX,
+  LIMESTONE1B_FIRST_RUN_TAG, LIMESTONE1B_FIRST_RUN_CYCLE_PREFIX, FBHE1A_TAG, FBHE1A_CYCLE_PREFIX } from "../_shared/blower-incremental.js";
+import { validatedFirstRunStart, validatedTrailingStateStart } from "../_shared/blower-run-transition.js";
+import { replacementAutoCycleProof, isReplacementAutoRevision } from "../_shared/blower-replacement-auto-v3.js";
+import { ROLE_RECOVERY_PREFIX, loadRolePriorityRecoveryProof, validateRoleRecoveryView, ensureRoleRecoverySchema,
+  roleRecoveryQueueStatements, validRoleRecoveryReuse, roleRecoveryErrorResponse } from "../_shared/blower-role-recovery-v1.js";
+import { COVERAGE_RECOVERY_PREFIX, ensureCoverageRecoverySchema, loadCoverageRecoveryProof,
+  validateCoverageRecoveryView, coverageRecoveryQueueStatements, validCoverageRecoveryReuse } from "../_shared/blower-coverage-recovery-v1.js";
+import { COMPLETION_WINDOW_PREFIX, ensureCompletionWindowSchema, loadCompletionWindowRecoveryProof,
+  validateCompletionWindowRecoveryView, completionWindowQueueStatements, validCompletionWindowReuse, SEAL2A_WINDOW_TAG, COMMON_WINDOW_PREFIX, supportedWindowAsset, validWindowSignal } from "../_shared/blower-completion-window-router-v2.js";
+import { scheduledRuntimeRecoveryMetadata } from "../_shared/blower-scheduled-recovery-v1.js";
+import { BOUNDARY_RECOVERY_PREFIX, ensureBoundaryRecoverySchema, loadBoundaryRecoveryProof,
+  validateBoundaryRecoveryView, boundaryRecoveryQueueStatements, validBoundaryRecoveryReuse,
+  findBoundaryRecoveryRequest } from "../_shared/blower-boundary-recovery-v1.js";
 import bedAshMinuteContract from "../../efficiency/bed-ash-minute-contract.js";
 
 "use strict";
@@ -68,6 +85,9 @@ const REQUEST_PROCESSING_TIMEOUT_MINUTES =
     in consecutive chunks of at most 31 days.
 ========================================================= */
 
+import { R7_EVIDENCE_PREFIX, r7EvidencePlan, validateR7RequestBody } from '../_shared/blower-r7-evidence.js';
+import { r9VerifiedSavedSignal } from '../_shared/blower-r9-signal-v1.js';
+
 const BLOWER_RUNTIME_PROBE_REQUEST_TYPE =
   "blower_runtime_probe";
 
@@ -88,10 +108,19 @@ const BLOWER_RUNTIME_PROBE_ALLOWED_ASSET_TAGS = Object.freeze([
   "104HHL60AP611", "104HHL60AP621", "104HHL60AP631",
   "204HHL60AP611", "204HHL60AP621", "204HHL60AP631",
   "104HHL10AN611", "104HHL10AN621", "104HHL10AN631",
-  "204HHL10AN611", "204HHL10AN621", "204HHL10AN631"
+  "204HHL10AN611", "204HHL10AN621", "204HHL10AN631",
+"103HRJ01AN601", "103HRJ01AN602", "203HRJ01AN601", "203HRJ01AN602"
 ]);
 
+// The four source tags are pinned to the corresponding equipment identities.
+const LIMESTONE_RUNTIME_EXACT_PAIR_V4 = Object.freeze({
+  '103HRJ01AN601':'GSPOGE.ABB_DCS.103HRJ01AN601XB04',
+  '103HRJ01AN602':'GSPOGE.ABB_DCS.103HRJ01AN602XB04',
+  '203HRJ01AN601':'GSPOGE.ABB_DCS.203HRJ01AN601XB04',
+  '203HRJ01AN602':'GSPOGE.ABB_DCS.203HRJ01AN602XB04'
+});
 function isValidBlowerRuntimeProbeMapping(assetTag, dataParcTag) {
+  if (LIMESTONE_RUNTIME_EXACT_PAIR_V4[assetTag] && dataParcTag !== LIMESTONE_RUNTIME_EXACT_PAIR_V4[assetTag]) return false;
   return typeof assetTag === "string" &&
     BLOWER_RUNTIME_PROBE_ALLOWED_ASSET_TAGS.includes(assetTag) &&
     typeof dataParcTag === "string" && dataParcTag.length <= 200 &&
@@ -1940,59 +1969,12 @@ function normalizeBedAshLevelResult(
   };
 }
 
-/* =========================================================
-  석회석 사용량 숫자 정리
-
-  규칙:
-  - 반올림하지 않음
-  - 소수점 둘째 자리 아래 절삭
-  - 부동소수점 오차 보정
-
-  예:
-  38.70400000000001 → 38.70
-  33.89699999999999 → 33.89
-========================================================= */
-
-function normalizeLimestoneUsageNumber(
-  value
-) {
-  const numericValue =
-    Number(
-      value
-    );
-
-
-  if (
-    !Number.isFinite(
-      numericValue
-    )
-  ) {
-    return null;
-  }
-
-
-  /*
-    33.89가 내부적으로
-    33.889999999999처럼 표현되는 문제를 보정한다.
-  */
-  const floatingPointCorrection =
-    Math.sign(
-      numericValue
-    ) *
-    0.000000001;
-
-
-  return (
-    Math.trunc(
-      (
-        numericValue +
-        floatingPointCorrection
-      ) *
-      100
-    ) /
-    100
-  );
+// Missing limestone inputs must stay missing, even though Number(null) is 0.
+function normalizeLimestoneOisNumber(value) {
+  const number = limestoneNumber(value);
+  return number === null ? null : normalizeOisNumber(number);
 }
+
 
 /* =========================================================
   사용량 DB 행 → API 응답
@@ -2025,24 +2007,23 @@ function convertLimestoneUsageRow(
       ),
 
     startStock:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.start_stock
       ),
 
     receiptQuantity:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.receipt_quantity
       ),
 
     endStock:
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         row.end_stock
       ),
 
+    // Older rows can hold a negative balance. Normalize per unit before totals.
     usageQuantity:
-      normalizeOisNumber(
-        row.usage_quantity
-      ),
+      nonnegativeLimestoneUsage(normalizeLimestoneOisNumber(row.usage_quantity)),
 
     oisTag:
       normalizeText(
@@ -2221,7 +2202,7 @@ async function loadLimestoneReceiptQuantitiesByUnit(
 
 
       const quantity =
-        normalizeLimestoneUsageNumber(
+        truncateLimestoneTons(
           row.total_quantity
         );
 
@@ -2253,10 +2234,7 @@ async function loadLimestoneReceiptQuantitiesByUnit(
   OIS 석회석 재고 결과 → 사용량 자동 계산·저장
 
   계산식:
-  사용량 =
-    전일 재고
-    + 당일 입고량
-    - 24시 재고
+  호기별 사용량 = max(0, 전일 재고 + 당일 입고량 - 24시 재고)
 
   같은 날짜·호기가 이미 있으면:
   신규 행을 만들지 않고 최신 값으로 갱신한다.
@@ -2406,7 +2384,7 @@ async function saveLimestoneUsageRecords(
 
 
     const startStock =
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         unitDefinition
           .result
           .startStock
@@ -2414,7 +2392,7 @@ async function saveLimestoneUsageRecords(
 
 
     const endStock =
-      normalizeOisNumber(
+      normalizeLimestoneOisNumber(
         unitDefinition
           .result
           .endStock
@@ -2422,7 +2400,7 @@ async function saveLimestoneUsageRecords(
 
 
     const receiptQuantity =
-      normalizeLimestoneUsageNumber(
+      truncateLimestoneTons(
         receiptByUnit[
           unitNo
         ] ||
@@ -2444,16 +2422,8 @@ async function saveLimestoneUsageRecords(
     }
 
 
-    /*
-      사용량 =
-      전일 재고 + 당일 입고량 - 24시 재고
-    */
     const usageQuantity =
-      normalizeLimestoneUsageNumber(
-        startStock +
-        receiptQuantity -
-        endStock
-      );
+      calculateLimestoneUsage(startStock, receiptQuantity, endStock);
 
 
     if (
@@ -2761,25 +2731,25 @@ function normalizeLimestoneStockResult(
 
 
   const unitOneStartStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitOne.startStock
     );
 
 
   const unitOneEndStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitOne.endStock
     );
 
 
   const unitTwoStartStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitTwo.startStock
     );
 
 
   const unitTwoEndStock =
-    normalizeOisNumber(
+    normalizeLimestoneOisNumber(
       unitTwo.endStock
     );
 
@@ -3617,17 +3587,6 @@ async function ensureBlowerRuntimeProbeSchema(
           FROM blower_runtime_probe_intents
         `),
 
-        database.prepare(`
-          CREATE INDEX IF NOT EXISTS
-            idx_blower_runtime_probe_intents_v2_asset_revision
-
-          ON blower_runtime_probe_intents_v2 (
-            asset_tag,
-            expected_cycle_start_revision,
-            expected_cycle_runtime_revision,
-            created_at DESC
-          )
-        `),
 
         // V3 snapshots the selected asset and explicitly confirmed RUN signal.
         database.prepare(`
@@ -3666,13 +3625,6 @@ async function ensureBlowerRuntimeProbeSchema(
           SELECT * FROM blower_runtime_probe_intents_v2
         `),
 
-        database.prepare(`
-          CREATE INDEX IF NOT EXISTS idx_blower_runtime_probe_intents_v3_asset_revision
-          ON blower_runtime_probe_intents_v3 (
-            asset_tag, expected_cycle_start_revision,
-            expected_cycle_runtime_revision, created_at DESC
-          )
-        `),
 
         // V4 adds FBHE/Seal Pot equipment without rebuilding or dropping the V3 table.
         database.prepare(`
@@ -3712,9 +3664,43 @@ async function ensureBlowerRuntimeProbeSchema(
           SELECT * FROM blower_runtime_probe_intents_v3
         `),
 
+        database.prepare(`CREATE TABLE IF NOT EXISTS blower_runtime_probe_intents_v5 (
+            request_id TEXT PRIMARY KEY NOT NULL,
+            reuse_key TEXT UNIQUE,
+            schema_version INTEGER NOT NULL,
+            asset_tag TEXT NOT NULL,
+            dataparc_tag TEXT NOT NULL,
+            window_start TEXT NOT NULL,
+            window_end TEXT NOT NULL,
+            chunk_days INTEGER NOT NULL,
+            chunk_count INTEGER NOT NULL,
+            expected_last_replacement_at TEXT NOT NULL,
+            expected_cycle_start_state TEXT NOT NULL,
+            expected_cycle_started_at TEXT NOT NULL,
+            expected_cycle_start_revision TEXT NOT NULL,
+            expected_cycle_runtime_revision TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            CHECK(schema_version = 1),
+            CHECK(asset_tag IN ('104ETH03AN601', '104ETH03AN602', '104ETG30AN601', '104ETG30AN602', '204ETG30AN601', '204ETG30AN602', '104SDF01AN001', '104SDF01AN002', '204SDF01AN001', '204SDF01AN002', '204LMDF01AN001', '104HHL60AP611', '104HHL60AP621', '104HHL60AP631', '204HHL60AP611', '204HHL60AP621', '204HHL60AP631', '104HHL10AN611', '104HHL10AN621', '104HHL10AN631', '204HHL10AN611', '204HHL10AN621', '204HHL10AN631', '103HRJ01AN601', '103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602')),
+            CHECK(length(dataparc_tag) BETWEEN 16 AND 200),
+            CHECK(substr(dataparc_tag, 1, 15) = 'GSPOGE.ABB_DCS.'),
+            CHECK(substr(dataparc_tag, 16, 1) GLOB '[A-Z0-9]'),
+            CHECK(dataparc_tag NOT GLOB '*[^A-Z0-9._-]*'),
+            CHECK(asset_tag <> '104ETH03AN602' OR dataparc_tag = 'GSPOGE.ABB_DCS.003ETH03AN602XB04'),
+            CHECK(dataparc_tag <> 'GSPOGE.ABB_DCS.003ETH03AN602XB04' OR asset_tag = '104ETH03AN602'),
+            CHECK(expected_cycle_start_state IN ('legacy', 'started')),
+            CHECK(chunk_days = 31),
+            CHECK(chunk_count >= 1)
+          )
+        `),
         database.prepare(`
-          CREATE INDEX IF NOT EXISTS idx_blower_runtime_probe_intents_v4_asset_revision
-          ON blower_runtime_probe_intents_v4 (
+          INSERT OR IGNORE INTO blower_runtime_probe_intents_v5
+          SELECT * FROM blower_runtime_probe_intents_v4
+        `),
+        database.prepare(`
+          CREATE INDEX IF NOT EXISTS idx_blower_runtime_probe_intents_v5_asset_revision
+          ON blower_runtime_probe_intents_v5 (
             asset_tag, expected_cycle_start_revision,
             expected_cycle_runtime_revision, created_at DESC
           )
@@ -3824,7 +3810,10 @@ function convertBlowerRuntimeProbeIntentRow(
       ),
 
     readOnly:
-      true
+      true,
+    ...scheduledRuntimeRecoveryMetadata(row),
+    ...(normalizeText(row.reuse_key).startsWith('limestone-run-ledger-v1:')
+      ? { limestoneTrackingOnly: true } : {})
   };
 }
 
@@ -3842,7 +3831,7 @@ async function findBlowerRuntimeProbeIntent(
     await database
       .prepare(`
         SELECT *
-        FROM blower_runtime_probe_intents_v4
+        FROM blower_runtime_probe_intents_v5
         WHERE request_id = ?
         LIMIT 1
       `)
@@ -4537,16 +4526,8 @@ async function handleLimestoneUsageRecordsGet(
     null;
 
 
-  const unitOneUsage =
-    Number(
-      unitOne?.usageQuantity
-    );
-
-
-  const unitTwoUsage =
-    Number(
-      unitTwo?.usageQuantity
-    );
+  const unitOneUsage = unitOne?.usageQuantity ?? null;
+  const unitTwoUsage = unitTwo?.usageQuantity ?? null;
 
 
   const hasCompleteResult =
@@ -4685,27 +4666,6 @@ async function handleLimestoneUsageBatchGet(
     ...progress
   });
 }
-
-/* =========================================================
-  석회석 사용량 숫자 확인
-========================================================= */
-
-function normalizeLimestoneUsageHistoryNumber(
-  value
-) {
-  const numericValue =
-    Number(
-      value
-    );
-
-
-  return Number.isFinite(
-    numericValue
-  )
-    ? numericValue
-    : null;
-}
-
 
 /* =========================================================
   저장된 석회석 사용량 기간 조회
@@ -4958,20 +4918,8 @@ async function handleLimestoneUsageHistoryGet(
   ]
     .map(
       dailyItem => {
-        const unitOneUsage =
-          normalizeLimestoneUsageHistoryNumber(
-            dailyItem
-              .unitOne
-              ?.usageQuantity
-          );
-
-
-        const unitTwoUsage =
-          normalizeLimestoneUsageHistoryNumber(
-            dailyItem
-              .unitTwo
-              ?.usageQuantity
-          );
+        const unitOneUsage = dailyItem.unitOne?.usageQuantity ?? null;
+        const unitTwoUsage = dailyItem.unitTwo?.usageQuantity ?? null;
 
 
         const hasUnitOne =
@@ -5655,9 +5603,7 @@ function convertAuxiliaryMaterialRow(
       ),
 
     limestoneUsageTpd:
-      normalizeAuxiliaryMaterialNumber(
-        row.limestone_usage_tpd
-      ),
+      nonnegativeLimestoneUsage(normalizeAuxiliaryMaterialNumber(row.limestone_usage_tpd)),
 
     limeSlurryFlowM3h:
       normalizeAuxiliaryMaterialNumber(
@@ -5909,18 +5855,7 @@ async function saveAuxiliaryMaterialDailyRecords(
 
 
     const limestoneUsage =
-      startStock !==
-        null &&
-      endStock !==
-        null &&
-      receiptQuantity !==
-        null
-        ? normalizeLimestoneUsageNumber(
-            startStock +
-            receiptQuantity -
-            endStock
-          )
-        : null;
+      calculateLimestoneUsage(startStock, receiptQuantity, endStock);
 
 
     const totalSlurryFlow =
@@ -8554,13 +8489,13 @@ async function createAuxiliaryMaterialBatchRequest(
     ?action=status_batch
     &ids=요청ID1,요청ID2,...
 
-  - 한 번에 최대 24건
+  - 한 번에 최대 27건
   - 사용자 인증은 묶음 전체에서 한 번만 수행
   - 전달받은 요청 중 실제 만료된 활성 요청만 정리
 ========================================================= */
 
 const MAXIMUM_STATUS_BATCH_IDS =
-  24;
+  27;
 
 
 function parseStatusBatchRequestIds(
@@ -8605,7 +8540,7 @@ function parseStatusBatchRequestIds(
   ) {
     return {
       error:
-        "OIS 요청 상태는 한 번에 최대 24건까지 조회할 수 있습니다."
+        "OIS 요청 상태는 한 번에 최대 27건까지 조회할 수 있습니다."
     };
   }
 
@@ -8823,6 +8758,89 @@ async function expireSelectedActiveRequests(
 }
 
 
+/* BLOWER_QUEUE_RECOVERY_V7: retire only selected, owner-matched pending
+   followers of a complete leader. These cannot be claimed by the grouped
+   queue. Never requeue a completed result or touch a processing request. */
+async function retireSelectedIncompleteBlowerGroups(database, rows, user) {
+  const owner = normalizeEmployeeNo(user?.employeeNo);
+  if (!owner) return false;
+  const blockedGroups = new Set();
+  for (const row of rows) {
+    const group = parseBlowerRuntimeProbeCreateGroupRequestId(row?.id);
+    if (group && (row.status === "processing" ||
+        (group.itemIndex === 0 && row.status !== "complete"))) {
+      blockedGroups.add(group.groupId);
+    }
+  }
+  const ids = rows.filter(row => {
+    const group = parseBlowerRuntimeProbeCreateGroupRequestId(row?.id);
+    return row.request_type === BLOWER_RUNTIME_PROBE_REQUEST_TYPE &&
+      row.status === "pending" && row.requested_by_id === owner &&
+      group && group.itemIndex > 0 && !blockedGroups.has(group.groupId);
+  }).map(row => row.id);
+  if (!ids.length) return false;
+  // A status read must not migrate historical databases just to retire a group.
+  const intentTable = await database.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'blower_runtime_probe_intents_v5'"
+  ).first();
+  if (!intentTable) return false;
+
+  const now = new Date().toISOString();
+  const message = "BLOWER_GROUP_RETRY_REQUIRED: 이전 묶음의 남은 대기를 종료했습니다. 기존 운전시간은 유지됩니다. 최신 조회를 다시 실행해 주세요.";
+  const selectedIds = JSON.stringify(ids);
+  const results = await database.batch([
+    database.prepare(`
+      UPDATE ois_data_requests AS pending
+      SET status = 'failed', error_message = ?, completed_at = ?, updated_at = ?
+      WHERE pending.id IN (SELECT value FROM json_each(?))
+        AND pending.request_type = '${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
+        AND pending.requested_by_id = ?
+        AND pending.status = 'pending'
+        AND pending.started_at IS NULL
+        AND COALESCE(pending.agent_id, '') = ''
+        AND ${blowerRuntimeProbeCreateGroupSql("pending.id")}
+        AND CAST(substr(pending.id, 46, 2) AS INTEGER) > 0
+        AND EXISTS (
+          SELECT 1 FROM ois_data_requests AS leader
+          WHERE leader.id = substr(pending.id, 1, ${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH}) || '00'
+            AND leader.request_type = '${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
+            AND leader.requested_by_id = pending.requested_by_id
+            AND leader.status = 'complete'
+        )
+        AND CAST(substr(pending.id, 43, 2) AS INTEGER) = (
+          SELECT COUNT(*) FROM ois_data_requests AS member
+          WHERE member.id >= substr(pending.id, 1, ${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH})
+            AND member.id < substr(pending.id, 1, ${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH - 1}) || char(96)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM ois_data_requests AS member
+          WHERE member.id >= substr(pending.id, 1, ${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH})
+            AND member.id < substr(pending.id, 1, ${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH - 1}) || char(96)
+            AND (member.request_type <> '${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
+              OR member.requested_by_id <> pending.requested_by_id
+              OR NOT ${blowerRuntimeProbeCreateGroupSql("member.id")}
+              OR member.status NOT IN ('pending', 'complete', 'failed'))
+        )
+    `).bind(message, now, now, selectedIds, owner),
+    database.prepare(`
+      UPDATE blower_runtime_probe_intents_v5
+      SET reuse_key = NULL, updated_at = ?
+      WHERE request_id IN (SELECT value FROM json_each(?))
+        AND EXISTS (
+          SELECT 1 FROM ois_data_requests AS retired
+          WHERE retired.id = blower_runtime_probe_intents_v5.request_id
+            AND retired.request_type = '${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
+            AND retired.requested_by_id = ?
+            AND retired.status = 'failed'
+            AND retired.error_message = ?
+            AND retired.completed_at = ?
+        )
+    `).bind(now, selectedIds, owner, message, now)
+  ]);
+  return Number(results?.[0]?.meta?.changes) > 0;
+}
+
+
 async function handleStatusBatchGet(
   context,
   requestUrl
@@ -8873,6 +8891,10 @@ async function handleStatusBatchGet(
     );
 
 
+  const retiredBlowerAny = await retireSelectedIncompleteBlowerGroups(
+    context.env.DB, rows, authentication.user
+  );
+
   const expiredAny =
     await expireSelectedActiveRequests(
       context.env.DB,
@@ -8881,7 +8903,7 @@ async function handleStatusBatchGet(
 
 
   if (
-    expiredAny
+    expiredAny || retiredBlowerAny
   ) {
     rows =
       await findRequestsByIds(
@@ -9125,16 +9147,16 @@ async function ensureOisQueuePerformanceIndexes(
 
   GET /api/ois-data-requests
     ?action=next_blower_batch
-    &limit=1..23
+    &limit=1..26
 
-  - limit 생략 시 23건
+  - limit 생략 시 26건
   - Blower read-only 요청만 오래된 순서로 claim
   - 조건부 UPDATE와 restart guard는 단건 claim과 동일
   - 다른 Agent와의 경쟁은 최대 3회 재조회
 ========================================================= */
 
 const MAXIMUM_BLOWER_RUNTIME_PROBE_BATCH_CLAIMS =
-  23;
+  26;
 
 
 const MAXIMUM_BLOWER_RUNTIME_PROBE_BATCH_CLAIM_ATTEMPTS =
@@ -9287,13 +9309,13 @@ function parseBlowerRuntimeProbeBatchLimit(
 
 
   if (
-    !/^(?:[1-9]|1[0-9]|2[0-3])$/.test(
+    !/^(?:[1-9]|1[0-9]|2[0-6])$/.test(
       limitText
     )
   ) {
     return {
       error:
-        "DataPARC Blower 묶음 요청 limit은 1 이상 23 이하 정수여야 합니다."
+        "DataPARC Blower 묶음 요청 limit은 1 이상 26 이하 정수여야 합니다."
     };
   }
 
@@ -9384,7 +9406,7 @@ async function findPendingBlowerRuntimeProbeRows(
             END AS probe_create_group_id
 
           FROM ois_data_requests AS request
-          INNER JOIN blower_runtime_probe_intents_v4 AS intent
+          INNER JOIN blower_runtime_probe_intents_v5 AS intent
             ON intent.request_id = request.id
           CROSS JOIN queue_poll
 
@@ -9866,7 +9888,7 @@ function prepareBlowerRuntimeProbeBatchClaimGuard(
           NOT EXISTS (
             SELECT 1
             FROM ois_data_requests AS request
-            INNER JOIN blower_runtime_probe_intents_v4 AS intent
+            INNER JOIN blower_runtime_probe_intents_v5 AS intent
               ON intent.request_id = request.id
             WHERE request.id = plan.request_id
               AND request.request_type = '${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
@@ -9949,7 +9971,7 @@ function prepareBlowerRuntimeProbeBatchClaimGuard(
         LIMIT 1
       )
 
-      INSERT INTO blower_runtime_probe_intents_v4 (
+      INSERT INTO blower_runtime_probe_intents_v5 (
         request_id,
         reuse_key,
         schema_version,
@@ -10033,7 +10055,7 @@ async function findBlowerRuntimeProbeIntentsByRequestIds(
       .prepare(
         [
           "SELECT *",
-          "FROM blower_runtime_probe_intents_v4",
+          "FROM blower_runtime_probe_intents_v5",
           "WHERE request_id IN (" +
             placeholders +
             ")"
@@ -10137,7 +10159,7 @@ async function claimBlowerRuntimeProbeBatchRound(
     error
   ) {
     if (
-      /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v4\.dataparc_tag/i.test(
+      /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v5\.dataparc_tag/i.test(
         String(
           error?.message ||
           error
@@ -10437,7 +10459,7 @@ async function findReplayableBlowerRuntimeProbeBatch(
         INNER JOIN replay_group
           ON replay_group.probe_create_group_id = request.probe_create_group_id
           AND replay_group.requested_by_id = request.requested_by_id
-        INNER JOIN blower_runtime_probe_intents_v4 AS intent
+        INNER JOIN blower_runtime_probe_intents_v5 AS intent
           ON intent.request_id = request.id
         ORDER BY request.probe_create_group_index ASC
       `)
@@ -10569,6 +10591,11 @@ async function handleAgentNextBlowerRuntimeProbeBatch(
       {
         ok:
           false,
+        code: "BLOWER_LIMIT_VALIDATION_V7",
+        limestoneIncrementalVersion: BLOWER_LIMESTONE_INCREMENTAL_VERSION,
+        queueRecoveryVersion: 7,
+        maxAdditionalClaims: MAXIMUM_BLOWER_RUNTIME_PROBE_BATCH_CLAIMS,
+        maxCompletionItems: MAXIMUM_BLOWER_RUNTIME_PROBE_BATCH_COMPLETIONS,
         message:
           parsedLimit.error
       },
@@ -11167,8 +11194,9 @@ async function handleAgentNextRequest(
 
   중요:
   - HTTP 폴링 요청은 기존처럼 한 번만 사용한다.
-  - OIS 레인과 Excel 레인은 각각 최대 한 건만 가져온다.
-  - OIS 요청끼리는 병렬로 가져오지 않는다.
+  - 기본 OIS 레인과 Excel 레인은 각각 최대 한 건만 가져온다.
+  - 독립 context를 사용하는 신형 Agent만 morningOisConcurrency=4로
+    같은 날짜의 오전회의 OIS 4종을 종류별 한 건씩 가져올 수 있다.
   - 기존 action=next는 구버전 에이전트를 위해 유지한다.
 ========================================================= */
 
@@ -11186,6 +11214,13 @@ const OIS_AGENT_OIS_LANE_REQUEST_TYPES = [
   "seal_pot_runtime",
   "steam_status"
 ];
+
+// MORNING_OIS_PARALLEL_V1: only a new Agent with isolated contexts opts in.
+// Excel/DataPARC and every other OIS collector retain their existing lane.
+const MORNING_OIS_PARALLEL_REQUEST_TYPES = Object.freeze([
+  "water_environment", "limestone_stock", "turbine_gear_pinion", "silo_level"
+]);
+const MORNING_OIS_PARALLEL_LIMIT = 4;
 
 
 const OIS_AGENT_EXCEL_LANE_REQUEST_TYPES = [
@@ -11575,7 +11610,7 @@ async function failInvalidBlowerRuntimeProbeClaimCandidate(
         ),
       database
         .prepare(`
-          UPDATE blower_runtime_probe_intents_v4
+          UPDATE blower_runtime_probe_intents_v5
           SET
             reuse_key = NULL,
             updated_at = ?
@@ -11607,7 +11642,8 @@ async function failInvalidBlowerRuntimeProbeClaimCandidate(
 async function claimOisAgentLaneCandidate(
   database,
   pendingRow,
-  agentId
+  agentId,
+  morningParallel = null
 ) {
   if (
     !pendingRow
@@ -11737,7 +11773,7 @@ async function claimOisAgentLaneCandidate(
       BLOWER_RUNTIME_PROBE_REQUEST_TYPE
       ? `AND EXISTS (
           SELECT 1
-          FROM blower_runtime_probe_intents_v4 AS intent
+          FROM blower_runtime_probe_intents_v5 AS intent
           WHERE intent.request_id = ois_data_requests.id
             AND intent.schema_version = ?
             AND intent.asset_tag = ?
@@ -11798,6 +11834,46 @@ async function claimOisAgentLaneCandidate(
         ]
       : [];
 
+  // This guard is opt-in and scoped to this Agent. Existing next/next_lanes
+  // clients keep their original protocol. The installer separately requires
+  // one active Agent; this is not a lock against unrelated legacy processes.
+  const morningLaneOrder = `,${OIS_AGENT_OIS_LANE_REQUEST_TYPES.join(",")},`;
+  const morningEligibleOrder = `,${MORNING_OIS_PARALLEL_REQUEST_TYPES.join(",")},`;
+  const morningParallelGuard = morningParallel ? `
+    AND NOT EXISTS (
+      SELECT 1 FROM ois_data_requests AS morning_active
+      WHERE morning_active.status = 'processing'
+        AND morning_active.agent_id = ? AND morning_active.expires_at >= ?
+        AND instr(?, ',' || morning_active.request_type || ',') > 0
+        AND (? = '' OR instr(?, ',' || morning_active.request_type || ',') = 0
+          OR morning_active.target_date <> ?)
+    )
+    AND (SELECT COUNT(*) FROM ois_data_requests AS morning_count
+      WHERE morning_count.status = 'processing' AND morning_count.agent_id = ?
+        AND morning_count.expires_at >= ?
+        AND instr(?, ',' || morning_count.request_type || ',') > 0) < ?
+    AND NOT EXISTS (
+      SELECT 1 FROM ois_data_requests AS morning_same_type
+      WHERE morning_same_type.status = 'processing' AND morning_same_type.agent_id = ?
+        AND morning_same_type.expires_at >= ? AND morning_same_type.request_type = ?
+    )
+    AND (? = '' OR EXISTS (
+      SELECT 1 FROM ois_data_requests AS morning_primary
+      WHERE morning_primary.id = ? AND morning_primary.agent_id = ?
+        AND morning_primary.status = 'processing' AND morning_primary.expires_at >= ?
+        AND morning_primary.target_date = ?
+        AND instr(?, ',' || morning_primary.request_type || ',') > 0
+    ))` : "";
+  const morningPrimaryId = morningParallel?.primaryId || "";
+  const morningParallelBindings = morningParallel ? [
+    agentId, processingStartedAtText, morningLaneOrder,
+    morningPrimaryId, morningEligibleOrder, pendingRow.target_date,
+    agentId, processingStartedAtText, morningLaneOrder, MORNING_OIS_PARALLEL_LIMIT,
+    agentId, processingStartedAtText, requestType,
+    morningPrimaryId, morningPrimaryId, agentId, processingStartedAtText,
+    pendingRow.target_date, morningEligibleOrder
+  ] : [];
+
 
   /*
     다른 에이전트와 동시에 실행되더라도
@@ -11852,6 +11928,7 @@ async function claimOisAgentLaneCandidate(
           )
           ${blowerExistingPrimaryGuard}
           ${blowerIntentClaimGuard}
+          ${morningParallelGuard}
           AND NOT EXISTS (SELECT 1 FROM ois_data_requests AS restart_guard
             WHERE restart_guard.request_type='cofiring_restart_guard' AND restart_guard.status='guard'
               AND restart_guard.agent_id=? AND restart_guard.expires_at>?)
@@ -11887,6 +11964,7 @@ async function claimOisAgentLaneCandidate(
         processingStartedAtText,
         ...blowerExistingPrimaryBindings,
         ...blowerIntentClaimBindings,
+        ...morningParallelBindings,
         agentId,
         processingStartedAtText
       )
@@ -11957,6 +12035,80 @@ function getOisAgentLaneErrorMessage(
   );
 }
 
+async function claimMorningOisParallelExtras(database, primary, requestTypes, agentId, items, laneErrors) {
+  if (!primary || !MORNING_OIS_PARALLEL_REQUEST_TYPES.includes(primary.requestType)) return;
+  const eligibleTypes = requestTypes.filter(type => MORNING_OIS_PARALLEL_REQUEST_TYPES.includes(type));
+  const typeOrder = `,${eligibleTypes.join(",")},`;
+  // Retry bounded CAS races, preserving every item already claimed if a later
+  // SELECT or UPDATE fails. Never return a claimed row only via a follow-up read.
+  for (let attempt = 0; attempt < MORNING_OIS_PARALLEL_LIMIT * 2 &&
+      items.morningOis.length < MORNING_OIS_PARALLEL_LIMIT; attempt += 1) {
+    const now = new Date().toISOString();
+    try {
+      const candidate = await database.prepare(`
+        SELECT request.* FROM ois_data_requests AS request
+        WHERE request.status = 'pending' AND request.expires_at >= ?
+          AND request.target_date = ?
+          AND instr(?, ',' || request.request_type || ',') > 0
+          AND NOT EXISTS (
+            SELECT 1 FROM ois_data_requests AS active
+            WHERE active.status = 'processing' AND active.agent_id = ?
+              AND active.expires_at >= ? AND active.request_type = request.request_type
+          )
+        ORDER BY instr(?, ',' || request.request_type || ','), request.requested_at, request.id
+        LIMIT 1
+      `).bind(now, primary.targetDate, typeOrder, agentId, now, typeOrder).first();
+      if (!candidate) break;
+      const claimed = await claimOisAgentLaneCandidate(database, candidate, agentId, { primaryId: primary.id });
+      if (claimed) items.morningOis.push(claimed);
+    } catch (error) {
+      laneErrors.ois = getOisAgentLaneErrorMessage(error, "오전회의 추가 조회 요청을 가져오지 못했습니다.");
+      break;
+    }
+  }
+}
+
+async function handleMorningOisParallelFill(context, requestUrl) {
+  const authentication = await authenticateOisAgent(context);
+  if (authentication.error) return authentication.error;
+  const primaryRequestId = requestUrl.searchParams.get("primaryRequestId");
+  if (typeof primaryRequestId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(primaryRequestId)) {
+    return jsonResponse({ ok: false, code: "MORNING_OIS_PRIMARY_INVALID",
+      message: "진행 중인 오전회의 조회 요청 ID를 확인해 주세요." }, 400);
+  }
+  const requestTypeResult = normalizeAgentLaneRequestTypes(
+    requestUrl.searchParams.get("requestTypes"), MORNING_OIS_PARALLEL_REQUEST_TYPES, "requestTypes"
+  );
+  if (!requestTypeResult.ok) {
+    return jsonResponse({ ok: false, code: "MORNING_OIS_FILL_TYPES_INVALID",
+      message: requestTypeResult.message }, 400);
+  }
+  const now = new Date().toISOString();
+  const eligibleOrder = `,${MORNING_OIS_PARALLEL_REQUEST_TYPES.join(",")},`;
+  const primaryRow = await context.env.DB.prepare(`
+    SELECT * FROM ois_data_requests
+    WHERE id = ? AND agent_id = ? AND status = 'processing' AND expires_at >= ?
+      AND instr(?, ',' || request_type || ',') > 0
+    LIMIT 1
+  `).bind(primaryRequestId, authentication.agentId, now, eligibleOrder).first();
+  if (!primaryRow) {
+    return jsonResponse({ ok: false, code: "MORNING_OIS_PRIMARY_NOT_LIVE",
+      message: "추가 조회를 연결할 진행 중인 오전회의 요청이 없습니다." }, 409);
+  }
+  const primary = convertRequestRow(primaryRow);
+  const items = { ois: null, excel: null, morningOis: [] };
+  const laneErrors = { ois: "", excel: "" };
+  // Late card preflights can enqueue after the first Water request was claimed.
+  // Fill free slots while that request runs; never return/restart the primary.
+  // The Agent can omit Water while its existing Excel job is still running.
+  // This subset constrains new claims only, never the anchor's request type.
+  await claimMorningOisParallelExtras(context.env.DB, primary,
+    requestTypeResult.requestTypes, authentication.agentId, items, laneErrors);
+  items.ois = items.morningOis[0] || null;
+  return jsonResponse({ ok: true, items, laneErrors,
+    morningOisParallelVersion: 1, morningOisConcurrency: MORNING_OIS_PARALLEL_LIMIT });
+}
+
 
 async function handleAgentNextLaneRequests(
   context,
@@ -11973,6 +12125,12 @@ async function handleAgentNextLaneRequests(
   ) {
     return authentication.error;
   }
+
+  const morningConcurrencyValue = requestUrl.searchParams.get("morningOisConcurrency");
+  if (morningConcurrencyValue !== null && morningConcurrencyValue !== "4") {
+    return jsonResponse({ ok: false, message: "morningOisConcurrency는 4만 지원합니다." }, 400);
+  }
+  const morningParallelEnabled = morningConcurrencyValue === "4";
 
 
   const oisRequestTypeResult =
@@ -12023,6 +12181,20 @@ async function handleAgentNextLaneRequests(
     excelRequestTypeResult
       .requestTypes;
 
+  // Only an authenticated batch-capable Agent can advance the clock. Never
+  // hold up a lane response or feed incoming query parameters to the planner.
+  if (excelRequestTypes.includes(BLOWER_RUNTIME_PROBE_REQUEST_TYPE) &&
+      typeof context.waitUntil === "function") {
+    const database = context.env.DB;
+    context.waitUntil(runBlowerScheduleStep(database, {
+      ...blowerScheduleOperations,
+      detail: findRequestById,
+      create(user, guard, requests) {
+        return createAuthorizedBlowerBatch({ env: { DB: database } },
+          { action: "create_blower_runtime_probe_batch", requests }, { user }, guard);
+      }
+    }).catch(() => console.error("Blower 예약 처리 일시 중단, 다음 Agent 연결에서 재확인")));
+  }
 
   await ensureOisQueuePerformanceIndexes(
     context.env.DB
@@ -12177,7 +12349,8 @@ async function handleAgentNextLaneRequests(
             claimOisAgentLaneCandidate(
               context.env.DB,
               candidate,
-              authentication.agentId
+              authentication.agentId,
+              morningParallelEnabled && laneName === "ois" ? {} : null
             )
           );
         }
@@ -12259,12 +12432,23 @@ async function handleAgentNextLaneRequests(
     );
   }
 
+  if (morningParallelEnabled) {
+    items.morningOis = items.ois ? [items.ois] : [];
+    await claimMorningOisParallelExtras(
+      context.env.DB, items.ois, oisRequestTypes, authentication.agentId, items, laneErrors
+    );
+  }
 
   return jsonResponse({
     ok:
       true,
 
     items,
+
+    ...(morningParallelEnabled ? {
+      morningOisParallelVersion: 1,
+      morningOisConcurrency: MORNING_OIS_PARALLEL_LIMIT
+    } : {}),
 
     checkedRequestTypes: {
       ois:
@@ -16472,7 +16656,29 @@ export async function onRequestGet(
     if (action === "cofiring_daily") return await handleCofiringLiveGet(context, requestUrl);
     if (action === "cofiring_period") return await handleCofiringPeriodGet(context, requestUrl);
     if (action === "cofiring_period_latest") return await handleCofiringPeriodLatestGet(context, requestUrl);
+    if (action === "cofiring_period_source") return await handleCofiringPeriodSourceGet(context, requestUrl);
     if (action === "cofiring_agent_idle") return await handleCofiringAgentIdle(context);
+    if (action === 'boundary_recovery_status') {
+      const authentication = await getAuthenticatedUser(context);
+      if (authentication.error) return authentication.error;
+      try {
+        const failureRequestId = normalizeText(requestUrl.searchParams.get('failureRequestId'));
+        const accepted = await findBoundaryRecoveryRequest(context.env.DB,failureRequestId,authentication.user);
+        if (!accepted) return jsonResponse({ok:true,found:false,failureRequestId});
+        // This lookup never creates a queue item or schema. It only recovers
+        // the exact already-accepted full request after a lost POST response.
+        const row = await context.env.DB.prepare('SELECT * FROM ois_data_requests WHERE id=?').bind(accepted.requestId).first();
+        const intent = await context.env.DB.prepare('SELECT * FROM blower_runtime_probe_intents_v5 WHERE request_id=?').bind(accepted.requestId).first();
+        const item = convertRequestRow(row), probe = convertBlowerRuntimeProbeIntentRow(intent);
+        if (!item || !isValidBlowerRuntimeProbeIntentIdentity(probe,item.id,item.targetDate) ||
+            probe.runtimeRecovery?.mode !== 'append_boundary_full') return jsonResponse({ok:false,
+          code:'BLOWER_BOUNDARY_RECOVERY_INTENT_CONFLICT',message:'접수된 복구 요청의 고정 근거를 확인하지 못했습니다. 새 요청은 만들지 않았습니다.'},409);
+        return jsonResponse({ok:true,found:true,failureRequestId,item:{...item,probe}});
+      } catch (error) {
+        if (error?.code && error?.status) return jsonResponse({ok:false,code:error.code,message:error.message},error.status);
+        throw error;
+      }
+    }
 
 /*
   오전회의 자동수치 수정값 기간 조회
@@ -16612,7 +16818,8 @@ if (
       회사 PC OIS · Excel 두 레인 동시 요청
 
       한 번의 HTTP 폴링으로
-      OIS 최대 1건 + Excel 최대 1건을 가져온다.
+      기본 OIS 최대 1건 + Excel 최대 1건을 가져온다.
+      신형 Agent의 명시적 오전회의 capability는 OIS 4종만 확장한다.
     */
     if (
       action ===
@@ -16622,6 +16829,9 @@ if (
         context,
         requestUrl
       );
+    }
+    if (action === "morning_ois_fill") {
+      return await handleMorningOisParallelFill(context, requestUrl);
     }
     /*
       회사 PC 다음 요청
@@ -18064,6 +18274,42 @@ function normalizeBlowerRuntimeProbeResult(
     }
 
 
+    // R9-only: additional verified fnValTime periods. No regular refresh is changed.
+    const r9Readonly = normalizeText(probe.expectedCycleRuntimeRevision)
+      .startsWith('r7-evidence-only-v1:r9_signal_v1:');
+    let verifiedPeriods = null;
+    if (r9Readonly) {
+      const periods = rawChunk.runPeriods;
+      const time = value => typeof value==='string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+        ? Date.parse(value) : NaN;
+      // Agent's native Excel collector accepts 0..199 valid interval rows.
+      // The 200th row is the truncation guard. Do not silently reject row 199.
+      // Distinguish missing detail, capacity, and provenance without exposing raw data.
+      if (!Array.isArray(periods))
+        return blowerRuntimeProbeValidationError('R9_DETAIL_MISSING: Agent 결과에 RUN 상세구간 배열이 없습니다.');
+      if (periods.length >= 200)
+        return blowerRuntimeProbeValidationError('R9_DETAIL_LIMIT: RUN 상세구간이 200건 제한에 도달했습니다.');
+      if (rawChunk.eventSource !== 'dataparc_fnValTime_intervals_v1')
+        return blowerRuntimeProbeValidationError('R9_DETAIL_SOURCE: RUN 상세구간 출처 표식이 일치하지 않습니다.');
+      const firstTime=parsedChunkStart.timestamp,lastTime=parsedChunkEnd.timestamp;
+      let previousTime=firstTime,detailMs=0;
+      verifiedPeriods=[];
+      for(const period of periods){
+        const from=time(period?.startAt),to=time(period?.endAt);
+        if(!Number.isFinite(from)||!Number.isFinite(to)||from<previousTime||from<firstTime||to>lastTime||to<=from||
+          period.startKind!==(from===firstTime?'window_boundary':'start_signal')||
+          period.endKind!==(to===lastTime?'window_boundary':'stop_signal'))
+          return blowerRuntimeProbeValidationError('R9 DataPARC 기동·정지 경계 또는 순서가 잘못됐습니다.');
+        verifiedPeriods.push({startAt:period.startAt,endAt:period.endAt,
+          startKind:period.startKind,endKind:period.endKind});
+        detailMs+=to-from;previousTime=to;
+      }
+      if(Math.abs(detailMs/1000-runningSeconds)>2 ||
+        (startState==='running')!==(verifiedPeriods.length>0 && time(verifiedPeriods[0].startAt)===firstTime) ||
+        (endState==='running')!==(verifiedPeriods.length>0 && time(verifiedPeriods.at(-1).endAt)===lastTime))
+        return blowerRuntimeProbeValidationError('R9 DataPARC RUN 시간 합계와 양끝 상태가 다릅니다.');
+    }
+
     normalizedChunks.push({
       index:
         chunkIndex +
@@ -18083,7 +18329,9 @@ function normalizeBlowerRuntimeProbeResult(
       runningSeconds:
         Math.round(
           runningSeconds
-        )
+        ),
+      ...(verifiedPeriods === null ? {} : {runPeriods:verifiedPeriods,
+        eventSource:'dataparc_fnValTime_intervals_v1'})
     });
 
 
@@ -18280,6 +18528,11 @@ function normalizeBlowerRuntimeProbeResult(
     );
   }
 
+  const transitionEvidence = {
+    ...rawResult, chunks: normalizedChunks, startState, endState, runningSeconds
+  };
+  const trailingStateStartedAt = validatedTrailingStateStart(transitionEvidence);
+  const firstRunStartedAt = validatedFirstRunStart(transitionEvidence);
 
   return {
     result: {
@@ -18340,6 +18593,8 @@ function normalizeBlowerRuntimeProbeResult(
         Math.round(
           runningSeconds
         ),
+      ...(trailingStateStartedAt ? { trailingStateStartedAt } : {}),
+      ...(firstRunStartedAt ? { firstRunStartedAt } : {}),
       collectedAt:
         parsedCollectedAt.text
     }
@@ -18358,7 +18613,7 @@ async function findActiveBlowerRuntimeProbeRequest(
       .prepare(`
         SELECT request.*
         FROM ois_data_requests AS request
-        INNER JOIN blower_runtime_probe_intents_v4 AS intent
+        INNER JOIN blower_runtime_probe_intents_v5 AS intent
           ON intent.request_id = request.id
         WHERE request.request_type = ?
           AND request.requested_by_id = ?
@@ -18407,7 +18662,7 @@ async function retireStaleActiveBlowerRuntimeProbeRequests(
           AND status IN ('pending', 'processing')
           AND id IN (
             SELECT request_id
-            FROM blower_runtime_probe_intents_v4
+            FROM blower_runtime_probe_intents_v5
             WHERE asset_tag = ?
               AND (
                 COALESCE(reuse_key, '') <> ?
@@ -18428,7 +18683,7 @@ async function retireStaleActiveBlowerRuntimeProbeRequests(
 
     database
       .prepare(`
-        UPDATE blower_runtime_probe_intents_v4
+        UPDATE blower_runtime_probe_intents_v5
         SET reuse_key = NULL,
             updated_at = ?
         WHERE asset_tag = ?
@@ -18439,7 +18694,7 @@ async function retireStaleActiveBlowerRuntimeProbeRequests(
           AND EXISTS (
             SELECT 1
             FROM ois_data_requests
-            WHERE id = blower_runtime_probe_intents_v4.request_id
+            WHERE id = blower_runtime_probe_intents_v5.request_id
               AND requested_by_id = ?
               AND status = 'failed'
           )
@@ -18466,7 +18721,7 @@ async function findCompleteBlowerRuntimeProbeRequest(
       .prepare(`
         SELECT request.*
         FROM ois_data_requests AS request
-        INNER JOIN blower_runtime_probe_intents_v4 AS intent
+        INNER JOIN blower_runtime_probe_intents_v5 AS intent
           ON intent.request_id = request.id
         WHERE request.request_type = ?
           AND request.requested_by_id = ?
@@ -18494,10 +18749,32 @@ async function findCompleteBlowerRuntimeProbeRequest(
 }
 
 
+function isFreshCompletionWindowProbe(requestItem, now = new Date()) {
+  const recovery = requestItem?.probe?.runtimeRecovery;
+  if (recovery?.version !== 1 || recovery.mode !== 'completion_window_zero' ||
+      recovery.requestId !== requestItem.id || (recovery.windowPolicyVersion === 2
+        ? !validWindowSignal(recovery.assetTag,recovery.dataParcTag)
+        : !['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(recovery.assetTag) || recovery.dataParcTag !== `GSPOGE.ABB_DCS.${recovery.assetTag}XB04`) ||
+      recovery.startAt !== requestItem.probe.startAt || recovery.endAt !== requestItem.probe.endAt) return false;
+  const current = now instanceof Date ? now.getTime() : Date.parse(now);
+  const created = Date.parse(requestItem.requestedAt);
+  const freshMs = BLOWER_RUNTIME_PROBE_COMPLETE_FRESH_MINUTES * 60000;
+  if (!Number.isFinite(current) || !Number.isFinite(created) || created > current || current - created > freshMs) return false;
+  if (['pending','processing'].includes(requestItem.status)) return true;
+  const collected = Date.parse(requestItem.result?.collectedAt), completed = Date.parse(requestItem.completedAt);
+  return requestItem.status === 'complete' && Number.isFinite(collected) && Number.isFinite(completed) &&
+    collected >= current - freshMs && collected <= current + 300000 &&
+    completed >= current - freshMs && completed <= current + 300000 &&
+    Date.parse(requestItem.result?.observedAt) === Date.parse(recovery.endAt);
+}
+
 function isFreshBlowerRuntimeProbeWindow(
   requestItem,
   now = new Date()
 ) {
+  if (requestItem?.probe?.runtimeRecovery?.mode === 'completion_window_zero') {
+    return isFreshCompletionWindowProbe(requestItem, now);
+  }
   const windowEnd =
     parseStrictRfc3339(
       requestItem?.probe?.endAt
@@ -18548,6 +18825,10 @@ function isFreshCompleteBlowerRuntimeProbeRequest(
       "complete"
   ) {
     return false;
+  }
+
+  if (requestItem.probe?.runtimeRecovery?.mode === 'completion_window_zero') {
+    return isFreshCompletionWindowProbe(requestItem, now);
   }
 
 
@@ -18652,6 +18933,86 @@ function blowerRuntimeProbeCreatePayload(
 }
 
 
+// Only auto-reconciled cycles need this metadata read. A date-only completion
+// may be registered in history without authorizing a fabricated midnight RUN
+// window. Batch callers share one indexed lookup for all prefixed assets.
+async function loadBlowerReplacementAutoProofs(database, assets) {
+  const selected = (assets || []).filter(isReplacementAutoRevision);
+  const proofsByTag = new Map();
+  if (!selected.length) return proofsByTag;
+  const tags = [...new Set(selected.map(asset => normalizeText(asset.tag_number)))];
+  const result = await database.prepare(`SELECT * FROM blower_history_events INDEXED BY idx_blower_history_events_tag_date
+    WHERE tag_number IN (SELECT value FROM json_each(?))
+      AND event_type IN ('replacement','cycle_source_reconcile')
+    ORDER BY created_at DESC,id DESC`).bind(JSON.stringify(tags)).all();
+  const eventsByTag = new Map();
+  for (const event of result.results || []) {
+    const tag = normalizeText(event.tag_number);
+    if (!eventsByTag.has(tag)) eventsByTag.set(tag, []);
+    eventsByTag.get(tag).push(event);
+  }
+  for (const asset of selected) proofsByTag.set(normalizeText(asset.tag_number),
+    replacementAutoCycleProof(asset, eventsByTag.get(normalizeText(asset.tag_number)) || []));
+  return proofsByTag;
+}
+
+function blowerReplacementDayRangeProof(asset, proof) {
+  if (proof?.normalizationVersion !== 4 || proof.rangeTrackingAllowed !== true ||
+      proof.timePrecision !== 'day' || proof.registeredBaseline === true ||
+      normalizeText(proof.cycleStartRevision) !== normalizeText(asset.cycle_start_revision)) return null;
+  const start = parseStrictRfc3339(normalizeText(proof.rangeStartAt));
+  const replacement = parseStrictRfc3339(normalizeText(asset.last_replacement_at));
+  return start && replacement && start.timestamp > replacement.timestamp ? start : null;
+}
+
+function blowerReplacementAutoProbeFailure(asset, proof) {
+  if (!isReplacementAutoRevision(asset)) return null;
+  const valid = proof?.schemaVersion === 3 && ['minute','day'].includes(proof.timePrecision) &&
+    typeof proof.eventId === 'string' && Boolean(proof.eventId.trim()) &&
+    typeof proof.sourceLogId === 'string' && Boolean(proof.sourceLogId.trim()) &&
+    /^[a-f0-9]{64}$/.test(String(proof.sourceSnapshotSha256 || ''));
+  if (!valid) return jsonResponse({ ok: false, code: 'BLOWER_REPLACEMENT_PROOF_REQUIRED',
+    message: '자동 교체 등록의 근거와 현재 Cycle Revision을 확인할 수 없어 RUN 조회를 시작하지 않았습니다.' }, 409);
+  const dayRange = blowerReplacementDayRangeProof(asset, proof);
+  if (proof.timePrecision === 'day' && proof.registeredBaseline !== true && !dayRange) {
+    return jsonResponse({ ok: false, code: 'BLOWER_REPLACEMENT_TIME_REQUIRED',
+      message: '교체 완료일은 자동 등록됐지만 완료 시각이 없어 RUN 조회를 시작하지 않았습니다. 완료 시각 확인 후 조회해 주세요.' }, 409);
+  }
+  if (!dayRange && ((proof.clockKnown !== true && proof.registeredBaseline !== true) ||
+      normalizeText(proof.requiredStartAt) !== normalizeText(asset.last_replacement_at))) {
+    return jsonResponse({ ok: false, code: 'BLOWER_REPLACEMENT_PROOF_REQUIRED',
+      message: '자동 교체 등록의 시각 근거가 현재 Cycle과 달라 RUN 조회를 시작하지 않았습니다.' }, 409);
+  }
+  return null;
+}
+
+function boundaryRecoveryValidationOptions(now) {
+  return {now,
+    loadRuntimeIntent: (database,requestId) => database.prepare(
+      'SELECT * FROM blower_runtime_probe_intents_v5 WHERE request_id=? LIMIT 1').bind(requestId).first(),
+    normalizeProbe(raw,requestId,validationNow,_options,intent) {
+      let result;
+      try { result = typeof raw === 'string' ? JSON.parse(raw) : raw; }
+      catch { return {error:'저장된 조회 결과 형식이 올바르지 않습니다.'}; }
+      const validated = normalizeBlowerRuntimeProbeResult(result,convertBlowerRuntimeProbeIntentRow(intent),requestId,validationNow);
+      if (validated.error || !validated.result) return validated;
+      const probe = validated.result;
+      return {result:{...probe,rawStartAt:probe.startAt,rawEndAt:probe.endAt,
+        runtimeHours:probe.runningSeconds / 3600}};
+    },
+    matchesRuntimeIntent(intent,probe) {
+      return !!intent && intent.request_id === probe.requestId && Number(intent.schema_version) === 1 &&
+        intent.asset_tag === probe.assetTag && intent.dataparc_tag === probe.dataParcTag &&
+        intent.window_start === probe.rawStartAt && intent.window_end === probe.rawEndAt &&
+        intent.expected_last_replacement_at === probe.expectedLastReplacementAt &&
+        intent.expected_cycle_start_state === probe.expectedCycleStartState &&
+        intent.expected_cycle_started_at === probe.expectedCycleStartedAt &&
+        intent.expected_cycle_start_revision === probe.expectedCycleStartRevision &&
+        intent.expected_cycle_runtime_revision === probe.expectedCycleRuntimeRevision;
+    }
+  };
+}
+
 async function createBlowerRuntimeProbeRequest(
   context,
   body,
@@ -18676,8 +19037,29 @@ async function createBlowerRuntimeProbeRequest(
     return jsonResponse({ ok: false, code: mapping.code, message: mapping.error }, 400);
   }
   const { assetTag, dataParcTag } = mapping;
-
-
+  const r7EvidenceMode = typeof body.r7EvidenceMode === 'string' ? body.r7EvidenceMode : '';
+  const recoveryFlags = [body.rolePriorityRecovery, body.confirmedGapRecovery,
+    body.requireFirstRunStart, body.completionWindowRecovery,body.registeredRangeRecovery,body.appendBoundaryRecovery].filter(value => value === true).length;
+  const coverageRecoveryMode = body.confirmedGapRecovery === true ? 'confirmed_gap'
+    : body.registeredRangeRecovery === true ? 'seal_registered_range'
+    : body.requireFirstRunStart === true && body.unifiedRefresh === true ? 'seal_first_run' : '';
+  if (recoveryFlags > 1 || ((body.rolePriorityRecovery === true || coverageRecoveryMode || body.completionWindowRecovery === true || body.appendBoundaryRecovery === true) &&
+      (body.incrementalRefresh === true || body.requireIncrementalAppend === true || body.limestoneTrackingOnly === true))) {
+    return jsonResponse({ok:false,code:'BLOWER_RUNTIME_RECOVERY_MODE_INVALID',
+      message:'서로 다른 보완 조회 방식을 함께 실행할 수 없습니다. 기존 누적값은 유지합니다.'},400);
+  }
+  if (r7EvidenceMode && (recoveryFlags || body.limestoneTrackingOnly === true ||
+      body.incrementalRefresh !== false || body.requireIncrementalAppend !== false || body.unifiedRefresh !== true)) {
+    return jsonResponse({ok:false,code:'R7_READONLY_MODE_CONFLICT',message:'R7 검증은 다른 조회 및 저장 방식과 함께 사용할 수 없습니다.'},400);
+  }
+  const limestoneTrackingOnly = body.limestoneTrackingOnly === true;
+  if (limestoneTrackingOnly && (
+      body.unifiedRefresh !== true || body.incrementalRefresh !== false ||
+      body.requireIncrementalAppend !== false ||
+      !['103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602'].includes(assetTag))) {
+    return jsonResponse({ ok: false, code: 'LIMESTONE_TRACK_MODE_INVALID',
+      message: '미확정 Limestone 3대의 RUN 추적은 전용 읽기 요청만 사용할 수 있습니다.' }, 400);
+  }
   const database =
     context.env.DB;
 
@@ -18739,6 +19121,102 @@ async function createBlowerRuntimeProbeRequest(
       },
       409
     );
+  }
+
+  // Strict read-only evidence windows; never claim a replacement completion minute.
+  let r7Evidence = null;
+  if (r7EvidenceMode) {
+    try {
+      r7Evidence = r7EvidencePlan(r7EvidenceMode, asset, authentication.user, internalOptions.now || new Date());
+      validateR7RequestBody(body, r7Evidence, asset);
+    } catch (error) {
+      return jsonResponse({ok:false,code:error.code || 'R7_EVIDENCE_INVALID',message:error.message || 'R7 근거 조회를 시작할 수 없습니다.'},error.status || 409);
+    }
+  }
+  // R9 evidence must use the signal proven by a genuine, unmodified,
+  // previously saved DataPARC runtime receipt. A TAG-derived candidate alone
+  // is not sufficient to authorize a historical historian request.
+  if (r7Evidence?.r9History === true) {
+    const seen = await database.prepare(`
+      SELECT id, tag_number, event_type, source_type, source_log_id,
+             source_text, created_at, updated_at
+      FROM blower_history_events
+      WHERE tag_number = ? AND event_type = 'runtime_correction'
+        AND source_type = 'dataparc_runtime'
+      ORDER BY event_date DESC, created_at DESC LIMIT 50
+    `).bind(assetTag).all();
+    const savedSignal = r9VerifiedSavedSignal(seen?.results || [], assetTag, r7Evidence.signal);
+    if (savedSignal.ok !== true) return jsonResponse({ok:false,
+      code:'R9_SAVED_SIGNAL_UNVERIFIED',
+      message:'R9 신호가 최신 정상 DataPARC 운전시간 이력의 실제 신호와 일치하지 않습니다. 기존값을 유지합니다.'},409);
+  }
+
+  let replacementAutoProof = null;
+  if (isReplacementAutoRevision(asset)) {
+    const proofs = internalOptions.replacementAutoProofsByTag instanceof Map
+      ? internalOptions.replacementAutoProofsByTag
+      : await loadBlowerReplacementAutoProofs(database, [asset]);
+    replacementAutoProof = proofs.get(assetTag);
+    const failure = blowerReplacementAutoProbeFailure(asset, replacementAutoProof);
+    // R7 is a separately labelled historic measurement, NEVER a replacement-cycle write.
+    if (failure && !r7Evidence) return failure;
+  }
+
+  let roleRecovery = null;
+  if (body.rolePriorityRecovery === true) {
+    try {
+      roleRecovery = internalOptions.recoveryProofsByTag?.get(assetTag) ||
+        await loadRolePriorityRecoveryProof(database,asset,{now:internalOptions.now});
+      validateRoleRecoveryView({...body,dataParcTag},roleRecovery);
+      internalOptions.recoveryProofsByTag?.set(assetTag,roleRecovery);
+      if (internalOptions.prepareOnly !== true) await ensureRoleRecoverySchema(database);
+    } catch(error) {
+      if (error?.code && error?.status) return roleRecoveryErrorResponse(error);
+      throw error;
+    }
+  }
+
+  let coverageRecovery = null;
+  if (coverageRecoveryMode) {
+    try {
+      coverageRecovery = internalOptions.recoveryProofsByTag?.get(assetTag) ||
+        await loadCoverageRecoveryProof(database,asset,dataParcTag,coverageRecoveryMode,{now:internalOptions.now});
+      validateCoverageRecoveryView({...body,dataParcTag},coverageRecovery);
+      internalOptions.recoveryProofsByTag?.set(assetTag,coverageRecovery);
+      if (internalOptions.prepareOnly !== true) await ensureCoverageRecoverySchema(database);
+    } catch(error) {
+      if (error?.code && error?.status) return roleRecoveryErrorResponse(error);
+      throw error;
+    }
+  }
+
+  let completionRecovery = null;
+  if (body.completionWindowRecovery === true) {
+    try {
+      completionRecovery = internalOptions.recoveryProofsByTag?.get(assetTag) ||
+        await loadCompletionWindowRecoveryProof(database,asset,{now:internalOptions.now});
+      validateCompletionWindowRecoveryView({...body,dataParcTag},completionRecovery);
+      internalOptions.recoveryProofsByTag?.set(assetTag,completionRecovery);
+      if (internalOptions.prepareOnly !== true) await ensureCompletionWindowSchema(database);
+    } catch (error) {
+      if (error?.code && error?.status) return roleRecoveryErrorResponse(error);
+      throw error;
+    }
+  }
+
+  let boundaryRecovery = null;
+  if (body.appendBoundaryRecovery === true) {
+    try {
+      boundaryRecovery = internalOptions.recoveryProofsByTag?.get(assetTag) ||
+        await loadBoundaryRecoveryProof(database,asset,dataParcTag,body.boundaryFailureRequestId,authentication.user,
+          boundaryRecoveryValidationOptions(internalOptions.now));
+      validateBoundaryRecoveryView({...body,dataParcTag},boundaryRecovery);
+      internalOptions.recoveryProofsByTag?.set(assetTag,boundaryRecovery);
+      if (internalOptions.prepareOnly !== true) await ensureBoundaryRecoverySchema(database);
+    } catch (error) {
+      if (error?.code && error?.status) return roleRecoveryErrorResponse(error);
+      throw error;
+    }
   }
 
 
@@ -18879,7 +19357,7 @@ async function createBlowerRuntimeProbeRequest(
 
   const endAt =
     formatKstRfc3339(
-      now
+      r7Evidence?.endAt ? new Date(r7Evidence.endAt) : completionRecovery ? new Date(completionRecovery.windowEndAt) : now
     );
 
 
@@ -18901,6 +19379,11 @@ async function createBlowerRuntimeProbeRequest(
 
   // BLOWER_INCREMENTAL_REFRESH_V1: only the top Latest action may append.
   // Never trust client-provided totals, checkpoints, or a manually entered start.
+  if (r7Evidence) requestedStartText = r7Evidence.startAt;
+  if (roleRecovery) requestedStartText = roleRecovery.selectedCompletionAt;
+  if (coverageRecovery) requestedStartText = coverageRecovery.startAt;
+  if (completionRecovery) requestedStartText = completionRecovery.startAt;
+  if (boundaryRecovery) requestedStartText = boundaryRecovery.startAt;
   let appendBase = null;
   if (body.incrementalRefresh === true) {
     if (body.unifiedRefresh !== true) return jsonResponse({ ok: false, code: "BLOWER_INCREMENTAL_MODE_INVALID",
@@ -18937,6 +19420,35 @@ async function createBlowerRuntimeProbeRequest(
       ) {
         await ensureAppendSchema(database);
       }
+    }
+  }
+
+  // A V4 date-only replacement certifies a later, measured range. It does not
+  // assert a replacement clock or authorize replaying an already seeded range.
+  const replacementDayRange = blowerReplacementDayRangeProof(asset, replacementAutoProof);
+  if (replacementDayRange && !completionRecovery && !r7Evidence) {
+    if (appendBase) {
+      const baseStart = parseStrictRfc3339(normalizeText(appendBase.startAt));
+      if (!baseStart || baseStart.timestamp !== replacementDayRange.timestamp ||
+          normalizeText(appendBase.cycleRuntimeRevision) !== expectedCycleRuntimeRevision) {
+        return jsonResponse({ ok: false, code: 'BLOWER_INCREMENTAL_BASE_REQUIRED',
+          message: '저장된 RUN 구간과 현재 증분 근거가 달라 전체 재조회로 전환하지 않았습니다.' }, 409);
+      }
+    } else {
+      const zero = value => value !== null && value !== undefined && value !== '' &&
+        typeof value !== 'boolean' && Number(value) === 0;
+      const freshRange = body.unifiedRefresh === true && body.incrementalRefresh === true &&
+        replacementAutoProof.rangeQueryEligible === true && expectedCycleStartState === 'pending' &&
+        !expectedCycleStartedAt && zero(asset.cycle_runtime_hours) && zero(asset.runtime_hours) &&
+        normalizeText(replacementAutoProof.cycleRuntimeRevision) === expectedCycleRuntimeRevision;
+      if (!freshRange) return jsonResponse({ ok: false, code: 'BLOWER_INCREMENTAL_BASE_REQUIRED',
+        message: '기존 RUN 구간 보호를 위해 전체 재조회로 전환하지 않았습니다. 검증된 증분 근거가 필요합니다.' }, 409);
+      const supplied = requestedStartText ? parseStrictRfc3339(requestedStartText) : null;
+      if (requestedStartText && (!supplied || supplied.timestamp !== replacementDayRange.timestamp)) {
+        return jsonResponse({ ok: false, code: 'BLOWER_REPLACEMENT_RANGE_INVALID',
+          message: '확인된 RUN 구간의 시작과 다른 조회 시작일시는 사용할 수 없습니다.' }, 409);
+      }
+      requestedStartText = normalizeText(replacementAutoProof.rangeStartAt);
     }
   }
 
@@ -19008,6 +19520,7 @@ async function createBlowerRuntimeProbeRequest(
 
 
   const minimumStartTimestamp =
+    (r7Evidence?.mode === 'limestone2a_leading' || r7Evidence?.r8Historical === true) ? parsedStartAt?.timestamp :
     fbheSealBinaryRun && parsedCycleStartedAt
       ? Math.floor(parsedCycleStartedAt.timestamp / 1000) * 1000
       : (parsedLastReplacementAt?.timestamp ?? Number.POSITIVE_INFINITY);
@@ -19078,6 +19591,12 @@ async function createBlowerRuntimeProbeRequest(
 
 
   const reuseKey =
+    (r7Evidence ? R7_EVIDENCE_PREFIX + r7Evidence.mode + ':' : '') +
+    (roleRecovery ? ROLE_RECOVERY_PREFIX : '') +
+    (coverageRecovery ? COVERAGE_RECOVERY_PREFIX + coverageRecoveryMode + ':' : '') +
+    (completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) : '') +
+    (boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX : '') +
+    (limestoneTrackingOnly ? 'limestone-run-ledger-v1:' : '') +
     (appendBase ? "append-v1:" : "") +
     (signalOnlyCycle ? "signal-only-v1:" : "") +
     await hashText(
@@ -19091,6 +19610,11 @@ async function createBlowerRuntimeProbeRequest(
         expectedCycleStartedAt,
         expectedCycleStartRevision,
         expectedCycleRuntimeRevision,
+        ...(r7Evidence ? [r7Evidence.mode,endAt,'read-only'] : []),
+        ...(roleRecovery ? [roleRecovery.snapshotSha256,roleRecovery.selectedCompletionAt] : []),
+        ...(coverageRecovery ? [coverageRecovery.snapshotSha256,coverageRecoveryMode] : []),
+        ...(completionRecovery ? [completionRecovery.snapshotSha256,completionRecovery.windowEndAt] : []),
+        ...(boundaryRecovery ? [boundaryRecovery.snapshotSha256,boundaryRecovery.failureRequestId] : []),
         ...(assetTag === BLOWER_RUNTIME_PROBE_ASSET_TAG ? [] : [dataParcTag]),
         ...(appendBase ? ["incremental-v1", appendBase.eventId, appendBase.runningSeconds, appendBase.startAt] : [])
       ])
@@ -19148,6 +19672,14 @@ async function createBlowerRuntimeProbeRequest(
       now
     )
   ) {
+    if (roleRecovery && !await validRoleRecoveryReuse(database,activeRequest.id,roleRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_ROLE_RECOVERY_INTENT_CONFLICT',message:'진행 중인 조회의 교체 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (coverageRecovery && !await validCoverageRecoveryReuse(database,activeRequest.id,coverageRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_COVERAGE_RECOVERY_INTENT_CONFLICT',message:'진행 중인 보완 조회의 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (completionRecovery && !await validCompletionWindowReuse(database,activeRequest.id,completionRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_COMPLETION_WINDOW_INTENT_CONFLICT',message:'진행 중인 정지구간 검증의 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (boundaryRecovery && !await validBoundaryRecoveryReuse(database,activeRequest.id,boundaryRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_BOUNDARY_RECOVERY_INTENT_CONFLICT',message:'경계 불일치 복구의 고정 근거가 변경되어 기존 값을 유지합니다.'},409);
     if (internalOptions.prepareOnly === true) return {
       preparedBlowerRuntimeProbe: true,
       kind: "reused_active",
@@ -19170,10 +19702,18 @@ async function createBlowerRuntimeProbeRequest(
       probeExpectedCycleStartedAt,
       probeExpectedCycleStartRevision,
       probeExpectedCycleRuntimeRevision:
-        appendBase
+        r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
+        roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+        completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
+        boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+        coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision : appendBase
           ? `append-v1:${expectedCycleRuntimeRevision}`
           : expectedCycleRuntimeRevision,
       appendBase,
+      roleRecovery,
+      coverageRecovery,
+      completionRecovery,
+      boundaryRecovery,
       item: activeRequest
     };
     return blowerRuntimeProbeCreateResponse(
@@ -19219,6 +19759,14 @@ async function createBlowerRuntimeProbeRequest(
       now
     )
   ) {
+    if (roleRecovery && !await validRoleRecoveryReuse(database,completeRequest.id,roleRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_ROLE_RECOVERY_INTENT_CONFLICT',message:'완료 조회의 교체 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (coverageRecovery && !await validCoverageRecoveryReuse(database,completeRequest.id,coverageRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_COVERAGE_RECOVERY_INTENT_CONFLICT',message:'완료된 보완 조회의 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (completionRecovery && !await validCompletionWindowReuse(database,completeRequest.id,completionRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_COMPLETION_WINDOW_INTENT_CONFLICT',message:'완료된 정지구간 검증의 근거가 달라 기존 값을 유지했습니다.'},409);
+    if (boundaryRecovery && !await validBoundaryRecoveryReuse(database,completeRequest.id,boundaryRecovery)) return jsonResponse({ok:false,
+      code:'BLOWER_BOUNDARY_RECOVERY_INTENT_CONFLICT',message:'경계 불일치 복구의 고정 근거가 변경되어 기존 값을 유지합니다.'},409);
     if (
       internalOptions.prepareOnly ===
         true
@@ -19288,17 +19836,25 @@ async function createBlowerRuntimeProbeRequest(
       probeExpectedCycleStartedAt,
       probeExpectedCycleStartRevision,
       probeExpectedCycleRuntimeRevision:
-        appendBase
+        r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
+        roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+        completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
+        boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+        coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision : appendBase
           ? `append-v1:${expectedCycleRuntimeRevision}`
           : expectedCycleRuntimeRevision,
-      appendBase
+      appendBase,
+      roleRecovery,
+      coverageRecovery,
+      completionRecovery,
+      boundaryRecovery
     };
   }
 
 
   await database
     .prepare(`
-      UPDATE blower_runtime_probe_intents_v4
+      UPDATE blower_runtime_probe_intents_v5
       SET reuse_key = NULL,
           updated_at = ?
       WHERE reuse_key = ?
@@ -19306,7 +19862,7 @@ async function createBlowerRuntimeProbeRequest(
           EXISTS (
             SELECT 1
             FROM ois_data_requests
-            WHERE id = blower_runtime_probe_intents_v4.request_id
+            WHERE id = blower_runtime_probe_intents_v5.request_id
               AND status = 'failed'
           )
           OR (
@@ -19314,7 +19870,7 @@ async function createBlowerRuntimeProbeRequest(
             AND EXISTS (
               SELECT 1
               FROM ois_data_requests
-              WHERE id = blower_runtime_probe_intents_v4.request_id
+              WHERE id = blower_runtime_probe_intents_v5.request_id
                 AND status = 'complete'
             )
           )
@@ -19330,7 +19886,14 @@ async function createBlowerRuntimeProbeRequest(
 
 
   try {
+    const recoveryStatements = roleRecovery
+      ? roleRecoveryQueueStatements(database,roleRecovery,requestId,requestedAt)
+      : completionRecovery ? completionWindowQueueStatements(database,completionRecovery,requestId,requestedAt)
+      : boundaryRecovery ? boundaryRecoveryQueueStatements(database,boundaryRecovery,requestId,requestedAt)
+      : coverageRecovery ? coverageRecoveryQueueStatements(database,coverageRecovery,requestId,requestedAt)
+      : {before:[],after:[]};
     await database.batch([
+      ...recoveryStatements.before,
       database
         .prepare(`
           INSERT INTO ois_data_requests (
@@ -19359,7 +19922,7 @@ async function createBlowerRuntimeProbeRequest(
 
       database
         .prepare(`
-          INSERT INTO blower_runtime_probe_intents_v4 (
+          INSERT INTO blower_runtime_probe_intents_v5 (
             request_id,
             reuse_key,
             schema_version,
@@ -19395,17 +19958,23 @@ async function createBlowerRuntimeProbeRequest(
           probeExpectedCycleStartRevision,
           // Older history deployments will reject this synthetic revision rather
           // than mistake a delta for a full-cycle total. The Agent just echoes it.
-          appendBase ? `append-v1:${expectedCycleRuntimeRevision}` : expectedCycleRuntimeRevision,
+          r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision :
+        roleRecovery ? ROLE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+            completionRecovery ? (completionRecovery.completionWindowPrefix || COMPLETION_WINDOW_PREFIX) + expectedCycleRuntimeRevision :
+        boundaryRecovery ? BOUNDARY_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+            coverageRecovery ? COVERAGE_RECOVERY_PREFIX + expectedCycleRuntimeRevision :
+              r7Evidence ? R7_EVIDENCE_PREFIX + (r7Evidence.r9History ? 'r9_signal_v1:' : '') + expectedCycleRuntimeRevision : appendBase ? `append-v1:${expectedCycleRuntimeRevision}` : expectedCycleRuntimeRevision,
           requestedAt,
           requestedAt
         ),
-      ...(appendBase ? [appendIntentStatement(database, requestId, appendBase, requestedAt)] : [])
+      ...(appendBase ? [appendIntentStatement(database, requestId, appendBase, requestedAt)] : []),
+      ...recoveryStatements.after
     ]);
   } catch (
     error
   ) {
     if (
-      /UNIQUE constraint failed: blower_runtime_probe_intents_v4\.reuse_key/i.test(
+      /UNIQUE constraint failed: blower_runtime_probe_intents_v5\.reuse_key/i.test(
         String(
           error?.message ||
           error
@@ -19454,6 +20023,14 @@ async function createBlowerRuntimeProbeRequest(
       if (
         reusableConcurrentRequest
       ) {
+        if (roleRecovery && !await validRoleRecoveryReuse(database,reusableConcurrentRequest.id,roleRecovery)) return jsonResponse({ok:false,
+          code:'BLOWER_ROLE_RECOVERY_INTENT_CONFLICT',message:'동시 조회의 교체 근거가 달라 기존 값을 유지했습니다.'},409);
+        if (coverageRecovery && !await validCoverageRecoveryReuse(database,reusableConcurrentRequest.id,coverageRecovery)) return jsonResponse({ok:false,
+          code:'BLOWER_COVERAGE_RECOVERY_INTENT_CONFLICT',message:'동시 보완 조회의 근거가 달라 기존 값을 유지했습니다.'},409);
+        if (completionRecovery && !await validCompletionWindowReuse(database,reusableConcurrentRequest.id,completionRecovery)) return jsonResponse({ok:false,
+          code:'BLOWER_COMPLETION_WINDOW_INTENT_CONFLICT',message:'동시 정지구간 검증의 근거가 달라 기존 값을 유지했습니다.'},409);
+        if (boundaryRecovery && !await validBoundaryRecoveryReuse(database,reusableConcurrentRequest.id,boundaryRecovery)) return jsonResponse({ok:false,
+          code:'BLOWER_BOUNDARY_RECOVERY_INTENT_CONFLICT',message:'경계 불일치 복구의 고정 근거가 변경되어 기존 값을 유지합니다.'},409);
         return blowerRuntimeProbeCreateResponse(
           reusableConcurrentRequest,
           reusableConcurrentRequest.status ===
@@ -19465,6 +20042,12 @@ async function createBlowerRuntimeProbeRequest(
     }
 
 
+    if (roleRecovery && /CHECK constraint failed/i.test(String(error?.message || error))) return jsonResponse({ok:false,
+      code:'BLOWER_ROLE_RECOVERY_CONFLICT',message:'요청 중 교체 근거 또는 기존 누적값이 변경되어 조회를 시작하지 않았습니다. 다시 확인해 주세요.'},409);
+    if (coverageRecovery && /CHECK constraint failed/i.test(String(error?.message || error))) return jsonResponse({ok:false,
+      code:'BLOWER_COVERAGE_RECOVERY_CONFLICT',message:'보완 조회 중 교체 근거나 누적값이 변경되어 조회를 시작하지 않았습니다.'},409);
+    if (completionRecovery && /CHECK constraint failed/i.test(String(error?.message || error))) return jsonResponse({ok:false,
+      code:'BLOWER_COMPLETION_WINDOW_CONFLICT',message:'정지구간 검증 중 교체 근거나 누적값이 변경되어 조회를 시작하지 않았습니다.'},409);
     throw error;
   }
 
@@ -19525,6 +20108,12 @@ function blowerRuntimeProbePreparedRequestItem(prepared) {
       expectedCycleStartedAt: prepared.probeExpectedCycleStartedAt,
       expectedCycleStartRevision: prepared.probeExpectedCycleStartRevision,
       expectedCycleRuntimeRevision: prepared.probeExpectedCycleRuntimeRevision,
+      ...scheduledRuntimeRecoveryMetadata({request_id:prepared.requestId,reuse_key:prepared.reuseKey,
+        schema_version:BLOWER_RUNTIME_PROBE_SCHEMA_VERSION,asset_tag:prepared.assetTag,dataparc_tag:prepared.dataParcTag,
+        window_start:prepared.startAt,window_end:prepared.endAt,expected_last_replacement_at:prepared.expectedLastReplacementAt,
+        expected_cycle_start_state:prepared.probeExpectedCycleStartState,expected_cycle_started_at:prepared.probeExpectedCycleStartedAt,
+        expected_cycle_start_revision:prepared.probeExpectedCycleStartRevision,
+        expected_cycle_runtime_revision:prepared.probeExpectedCycleRuntimeRevision}),
       readOnly: true
     }
   };
@@ -19552,11 +20141,25 @@ async function loadBlowerRuntimeProbeBatchPreparation(database, mappings) {
   const appendBasesByTag = new Map();
   for (const mapping of mappings) {
     if (mapping.error || appendBasesByTag.has(mapping.assetTag)) continue;
-    appendBasesByTag.set(mapping.assetTag, verifiedAppendBase(
-      assetsByTag.get(mapping.assetTag), eventsByTag.get(mapping.assetTag) || [], mapping.dataParcTag
-    ));
+    const asset = assetsByTag.get(mapping.assetTag);
+    // The recovered Silo cycle depends on its replacement owner, immutable
+    // certificate/raw receipts and current approved sources. Use the same strict
+    // loader as a single request; the ordinary bulk preload remains unchanged.
+    const recoveredSilo = asset?.tag_number === SILO_BASIS_TAG &&
+      String(asset.cycle_start_revision || "").startsWith(SILO_BASIS_CYCLE_PREFIX);
+    const recoveredLimestone2a = asset?.tag_number === LIMESTONE2A_FIRST_RUN_TAG &&
+      String(asset.cycle_start_revision || "").startsWith(LIMESTONE2A_FIRST_RUN_CYCLE_PREFIX);
+    const recoveredLimestone1b = asset?.tag_number === LIMESTONE1B_FIRST_RUN_TAG &&
+      String(asset.cycle_start_revision || "").startsWith(LIMESTONE1B_FIRST_RUN_CYCLE_PREFIX);
+    const recoveredFbhe1a = asset?.tag_number === FBHE1A_TAG &&
+      String(asset.cycle_start_revision || "").startsWith(FBHE1A_CYCLE_PREFIX);
+    appendBasesByTag.set(mapping.assetTag, recoveredSilo || recoveredLimestone2a || recoveredLimestone1b || recoveredFbhe1a
+      ? await loadAppendBase(database, asset, mapping.dataParcTag)
+      : verifiedAppendBase(asset, eventsByTag.get(mapping.assetTag) || [], mapping.dataParcTag));
   }
-  return {assetsByTag, appendBasesByTag};
+  const autoAssets = [...assetsByTag.values()].filter(isReplacementAutoRevision);
+  return {assetsByTag, appendBasesByTag,
+    ...(autoAssets.length ? { replacementAutoProofsByTag: await loadBlowerReplacementAutoProofs(database, autoAssets) } : {})};
 }
 
 async function loadBlowerRuntimeProbeBatchReuseRequests(
@@ -19568,7 +20171,7 @@ async function loadBlowerRuntimeProbeBatchReuseRequests(
   if (!reuseKeys.length && !assetTags.length) return new Map();
   const requestedReuseKeys = new Set(reuseKeys);
   const result = await database.prepare(`SELECT intent.*,request.*
-    FROM blower_runtime_probe_intents_v4 AS intent
+    FROM blower_runtime_probe_intents_v5 AS intent
     INNER JOIN ois_data_requests AS request ON request.id=intent.request_id
     WHERE (intent.reuse_key IN (SELECT value FROM json_each(?))
       OR (intent.asset_tag IN (SELECT value FROM json_each(?))
@@ -19646,7 +20249,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
     // A mismatched row selects one deliberately invalid request_id. V4 declares
     // it NOT NULL, so D1 aborts this entire batch before any retirement/insert.
     database.prepare(`/* BLOWER_RUNTIME_BATCH_ASSET_CAS_V1 */
-      INSERT INTO blower_runtime_probe_intents_v4
+      INSERT INTO blower_runtime_probe_intents_v5
         (request_id,reuse_key,schema_version,asset_tag,dataparc_tag,window_start,window_end,chunk_days,chunk_count,
          expected_last_replacement_at,expected_cycle_start_state,expected_cycle_started_at,expected_cycle_start_revision,
          expected_cycle_runtime_revision,created_at,updated_at)
@@ -19670,7 +20273,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
     ["reused_active", "reused_complete"].includes(item.kind) || item.reusedActiveGuard === true);
   if (guardedReuse.length) statements.push(
     database.prepare(`/* BLOWER_RUNTIME_BATCH_QUEUE_CAS_V1 */
-      INSERT INTO blower_runtime_probe_intents_v4
+      INSERT INTO blower_runtime_probe_intents_v5
         (request_id,reuse_key,schema_version,asset_tag,dataparc_tag,window_start,window_end,chunk_days,chunk_count,
          expected_last_replacement_at,expected_cycle_start_state,expected_cycle_started_at,expected_cycle_start_revision,
          expected_cycle_runtime_revision,created_at,updated_at)
@@ -19683,7 +20286,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
       FROM json_each(?) AS plan
       WHERE json_extract(plan.value,'$.queueGuardKind') IN ('reused_active','reused_complete')
         AND NOT EXISTS (SELECT 1 FROM ois_data_requests AS request
-          INNER JOIN blower_runtime_probe_intents_v4 AS intent ON intent.request_id=request.id
+          INNER JOIN blower_runtime_probe_intents_v5 AS intent ON intent.request_id=request.id
           WHERE request.id=json_extract(plan.value,'$.itemId') AND request.request_type=?
             AND request.requested_by_id=? AND intent.asset_tag=json_extract(plan.value,'$.assetTag')
             AND intent.reuse_key=json_extract(plan.value,'$.reuseKey')
@@ -19693,50 +20296,61 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
         BLOWER_RUNTIME_PROBE_REQUEST_TYPE, requestedById)
   );
   if (!mutable.length) return statements;
+  // Only processing requests can block retirement. Start there so fully ended
+  // historical groups do not become CAS candidates on every Latest request.
+  // A processing sibling still checks complete seeds when create_new=1.
+  // Slot-sized primary-key ranges also preserve the old SQLite TEXT length
+  // semantics for a canonical ID followed by NUL, without scanning old groups.
+  // CASE keeps the seed filters intact while preventing a type/status index
+  // from replacing those small primary-key ranges with repeated history scans.
   statements.push(
       database.prepare(`/* BLOWER_RUNTIME_BATCH_RETIRE_GROUP_CAS_V1 */
-        WITH plans AS (
+        WITH plans AS MATERIALIZED (
           SELECT json_extract(value,'$.assetTag') asset_tag,
                  json_extract(value,'$.reuseKey') reuse_key,
                  json_extract(value,'$.staleRequestId') stale_request_id,
                  CAST(json_extract(value,'$.createNew') AS INTEGER) create_new
           FROM json_each(?)
-        ), initial_retire_ids AS (
-          SELECT intent.request_id
-          FROM blower_runtime_probe_intents_v4 AS intent
-          JOIN ois_data_requests AS request ON request.id=intent.request_id
-          JOIN plans ON plans.asset_tag=intent.asset_tag
+        ), processing AS MATERIALIZED (
+          SELECT request.id,request.requested_by_id
+          FROM ois_data_requests AS request
           WHERE request.request_type=? AND request.requested_by_id=?
-            AND (request.status IN ('pending','processing')
-              OR (request.status='complete' AND plans.create_new=1))
-            AND (COALESCE(intent.reuse_key,'')<>plans.reuse_key
-              OR intent.request_id=plans.stale_request_id)
-        ), retire_groups AS (
-          SELECT DISTINCT
-            substr(request.id,1,${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH}) group_id,
-            request.requested_by_id requested_by_id
-          FROM ois_data_requests AS request
-          WHERE request.id IN (SELECT request_id FROM initial_retire_ids)
-            AND length(request.id)=47
-                AND ${blowerRuntimeProbeCreateGroupSql("request.id")}
-        ), processing_conflicts AS (
-          SELECT 'request:' || request.id conflict_id
-          FROM ois_data_requests AS request
-          WHERE request.id IN (SELECT request_id FROM initial_retire_ids)
             AND request.status='processing'
+        ), processing_groups AS MATERIALIZED (
+          SELECT DISTINCT
+            substr(active.id,1,${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH}) group_id,
+            active.requested_by_id requested_by_id
+          FROM processing AS active
+          WHERE ${blowerRuntimeProbeCreateGroupSql("active.id")}
+        ), group_slots(slot) AS (
+          VALUES ${Array.from({length: MAXIMUM_STATUS_BATCH_IDS}, (_, index) => `(${index})`).join(",")}
+        ), processing_conflicts AS (
+          SELECT 'request:' || active.id conflict_id
+          FROM processing AS active
+          CROSS JOIN blower_runtime_probe_intents_v5 AS intent ON intent.request_id=active.id
+          CROSS JOIN plans ON plans.asset_tag=intent.asset_tag
+          WHERE COALESCE(intent.reuse_key,'')<>plans.reuse_key
+            OR intent.request_id=plans.stale_request_id
           UNION
-          SELECT 'group:' || retire_group.group_id conflict_id
-          FROM retire_groups AS retire_group
-          WHERE EXISTS (SELECT 1 FROM ois_data_requests AS active_group
-              WHERE active_group.request_type=?
-                AND active_group.requested_by_id=retire_group.requested_by_id
-                AND length(active_group.id)=47
-                  AND ${blowerRuntimeProbeCreateGroupSql("active_group.id")}
-                AND substr(active_group.id,1,${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH})=
-                  retire_group.group_id
-                AND active_group.status='processing')
+          SELECT 'group:' || active_group.group_id conflict_id
+          FROM processing_groups AS active_group
+          WHERE EXISTS (
+            SELECT 1 FROM group_slots
+            CROSS JOIN ois_data_requests AS seed
+              ON seed.id>=active_group.group_id||printf('%02d',group_slots.slot)
+                AND seed.id<active_group.group_id||printf('%02d',group_slots.slot)||char(1)
+            CROSS JOIN blower_runtime_probe_intents_v5 AS intent ON intent.request_id=seed.id
+            CROSS JOIN plans ON plans.asset_tag=intent.asset_tag
+            WHERE CASE WHEN seed.request_type=?
+              AND seed.requested_by_id=active_group.requested_by_id
+              AND ${blowerRuntimeProbeCreateGroupSql("seed.id")}
+              AND (seed.status IN ('pending','processing')
+                OR (seed.status='complete' AND plans.create_new=1))
+              THEN 1 ELSE 0 END=1
+              AND (COALESCE(intent.reuse_key,'')<>plans.reuse_key
+                OR intent.request_id=plans.stale_request_id))
         )
-        INSERT INTO blower_runtime_probe_intents_v4
+        INSERT INTO blower_runtime_probe_intents_v5
           (request_id,reuse_key,schema_version,asset_tag,dataparc_tag,window_start,window_end,chunk_days,chunk_count,
            expected_last_replacement_at,expected_cycle_start_state,expected_cycle_started_at,expected_cycle_start_revision,
            expected_cycle_runtime_revision,created_at,updated_at)
@@ -19758,7 +20372,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
                CAST(json_extract(value,'$.createNew') AS INTEGER) create_new FROM json_each(?)
       ), initial_retire_ids AS (
         SELECT intent.request_id
-        FROM blower_runtime_probe_intents_v4 intent
+        FROM blower_runtime_probe_intents_v5 intent
         JOIN ois_data_requests request ON request.id=intent.request_id
         JOIN plans ON plans.asset_tag=intent.asset_tag
         WHERE request.request_type=? AND request.requested_by_id=?
@@ -19800,7 +20414,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
                CAST(json_extract(value,'$.createNew') AS INTEGER) create_new FROM json_each(?)
       ), initial_retire_ids AS (
         SELECT intent.request_id
-        FROM blower_runtime_probe_intents_v4 intent
+        FROM blower_runtime_probe_intents_v5 intent
         JOIN ois_data_requests request ON request.id=intent.request_id
         JOIN plans ON plans.asset_tag=intent.asset_tag
         WHERE request.request_type=? AND request.requested_by_id=?
@@ -19827,10 +20441,10 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
                 AND ${blowerRuntimeProbeCreateGroupSql("grouped.id")}
           AND substr(grouped.id,1,${BLOWER_RUNTIME_PROBE_CREATE_GROUP_PREFIX_LENGTH})=retire_groups.group_id
         WHERE grouped.request_type='${BLOWER_RUNTIME_PROBE_REQUEST_TYPE}'
-      ) UPDATE blower_runtime_probe_intents_v4 SET reuse_key=NULL,updated_at=?
+      ) UPDATE blower_runtime_probe_intents_v5 SET reuse_key=NULL,updated_at=?
       WHERE request_id IN (SELECT request.id
         FROM ois_data_requests request
-        INNER JOIN blower_runtime_probe_intents_v4 intent ON intent.request_id=request.id
+        INNER JOIN blower_runtime_probe_intents_v5 intent ON intent.request_id=request.id
         WHERE request.requested_by_id=? AND (
           (request.status='failed' AND (request.id IN (SELECT request_id FROM retire_ids)
             OR EXISTS (SELECT 1 FROM plans WHERE plans.create_new=1 AND intent.reuse_key=plans.reuse_key)))
@@ -19843,6 +20457,22 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
 
   const created = mutable.filter(item => item.kind === "created");
   if (!created.length) return statements;
+  const recoveryAfter = [];
+  for (const item of created) {
+    const recovery = item.roleRecovery
+      ? roleRecoveryQueueStatements(database,item.roleRecovery,item.requestId,item.requestedAt)
+      : item.completionRecovery
+        ? completionWindowQueueStatements(database,item.completionRecovery,item.requestId,item.requestedAt)
+      : item.boundaryRecovery
+        ? boundaryRecoveryQueueStatements(database,item.boundaryRecovery,item.requestId,item.requestedAt)
+      : item.coverageRecovery
+        ? coverageRecoveryQueueStatements(database,item.coverageRecovery,item.requestId,item.requestedAt)
+        : null;
+    if (recovery) {
+      statements.unshift(...recovery.before);
+      recoveryAfter.push(...recovery.after);
+    }
+  }
   const requestRows = JSON.stringify(created.map(item => ({requestId:item.requestId,targetDate:item.targetDate,
     requestedById:item.requestedById,requestedByName:item.requestedByName,requestedAt:item.requestedAt,expiresAt:item.expiresAt})));
   statements.push(database.prepare(`INSERT INTO ois_data_requests
@@ -19858,7 +20488,7 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
     expectedLastReplacementAt:item.expectedLastReplacementAt,expectedCycleStartState:item.probeExpectedCycleStartState,
     expectedCycleStartedAt:item.probeExpectedCycleStartedAt,expectedCycleStartRevision:item.probeExpectedCycleStartRevision,
     expectedCycleRuntimeRevision:item.probeExpectedCycleRuntimeRevision,requestedAt:item.requestedAt})));
-  statements.push(database.prepare(`INSERT INTO blower_runtime_probe_intents_v4
+  statements.push(database.prepare(`INSERT INTO blower_runtime_probe_intents_v5
       (request_id,reuse_key,schema_version,asset_tag,dataparc_tag,window_start,window_end,chunk_days,chunk_count,
        expected_last_replacement_at,expected_cycle_start_state,expected_cycle_started_at,expected_cycle_start_revision,
        expected_cycle_runtime_revision,created_at,updated_at)
@@ -19882,12 +20512,34 @@ function blowerRuntimeProbeBatchMutationStatements(database, preparedItems, requ
         CAST(json_extract(value,'$.baseRunningSeconds') AS INTEGER),json_extract(value,'$.requestedAt') FROM json_each(?)`)
       .bind(appendRows));
   }
+  statements.push(...recoveryAfter);
   return statements;
+}
+
+function isUnifiedRuntimeRecoveryItem(item) {
+  const modes = [item.rolePriorityRecovery, item.confirmedGapRecovery, item.requireFirstRunStart, item.completionWindowRecovery,item.registeredRangeRecovery,item.appendBoundaryRecovery];
+  if (modes.some(value => value !== undefined && value !== false && value !== true) ||
+      modes.filter(value => value === true).length !== 1 ||
+      item.incrementalRefresh !== false || item.requireIncrementalAppend !== false ||
+      (item.limestoneTrackingOnly !== undefined && item.limestoneTrackingOnly !== false)) return false;
+  if (item.rolePriorityRecovery === true) return item.assetTag === '103HRJ01AN601';
+  if (item.confirmedGapRecovery === true) return item.assetTag === '104ETG30AN602';
+  if (item.completionWindowRecovery === true) return item.completionWindowPolicyVersion === 2 ? supportedWindowAsset(item.assetTag) : ['204HHL60AP631',SEAL2A_WINDOW_TAG].includes(item.assetTag);
+  if (item.registeredRangeRecovery === true) return item.assetTag === '204HHL10AN631';
+  if (item.appendBoundaryRecovery === true) return item.assetTag === '204SDF01AN002' &&
+    typeof item.boundaryFailureRequestId === 'string' && !!item.boundaryFailureRequestId.trim() && item.boundaryFailureRequestId.length <= 200;
+  return ['204HHL10AN611','204HHL10AN631'].includes(item.assetTag);
 }
 
 async function createBlowerRuntimeProbeBatchRequest(context, body) {
   const authentication = await getAuthenticatedUser(context);
   if (authentication.error) return authentication.error;
+  return createAuthorizedBlowerBatch(context, body, authentication, null);
+}
+
+// scheduledGuard is derived exclusively from a server-owned D1 claim, or from
+// the existing authenticated browser flow below. HTTP cannot supply this arg.
+async function createAuthorizedBlowerBatch(context, body, authentication, scheduledGuard) {
   let bodyBytes = Infinity;
   try { bodyBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength; } catch {}
   const requests = Array.isArray(body.requests) ? body.requests : [];
@@ -19896,10 +20548,17 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
       bodyBytes > MAXIMUM_BLOWER_RUNTIME_CREATE_BATCH_BYTES || !requests.length ||
       requests.length > MAXIMUM_BLOWER_RUNTIME_CREATE_BATCH_ITEMS) {
     return jsonResponse({ok:false,code:"BLOWER_RUNTIME_CREATE_BATCH_INVALID",
-      message:"Blower 최신화 요청은 한 번에 1~24대의 일괄 요청으로 보내 주세요."}, 400);
+      message:"Blower 최신화 요청은 한 번에 1~27대의 일괄 요청으로 보내 주세요."}, 400);
   }
   const invalidIndex = requests.findIndex(item => !isPlainJsonObject(item) ||
-    item.action !== "create_blower_runtime_probe" || item.unifiedRefresh !== true || item.incrementalRefresh !== true ||
+    item.action !== "create_blower_runtime_probe" || item.unifiedRefresh !== true ||
+    (isUnifiedRuntimeRecoveryItem(item) ? false : item.limestoneTrackingOnly === true
+      ? (item.incrementalRefresh !== false || item.requireIncrementalAppend !== false ||
+        !['103HRJ01AN602', '203HRJ01AN601', '203HRJ01AN602'].includes(item.assetTag) ||
+        [item.rolePriorityRecovery,item.confirmedGapRecovery,item.requireFirstRunStart,item.completionWindowRecovery,item.registeredRangeRecovery,item.appendBoundaryRecovery].some(value => value !== undefined && value !== false))
+      : item.incrementalRefresh !== true ||
+        [item.rolePriorityRecovery,item.confirmedGapRecovery,item.requireFirstRunStart,item.completionWindowRecovery,item.registeredRangeRecovery,item.appendBoundaryRecovery].some(value => value !== undefined && value !== false) ||
+        (item.limestoneTrackingOnly !== undefined && item.limestoneTrackingOnly !== false)) ||
     typeof item.requireIncrementalAppend !== "boolean" || item.confirmRunSignal !== true);
   if (invalidIndex >= 0) return jsonResponse({ok:false,code:"BLOWER_RUNTIME_CREATE_BATCH_ITEM_INVALID",failedIndex:invalidIndex,
     message:"Blower 최신화 일괄 요청 항목 형식을 확인해 주세요. 개별 요청으로 전환하지 않았습니다."}, 400);
@@ -19918,7 +20577,6 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
 
   const database = context.env.DB;
   const requestedById = normalizeEmployeeNo(authentication.user.employeeNo);
-  let scheduledGuard = null;
   if (Object.prototype.hasOwnProperty.call(body, "scheduledRefresh")) {
     if (String(context.request.headers.get("X-GS-Client-Mode") || "").trim().toLowerCase() === "mobile-monitoring") {
       return jsonResponse({ok:false,code:"SCHEDULE_DESKTOP_REQUIRED",message:"자동조회는 지정한 BCO1 PC에서만 실행합니다."}, 403);
@@ -19932,6 +20590,12 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
   // Schema/expiry writes happen once before preparation; prepareOnly itself is read-only.
   await ensureBlowerRuntimeProbeSchema(database);
   await ensureAppendSchema(database);
+  if (requests.some(item => item.rolePriorityRecovery === true)) await ensureRoleRecoverySchema(database);
+  if (requests.some(item => item.completionWindowRecovery === true)) await ensureCompletionWindowSchema(database);
+  if (requests.some(item => item.appendBoundaryRecovery === true)) await ensureBoundaryRecoverySchema(database);
+  if (requests.some(item => item.confirmedGapRecovery === true || item.requireFirstRunStart === true || item.registeredRangeRecovery === true)) {
+    await ensureCoverageRecoverySchema(database);
+  }
   await expireOldRequests(database);
 
   const batchGroupId = crypto.randomUUID();
@@ -19939,6 +20603,7 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const now = new Date();
     const batchPreparation = await loadBlowerRuntimeProbeBatchPreparation(database, mappings);
+    batchPreparation.recoveryProofsByTag = new Map();
     const lookupKeys = [];
     for (let index = 0; index < requests.length; index += 1) {
       const lookup = await createBlowerRuntimeProbeRequest(context, requests[index], {
@@ -20175,11 +20840,16 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
     } catch (error) {
       if (isScheduledBatchConflict(error)) return jsonResponse({ok:false,code:"SCHEDULE_BATCH_CONFLICT",
         message:"다른 탭에서 이미 실행했거나 자동조회 설정이 변경되어 중복 요청을 등록하지 않았습니다."}, 409);
-      const assetSnapshotRace = /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v4\.request_id/i
+      if (preparedItems.some(item => item.roleRecovery || item.coverageRecovery || item.completionRecovery || item.boundaryRecovery) &&
+          /CHECK constraint failed:\s*valid\s*=\s*1/i.test(String(error?.message || error))) {
+        return jsonResponse({ok:false,code:'BLOWER_RUNTIME_RECOVERY_SNAPSHOT_CONFLICT',
+          message:'보완 조회를 등록하는 동안 교체 근거나 운전 이력이 변경되어 아무 요청도 등록하지 않았습니다.'},409);
+      }
+      const assetSnapshotRace = /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v5\.request_id/i
         .test(String(error?.message || error));
       if (assetSnapshotRace) return jsonResponse({ok:false,code:"BLOWER_RUNTIME_CREATE_BATCH_SNAPSHOT_CONFLICT",
         message:"최신화 요청 등록 중 Blower 교체·운전 이력이 변경되어 아무 요청도 등록하지 않았습니다. 다시 최신화해 주세요."}, 409);
-      const queueStateRace = /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v4\.asset_tag/i
+      const queueStateRace = /NOT NULL constraint failed:\s*blower_runtime_probe_intents_v5\.asset_tag/i
         .test(String(error?.message || error));
       if (queueStateRace && attempt === 0) {
         queueGuardRetrySignature = preparedSignature;
@@ -20187,7 +20857,7 @@ async function createBlowerRuntimeProbeBatchRequest(context, body) {
       }
       if (queueStateRace) return jsonResponse({ok:false,code:"BLOWER_RUNTIME_CREATE_BATCH_QUEUE_CONFLICT",
         message:"최신화 요청 등록 중 기존 Blower 조회 상태가 변경되어 아무 요청도 등록하지 않았습니다. 다시 최신화해 주세요."}, 409);
-      const reuseRace = /UNIQUE constraint failed:\s*blower_runtime_probe_intents_v4\.reuse_key/i.test(String(error?.message || error));
+      const reuseRace = /UNIQUE constraint failed:\s*blower_runtime_probe_intents_v5\.reuse_key/i.test(String(error?.message || error));
       if (reuseRace && attempt === 0) continue;
       if (reuseRace) return jsonResponse({ok:false,code:"BLOWER_RUNTIME_CREATE_BATCH_CONFLICT",
         message:"다른 화면의 Blower 최신화 요청과 겹쳐 일괄 등록하지 않았습니다. 잠시 후 다시 최신화해 주세요."}, 409);
@@ -22211,7 +22881,7 @@ async function rebuildSolarHistoryOverridesFromDailyData(
 
 
 const MAXIMUM_BLOWER_RUNTIME_PROBE_BATCH_COMPLETIONS =
-  24;
+  27;
 
 
 function parseBlowerRuntimeProbeCompletionBatch(
@@ -22233,7 +22903,7 @@ function parseBlowerRuntimeProbeCompletionBatch(
   ) {
     return {
       error:
-        "DataPARC Blower 완료 결과는 한 번에 1건 이상 24건 이하로 보내 주세요."
+        "DataPARC Blower 완료 결과는 한 번에 1건 이상 27건 이하로 보내 주세요."
     };
   }
 
@@ -23601,7 +24271,7 @@ async function failActiveBlowerRuntimeProbeCreateGroup(
         ),
       database
         .prepare(`
-          UPDATE blower_runtime_probe_intents_v4
+          UPDATE blower_runtime_probe_intents_v5
           SET
             reuse_key = NULL,
             updated_at = ?
@@ -24659,6 +25329,37 @@ async function handleCofiringPeriodLatestGet(context,url) {
     period:{start:p.startLocal,end:p.endLocal,stepUnit:p.stepUnit,stepValue:p.stepValue},saved,result:match.validated});
 }
 /* COFIRING_LATEST_DAY_READ_V1_END */
+/* COFIRING_SAVED_FULL_DAY_SOURCE_READ_V5
+   Read an exact completed calendar day, optionally pinned to the source of a
+   saved estimate. No queue expiration, schema changes, requests, or data writes.
+   Existing authentication retains its normal session last-used bookkeeping. */
+async function handleCofiringPeriodSourceGet(context,url) {
+  const auth=await getAuthenticatedUser(context);if(auth.error)return auth.error;
+  const targetDate=url.searchParams.get('targetDate'),sourceRequestId=url.searchParams.get('sourceRequestId');
+  let p;
+  try {
+    const d=COFIRING_LIVE.completedDay(targetDate);
+    if(sourceRequestId!==null&&!COFIRING_LIVE.uuid(sourceRequestId))throw new Error('저장된 원본 조회 ID를 확인해 주세요.');
+    p=COFIRING_LIVE.period({startLocal:d.start.slice(0,16),endLocal:d.end.slice(0,16),stepUnit:'minute',stepValue:1});
+  } catch(error) {return cofiringJson({ok:false,code:'COFIRING_SOURCE_REQUEST_INVALID',message:error.message},400);}
+  const db=context.env.DB;
+  let match=null;
+  if(sourceRequestId===null) {
+    match=await findMatchingPeriodComplete(db,p);
+  } else {
+    const row=await db.prepare("SELECT * FROM ois_data_requests WHERE id=? AND target_date=? AND request_type='cofiring_period' AND status='complete' LIMIT 1")
+      .bind(sourceRequestId,targetDate).first();
+    if(row) {
+      try {match={row,validated:COFIRING_LIVE.periodResult(JSON.parse(row.result_json||'null'),sourceRequestId,p)};}
+      catch(error) {return cofiringJson({ok:false,code:'COFIRING_SOURCE_RESULT_INVALID',message:'저장된 원본 조회의 기간·요청 ID·결과 검증에 실패했습니다.'},409);}
+    }
+  }
+  if(!match)return cofiringJson({ok:true,bridgeVersion:2,targetDate,sourceRequestId:null,periodKey:null,period:null,saved:null,result:null});
+  const saved={...cofiringPeriodPublicRequest(match.row),request:match.validated.request,progress:null,errorMessage:''};
+  return cofiringJson({ok:true,bridgeVersion:2,targetDate,sourceRequestId:match.row.id,periodKey:COFIRING_LIVE.periodKey(p),
+    period:{start:p.startLocal,end:p.endLocal,stepUnit:p.stepUnit,stepValue:p.stepValue},saved,result:match.validated});
+}
+/* COFIRING_SAVED_FULL_DAY_SOURCE_READ_V5_END */
 async function handleCofiringPeriodGet(context,url) {
   const auth=await getAuthenticatedUser(context);if(auth.error)return auth.error;
   let p;try{p=COFIRING_LIVE.period(specFromPeriodUrl(url));}catch(e){return cofiringJson({ok:false,message:e.message},400);}
@@ -24760,3 +25461,6 @@ async function completeDailyOperationData(context, body, authentication, existin
   if (!update.meta?.changes) return jsonResponse({ok:false,code:"DAILY_OPERATION_CLAIM_CHANGED",message:"일일운전 조회 소유권 또는 처리기간이 변경되었습니다."},409);
   return jsonResponse({ok:true,item:await findRequestById(context.env.DB,existing.id)});
 }
+
+/* R6: use the existing Agent contract and server-only raw normalization. */
+export {buildBlowerRuntimeProbeChunks, convertBlowerRuntimeProbeIntentRow, normalizeBlowerRuntimeProbeResult};

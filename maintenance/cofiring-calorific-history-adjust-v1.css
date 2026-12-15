@@ -343,3 +343,8 @@ table.cfv-cal-history-fullwidth-v1
 > col {
   width: calc(100% / 6) !important;
 }
+
+@media (min-width: 600px) {
+  .cfv-cal-adjust-grid-v1 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cfv-cal-adjust-grid-v1 > label:nth-child(3) { grid-column-start: 1; }
+}
