@@ -33,7 +33,7 @@ test('organic inputs become read only after automatic allocation',()=>{
 
   assert.match(
     ui,
-    /50:50 자동배분/
+    /ratioLabel\('organic'\)\+' 자동배분'/
   );
 });
 

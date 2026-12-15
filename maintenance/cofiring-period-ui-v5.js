@@ -132,6 +132,12 @@
           <div><strong>유기성 고형연료 · 축분 입고량·사용량</strong><span data-cfv15-organic-usage>선택기간 누적량 · 빈칸=0t로 계산 · 유기성 자동사용량 대기</span></div>
           <div class="cfv52-manual-actions"><div class="cfv14-receipt-inline" aria-label="입고량 입력"><strong>입고량</strong><span class="cfv14-receipt-auto" data-cfv14-receipt-source>입고기록 자동</span><label><span class="cfv14-receipt-label">유기성</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="organic" placeholder="0"><small>ton</small></span></label><label><span class="cfv14-receipt-label">축분</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="manure" placeholder="0"><small>ton</small></span></label></div><span data-cfv5-manual-state>저장값 없음</span><button type="button" data-cfv5-manual-edit aria-pressed="false" title="입고량 2개와 1·2호기 사용량 4개를 수정합니다.">수정</button><button type="button" data-cfv5-manual-revert disabled title="저장 전 변경을 취소하고 수정 직전 값으로 되돌립니다.">원복</button><button type="button" data-cfv5-manual-save title="유기성 고형연료와 축분의 입고량·사용량을 함께 저장합니다.">저장</button></div>
         </div>
+        <div class="cfv-ratio-controls" style="display:flex;flex-wrap:wrap;gap:12px;padding:10px 14px;align-items:center">
+          <label>유기성 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="organic" style="width:68px"> % <span data-cfv-ratio-other="organic">2호기 50%</span></label>
+          <label>축분 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="manure" style="width:68px"> % <span data-cfv-ratio-other="manure">2호기 50%</span></label>
+          <button type="button" data-cfv-ratio-manure-apply title="현재 입력된 축분 총 사용량을 비율대로 다시 나눕니다. 저장 버튼으로 확정하세요.">축분 사용량 배분 적용</button>
+          <small>유기성은 재고 계산 후 자동 배분됩니다. 축분은 수정 버튼을 누른 후 배분 적용하세요. 배분비는 이 브라우저에 저장되며 사용량은 저장 버튼으로 확정됩니다.</small>
+        </div>
         <div class="cfv52-manual-grid">
           ${UNITS.map((unit,i)=>`<fieldset class="cfv52-manual-unit"><legend><span class="cfv52-unit-dot" aria-hidden="true"></span>${i+1}호기</legend><label><span>유기성</span><div class="cfv13-manual-input-unit">${manualInput(unit,'organic',null,false)}<small>ton</small></div></label><label><span>축분</span><div class="cfv13-manual-input-unit">${manualInput(unit,'manure',null,false)}<small>ton</small></div></label></fieldset>`).join('')}
         </div>
@@ -495,6 +501,56 @@
     }
     // The editing transaction is separate from the persisted manual/automatic mode.
     let usageEditSnapshot=null;
+    const ratioPercent=fuel=>{
+      const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
+      const value=Number(input?.value);
+      return input&&input.value.trim()!==''&&Number.isFinite(value)&&value>=0&&value<=100?value:null;
+    };
+    function ratioLabel(fuel){const ratio=ratioPercent(fuel);return ratio===null?'비율 확인 필요':ratio+':'+(100-ratio);}
+    // Ratio preferences are local to this browser; saved plant usage remains server-owned.
+    const RATIO_PREF_KEY='gs-shift-log.cofiring.unit-allocation-ratio.v2-r2';
+    function loadRatioPrefs(){
+      let saved={};try{saved=JSON.parse(root.localStorage?.getItem(RATIO_PREF_KEY)||'{}')||{};}catch(_){}
+      for(const fuel of ['organic','manure']){
+        const value=saved[fuel];
+        if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>100)continue;
+        const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
+        if(input)input.value=String(value);
+        const other=container.querySelector('[data-cfv-ratio-other="'+fuel+'"]');
+        if(other)other.textContent='2호기 '+(100-value)+'%';
+      }
+    }
+    function saveRatioPrefs(){
+      const organic=ratioPercent('organic'),manure=ratioPercent('manure');
+      if(organic===null||manure===null)return;
+      try{root.localStorage?.setItem(RATIO_PREF_KEY,JSON.stringify({organic,manure}));}catch(_){}
+    }
+    loadRatioPrefs();
+
+    for(const fuel of ['organic','manure']){
+      const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
+      input?.addEventListener('input',()=>{
+        const ratio=ratioPercent(fuel),other=container.querySelector('[data-cfv-ratio-other="'+fuel+'"]');
+        if(other)other.textContent=ratio===null?'0~100 입력':'2호기 '+(100-ratio)+'%';
+        if(ratio!==null)saveRatioPrefs();
+        if(fuel==='organic'&&ratio!==null){updateOrganicInventoryUsage();if(reference&&storesReady())calculate();}
+      });
+    }
+    container.querySelector('[data-cfv-ratio-manure-apply]')?.addEventListener('click',()=>{
+      const ratio=ratioPercent('manure');
+      if(ratio===null){setStatus(container,'축분 배분비는 0~100%로 입력하세요.','error');return;}
+      const state=manual?.state();
+      if(mobile||!state?.canEdit||!state.loaded||state.loading||state.saving||!usageEditSnapshot){setStatus(container,'먼저 사용량 수정 버튼을 누른 뒤 축분 배분을 적용하세요.','error');return;}
+      const a=container.querySelector('[data-cfv5-manual="unit1:manure"]'),b=container.querySelector('[data-cfv5-manual="unit2:manure"]');
+      const x=String(a?.value??'').trim(),y=String(b?.value??'').trim();
+      if(!a||!b||[x,y].some(v=>v!==''&&(!Number.isFinite(Number(v))||Number(v)<0))){setStatus(container,'축분 사용량을 확인하세요.','error');return;}
+      const total=Number(x||0)+Number(y||0),one=Math.round(total*ratio/100*10000)/10000;
+      a.value=one.toFixed(4);b.value=(Math.round((total-one)*10000)/10000).toFixed(4);
+      manualDirty=true;manualTouched=true;
+      saveRatioPrefs();
+      const label=container.querySelector('[data-cfv5-manual-state]');if(label)label.textContent='축분 '+ratioLabel('manure')+' 배분 · 미저장';
+      if(reference&&storesReady())calculate();
+    });
     const usageFields=()=>[...container.querySelectorAll('[data-cfv5-manual],[data-cfv5-receipt]')];
     function paintUsageEditor(blocked){
       const editing=!!usageEditSnapshot;
@@ -635,7 +691,7 @@
           ' / 2호기 <b>'+
             num(unit2,provisionalZero?2:4)+'t'+
           '</b>'+
-          ' · 50:50 자동배분'+
+          ' · '+ratioLabel('organic')+' 자동배분'+
         '</div>'+
 
         '<div class="cfv16-organic-calc">'+
@@ -733,7 +789,9 @@
       // COFIRING_ORGANIC_PROVISIONAL_CURRENT_DAY_V1: only today's incomplete daily balance may display a provisional zero.
       const today=defaultCalculationDate();
       const allowProvisionalZero=daily&&spec?.startLocal===today+'T00:00'&&spec?.endLocal?.slice(0,10)===today;
-      const total=core.organicInventoryUsage(reference,receipt,spec,{allowProvisionalZero});
+      const ratio=ratioPercent('organic');
+      if(ratio===null){organicUsageState={ok:false,message:'유기성 배분비는 0~100%로 입력하세요.'};const save=container.querySelector('[data-cfv5-manual-save]');if(save)save.disabled=true;return organicUsageState;}
+      const total=core.organicInventoryUsage(reference,receipt,spec,{allowProvisionalZero,unit1Percent:ratio});
       organicUsageState=total;
       let autoChanged=false;
       for(const unit of UNITS){
@@ -755,12 +813,12 @@
       }
       if(autoChanged)manualDirty=true;
       const label=container.querySelector('[data-cfv5-manual-state]');
-      if((autoChanged||total.provisionalZero)&&label&&!manual?.state()?.saving)label.textContent=total.provisionalZero?'유기성 0t 임시 표시 · 저장 불가':'유기성 50:50 자동배분 · 미저장';
+      if((autoChanged||total.provisionalZero)&&label&&!manual?.state()?.saving)label.textContent=total.provisionalZero?'유기성 0t 임시 표시 · 저장 불가':'유기성 '+ratioLabel('organic')+' 자동배분 · 미저장';
       const save=container.querySelector('[data-cfv5-manual-save]');
       if(save)save.disabled=blocked||total.provisionalZero===true;
       const {startTotal,endTotal,usage}=total;
       const {unit1,unit2,ok:allocationOk}=total.allocation;
-      organicUsageSource('유기성 총 '+num(usage,3)+'t · 1호기 '+num(unit1,4)+'t / 2호기 '+num(unit2,4)+'t · 50:50 자동배분','ready');
+      organicUsageSource('유기성 총 '+num(usage,3)+'t · 1호기 '+num(unit1,4)+'t / 2호기 '+num(unit2,4)+'t · '+ratioLabel('organic')+' 자동배분','ready');
       renderOrganicBoundaryDetail(reference.organicInventory,usage,startTotal,receipt,endTotal,unit1,unit2,allocationOk,total);
       return total;
     }
@@ -1510,6 +1568,7 @@
     });
     container.querySelector('[data-cfv5-manual-save]').addEventListener('click',async()=>{
       try{
+        if(ratioPercent('organic')===null||ratioPercent('manure')===null)throw new Error('배분비는 0~100%로 입력하세요.');
         clearInputRecalc();updateOrganicInventoryUsage();
         const values=readManual(container);validateOrganicAllocationBeforeSave(values);
         const ok=await manual.save(values);

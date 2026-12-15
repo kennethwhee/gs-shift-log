@@ -208,11 +208,15 @@
     // closed-day callers retain the strict default until their data is resolved.
     const provisionalZero=options?.allowProvisionalZero===true && raw<0;
     if(raw < -0.05 && !provisionalZero) return {...fail('ORGANIC_BALANCE_NEGATIVE','시작재고 + 입고량보다 종료재고가 큽니다. 원본 값을 확인해 주세요.'),startTotal,endTotal,receipt,rawUsage:raw};
-    const usage=Math.max(0,raw),half=Math.round(usage/2*10000)/10000;
+    const usage=Math.max(0,raw);
+    const ratio=options?.unit1Percent===undefined?50:Number(options.unit1Percent);
+    if(!Number.isFinite(ratio)||ratio<0||ratio>100)return fail('ORGANIC_RATIO_INVALID','1호기 배분비는 0~100%여야 합니다.');
+    const one=Math.round(usage*ratio/100*10000)/10000;
+    const two=Math.round((usage-one)*10000)/10000;
     return {ok:true,basis:'dataparc-inventory-balance-v1',startLocal:spec.startLocal,endLocal:spec.endLocal,
       startTotal,endTotal,receipt,rawUsage:raw,provisionalZero,usage,
       ...(provisionalZero?{code:'ORGANIC_BALANCE_NEGATIVE',message:'원본 사용량 '+raw.toFixed(2)+' t · 0.00 t 임시 표시 · 입고량·재고수지 확인 필요.'}:{}),
-      allocation:{unit1:half,unit2:half,total:half*2,diff:usage-half*2,ok:true,mode:'equal-50-50'}};
+      allocation:{unit1:one,unit2:two,total:one+two,diff:usage-one-two,ok:true,mode:ratio===50?'equal-50-50':'ratio',unit1Percent:ratio}};
   }
 
   // Explicit operator input is separate from the verified automatic balance.
