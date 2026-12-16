@@ -144,15 +144,71 @@
         </div></details></div>
       </div>
 
+      <style>
+        .cfv52-manual-panel .cfv52-manual-head {
+          display:grid !important;
+          grid-template-columns:max-content minmax(0,1fr) max-content;
+          align-items:center;
+          column-gap:16px;
+          row-gap:8px;
+        }
+        .cfv52-manual-panel .cfv-ratio-controls {
+          display:flex;
+          align-items:center;
+          justify-content:center;
+          gap:10px;
+          flex-wrap:wrap;
+          min-width:0;
+          font-size:11px;
+        }
+        .cfv52-manual-panel .cfv-ratio-controls label {
+          display:inline-flex;
+          align-items:center;
+          gap:4px;
+          white-space:nowrap;
+          font-size:11px;
+        }
+        .cfv52-manual-panel .cfv-ratio-controls input {
+          width:49px;
+          min-width:49px;
+          padding:4px 3px;
+          font-size:12px;
+          text-align:center;
+        }
+        .cfv52-manual-panel .cfv-ratio-controls button {
+          white-space:nowrap;
+          font-size:11px;
+          padding:5px 7px;
+        }
+        @media(max-width:1080px) {
+          .cfv52-manual-panel .cfv52-manual-head {
+            grid-template-columns:minmax(0,1fr) auto;
+          }
+          .cfv52-manual-panel .cfv-ratio-controls {
+            grid-column:1/-1;
+            grid-row:2;
+            justify-content:flex-start;
+          }
+        }
+        @media(max-width:620px) {
+          .cfv52-manual-panel .cfv52-manual-head {
+            grid-template-columns:1fr;
+          }
+          .cfv52-manual-panel .cfv-ratio-controls {
+            grid-column:1;
+            grid-row:auto;
+          }
+        }
+      </style>
       <div class="cfv52-manual-panel">
         <div class="cfv52-manual-head">
           <div><strong>유기성 고형연료 · 축분 입고량·사용량</strong><span data-cfv15-organic-usage>선택기간 누적량 · 빈칸=0t로 계산 · 유기성 자동사용량 대기</span></div>
+          <div class="cfv-ratio-controls" aria-label="호기별 연료 배분비 설정">
+            <label>유기성 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="organic" aria-label="유기성 1호기 배분비"> % <span data-cfv-ratio-other="organic">2호기 50%</span></label>
+            <label>축분 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="manure" aria-label="축분 1호기 배분비"> % <span data-cfv-ratio-other="manure">2호기 50%</span></label>
+            <button type="button" data-cfv-ratio-manure-apply title="축분 총 사용량을 설정한 비율대로 배분합니다. 수정 후 배분 적용하고 저장하세요.">축분 배분 적용</button>
+          </div>
           <div class="cfv52-manual-actions"><div class="cfv14-receipt-inline" aria-label="입고량 입력"><strong>입고량</strong><span class="cfv14-receipt-auto" data-cfv14-receipt-source>입고기록 자동</span><label><span class="cfv14-receipt-label">유기성</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="organic" placeholder="0"><small>ton</small></span></label><label><span class="cfv14-receipt-label">축분</span><span class="cfv14-receipt-field"><input class="cfv14-receipt-input" type="text" inputmode="decimal" data-cfv5-receipt="manure" placeholder="0"><small>ton</small></span></label></div><span data-cfv5-manual-state>저장값 없음</span><button type="button" data-cfv5-manual-edit aria-pressed="false" title="입고량 2개와 1·2호기 사용량 6개를 수정합니다.">수정</button><button type="button" data-cfv5-manual-revert disabled title="저장 전 변경을 취소하고 수정 직전 값으로 되돌립니다.">원복</button><button type="button" data-cfv5-manual-save title="유기성 고형연료와 축분의 입고량·사용량을 함께 저장합니다.">저장</button></div>
-          <div class="cfv-ratio-controls" style="display:flex;flex-wrap:wrap;gap:10px;padding:4px 0;align-items:center;flex:1 1 520px;min-width:0">
-          <label>유기성 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="organic" style="width:68px"> % <span data-cfv-ratio-other="organic">2호기 50%</span></label>
-          <label>축분 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="manure" style="width:68px"> % <span data-cfv-ratio-other="manure">2호기 50%</span></label>
-          <button type="button" data-cfv-ratio-manure-apply title="현재 입력된 축분 총 사용량을 비율대로 다시 나눕니다. 저장 버튼으로 확정하세요.">축분 사용량 배분 적용</button>
-          <small>유기성은 재고 계산 후 자동 배분됩니다. 축분은 수정 버튼을 누른 후 배분 적용하세요. 배분비는 이 브라우저에 저장되며 사용량은 저장 버튼으로 확정됩니다.</small>
         </div>
         </div>
         <div class="cfv52-manual-grid">
