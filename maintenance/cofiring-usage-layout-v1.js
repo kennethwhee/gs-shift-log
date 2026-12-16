@@ -59,7 +59,7 @@
     const allocation = element('span', 'cfv-usage-allocation');
     context.append(total, allocation);
     const details = element('details', 'cfv-usage-details');
-    const summary = element('summary', '', '산정 근거 · 입고 내역');
+    const summary = element('summary', '', '산정 근거 / 입고 내역');
     const body = element('div', 'cfv-usage-details-body');
     // Preserve the original status nodes: the runtime continues to update them in place.
     body.append(source, receiptSource);
@@ -68,6 +68,23 @@
     const heading = head.firstElementChild;
     heading.classList.add('cfv-usage-heading');
     heading.append(context);
+    // Keep the bound inputs and buttons. Only the hint needs a separate row.
+    const ratios = head.querySelector(':scope > .cfv-ratio-controls');
+    const actions = head.querySelector(':scope > .cfv52-manual-actions');
+    const hint = ratios && ratios.querySelector('small');
+    const apply = ratios && ratios.querySelector('[data-cfv-ratio-manure-apply]');
+    if (actions && hint && apply) {
+      const title = heading.querySelector(':scope > strong');
+      if (title) setText(title, '유기성 고형연료, 축분 입고량 / 사용량');
+      setText(apply, '축분 배분 적용');
+      // The original template sets the row flex basis and input widths inline.
+      ratios.removeAttribute('style');
+      for (const input of ratios.querySelectorAll('[data-cfv-ratio]')) input.style.removeProperty('width');
+      actions.before(ratios);
+      hint.classList.add('cfv-ratio-hint');
+      head.append(hint);
+      head.classList.add('cfv-ratio-header');
+    }
     panel.append(details);
 
     const receiptHead = element('div', 'cfv-usage-receipt-head');

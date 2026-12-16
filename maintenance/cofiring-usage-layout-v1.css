@@ -258,3 +258,114 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* Ratio controls in the usage header, sized by this panel's available width. */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv52-manual-head.cfv-ratio-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1.07fr) fit-content(47%) minmax(0, 1fr);
+  grid-template-areas: "title ratios actions" "hint hint hint";
+  align-items: center;
+  gap: 8px;
+  padding-block: 7px;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv-usage-heading {
+  grid-area: title;
+  column-gap: 12px;
+  overflow-wrap: anywhere;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv52-manual-actions {
+  grid-area: actions;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header .cfv52-manual-actions [data-cfv5-manual-state] {
+  flex: 1 1 92px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv-ratio-controls {
+  grid-area: ratios;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header .cfv-ratio-controls label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 3px;
+  margin: 0;
+  color: #243f58;
+  font-size: 11px;
+  line-height: 1.4;
+  font-weight: 500;
+  word-break: keep-all;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio] {
+  box-sizing: border-box;
+  width: 40px;
+  height: 28px;
+  padding: 0 2px;
+  border: 1px solid #aac1d5;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #18344d;
+  background: #fff;
+  appearance: textfield;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio]::-webkit-inner-spin-button,
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-other] {
+  color: var(--cf-ui-muted, #526174);
+  font-size: 11px;
+  font-weight: 400;
+  max-width: 86px;
+  overflow-wrap: anywhere;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-manure-apply] {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid #b8cfe4;
+  border-radius: 5px;
+  background: #fff;
+  color: #28567e;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-manure-apply]:enabled:hover {
+  background: #edf4fb;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv-ratio-hint {
+  grid-area: hint;
+  min-width: 0;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+@container cfv-usage (max-width: 1140px) {
+  #efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv52-manual-head.cfv-ratio-header {
+    grid-template-columns: minmax(0, 1.07fr) minmax(0, 1fr);
+    grid-template-areas: "title actions" "ratios ratios" "hint hint";
+  }
+}
+@container cfv-usage (max-width: 650px) {
+  #efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv52-manual-head.cfv-ratio-header {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "ratios" "actions" "hint";
+  }
+  #efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv52-manual-actions {
+    margin-left: 0;
+    justify-content: flex-start;
+  }
+}
