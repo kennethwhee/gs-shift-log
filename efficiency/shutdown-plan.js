@@ -91,6 +91,8 @@
       </section>`;
 
     const $ = name => pane.querySelector('[data-ssd-' + name + ']');
+    // 휴대폰: 작은 글씨 계획 목록(기동과 같은 모양). 예전 기동 파일이 남아 있어도 멈추지 않게 없으면 건너뜀
+    const picker = shared.planPicker ? shared.planPicker($('list')) : { sync() {}, close() {} };
     const state = {
       list: [], listRequest: null, planRequest: null, saving: false, loadedOnce: false,
       current: null, plan: M.newShutdownPlan('unit1', todayKst()), saved: null,
@@ -120,16 +122,16 @@
       $('reload').disabled = busy || !state.current;
       $('new').disabled = busy;
       $('list').disabled = busy;
+      picker.sync();
     }
     function renderList() {
       const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
-      for (const item of state.list) {
-        const parts = [item.title, unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
-        options.push(`<option value="${item.id}">${escape(parts)} (${escape(item.updatedByName)})</option>`);
-      }
-      if (state.current && !state.list.some(item => item.id === state.current.id)) options.push(`<option value="${state.current.id}">${escape(state.current.title)}</option>`);
+      const option = shared.planOption || (item => `<option value="${escape(item.id)}">${escape([item.title, unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · '))}</option>`);
+      for (const item of state.list) options.push(option(item));
+      if (state.current && !state.list.some(item => item.id === state.current.id)) options.push(option(state.current));
       $('list').innerHTML = options.join('');
       $('list').value = state.current ? String(state.current.id) : '';
+      picker.sync();
     }
     async function loadList() {
       if (!shared.signedIn() || state.listRequest) { renderStatus(); return; }

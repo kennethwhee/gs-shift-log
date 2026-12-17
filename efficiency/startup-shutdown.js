@@ -115,6 +115,57 @@
   /* 휴대폰(768px 이하)은 보기 전용 화면: 그래프를 낮게 그리고, 메모 칸은 읽기 전용(손가락으로 내용을 넘겨 볼 수 있게) */
   const phoneQuery = root.matchMedia ? root.matchMedia('(max-width: 768px)') : null;
   const isPhone = () => Boolean(phoneQuery?.matches);
+
+  /* 휴대폰 계획 고르기(기동·정지 공통, SSP_PICK_V1): 아이폰 기본 선택 창은 글씨가 크고 길게 줄바꿈되어
+     작은 글씨 목록을 따로 띄운다. 값은 원래 select에 그대로 두고, 고르면 select의 change를 일으켜 PC와 같은 동작을 한다.
+     PC에서는 이 목록을 숨기고 원래 select를 쓴다. */
+  function planPicker(select) {
+    const box = document.createElement('div');
+    box.className = 'ssp-pick';
+    box.innerHTML = '<button type="button" class="ssp-pick-button" aria-haspopup="listbox" aria-expanded="false"><span></span></button><div class="ssp-pick-list" role="listbox" hidden></div>';
+    select.closest('.ssp-plan-select').after(box);
+    const button = box.firstElementChild, text = button.firstElementChild, list = box.lastElementChild;
+    const name = select.getAttribute('aria-label') || '계획 선택';
+    button.setAttribute('aria-label', name); list.setAttribute('aria-label', name);
+    const outside = event => { if (!box.contains(event.target)) close(); };
+    const onKey = event => { if (event.key === 'Escape') { event.stopPropagation(); close(); button.focus(); } };
+    function close() {
+      if (list.hidden) return;
+      list.hidden = true; box.classList.remove('is-open'); button.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', outside, true); document.removeEventListener('keydown', onKey, true);
+    }
+    function open() {
+      const options = [...select.options].filter(option => option.value); // '새 계획'은 휴대폰에서 쓸 일이 없어 뺀다
+      list.innerHTML = options.length ? options.map(option => `<button type="button" class="ssp-pick-item" role="option" data-value="${escape(option.value)}" aria-selected="${option.selected}">`
+        + `<b>${escape(option.dataset.title || option.textContent)}</b>${option.dataset.meta ? `<small>${escape(option.dataset.meta)}</small>` : ''}</button>`).join('')
+        : '<p class="ssp-pick-empty">저장된 계획이 없습니다. 계획은 PC에서 만듭니다.</p>';
+      list.hidden = false; box.classList.add('is-open'); button.setAttribute('aria-expanded', 'true');
+      document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', onKey, true);
+    }
+    button.addEventListener('click', () => { if (list.hidden) open(); else close(); });
+    list.addEventListener('click', event => {
+      const item = event.target.closest('.ssp-pick-item');
+      if (!item) return;
+      close();
+      if (select.value === item.dataset.value) return;
+      select.value = item.dataset.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    function sync() {
+      const option = select.selectedOptions?.[0] || select.options[select.selectedIndex];
+      text.textContent = option ? (option.dataset.title || option.textContent) : '';
+      button.disabled = select.disabled;
+      if (select.disabled) close();
+    }
+    sync();
+    return { sync, close };
+  }
+  /* 계획 목록 한 줄: 제목 · 호기 · 작성일 (작성자 이름은 넣지 않음 — 열린 계획의 작성자는 상태 줄에 나온다) */
+  function planOption(item) {
+    const title = String(item.title || '').trim() || '제목 없음';
+    const meta = [item.unit && unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · '); // 막 저장한 계획(목록에 아직 없음)은 제목만
+    return `<option value="${escape(item.id)}" data-title="${escape(title)}" data-meta="${escape(meta)}">${escape([title, meta].filter(Boolean).join(' · '))}</option>`;
+  }
   const plotBottom = () => isPhone() ? 360 : 440;
 
   let controller = null;
@@ -218,6 +269,7 @@
     </div>`;
 
     const $ = name => panel.querySelector('[data-ssp-' + name + ']');
+    const picker = planPicker($('list'));
     const state = {
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
       current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: ''
@@ -271,6 +323,7 @@
       $('reload').disabled = busy || !state.current;
       $('new').disabled = busy;
       $('list').disabled = busy;
+      picker.sync();
       panel.toggleAttribute('aria-busy', busy);
     }
 
@@ -278,15 +331,11 @@
     function renderList() {
       const select = $('list');
       const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
-      for (const item of state.list) {
-        const parts = [item.title, unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
-        options.push(`<option value="${item.id}">${escape(parts)} (${escape(item.updatedByName)})</option>`);
-      }
-      if (state.current && !state.list.some(item => item.id === state.current.id)) {
-        options.push(`<option value="${state.current.id}">${escape(state.current.title)}</option>`);
-      }
+      for (const item of state.list) options.push(planOption(item));
+      if (state.current && !state.list.some(item => item.id === state.current.id)) options.push(planOption(state.current));
       select.innerHTML = options.join('');
       select.value = state.current ? String(state.current.id) : '';
+      picker.sync();
     }
     async function loadList() {
       if (!signedIn() || state.listRequest) { renderStatus(); return; }
@@ -1198,7 +1247,7 @@
       event.preventDefault(); event.returnValue = '';
     });
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
-    root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId,
+    root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId, planPicker, planOption,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.

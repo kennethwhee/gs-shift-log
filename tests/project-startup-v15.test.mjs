@@ -604,7 +604,8 @@ test('phones get a very compact, read-only startup/shutdown view', () => {
   assert.match(phone, /\.ssp-heading h3 \{ display: none; \}/, 'the 기동/정지 title is already in the menu');
   assert.match(phone, /\.ssp-meta \{ display: none !important; \}/, 'title, unit and date are already in the plan list and chart title');
   assert.match(read('efficiency/shutdown-plan.js'), /const nearDay = /, 'shutdown hour labels do not pile up next to a date label');
-  assert.match(phone, /-webkit-appearance: none; appearance: none; display: block; width: 100% !important; min-width: 0 !important;/, 'iPhone date boxes stay inside their cell');
+  assert.match(phone, /-webkit-appearance: none; appearance: none; display: flex; align-items: center; width: 100% !important; min-width: 0 !important;/, 'iPhone date boxes stay inside their cell, value centered (display:block puts it at the top on iPhone)');
+  assert.doesNotMatch(phone, /input\[type="datetime-local"\]\) \{[^}]*display: block/);
   assert.match(phone, /\.ssp-plan-select select \{[^}]*font-size: 16px !important;/, 'no iPhone zoom when picking a plan');
   assert.match(phone, /\.ssp-heating \{ display: none !important; \}/, 'the heating rule is in the chart legend');
   assert.match(phone, /:has\(textarea:placeholder-shown\) \{ display: none !important; \}/, 'empty memo boxes are hidden');
@@ -900,7 +901,34 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v25/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v23/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v26/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v24/);
   }
+});
+
+test('phones pick a plan from a compact list; plan labels have no author name', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const shutdown = read('efficiency/shutdown-plan.js');
+  const css = read('efficiency/startup-shutdown.css');
+  const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
+  // 목록 한 줄 = 제목 · 호기 · 작성일 (이름 없음)
+  for (const source of [view, shutdown]) {
+    assert.doesNotMatch(source, /\(\$\{escape\(item\.updatedByName\)\}\)<\/option>/, 'no (작성자) in the plan list');
+    assert.match(source, /picker\.sync\(\);\s*\}/, 'the compact list follows the select');
+  }
+  assert.match(view, /function planOption\(item\) \{[\s\S]*?data-title="\$\{escape\(title\)\}" data-meta="\$\{escape\(meta\)\}"/);
+  assert.match(view, /const picker = planPicker\(\$\('list'\)\);/);
+  assert.match(shutdown, /const picker = shared\.planPicker \? shared\.planPicker\(\$\('list'\)\)/);
+  assert.match(view, /shared = Object\.freeze\(\{[^}]*planPicker, planOption,/);
+  // 고르면 원래 select의 change를 그대로 일으킨다(저장 안 한 내용 확인 등 같은 동작)
+  assert.match(view, /select\.value = item\.dataset\.value;\s*select\.dispatchEvent\(new Event\('change', \{ bubbles: true \}\)\);/);
+  assert.match(view, /filter\(option => option\.value\); \/\/ '새 계획'은 휴대폰에서 쓸 일이 없어 뺀다/);
+  // PC는 원래 select, 휴대폰은 작은 글씨 목록
+  assert.match(css, /^\.ssp-pick \{ display: none; \}/m);
+  assert.match(phone, /\.ssp \.ssp-planbar \.ssp-plan-select \{ display: none !important; \}/);
+  assert.match(phone, /\.ssp \.ssp-pick-button \{[^}]*font-size: 12px !important;/);
+  assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
+  assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
+  assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261217-v10/);
 });

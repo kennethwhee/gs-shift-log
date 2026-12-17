@@ -54,6 +54,7 @@
 .ssp-planbar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .ssp-plan-select { display: grid; gap: 3px; flex: 1 1 420px; max-width: 640px; color: #40516b; font-size: 13px; font-weight: 650; }
 .ssp-plan-select select { width: 100%; }
+.ssp-pick { display: none; } /* 휴대폰 전용 작은 글씨 계획 목록(아래 휴대폰 규칙에서 보임) */
 .ssp-plan-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .ssp-plan-buttons [data-ssp-save] { min-width: 88px; }
 .ssp-status { min-height: 24px; margin-top: 6px; color: var(--ssp-muted); font-size: 13px; }
@@ -373,7 +374,8 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input, select):not([type="checkbox"]) { height: 26px !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp button { min-height: 26px !important; padding: 1px 8px !important; border-radius: 4px !important; font-size: 12px !important; }
   /* iPhone 날짜 칸이 칸 밖으로 넘치지 않게 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; display: block; width: 100% !important; min-width: 0 !important; max-width: 100%; text-align: left; }
+  /* display는 flex(아이폰 기본과 같은 방식): block으로 두면 아이폰에서 날짜 글자가 칸 위쪽에 붙는다(WebKit 버그 139848) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; display: flex; align-items: center; width: 100% !important; min-width: 0 !important; max-width: 100%; text-align: left; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: left; margin: 0; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"])::-webkit-calendar-picker-indicator { display: none; }
   /* 보기 전용: '예: …' 안내 글자를 값으로 오해하지 않게 */
@@ -395,6 +397,25 @@
   /* 계획 목록은 16px: 아이폰은 이보다 작은 글자 칸을 누르면 화면을 확대한다 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-plan-select select { height: 30px !important; min-height: 30px !important; font-size: 16px !important; font-weight: 600; text-overflow: ellipsis; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-buttons { flex: none; gap: 4px; }
+  /* 계획 고르기(SSP_PICK_V1): 아이폰 기본 선택 창(큰 글씨) 대신 작은 글씨 목록. 원래 select는 값만 들고 숨김 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-planbar .ssp-plan-select { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick { position: relative; display: block; flex: 1 1 auto; min-width: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick.is-open { z-index: 40; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-button { position: relative; display: flex; align-items: center; width: 100%; height: 30px; min-height: 30px !important; padding: 0 24px 0 8px !important; border: 1px solid #cbd5e1; border-radius: 4px !important; background: #fff; box-shadow: none; color: #1e293b; font-size: 12px !important; font-weight: 650; line-height: 1.2; text-align: left; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-button::after { content: ""; position: absolute; top: 50%; right: 10px; width: 5px; height: 5px; border-right: 1.5px solid #64748b; border-bottom: 1.5px solid #64748b; transform: translateY(-70%) rotate(45deg); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick.is-open .ssp-pick-button { border-color: #93b4f5; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick.is-open .ssp-pick-button::after { transform: translateY(-25%) rotate(-135deg); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-button:disabled { opacity: .6; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-list { position: absolute; top: calc(100% + 3px); left: 0; width: calc(100% + 34px); max-height: min(60vh, 340px); overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 3px; border: 1px solid #d5dce6; border-radius: 6px; background: #fff; box-shadow: 0 10px 24px rgba(15, 23, 42, .18); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-list[hidden] { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item { position: relative; display: block; width: 100%; min-height: 0 !important; padding: 5px 8px 5px 22px !important; border: 0; border-radius: 4px !important; background: transparent; box-shadow: none; color: #1e293b; font-size: 12px !important; text-align: left; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item + .ssp-pick-item { margin-top: 1px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item b { display: block; font-size: 12px; font-weight: 650; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item small { display: block; margin-top: 1px; color: #64748b; font-size: 10.5px; font-weight: 500; line-height: 1.3; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item[aria-selected="true"] { background: #eef4ff; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-item[aria-selected="true"]::before { content: "✓"; position: absolute; top: 5px; left: 7px; color: #2563eb; font-size: 11px; font-weight: 800; line-height: 1.35; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-pick-empty { margin: 0; padding: 6px 8px; color: #64748b; font-size: 11px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-reload], [data-ssd-reload]) { width: 30px; min-width: 30px; height: 30px; padding: 0 !important; font-size: 0 !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-reload], [data-ssd-reload])::before { content: "↻"; font-size: 17px; line-height: 1; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta { display: none !important; }
@@ -418,8 +439,8 @@
   /* 그래프: 글씨가 읽히는 크기로 두고 옆으로 밀어서 본다(세로는 휴대폰에서 낮게 그림) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 4px; padding: 4px 2px 0; border-radius: 6px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart svg { width: 700px !important; max-width: none !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption { position: sticky; left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 0 6px; padding: 0 4px; font-size: 12.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption span { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption { position: sticky; left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 0 6px; padding: 0 4px; font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption span { font-size: 10px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend { position: sticky; left: 0; justify-content: flex-start; gap: 1px 8px; margin: 1px 0 0; padding: 0 4px; font-size: 10px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend i { width: 10px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend .ssp-legend-rate { padding: 0 4px; }
