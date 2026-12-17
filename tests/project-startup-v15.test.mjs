@@ -509,10 +509,9 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.match(view, /class="ssp-zone"/);
   assert.match(view, /class="ssp-sand-arrow"/);
   assert.match(view, /class="ssp-sand-edge"/, 'dotted vertical lines mark where the sand arrows start and end');
-  assert.match(view, /const extras = forPrint &&/, 'yellow notes and the overview appear only on the printout');
-  assert.match(view, /class="ssp-note-box"/);
-  assert.match(view, /<strong>※ 개요<\/strong>/);
-  assert.match(view, /@page \{ size: A4 landscape;/);
+  assert.match(view, /function printHtml\(\)[\s\S]*?class="ssp ssp-report"[\s\S]*?<h2>※ 개요<\/h2>[\s\S]*?<h2>※ 참고 사항<\/h2>[\s\S]*?class="ssp-report-note"/, 'yellow notes and the overview appear only on the printout');
+  assert.match(view, /@page \{ size: A4 \$\{orientation\};/);
+  assert.match(view, /return reportDoc\(title, 'landscape', body\);/, 'the curve prints on A4 landscape');
   assert.match(view, /data-ssp-print/);
   assert.match(view, /data-ssp-meta="fuelSwitchHour"/);
   assert.match(view, /M\.heatingZone\(plan\)/, 'the 40℃/h shading comes from the 550 below/above rates');
@@ -591,7 +590,9 @@ test('today SMP shows on one line on phones', () => {
 test('the startup curve has a print preview that shows the A4 sheet without printing', () => {
   const view = read('efficiency/startup-shutdown.js');
   assert.match(view, /data-ssp-preview[^>]*>출력 미리보기<\/button>\s*<button type="button" class="ssp-primary" data-ssp-print/);
-  assert.match(view, /frame\.srcdoc = printHtml\(\)\.replace/, 'the preview uses the same page as printing');
+  assert.match(view, /const html = portrait \? sandPrintHtml\(\) : printHtml\(\);/);
+  assert.match(view, /frame\.srcdoc = html\.replace/, 'the preview uses the same page as printing');
+  assert.match(view, /else if \(event\.target\.closest\('\[data-preview-print\]'\)\) printDoc\(html\);/);
   assert.match(view, /event\.key === 'Escape'/);
   assert.match(read('efficiency/startup-shutdown.css'), /\[data-ssd-arrow-remove\], \[data-ssp-preview\]\) \{ display: none !important; \}/, 'hidden on phones');
 });
@@ -869,4 +870,37 @@ test('the startup screen has 보일러 점화 / 연료 전환 / Tie-in boxes and
   const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
   assert.match(phone, /\.ssp-milestones \{ grid-column: 1 \/ -1; display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
   assert.match(phone, /\.ssp-row-events input\.has-auto::placeholder \{ color: #b45309 !important; \}/, 'visible on phones too');
+});
+
+test('printouts are report-style: curve on one A4 landscape page, sand plan on A4 portrait', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const css = read('efficiency/startup-shutdown.css');
+  // 기동 커브 보고서: 제목 아래 굵은 선, 점화·연료 전환·Tie-in 시각 표, 범례 한 줄, 맨 아래 작성/출력 정보
+  assert.match(view, /class="ssp-report-head"[\s\S]*?\$\{markTable\}/);
+  assert.match(view, /const REPORT_MARKS = \[\['ignitionHour', '보일러 점화', 'ignition'\], \['fuelSwitchHour', '연료 전환', 'fuel'\], \['tieInHour', 'Tie-in', 'tiein'\]\];/);
+  assert.match(view, /class="ssp-report-legend"/);
+  assert.match(view, /function reportFoot\(\)[\s\S]*?GS Shift Log · 출력/);
+  assert.match(view, /if \(forPrint\) return svg;/, 'the printout draws its own title and legend above the chart');
+  // 출력에서는 같은 값이 이어지면 숫자를 한 번만(#1 Load 100 100 100 … 반복 없음)
+  assert.match(view, /const changed = !forPrint \|\| value !== previous; previous = value;/);
+  assert.match(view, /const changed = !forPrint \|\| over \|\| pointIndex === 0 \|\| value !== points\[pointIndex - 1\]\[2\];/);
+  // A4 가로 한 장: 넘치면 조금 줄인다(최소 80%)
+  assert.match(view, /const ONE_PAGE_H = 730;/);
+  assert.match(view, /report\.style\.zoom = String\(Math\.max\(0\.8, /);
+  assert.match(view, /frame\.onload = \(\) => \{\s*const win = frame\.contentWindow;\s*try \{ fitOnePage\(frame\.contentDocument\); \}/, 'printing fits the same way as the preview');
+  // 유동사 입고 계획: 요약 카드, 재고 Balance 표, 물량 계산, 메모 — A4 세로, 길면 표 머리글이 다음 장에도
+  assert.match(view, /data-ssp-sand-preview[^>]*>출력 미리보기<\/button><button type="button" class="ssp-primary" data-ssp-sand-print/);
+  assert.match(view, /button\.hasAttribute\('data-ssp-sand-print'\)[\s\S]*?printDoc\(sandPrintHtml\(\)\)[\s\S]*?button\.hasAttribute\('data-ssp-sand-preview'\)[\s\S]*?openPreview\('sand'\)/);
+  assert.match(view, /return reportDoc\(`#\$\{unitNo\(plan\.unit\)\}호기 유동사 입고 계획`, 'portrait', body\);/);
+  for (const label of ['기초 재고', '입고 합계', '사용(투입) 합계', '최종 재고', '입고 완료']) assert.ok(view.includes(`'${label}'`), label);
+  assert.match(view, /class="ssp-report-table ssp-report-balance"/);
+  assert.match(view, /class="ssp-report-memos"/);
+  assert.match(css, /\.ssp-report-table thead \{ display: table-header-group; \}/);
+  assert.match(css, /\.ssp\.ssp-report \{ width: 1060px;[^}]*'Malgun Gothic'/, 'Windows PCs print with Malgun Gothic when Pretendard is not installed');
+  assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
+  assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v25/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v23/);
+  }
 });
