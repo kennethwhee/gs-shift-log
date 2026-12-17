@@ -7,8 +7,9 @@
     settings: '/api/cofiring-calculation-settings'
   });
   const FUELS = [['coal', 'Coal'], ['bio', 'Bio'], ['organic', '유기성'], ['manure', '축분']];
-  const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyCofiringMonitorTab', 'efficiencySmpDispatchTab',
-    'efficiencySolidFuelTab', 'efficiencyAuxiliaryMaterialsTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab'];
+  // 휴대폰 메뉴 보이는 순서(4칸 × 2줄, MOBILE_MENU_COMPACT_V2)
+  const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyAuxiliaryMaterialsTab', 'efficiencySmpDispatchTab', 'efficiencyCofiringMonitorTab',
+    'efficiencySolidFuelTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab', 'efficiencyStartupShutdownTab'];
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
     char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -245,7 +246,7 @@
       if (!mobile.matches || !['ArrowRight','ArrowLeft','ArrowUp','ArrowDown','Home','End'].includes(event.key)) return;
       const buttons = MENU_IDS.map(id => document.getElementById(id));
       const index = buttons.indexOf(event.target); if (index < 0) return;
-      const steps = {ArrowRight:1, ArrowLeft:-1, ArrowDown:3, ArrowUp:-3};
+      const steps = {ArrowRight:1, ArrowLeft:-1, ArrowDown:4, ArrowUp:-4};
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (index + steps[event.key] + buttons.length) % buttons.length;
       event.preventDefault(); buttons[next].click(); buttons[next].focus();
     });

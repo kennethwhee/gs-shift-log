@@ -23,7 +23,7 @@
   if (!start()) root.addEventListener('gs-startup-shutdown-ready', start, { once: true });
 
   function build(shared, pane) {
-    const { escape, timeLabel, todayKst, unitLabel, unitNo } = shared;
+    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell } = shared;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -56,7 +56,13 @@
           <div><label class="ssp-check"><input type="checkbox" data-ssd-labels checked>그래프 값 표시</label></div>
         </div>
         <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssd-grid></table></div>
-        <label class="ssp-notes ssd-notes">참고 사항<textarea data-ssd-meta="notes" rows="4" maxlength="4000" placeholder="예: 각 Boiler 정지 Interval 시간에 따라 #2호기 적용"></textarea></label>
+        <div class="ssp-bottom">
+          ${arrowSection('ssd')}
+          <div class="ssp-extra-inputs">
+            <label class="ssp-notes ssd-notes">개요 <small>한 줄에 하나씩 적으세요</small><textarea data-ssd-meta="overview" rows="4" maxlength="2000" placeholder="예: 정비일정 : 2026.05.02 ~ 2026.05.20&#10;#1·2호기 동시 정지, Bed Ash 배출 후 냉각"></textarea></label>
+            <label class="ssp-notes ssd-notes">참고 사항<textarea data-ssd-meta="notes" rows="4" maxlength="4000" placeholder="예: 각 Boiler 정지 Interval 시간에 따라 #2호기 적용"></textarea></label>
+          </div>
+        </div>
       </section>
       <section data-ssd-subpane="bedash" hidden>
         <div class="ssp-sand-layout">
@@ -342,16 +348,20 @@
           <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
           <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${hour}hr ${escape(text)}</title></text>`;
       }).join('');
+      // 그래프 화살표(직접 입력): 시작 hr ~ 끝 hr 사이 <--- 내용 --->
+      const xHour = hour => X0 + step * (hour - plan.hourFrom + 0.5);
+      const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow' });
       const H = Y1 + 56 + levels.length * 26 + 10;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
       $('chart').innerHTML = `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}</div>
         <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 정지 커브">
+          ${arrowMarkers('ssd-arrow')}
           <text x="4" y="14" class="ssp-axis-title-left" style="text-anchor:start">Temp(℃) / ton</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${events}${lines}
+          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}
         </svg>`;
     }
 
@@ -438,16 +448,25 @@
       state.message = ''; renderStatus();
     }
 
-    function renderAll() { renderList(); renderMeta(); renderGrid(); renderChart(); renderBedAsh(); renderSurge(); renderStatus(); }
+    function renderArrows() { $('arrows').innerHTML = arrowTable(state.plan.arrows, 'ssd'); }
+    function updateArrowCell(input) {
+      const key = input.dataset.ssdArrowField, ok = readArrowCell(state.plan, input, key);
+      markInvalid(`arrow:${key}:${input.dataset.index}`, input, !ok);
+      if (!ok) { setMessage(`화살표 hour는 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 숫자로 적어 주세요.`, 'error'); return; }
+      state.message = ''; renderChart(); renderStatus();
+    }
+    function renderAll() { renderList(); renderMeta(); renderGrid(); renderArrows(); renderChart(); renderBedAsh(); renderSurge(); renderStatus(); }
 
     /* ---------------- 이벤트 ---------------- */
     pane.addEventListener('input', event => {
       const input = event.target;
       if (input.matches('[data-ssd-meta="title"]')) { state.plan.title = input.value; state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssd-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderStatus(); }
+      else if (input.matches('[data-ssd-meta="overview"]')) { state.plan.overview = input.value.slice(0, 2000); state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssd-cell]')) updateCurveCell(input);
       else if (input.matches('[data-ssd-ash]')) updateAshCell(input, false);
       else if (input.matches('[data-ssd-surge]')) updateSurge(input, false);
+      else if (input.matches('[data-ssd-arrow-field]')) updateArrowCell(input);
     });
     pane.addEventListener('change', event => {
       const input = event.target;
@@ -487,6 +506,13 @@
         renderBedAsh(); renderStatus();
         const last = state.plan.bedAsh.rows.length - 1;
         pane.querySelector(`[data-ssd-ash="${state.plan.bedAsh.rows[last].date ? 'materialBin' : 'date'}"][data-index="${last}"]`)?.focus();
+      } else if (button.hasAttribute('data-ssd-arrow-add')) {
+        if (state.plan.arrows.length >= M.LIMITS.arrows) { setMessage(`그래프 화살표는 최대 ${M.LIMITS.arrows}개입니다.`, 'error'); return; }
+        state.plan.arrows.push({ from: null, to: null, text: '' }); renderArrows(); renderStatus();
+        pane.querySelector(`[data-ssd-arrow-field="from"][data-index="${state.plan.arrows.length - 1}"]`)?.focus();
+      } else if (button.dataset.ssdArrowRemove !== undefined) {
+        state.plan.arrows.splice(Number(button.dataset.ssdArrowRemove), 1); clearInvalid(key => key.startsWith('arrow:'));
+        renderArrows(); renderChart(); renderStatus();
       } else if (button.dataset.ssdBedashRemove !== undefined) {
         state.plan.bedAsh.rows.splice(Number(button.dataset.ssdBedashRemove), 1);
         renderBedAsh(); renderStatus();

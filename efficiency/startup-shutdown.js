@@ -20,6 +20,47 @@
     return Number.isFinite(time.getTime()) ? time.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   };
   const MEMO_PLACEHOLDERS = { special: '예: Bio 하역 지연 가능', issue: '예: #2 Sand Silo 레벨계 이상', handover: '예: 야간조 신사 차량 2대 추가 입고 예정', drivers: '예: 김기사 (신사 운송, 12가3456) 010-1234-5678 / 오전만 가능' };
+  /* 그래프 화살표(직접 입력, 기동·정지 공통). prefix: 'ssp'(기동) / 'ssd'(정지) */
+  const arrowTable = (rows, prefix) => `<caption class="ssp-sr-only">그래프 화살표</caption>
+        <thead><tr><th scope="col">시작 <small>hr</small></th><th scope="col">끝 <small>hr</small></th><th scope="col">내용</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${rows.map((row, index) => `<tr>
+          <td><input type="text" inputmode="decimal" data-${prefix}-arrow-field="from" data-index="${index}" value="${finite(row.from) ? String(row.from) : ''}" placeholder="예: 0" aria-label="${index + 1}번 화살표 시작 hour"></td>
+          <td><input type="text" inputmode="decimal" data-${prefix}-arrow-field="to" data-index="${index}" value="${finite(row.to) ? String(row.to) : ''}" placeholder="예: 9" aria-label="${index + 1}번 화살표 끝 hour"></td>
+          <td><input type="text" maxlength="${M.LIMITS.arrowChars}" data-${prefix}-arrow-field="text" data-index="${index}" value="${escape(row.text || '')}" placeholder="${prefix === 'ssd' ? '예: Bed Ash 배출' : '예: 연료 전환 전 Bed 형성'}" aria-label="${index + 1}번 화살표 내용"></td>
+          <td class="ssp-row-action"><button type="button" data-${prefix}-arrow-remove="${index}" aria-label="${index + 1}번 화살표 삭제" title="삭제">×</button></td></tr>`).join('') ||
+          '<tr><td colspan="4" class="ssp-empty-row">그래프에 표시할 구간이 있으면 화살표를 추가하세요.</td></tr>'}</tbody>`;
+  const arrowSection = prefix => `<section class="ssp-arrows" aria-label="그래프 화살표">
+            <div class="ssp-section-heading"><h4>그래프 화살표 <small>시작·끝 hour와 내용을 적으면 그래프에 &lt;--- 내용 ---&gt; 로 그려집니다</small></h4>
+              <button type="button" data-${prefix}-arrow-add>화살표 추가</button></div>
+            <div class="ssp-grid-scroll"><table class="ssp-reuse ssp-arrow-table" data-${prefix}-arrows></table></div>
+          </section>`;
+  const arrowMarkers = id => `<defs><marker id="${id}-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475467"/></marker>
+            <marker id="${id}-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#475467"/></marker></defs>`;
+  /* 화살표들을 위에서부터 한 줄씩 쌓아 그린다. 양 끝에는 위아래 수직 점선(같은 자리는 한 번만). */
+  function arrowSvg(marks, { plan, xHour, Y0, Y1, id }) {
+    const edges = new Set();
+    let level = 0;
+    const arrows = marks.map(mark => {
+      const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
+      if (to <= from) return '';
+      const left = xHour(from), right = xHour(to), y = Y0 + 46 + (level++) * 30;
+      edges.add(left.toFixed(1)); edges.add(right.toFixed(1));
+      return `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#${id}-start)" marker-end="url(#${id}-end)"/>
+          ${mark.text ? `<text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label">${escape(mark.text)}</text>` : ''}`;
+    }).join('');
+    return [...edges].map(px => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge"/>`).join('') + arrows;
+  }
+  /* 화살표 칸 입력: 맞으면 plan.arrows를 고치고 true, 틀리면 false */
+  function readArrowCell(plan, input, key) {
+    const row = plan.arrows[Number(input.dataset.index)];
+    if (!row) return true;
+    if (key === 'text') { row.text = input.value.slice(0, M.LIMITS.arrowChars); return true; }
+    const value = M.parseNumber(input.value);
+    if (Number.isNaN(value) || (value !== null && (value < M.LIMITS.hourMin || value > M.LIMITS.hourMax))) return false;
+    row[key] = value === null ? null : Math.round(value * 100) / 100;
+    return true;
+  }
+
   let controller = null;
   root.GSStartupShutdown = {
     selectView: view => controller?.selectView(view),
@@ -78,9 +119,12 @@
           </div>
           <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
           <p class="ssp-rate-note" data-ssp-rate-note></p>
+          <div class="ssp-bottom">
+          ${arrowSection('ssp')}
           <div class="ssp-extra-inputs">
             <label class="ssp-notes">개요 <small>한 줄에 하나씩, 인쇄하면 번호가 붙습니다</small><textarea data-ssp-meta="overview" rows="4" maxlength="2000" placeholder="정비일정 : 2026.12.12 ~ 2026.12.16&#10;#2 Steam Blowing 실시(BLR Load 60%, Main Steam Pr. 80barg)&#10;저압·고압 수용가 공급 : 고압보조보일러 기동"></textarea></label>
             <label class="ssp-notes">참고 사항 <small>빈 줄로 나누면 노란 상자가 여러 개 생깁니다</small><textarea data-ssp-meta="notes" rows="4" maxlength="4000" placeholder="예: 1. NRV 후단 Drain Manual Valve Open 상태 확인&#10;2. Limestone 투입 이상 유무 사전 확인 요망&#10;&#10;※ 참고사항(연료전환 전 유동사 250톤 이상 필요)"></textarea></label>
+          </div>
           </div>
         </section>
         <section data-ssp-subpane="sand" hidden>
@@ -343,6 +387,7 @@
       }
       else if (input.matches('[data-ssp-sand-field]')) updateSandCell(input);
       else if (input.matches('[data-ssp-reuse-field]')) updateReuseCell(input);
+      else if (input.matches('[data-ssp-arrow-field]')) updateArrowCell(input);
       else if (input.matches('[data-ssp-memo]')) { state.plan.sand.memo[input.dataset.sspMemo] = input.value.slice(0, M.LIMITS.memoChars); state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssp-opening]')) {
         const value = M.parseNumber(input.value);
@@ -459,16 +504,12 @@
       })() : '';
       // 유동사 투입량 화살표(유동사 입고 계획의 '사용' 합계)
       // 화살표 양 끝에는 위에서 아래까지 수직 점선을 그어 어디서 어디까지인지 보이게 한다(같은 자리는 한 번만).
-      const sandEdges = new Set();
-      const sandArrows = $('sand-marks').checked ? M.sandMarks(plan).map((mark, level) => {
-        const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
-        if (to <= from) return '';
-        const left = xHour(from), right = xHour(to), y = Y0 + 46 + level * 30;
-        sandEdges.add(left.toFixed(1)); sandEdges.add(right.toFixed(1));
-        return `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#ssp-arrow-start)" marker-end="url(#ssp-arrow-end)"/>
-          <text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label">${escape(mark.label)}: ${escape(M.format(mark.tons, 1))}톤</text>`;
-      }).join('') : '';
-      const sandMarks = [...sandEdges].map(px => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge"/>`).join('') + sandArrows;
+      // 그 아래에는 '그래프 화살표'에 직접 적은 내용(시작 hr ~ 끝 hr)을 같은 모양으로 이어서 그린다.
+      const arrowMarks = [
+        ...($('sand-marks').checked ? M.sandMarks(plan).map(mark => ({ ...mark, text: `${mark.label}: ${M.format(mark.tons, 1)}톤` })) : []),
+        ...M.customArrows(plan)
+      ];
+      const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow' });
       const marker = (shape, cx, cy, color) => {
         if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
         if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
@@ -536,8 +577,7 @@
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h</span></div>
         <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브">
-          <defs><marker id="ssp-arrow-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475467"/></marker>
-            <marker id="ssp-arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#475467"/></marker></defs>
+          ${arrowMarkers('ssp-arrow')}
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
@@ -579,7 +619,7 @@
       document.body.appendChild(frame);
     }
 
-    function renderCurve() { renderMeta(); renderGrid(); renderChart(); renderStatus(); }
+    function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderChart(); renderStatus(); }
 
 
     /* ---------------- 유동사 입고 계획 ---------------- */
@@ -670,6 +710,16 @@
       if (state.plan.sand.rows.length >= M.LIMITS.sandRows) { setMessage(`유동사 표는 최대 ${M.LIMITS.sandRows}행입니다.`, 'error'); return false; }
       state.plan.sand.rows.push({ ...M.nextSandTime(state.plan), in: null, use: null, note: '', done: false, ...values });
       return true;
+    }
+    /* 그래프 화살표(직접 입력): 시작 hr, 끝 hr, 내용 */
+    function renderArrows() {
+      $('arrows').innerHTML = arrowTable(state.plan.arrows || (state.plan.arrows = []), 'ssp');
+    }
+    function updateArrowCell(input) {
+      const key = input.dataset.sspArrowField, ok = readArrowCell(state.plan, input, key);
+      markInvalid(`arrow:${key}:${input.dataset.index}`, input, !ok);
+      if (!ok) { setMessage(`화살표 hour는 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 숫자로 적어 주세요.`, 'error'); return; }
+      state.message = ''; renderChart(); renderStatus();
     }
     function renderReuse() {
       const totals = M.reuseTotals(state.plan.sand.reuse);
@@ -811,6 +861,14 @@
         const index = Number(button.dataset.sspSandRemove);
         state.plan.sand.rows.splice(index, 1); clearInvalid(key => key.startsWith('sand:')); state.pending.clear();
         renderSand(); renderStatus();
+      } else if (button.hasAttribute('data-ssp-arrow-add')) {
+        const rows = state.plan.arrows || (state.plan.arrows = []);
+        if (rows.length >= M.LIMITS.arrows) { setMessage(`그래프 화살표는 최대 ${M.LIMITS.arrows}개입니다.`, 'error'); return; }
+        rows.push({ from: null, to: null, text: '' }); renderArrows(); renderStatus();
+        panel.querySelector(`[data-ssp-arrow-field="from"][data-index="${rows.length - 1}"]`)?.focus();
+      } else if (button.dataset.sspArrowRemove !== undefined) {
+        state.plan.arrows.splice(Number(button.dataset.sspArrowRemove), 1); clearInvalid(key => key.startsWith('arrow:'));
+        renderArrows(); renderChart(); renderStatus();
       } else if (button.hasAttribute('data-ssp-reuse-add')) {
         if (state.plan.sand.reuse.length >= M.LIMITS.reuseRows) { setMessage(`물량 계산은 최대 ${M.LIMITS.reuseRows}행입니다.`, 'error'); return; }
         state.plan.sand.reuse.push({ label: '', count: null, unitTon: null }); renderReuse(); renderStatus();
@@ -845,7 +903,8 @@
       event.preventDefault(); event.returnValue = '';
     });
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
-    root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId });
+    root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId,
+      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell });
     root.dispatchEvent(new CustomEvent('gs-startup-shutdown-ready'));
     root.GSStartupShutdown.printHtml = printHtml; // 인쇄 화면 확인용
     controller = {

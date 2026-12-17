@@ -24,12 +24,18 @@ html.main-floating-notification-mobile-client body #mainNotificationRail.main-fl
 #smpTodayMainAlertGain { color: #087566; font-weight: 750; }
 .smp-today-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 900px) { #statusView .smp-today-summary { gap: 8px 16px; } .smp-today-metrics { gap: 16px; } }
+/* SMP_TODAY_COMPACT_V1: 휴대폰에서는 한 줄로 — [금일 SMP·날짜] [최대] [최소] [가중평균] [감발 검토] */
 @media (max-width: 600px) {
-  #statusView .smp-today-summary { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 7px; margin-top: 12px; padding-top: 11px; }
-  .smp-today-heading { gap: 7px; } .smp-today-symbol { display: none; }
-  .smp-today-metrics { grid-column: 1 / -1; grid-row: 2; gap: 5px 12px; justify-content: space-between; }
-  .smp-today-metrics > span { gap: 5px; font-size: 12px; } .smp-today-metrics strong { font-size: 16px; }
-  .smp-today-metrics small { flex-basis: 100%; text-align: right; }
-  #smpTodaySummary .smp-today-review { grid-column: 2; grid-row: 1; min-height: 40px; }
-  .smp-today-state { grid-column: 1 / -1; }
+  #statusView .smp-today-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; margin-top: 10px; padding-top: 9px; }
+  #statusView .smp-today-heading { display: grid; gap: 1px; justify-items: start; }
+  #statusView .smp-today-heading strong { font-size: 13px; line-height: 1.2; }
+  #statusView .smp-today-symbol { display: none; }
+  #statusView #smpTodayDate { font-size: 10.5px; line-height: 1.2; }
+  #statusView #smpTodayDate::after { content: " · 원/kWh"; }
+  #statusView .smp-today-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; min-width: 0; }
+  #statusView .smp-today-metrics > span { display: grid; justify-items: center; gap: 0; font-size: 10.5px; line-height: 1.25; }
+  #statusView .smp-today-metrics strong { font-size: 13px; line-height: 1.2; letter-spacing: -.02em; }
+  #statusView .smp-today-metrics small { display: none; }
+  #statusView #smpTodaySummary .smp-today-review { grid-column: 3; grid-row: 1; min-height: 32px; padding: 4px 6px; font-size: 12.5px; }
+  #statusView .smp-today-state { grid-column: 1 / -1; font-size: 11px; }
 }

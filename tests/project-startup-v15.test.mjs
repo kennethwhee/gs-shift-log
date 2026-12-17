@@ -223,7 +223,7 @@ test('model axes follow the Excel template and widen for larger values', () => {
   assert.equal(M.same(a, b), false);
 });
 
-test('efficiency menu shows the PC-only startup/shutdown view and loads its files', () => {
+test('efficiency menu shows the startup/shutdown view and loads its files', () => {
   const html = read('index.html');
   const script = read('script.js');
   assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?data-efficiency-tab="startup-shutdown"/);
@@ -234,7 +234,10 @@ test('efficiency menu shows the PC-only startup/shutdown view and loads its file
   assert.match(html, /\/efficiency\/startup-shutdown\.css/);
   assert.match(script, /"startup-shutdown",/);
   assert.match(script, /window\.GSStartupShutdown\?\.selectView\(selectedView\);/);
-  assert.match(read('efficiency/startup-shutdown.css'), /max-width: 768px\)[^}]*#efficiencyStartupShutdownTab \{ display: none !important; \}/);
+  // 휴대폰에서도 메뉴에 보이고(보기 전용), 저장 버튼은 숨긴다.
+  const css = read('efficiency/startup-shutdown.css');
+  assert.doesNotMatch(css, /#efficiencyStartupShutdownTab \{ display: none !important; \}/);
+  assert.match(css, /max-width: 768px\)[\s\S]*\[data-ssp-save\][\s\S]*display: none !important;/);
   const view_ = read('efficiency/startup-shutdown.js');
   assert.match(view_, /'X-ShiftLog-Client': 'desktop'/);
   assert.match(view_, /data-ssp-sub="curve"[\s\S]*data-ssp-sub="sand"/);
@@ -249,7 +252,7 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
   assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, 440\)/, 'the plot area is about 410px tall');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v12/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v\d+/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -293,7 +296,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v12/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v\d+/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -361,7 +364,7 @@ test('shutdown plans are saved, listed and updated separately from startup plans
   const created = await call(db, { method: 'POST', body: { kind: 'shutdown', plan: shutdownSample(), requestId: rid() } });
   assert.equal(created.status, 201);
   assert.equal(created.payload.item.kind, 'shutdown');
-  assert.deepEqual(created.payload.item.plan, shutdownSample());
+  assert.deepEqual(created.payload.item.plan, { ...shutdownSample(), overview: '', arrows: [] });
   assert.equal((await call(db, { query: '?kind=shutdown' })).payload.items.length, 1);
   assert.equal((await call(db, { query: '?kind=startup' })).payload.items.length, 0);
   const id = created.payload.item.id;
@@ -427,7 +430,7 @@ test('the shutdown tab works like startup: base time, hour range, hour grid and 
   const html = read('index.html');
   const view = read('efficiency/shutdown-plan.js');
   const startup = read('efficiency/startup-shutdown.js');
-  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v4'), 'shutdown loads after the startup screen');
+  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v='), 'shutdown loads after the startup screen');
   assert.match(startup, /<section data-ssp-pane="shutdown" data-ssd-root hidden><\/section>/);
   assert.match(startup, /input\.closest\('\[data-ssd-root\]'\)/, 'startup keyboard/paste handlers skip the shutdown tab');
   assert.match(view, /data-ssd-meta="baseTime"[\s\S]*data-ssd-meta="hourFrom"[\s\S]*data-ssd-meta="hourTo"/);
@@ -513,4 +516,73 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.match(view, /data-ssp-meta="fuelSwitchHour"/);
   assert.match(view, /M\.heatingZone\(plan\)/, 'the 40℃/h shading comes from the 550 below/above rates');
   assert.doesNotMatch(view, /data-ssp-zone/, 'no separate zone table');
+});
+
+test('mobile app shows the startup/shutdown menu in the 4 x 2 efficiency menu', () => {
+  const html = read('mobile-app/index.html');
+  const runtime = read('mobile-app/mobile-runtime-v14.js');
+  assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?data-efficiency-tab="startup-shutdown"/);
+  assert.match(html, /id="efficiencyStartupShutdownView"\s+data-efficiency-view="startup-shutdown"/);
+  const model = html.indexOf('/efficiency/startup-plan-model.js'), view = html.indexOf('/efficiency/startup-shutdown.js');
+  assert.ok(model > 0 && view > model, 'model loads before the view');
+  assert.match(runtime, /"smp-dispatch","startup-shutdown"\]\);const normalizedView/);
+  assert.match(runtime, /window\.GSStartupShutdown\?\.selectView\(selectedView\)\}/);
+  assert.match(read('maintenance/efficiency-mobile-menu-v1.css'), /:not\(#efficiencyStartupShutdownTab\)/);
+  const menu = read('efficiency/mobile-menu-compact.css');
+  assert.match(menu, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(menu, /#efficiencyStartupShutdownTab \{ order: 8 !important; \}/);
+});
+
+test('graph arrows typed on the PC are saved and drawn between their hours', () => {
+  const plan = samplePlan();
+  const saved = normalizePlan({ ...plan, arrows: [{ from: 0, to: 9, text: ' 연료 전환 전 Bed 형성 ' }, { from: 14.5, to: null, text: '' }] });
+  assert.deepEqual(saved.arrows, [{ from: 0, to: 9, text: '연료 전환 전 Bed 형성' }, { from: 14.5, to: null, text: '' }]);
+  assert.deepEqual(normalizePlan(plan).arrows, [], 'older plans have no arrows');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 500, text: 'x' }] }), null, 'hour out of range');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, text: 'x'.repeat(61) }] }).arrows[0].text.length, 60, 'text is cut at 60 characters');
+  assert.equal(normalizePlan({ ...plan, arrows: Array.from({ length: 13 }, () => ({ from: 0, to: 1, text: '' })) }), null, 'at most 12 arrows');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, color: 'red' }] }), null, 'unknown fields');
+  const M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(M.customArrows({ arrows: [{ from: 9, to: 0, text: ' a ' }, { from: 1, to: 1, text: 'same hour' }, { from: null, to: 2, text: 'blank' }] })),
+    [{ from: 0, to: 9, text: 'a' }]);
+  const base = M.newPlan('unit2', '2026-12-17');
+  assert.deepEqual(plain(base.arrows), []);
+  assert.equal(M.same(base, { ...base, arrows: [{ from: 0, to: 9, text: 'a' }] }), false, 'adding an arrow is an unsaved change');
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /\.\.\.M\.customArrows\(plan\)/, 'typed arrows are drawn after the sand arrows');
+  assert.match(view, /data-ssp-arrow-add/);
+});
+
+test('shutdown plans keep graph arrows too and draw them on the shutdown curve', () => {
+  const plan = shutdownSample();
+  assert.deepEqual(normalizeShutdownPlan(plan).arrows, [], 'older shutdown plans have no arrows');
+  assert.deepEqual(normalizeShutdownPlan({ ...plan, arrows: [{ from: -2, to: 6, text: 'Bed Ash 배출' }] }).arrows, [{ from: -2, to: 6, text: 'Bed Ash 배출' }]);
+  assert.equal(normalizeShutdownPlan({ ...plan, arrows: [{ from: -2, to: 999 }] }), null);
+  const M = loadModel();
+  const base = M.newShutdownPlan('unit1', '2026-12-17');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.shutdownWithDefaults({ ...base, arrows: undefined }).arrows)), []);
+  assert.equal(M.sameShutdown(base, { ...base, arrows: [{ from: 0, to: 4, text: 'a' }] }), false, 'adding an arrow is an unsaved change');
+  const view = read('efficiency/shutdown-plan.js');
+  assert.match(view, /arrowSvg\(M\.customArrows\(plan\)/);
+  assert.match(view, /\$\{arrowSection\('ssd'\)\}[\s\S]*data-ssd-meta="notes"/, 'arrows sit beside the notes');
+  assert.match(read('efficiency/startup-shutdown.js'), /\$\{arrowSection\('ssp'\)\}\s*<div class="ssp-extra-inputs">/, 'startup: arrows beside 개요 and 참고 사항');
+});
+
+test('shutdown plans have an overview next to the graph arrows', () => {
+  const plan = shutdownSample();
+  assert.equal(normalizeShutdownPlan(plan).overview, '', 'older shutdown plans get an empty overview');
+  assert.equal(normalizeShutdownPlan({ ...plan, overview: ' 정비일정 : 2026.05.02 ~ 05.20 ' }).overview, '정비일정 : 2026.05.02 ~ 05.20');
+  assert.equal(normalizeShutdownPlan({ ...plan, overview: 3 }), null);
+  const M = loadModel();
+  const base = M.newShutdownPlan('unit1', '2026-12-17');
+  assert.equal(M.sameShutdown(base, { ...base, overview: '정비일정' }), false);
+  assert.match(read('efficiency/shutdown-plan.js'), /data-ssd-meta="overview"[\s\S]*data-ssd-meta="notes"/, '개요 above 참고 사항');
+});
+
+test('today SMP shows on one line on phones', () => {
+  const css = read('efficiency/smp-today.css');
+  assert.match(css, /max-width: 600px\)[\s\S]*\.smp-today-summary \{ display: grid; grid-template-columns: auto minmax\(0, 1fr\) auto;/);
+  assert.match(css, /#smpTodaySummary \.smp-today-review \{ grid-column: 3; grid-row: 1;/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /smp-today\.css\?v=20261217-v9/);
 });

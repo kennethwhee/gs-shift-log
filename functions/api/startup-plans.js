@@ -20,6 +20,7 @@ const SERIES = ['output', 'temp', 'load1', 'load2'];
 const MAX_BODY_BYTES = 131072;
 const MAX_PLAN_BYTES = 98304;
 const HOUR_MIN = -48;
+const MAX_ARROWS = 12; // 그래프 화살표(직접 입력) 최대 개수
 const HOUR_MAX = 168;
 const MAX_HOURS = 120;
 const MAX_SAND_ROWS = 240;
@@ -67,10 +68,28 @@ function hourMap(input, hourFrom, hourTo, check) {
   return output;
 }
 
+/* 그래프 화살표(직접 입력, 기동·정지 공통): 시작 hr ~ 끝 hr 사이에 <--- 내용 ---> 를 그린다.
+   예전 계획에는 없어서 빈 목록. 형식이 틀리면 null. */
+function normalizeArrows(value) {
+  const input = value ?? [];
+  if (!Array.isArray(input) || input.length > MAX_ARROWS) return null;
+  const arrows = [];
+  for (const row of input) {
+    if (!isObject(row) || Object.keys(row).some(key => !['from', 'to', 'text'].includes(key))) return null;
+    const from = row.from ?? null, to = row.to ?? null;
+    if (from !== null && !finiteIn(from, HOUR_MIN, HOUR_MAX)) return null;
+    if (to !== null && !finiteIn(to, HOUR_MIN, HOUR_MAX)) return null;
+    const text = row.text === undefined ? '' : cleanText(row.text, 60);
+    if (text === null) return null;
+    arrows.push({ from: from === null ? null : Math.round(from * 100) / 100, to: to === null ? null : Math.round(to * 100) / 100, text });
+  }
+  return arrows;
+}
+
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'arrows'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -174,9 +193,11 @@ export function normalizePlan(input) {
   if (overview === null) return null;
   const fuelSwitchHour = input.fuelSwitchHour ?? null;
   if (fuelSwitchHour !== null && !integerIn(fuelSwitchHour, HOUR_MIN, HOUR_MAX)) return null;
+  const arrows = normalizeArrows(input.arrows);
+  if (!arrows) return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, heating, series, events, notes,
-    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour
+    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, arrows
   };
 }
 
@@ -210,7 +231,7 @@ export function normalizeShutdownPlan(source) {
     const { points, ...rest } = source;
     input = { ...rest, ...converted };
   }
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'series', 'events', 'notes', 'bedAsh'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title || !UNITS.includes(input.unit)) return null;
@@ -261,9 +282,14 @@ export function normalizeShutdownPlan(source) {
   const surgeDate = surgeInput.date ?? '', surgeClock = surgeInput.clock ?? '';
   const surgeNote = surgeInput.note === undefined ? '' : cleanText(surgeInput.note, 200);
   if (remaining === undefined || !dateOk(surgeDate) || !clockOk(surgeClock) || surgeNote === null) return null;
+  const arrows = normalizeArrows(input.arrows);
+  if (!arrows) return null;
+  // 개요(정지): 예전 계획은 빈 값.
+  const overview = input.overview === undefined ? '' : cleanText(input.overview, 2000);
+  if (overview === null) return null;
   return {
-    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, series, events, notes,
-    bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, series, events, notes, overview,
+    bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }, arrows
   };
 }
 const normalizeFor = (kind, plan) => kind === 'shutdown' ? normalizeShutdownPlan(plan) : normalizePlan(plan);

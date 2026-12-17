@@ -10,7 +10,7 @@
   ]);
   // 승온율 기준: 550℃ 미만 40℃/h, 550℃ 이상 80℃/h (2026-12 #2호기 Start-Up Curve 기준, 계획마다 바꿀 수 있음)
   const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 40, above: 80 });
-  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000 });
+  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000, arrows: 12, arrowChars: 60 });
   /* 유동사 입고 계획 메모 칸: 특이사항·문제사항·전달사항 */
   const MEMO_FIELDS = Object.freeze([
     Object.freeze({ key: 'special', label: '특이사항' }),
@@ -32,6 +32,8 @@
       heating: { ...HEATING_DEFAULTS },
       // 개요(번호 붙는 줄), 연료 전환 hour(유동사 투입량 화살표 기준)
       overview: '', fuelSwitchHour: null,
+      // 그래프 화살표(직접 입력): [{ from, to, text }] → 그래프에 <--- text ---> 
+      arrows: [],
       series: { output: {}, temp: {}, load1: {}, load2: {} },
       events: {}, notes: '',
       sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo() }
@@ -202,6 +204,12 @@
     return marks;
   }
 
+  /* 그래프 화살표(직접 입력): 시작·끝 hour가 모두 있고 서로 다른 줄만, 왼쪽→오른쪽 순서로. */
+  function customArrows(plan) {
+    return (plan.arrows || []).filter(row => isFiniteNumber(row.from) && isFiniteNumber(row.to) && row.from !== row.to)
+      .map(row => ({ from: Math.min(row.from, row.to), to: Math.max(row.from, row.to), text: String(row.text || '').trim() }));
+  }
+
   /* 유동사 재고: 기초 재고 + 누적 입고 − 누적 사용. 기초 재고가 없으면 재고를 계산하지 않는다. */
   function sandBalance(sand) {
     let stock = isFiniteNumber(sand.openingStock) ? sand.openingStock : null;
@@ -263,6 +271,7 @@
       title: String(plan.title || '').trim(), unit: plan.unit, documentDate: plan.documentDate || '', baseTime: plan.baseTime || '',
       hourFrom: plan.hourFrom, hourTo: plan.hourTo, heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
       overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
+      arrows: (plan.arrows || []).map(row => ({ from: isFiniteNumber(row.from) ? row.from : null, to: isFiniteNumber(row.to) ? row.to : null, text: String(row.text || '').trim() })),
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
       events: Object.fromEntries(Object.entries(sortHours(plan.events)).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
       notes: String(plan.notes || '').trim(),
@@ -281,6 +290,7 @@
     const copy = clone(plan);
     if (typeof copy.overview !== 'string') copy.overview = '';
     if (!isFiniteNumber(copy.fuelSwitchHour)) copy.fuelSwitchHour = null;
+    if (!Array.isArray(copy.arrows)) copy.arrows = [];
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
     if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
@@ -303,7 +313,7 @@
   function newShutdownPlan(unit = 'unit1', today = '') {
     return {
       title: '', unit, documentDate: today, baseTime: '', hourFrom: -16, hourTo: 48,
-      series: emptyShutdownSeries(), events: {}, notes: '',
+      series: emptyShutdownSeries(), events: {}, notes: '', overview: '', arrows: [],
       bedAsh: { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } }
     };
   }
@@ -332,6 +342,8 @@
     merged.bedAsh = { ...base.bedAsh, ...(copy.bedAsh || {}) };
     merged.bedAsh.rows = Array.isArray(merged.bedAsh.rows) ? merged.bedAsh.rows : [];
     merged.bedAsh.surgeBin = { ...base.bedAsh.surgeBin, ...(merged.bedAsh.surgeBin || {}) };
+    merged.arrows = Array.isArray(copy.arrows) ? copy.arrows : [];
+    merged.overview = typeof copy.overview === 'string' ? copy.overview : '';
     delete merged.points;
     return merged;
   }
@@ -371,7 +383,8 @@
       title: text(p.title), unit: p.unit, documentDate: p.documentDate || '', baseTime: p.baseTime || '', hourFrom: p.hourFrom, hourTo: p.hourTo,
       series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(p.series[item.key])])),
       events: Object.fromEntries(Object.entries(inRange(p.events)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value)),
-      notes: text(p.notes),
+      notes: text(p.notes), overview: text(p.overview),
+      arrows: p.arrows.map(row => ({ from: num(row.from), to: num(row.to), text: text(row.text) })),
       bedAsh: {
         rows: p.bedAsh.rows.map(row => ({ date: row.date || '', clock: row.clock || '', materialBin: num(row.materialBin), ashSilo: num(row.ashSilo), discharged: num(row.discharged), note: text(row.note) })),
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
@@ -384,6 +397,6 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
-    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);
