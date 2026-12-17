@@ -70,7 +70,7 @@ function hourMap(input, hourFrom, hourTo, check) {
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -169,9 +169,14 @@ export function normalizePlan(input) {
   if (!memo.drivers && contacts.length) {
     memo.drivers = contacts.map(row => [row.name, row.company, row.phone, row.note].filter(Boolean).join(' / ')).filter(Boolean).join('\n').slice(0, 2000);
   }
+  // 출력물 양식: 개요(번호 붙는 줄), 연료 전환 hour(유동사 투입량 화살표 기준). 예전 계획은 빈 값.
+  const overview = input.overview === undefined ? '' : cleanText(input.overview, 2000);
+  if (overview === null) return null;
+  const fuelSwitchHour = input.fuelSwitchHour ?? null;
+  if (fuelSwitchHour !== null && !integerIn(fuelSwitchHour, HOUR_MIN, HOUR_MAX)) return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, heating, series, events, notes,
-    sand: { openingStock, rows, reuse, memo }
+    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour
   };
 }
 

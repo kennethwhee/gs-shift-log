@@ -172,6 +172,7 @@ function loadModel() {
 test('model reproduces the Excel heating formula and checks the heating rate', () => {
   const M = loadModel();
   const plan = M.newPlan('unit2', '2025-10-19');
+  plan.heating = { pivot: 550, below: 80, above: 100 }; // 2025-10 양식의 기준으로 계산식 확인
   plan.series.temp = { '-1': 20, '0': 50, '7': 550, '8': 550, '9': 650 };
   const { temp, filled } = M.fillByRate(plan);
   assert.equal(filled, 6);
@@ -247,8 +248,8 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(view, /Y0 = 26, Y1 = 440;/, 'the plot area is about 410px tall');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v8/);
+  assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, 440\)/, 'the plot area is about 410px tall');
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v12/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -292,7 +293,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v11/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v12/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -437,5 +438,79 @@ test('the shutdown tab works like startup: base time, hour range, hour grid and 
   assert.doesNotMatch(view, /유동사 입고|data-ssd-add-point/, 'no bed sand tab and no time-point columns');
   assert.doesNotMatch(view, /bars|barWidth/, '발전량 is a line like the startup curve, not bars');
   const M = loadModel();
-  assert.equal(M.SHUTDOWN_SERIES[0].color, M.SERIES[0].color, 'same red as the startup 발전량 line');
+  assert.equal(M.SHUTDOWN_SERIES[0].color, '#d92d20', 'shutdown 발전량 stays a red line, as the user asked');
+});
+
+test('startup plans keep an overview and the fuel switch hour like the printed sheet', async () => {
+  const plan = { ...samplePlan(), overview: '정비일정 : 2026.12.12 ~ 2026.12.16', fuelSwitchHour: 9 };
+  const saved = normalizePlan(plan);
+  assert.equal(saved.overview, '정비일정 : 2026.12.12 ~ 2026.12.16');
+  assert.equal(saved.fuelSwitchHour, 9);
+  const older = normalizePlan(samplePlan());
+  assert.deepEqual([older.overview, older.fuelSwitchHour], ['', null], 'older plans get empty values');
+  assert.equal(normalizePlan({ ...plan, fuelSwitchHour: 9.5 }), null);
+  assert.equal(normalizePlan({ ...plan, zones: [] }), null, 'no separate zone list: the 550 below/above rates decide');
+  const db = await setup();
+  const created = await call(db, { method: 'POST', body: { kind: 'startup', plan, requestId: rid() } });
+  assert.equal(created.status, 201);
+  assert.equal(created.payload.item.plan.fuelSwitchHour, 9);
+});
+
+test('heating rate: 40℃/h below 550℃ and 80℃/h from 550℃, gaps joined per hour, shading from the climb to 550℃', () => {
+  const M = loadModel();
+  const plan = M.newPlan('unit2', '2026-12-12');
+  assert.deepEqual({ ...plan.heating }, { pivot: 550, below: 40, above: 80 }, 'new plans start with 40 / 80');
+  plan.hourFrom = -12; plan.hourTo = 22;
+  plan.series.temp = { '-12': 30, '-5': 30, '0': 30, '1': 70, '2': 110, '3': 150, '6': 270, '13': 550, '14': 630, '15': 710, '16': 800 };
+  const checks = M.rateChecks(plan);
+  assert.equal(checks['-5'].gap, 7, 'gap between 1:00 and 8:00');
+  assert.equal(checks['1'].limit, 40);
+  assert.equal(checks['1'].over, false);
+  assert.equal(checks['6'].rise, 40, '(270 - 150) / 3 hours');
+  assert.equal(checks['13'].rise, 40, '(550 - 270) / 7 hours');
+  assert.equal(checks['14'].limit, 80, 'from 550℃ the rate is 80℃/h');
+  assert.equal(checks['14'].over, false);
+  assert.equal(checks['16'].over, true, '710 -> 800 is 90℃/h');
+  const zone = M.heatingZone(plan);
+  assert.deepEqual([zone.from, zone.to, zone.rate], [0, 13, 40], 'shaded from the start of the climb until 550℃');
+  plan.series.temp = { '0': 30, '1': 70 };
+  assert.deepEqual([M.heatingZone(plan).from, M.heatingZone(plan).to], [0, 1], 'not yet at 550℃: until the last rise');
+  plan.series.temp = { '0': 30, '1': 30 };
+  assert.equal(M.heatingZone(plan), null, 'no climb, no shading');
+  const filled = M.fillByRate({ ...plan, series: { ...plan.series, temp: { '3': 270, '8': 470 } } }).temp;
+  assert.deepEqual([4, 5, 6, 7].map(hour => filled[String(hour)]), [310, 350, 390, 430], 'filling below 550℃ climbs 40℃/h');
+});
+
+test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
+  const M = loadModel();
+  const plan = M.newPlan('unit2');
+  plan.baseTime = '2026-12-20T13:00';
+  plan.sand.rows = [
+    { date: '2026-12-20', clock: '10:00', in: 100, use: 100 }, { date: '2026-12-20', clock: '16:00', in: null, use: 100 },
+    { date: '2026-12-20', clock: '20:00', in: null, use: 45 }, { date: '2026-12-21', clock: '02:00', in: null, use: 50 },
+    { date: '', clock: '', in: null, use: 999 }];
+  const plain = value => JSON.parse(JSON.stringify(value)); // vm 안에서 만든 배열을 비교용으로 바꾼다
+  assert.deepEqual(plain(M.sandMarks(plan).map(mark => [mark.key, mark.tons, mark.from, mark.to])), [['total', 295, -3, 13]], 'no fuel switch hour, total only');
+  plan.fuelSwitchHour = 9;
+  assert.deepEqual(plain(M.sandMarks(plan).map(mark => [mark.key, mark.tons])), [['beforeSwitch', 245], ['total', 295]]);
+  plan.baseTime = '';
+  assert.deepEqual(plain(M.sandMarks(plan)), [], 'needs the 0시 기준 시각 to place rows in hours');
+});
+
+test('the startup chart keeps its design, adds the 40℃/h shading and sand arrows, and prints on A4 landscape', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const M = loadModel();
+  assert.equal(M.SERIES[0].bar, true, '발전량(MW) is a light-blue bar rising from the bottom');
+  assert.equal(M.SERIES[0].color, '#9dc3e6');
+  assert.match(view, /class="ssp-zone"/);
+  assert.match(view, /class="ssp-sand-arrow"/);
+  assert.match(view, /class="ssp-sand-edge"/, 'dotted vertical lines mark where the sand arrows start and end');
+  assert.match(view, /const extras = forPrint &&/, 'yellow notes and the overview appear only on the printout');
+  assert.match(view, /class="ssp-note-box"/);
+  assert.match(view, /<strong>※ 개요<\/strong>/);
+  assert.match(view, /@page \{ size: A4 landscape;/);
+  assert.match(view, /data-ssp-print/);
+  assert.match(view, /data-ssp-meta="fuelSwitchHour"/);
+  assert.match(view, /M\.heatingZone\(plan\)/, 'the 40℃/h shading comes from the 550 below/above rates');
+  assert.doesNotMatch(view, /data-ssp-zone/, 'no separate zone table');
 });

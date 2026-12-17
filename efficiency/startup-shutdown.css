@@ -222,3 +222,23 @@
 .ssd-surge textarea { font-weight: 400; }
 .ssd-surge [data-ssd-surge="date"], .ssd-surge [data-ssd-surge="clock"] { text-align: center; }
 .ssd-surge .ssp-unit-input { flex: none; }
+
+/* STARTUP_PRINT_V1: 출력물 양식(승온 구간 음영·유동사 투입량·두 줄 작업 상자·참고사항·개요) */
+.ssp-chart .ssp-zone { fill: #fbe3ea; opacity: .75; }
+.ssp-chart .ssp-zone-label { text-anchor: middle; font-size: 13px; font-weight: 700; fill: #9f1239; }
+.ssp-chart .ssp-sand-arrow { stroke: #475467; stroke-width: 1.4; stroke-dasharray: 3 3; }
+.ssp-chart .ssp-sand-label { text-anchor: middle; font-size: 12.5px; font-weight: 700; fill: #1e293b; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
+.ssp-chart .ssp-event-head { text-anchor: middle; font-size: 10.5px; fill: #53627b; }
+.ssp-chart .ssp-axis-date { font-weight: 700; fill: #334155 !important; }
+.ssp-chart-extra { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 14px; margin: 4px 8px 10px; }
+.ssp-note-boxes { display: flex; flex-wrap: wrap; gap: 10px; flex: 1 1 520px; }
+.ssp-note-box { flex: 1 1 240px; max-width: 420px; padding: 8px 10px; border: 1px solid #c9a400; background: #fff36b; color: #1e293b; font-size: 12px; line-height: 1.45; }
+.ssp-overview { flex: 1 1 360px; font-size: 13px; color: #1e293b; }
+.ssp-overview strong { font-size: 14px; }
+.ssp-overview ol { margin: 4px 0 0; padding-left: 20px; }
+.ssp-extra-inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 14px; align-items: start; }
+.ssp-extra-inputs .ssp-notes small { color: var(--ssp-muted); font-size: 12px; font-weight: 450; }
+@media (max-width: 1100px) { .ssp-extra-inputs { grid-template-columns: minmax(0, 1fr); } }
+@media print { .ssp-print .ssp-note-box { break-inside: avoid; } }
+.ssp-extra-inputs textarea { font-weight: 400; font-size: 14px; }
+.ssp-chart .ssp-sand-edge { stroke: #475467; stroke-width: 1.2; stroke-dasharray: 2 3; opacity: .8; }

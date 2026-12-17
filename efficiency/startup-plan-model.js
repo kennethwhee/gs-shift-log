@@ -2,12 +2,14 @@
 (function (root) {
   'use strict';
   const SERIES = Object.freeze([
-    Object.freeze({ key: 'output', label: '발전량', unit: 'MW', axis: 'right', color: '#d92d20' }),
+    // 발전량(MW): 출력물처럼 아래에서 올라오는 하늘색 막대(오른쪽 축)
+    Object.freeze({ key: 'output', label: '발전량', unit: 'MW', axis: 'right', color: '#9dc3e6', bar: true }),
     Object.freeze({ key: 'temp', label: 'Cyclone Outlet Temp', unit: '℃', axis: 'left', color: '#e8a400' }),
     Object.freeze({ key: 'load1', label: '#1 Load', unit: '%', axis: 'right', color: '#8a94a6' }),
     Object.freeze({ key: 'load2', label: '#2 Load', unit: '%', axis: 'right', color: '#2f6fdf' })
   ]);
-  const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 80, above: 100 });
+  // 승온율 기준: 550℃ 미만 40℃/h, 550℃ 이상 80℃/h (2026-12 #2호기 Start-Up Curve 기준, 계획마다 바꿀 수 있음)
+  const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 40, above: 80 });
   const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000 });
   /* 유동사 입고 계획 메모 칸: 특이사항·문제사항·전달사항 */
   const MEMO_FIELDS = Object.freeze([
@@ -28,6 +30,8 @@
     return {
       title: '', unit, documentDate: today, baseTime: '', hourFrom: -4, hourTo: 19,
       heating: { ...HEATING_DEFAULTS },
+      // 개요(번호 붙는 줄), 연료 전환 hour(유동사 투입량 화살표 기준)
+      overview: '', fuelSwitchHour: null,
       series: { output: {}, temp: {}, load1: {}, load2: {} },
       events: {}, notes: '',
       sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo() }
@@ -123,15 +127,39 @@
     ? { date: value.slice(0, 10), clock: value.slice(11, 16) } : { date: '', clock: '' };
 
   const limitFor = (heating, previous) => previous >= heating.pivot ? heating.above : heating.below;
-  /* 앞 시간 온도 대비 상승폭이 기준 승온율을 넘는 시간을 찾는다. 앞 시간이 비어 있으면 검사하지 않는다. */
+  const limitAt = (plan, hour, previous) => limitFor(plan.heating, previous);
+  /* 그래프 음영 "승온: 40℃/h 구간": 온도가 오르기 시작한 값부터 기준 온도(550℃)에 닿는 값까지.
+     아직 기준 온도에 못 미치면 마지막으로 오른 값까지. 오르는 값이 없으면 null. */
+  function heatingZone(plan) {
+    const temp = plan.series.temp || {};
+    const recorded = hours(plan).filter(hour => isFiniteNumber(temp[String(hour)]));
+    let from = null, to = null;
+    for (let index = 1; index < recorded.length; index++) {
+      const previous = temp[String(recorded[index - 1])], current = temp[String(recorded[index])];
+      if (previous >= plan.heating.pivot) break;
+      if (current > previous) {
+        if (from === null) from = recorded[index - 1];
+        to = recorded[index];
+        if (current >= plan.heating.pivot) break;
+      }
+    }
+    return from === null ? null : { from, to, rate: plan.heating.below };
+  }
+  /* 앞에 적은 온도 대비 시간당 상승폭이 기준 승온율을 넘는 시간을 찾는다.
+     중간이 비어 있으면(1:00 → 8:00) 시간 수로 나눈다. 앞 값이 없으면 검사하지 않는다. */
   function rateChecks(plan) {
     const temp = plan.series.temp || {};
     const result = {};
+    let previousHour = null;
     for (const hour of hours(plan)) {
-      const previous = temp[String(hour - 1)], current = temp[String(hour)];
-      if (!isFiniteNumber(previous) || !isFiniteNumber(current) || hour - 1 < plan.hourFrom) continue;
-      const rise = current - previous, limit = limitFor(plan.heating, previous);
-      result[String(hour)] = { rise, limit, over: rise > limit + 1e-9 };
+      const current = temp[String(hour)];
+      if (!isFiniteNumber(current)) continue;
+      if (previousHour !== null) {
+        const previous = temp[String(previousHour)], gap = hour - previousHour;
+        const rise = (current - previous) / gap, limit = limitAt(plan, hour, previous);
+        result[String(hour)] = { rise, gap, limit, over: rise > limit + 1e-9 };
+      }
+      previousHour = hour;
     }
     return result;
   }
@@ -149,11 +177,29 @@
       const nextIndex = list.findIndex((hour, position) => position > index && isFiniteNumber(temp[String(hour)]));
       if (nextIndex < 0) break;
       const target = temp[String(list[nextIndex])];
-      const step = limitFor(plan.heating, previous);
+      const step = limitAt(plan, list[index], previous);
       temp[key] = target >= previous ? Math.min(previous + step, target) : Math.max(previous - step, target);
       filled++;
     }
     return { temp, filled };
+  }
+  /* 유동사 투입량 화살표: 유동사 입고 계획의 '사용'을 0시 기준 시각에 맞춰 hour로 바꿔 더한다.
+     - 연료 전환 전: 연료 전환 hour까지 사용 합계 / - 총 투입량: 전체 사용 합계. 0시 기준 시각·날짜·시간이 없으면 계산하지 않는다. */
+  function sandMarks(plan) {
+    if (!plan.baseTime || !plan.sand) return [];
+    const base = Date.parse(plan.baseTime + ':00Z');
+    const used = (plan.sand.rows || []).filter(row => row.date && row.clock && isFiniteNumber(row.use) && row.use > 0)
+      .map(row => ({ hour: (Date.parse(`${row.date}T${row.clock}:00Z`) - base) / 3600000, use: row.use }))
+      .filter(row => Number.isFinite(row.hour)).sort((a, b) => a.hour - b.hour);
+    if (!used.length) return [];
+    const from = used[0].hour, round = value => Math.round(value * 1000) / 1000;
+    const marks = [];
+    if (isFiniteNumber(plan.fuelSwitchHour)) {
+      const before = used.filter(row => row.hour <= plan.fuelSwitchHour).reduce((sum, row) => sum + row.use, 0);
+      if (before > 0) marks.push({ key: 'beforeSwitch', label: '연료 전환 전 유동사 투입량', from, to: plan.fuelSwitchHour, tons: round(before) });
+    }
+    marks.push({ key: 'total', label: '유동사 총 투입량', from, to: used[used.length - 1].hour, tons: round(used.reduce((sum, row) => sum + row.use, 0)) });
+    return marks;
   }
 
   /* 유동사 재고: 기초 재고 + 누적 입고 − 누적 사용. 기초 재고가 없으면 재고를 계산하지 않는다. */
@@ -216,6 +262,7 @@
     return {
       title: String(plan.title || '').trim(), unit: plan.unit, documentDate: plan.documentDate || '', baseTime: plan.baseTime || '',
       hourFrom: plan.hourFrom, hourTo: plan.hourTo, heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
+      overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
       events: Object.fromEntries(Object.entries(sortHours(plan.events)).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
       notes: String(plan.notes || '').trim(),
@@ -232,6 +279,8 @@
   /* 예전에 저장한 계획에 없는 칸(메모·연락처)을 빈 값으로 채운다. */
   function withDefaults(plan) {
     const copy = clone(plan);
+    if (typeof copy.overview !== 'string') copy.overview = '';
+    if (!isFiniteNumber(copy.fuelSwitchHour)) copy.fuelSwitchHour = null;
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
     if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
@@ -335,6 +384,6 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
-    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

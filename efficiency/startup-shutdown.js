@@ -66,16 +66,22 @@
               <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="기준 온도 미만 승온율">℃/h</span>
               <span>이상 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="기준 온도 이상 승온율">℃/h</span>
             </fieldset>
+            <label title="유동사 투입량 화살표를 이 hour에서 나눕니다(연료 전환 전 투입량)">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
           </div>
           <figure class="ssp-chart" data-ssp-chart></figure>
           <div class="ssp-grid-tools">
-            <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 빈칸은 그래프에 표시하지 않습니다.</p>
+            <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 1:00·8:00·12:00처럼 띄엄띄엄 적어도 선은 이어집니다.</p>
             <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
-              <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button></div>
+              <label class="ssp-check" title="유동사 입고 계획의 '사용' 합계를 화살표로 표시합니다"><input type="checkbox" data-ssp-sand-marks checked>유동사 투입량</label>
+              <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
+              <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
           </div>
           <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
           <p class="ssp-rate-note" data-ssp-rate-note></p>
-          <label class="ssp-notes">참고 사항<textarea data-ssp-meta="notes" rows="4" maxlength="4000" placeholder="예: 1. 보일러 유동 상태 및 수질 개선 여부에 따라 일정 변동 가능"></textarea></label>
+          <div class="ssp-extra-inputs">
+            <label class="ssp-notes">개요 <small>한 줄에 하나씩, 인쇄하면 번호가 붙습니다</small><textarea data-ssp-meta="overview" rows="4" maxlength="2000" placeholder="정비일정 : 2026.12.12 ~ 2026.12.16&#10;#2 Steam Blowing 실시(BLR Load 60%, Main Steam Pr. 80barg)&#10;저압·고압 수용가 공급 : 고압보조보일러 기동"></textarea></label>
+            <label class="ssp-notes">참고 사항 <small>빈 줄로 나누면 노란 상자가 여러 개 생깁니다</small><textarea data-ssp-meta="notes" rows="4" maxlength="4000" placeholder="예: 1. NRV 후단 Drain Manual Valve Open 상태 확인&#10;2. Limestone 투입 이상 유무 사전 확인 요망&#10;&#10;※ 참고사항(연료전환 전 유동사 250톤 이상 필요)"></textarea></label>
+          </div>
         </section>
         <section data-ssp-subpane="sand" hidden>
           <div class="ssp-sand-layout">
@@ -316,12 +322,20 @@
           input.value = String(state.plan.heating[key]); return;
         }
         state.plan.heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
-      } else if (input.matches('[data-ssp-labels]')) renderChart();
+      } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
+      else if (input.matches('[data-ssp-meta="fuelSwitchHour"]')) {
+        const value = input.value.trim() === '' ? null : Number(input.value);
+        if (value !== null && (!Number.isInteger(value) || value < M.LIMITS.hourMin || value > M.LIMITS.hourMax)) {
+          setMessage(`연료 전환은 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 정수 hour로 적어 주세요.`, 'error'); renderMeta(); return;
+        }
+        state.plan.fuelSwitchHour = value; setMessage(''); renderChart(); renderStatus();
+      }
     });
     panel.addEventListener('input', event => {
       const input = event.target;
       if (input.matches('[data-ssp-meta="title"]')) { state.plan.title = input.value; state.message = ''; renderChart(); renderStatus(); }
-      else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderStatus(); }
+      else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderChart(); renderStatus(); }
+      else if (input.matches('[data-ssp-meta="overview"]')) { state.plan.overview = input.value.slice(0, 2000); state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssp-cell]')) updateCurveCell(input);
       else if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
         // 날짜·시간은 칸을 벗어날 때 정리한다. 그 전까지는 '변경사항 있음'으로만 표시.
@@ -394,7 +408,7 @@
         const isOver = Boolean(check?.over);
         if (isOver) over++;
         input.classList.toggle('is-over', isOver);
-        input.title = check ? `앞 시간 대비 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃ (기준 ${M.format(check.limit)}℃/h)` : '';
+        input.title = check ? `앞 값 대비 시간당 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃${check.gap > 1 ? ` (${check.gap}시간 평균)` : ''} (기준 ${M.format(check.limit)}℃/h)` : '';
       });
       const h = state.plan.heating;
       $('rate-note').innerHTML = over
@@ -403,14 +417,14 @@
       $('rate-note').dataset.over = String(over > 0);
     }
 
-    /* ---------------- 그래프 ---------------- */
-    function renderChart() {
+    /* ---------------- 그래프 ----------------
+       화면과 인쇄가 같은 그림을 쓴다. width: 그릴 폭(px), plotBottom: 그래프 아래쪽 y(높이). */
+    function chartMarkup(width, plotBottom = 440, forPrint = false) {
       const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
-      // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
-      const measured = Math.floor(($('chart').clientWidth || 0) - 24);
-      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = 440; // 그래프 높이 약 410px(예전 270px)
+      const W = width, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = plotBottom;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
+      const xHour = hour => X0 + step * (hour - plan.hourFrom + 0.5);
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
       const checks = M.rateChecks(plan);
@@ -421,39 +435,73 @@
         `<line x1="${X1}" x2="${X1 + 4}" y1="${yRight(tick).toFixed(1)}" y2="${yRight(tick).toFixed(1)}" class="ssp-baseline"/><text x="${X1 + 8}" y="${yRight(tick).toFixed(1)}" class="ssp-axis-right">${escape(M.format(tick, 0))}</text>`).join('');
       const zeroIndex = list.indexOf(0);
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
+      // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
+      const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
+      let previousDay = '';
+      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
+      const dayStarts = new Set(clocks.map((c, index) => { const start = c.day && c.day !== previousDay; if (c.day) previousDay = c.day; return start ? index : -1; }).filter(index => index >= 0));
+      let lastX = -Infinity;
       const xLabels = list.map((hour, index) => {
-        const c = M.clock(plan.baseTime, hour);
-        return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}`;
+        const c = clocks[index];
+        const dayLabel = dayStarts.has(index) ? c.day : '';
+        // 날짜가 바뀌는 칸은 항상 쓰고, 나머지는 간격(every)마다 쓰되 이웃 글자와 30px 안쪽이면 건너뛴다.
+        const nearDay = [...dayStarts].some(other => other !== index && Math.abs(x(other) - x(index)) < 30);
+        if (!dayLabel && (hour % every !== 0 || nearDay || x(index) - lastX < 30)) return '';
+        lastX = x(index);
+        return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssp-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
+      // 승온 구간: 온도가 오르기 시작해 기준 온도(550℃)에 닿을 때까지 음영 + "승온: 40℃/h 구간"
+      const heat = M.heatingZone(plan);
+      const zones = heat ? (() => {
+        const left = xHour(heat.from) - step / 2, right = xHour(heat.to) + step / 2;
+        return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-zone"/>
+          <text x="${((left + right) / 2).toFixed(1)}" y="${Y0 + 16}" class="ssp-zone-label">승온: ${escape(M.format(heat.rate))}℃/h 구간</text>`;
+      })() : '';
+      // 유동사 투입량 화살표(유동사 입고 계획의 '사용' 합계)
+      // 화살표 양 끝에는 위에서 아래까지 수직 점선을 그어 어디서 어디까지인지 보이게 한다(같은 자리는 한 번만).
+      const sandEdges = new Set();
+      const sandArrows = $('sand-marks').checked ? M.sandMarks(plan).map((mark, level) => {
+        const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
+        if (to <= from) return '';
+        const left = xHour(from), right = xHour(to), y = Y0 + 46 + level * 30;
+        sandEdges.add(left.toFixed(1)); sandEdges.add(right.toFixed(1));
+        return `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#ssp-arrow-start)" marker-end="url(#ssp-arrow-end)"/>
+          <text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label">${escape(mark.label)}: ${escape(M.format(mark.tons, 1))}톤</text>`;
+      }).join('') : '';
+      const sandMarks = [...sandEdges].map(px => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge"/>`).join('') + sandArrows;
       const marker = (shape, cx, cy, color) => {
         if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
         if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
         if (shape === 'triangle') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 8h-9.2z" fill="${color}"/>`;
         return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.6" fill="${color}"/>`;
       };
+      // 모양은 예전 그대로: 발전량 빨간 마름모 선, 온도 네모, #1 Load 네모, #2 Load 세모
       const shapes = { output: 'diamond', temp: 'square', load1: 'square', load2: 'triangle' };
       const labelOffset = { temp: -11, output: -10, load1: -10, load2: 16 };
-      const lines = M.SERIES.map(item => {
-        const values = plan.series[item.key];
+      // 발전량: 오른쪽 축 막대
+      const barWidth = Math.max(4, Math.min(28, step * 0.6));
+      const bars = M.SERIES.filter(item => item.bar).map(item => list.map((hour, index) => {
+        const value = plan.series[item.key][String(hour)];
+        if (!finite(value)) return '';
+        const top = yRight(Math.max(value, 0)), base = yRight(0);
+        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></rect>
+          ${showLabels && value !== 0 ? `<text x="${x(index).toFixed(1)}" y="${(top - 4).toFixed(1)}" class="ssp-value ssp-bar-value" fill="#2e75b6">${escape(M.format(value))}</text>` : ''}`;
+      }).join('')).join('');
+      // 선: 빈칸은 건너뛰고 적은 값끼리 잇는다(1:00 → 8:00 → 12:00 → 매시간).
+      const lines = M.SERIES.filter(item => !item.bar).map(item => {
         const y = item.axis === 'left' ? yLeft : yRight;
-        const segments = []; let current = [];
-        list.forEach((hour, index) => {
-          const value = values[String(hour)];
-          if (finite(value)) current.push([x(index), y(value), value, hour]);
-          else if (current.length) { segments.push(current); current = []; }
-        });
-        if (current.length) segments.push(current);
-        const paths = segments.filter(points => points.length > 1)
-          .map(points => `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>`).join('');
-        const points = segments.flat().map(([px, py, value, hour]) => {
+        const points = list.map((hour, index) => [hour, index, plan.series[item.key][String(hour)]]).filter(([, , value]) => finite(value))
+          .map(([hour, index, value]) => [x(index), y(value), value, hour]);
+        const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
+        const dots = points.map(([px, py, value, hour]) => {
           const over = item.key === 'temp' && checks[String(hour)]?.over;
           return `<g>${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
             <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}</title></g>
-            ${showLabels ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
+            ${showLabels && value !== 0 ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key] > Y1 - 4 ? py - 10 : py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
         }).join('');
-        return `<g class="ssp-series-${item.key}">${paths}${points}</g>`;
+        return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
       }).join('');
-      // 주요 작업: 그래프 아래 띠에 겹치지 않게 줄을 바꿔 표시한다.
+      // 주요 작업: 예전 모양 그대로(그래프 아래 한 줄 상자, 겹치면 아래 줄로). 날짜·시각·hour는 마우스를 올리면 보인다.
       const levels = [];
       const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
       const fit = text => {
@@ -462,30 +510,77 @@
         while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1);
         return short + '…';
       };
+      const eventTop = Y1 + 62;
       const eventMarks = list.map((hour, index) => [hour, index, String(plan.events[String(hour)] || '').trim()]).filter(([, , text]) => text).map(([hour, index, text]) => {
-        const label = fit(text), cx = x(index), width = textWidth(label) + 14;
+        const c = M.clock(plan.baseTime, hour);
+        const label = fit(text), px = x(index), width = textWidth(label) + 14;
+        const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
         let level = levels.findIndex(right => right < cx - width / 2 - 4);
         if (level < 0) { level = levels.length; levels.push(0); }
         levels[level] = cx + width / 2;
-        const ty = Y1 + 50 + level * 26;
-        return `<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
+        const ty = eventTop + level * 26;
+        return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
           <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
-          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${hour}hr ${escape(text)}</title></text>`;
+          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
       }).join('');
-      const H = Y1 + 44 + Math.max(levels.length, 0) * 26 + 10;
+      const H = eventTop + levels.length * 26 - 4;
       const title = plan.title.trim() || '제목 없음';
-      const legend = M.SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
-      $('chart').innerHTML = `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
+      const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:10px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
+      // 참고사항: 빈 줄로 나눈 덩어리마다 노란 상자 / 개요: 줄마다 번호
+      const notes = String(plan.notes || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
+      const overview = String(plan.overview || '').split('\n').map(line => line.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+      const extras = forPrint && (notes.length || overview.length) ? `<div class="ssp-chart-extra">
+          ${notes.length ? `<div class="ssp-note-boxes">${notes.map(text => `<div class="ssp-note-box">${escape(text).replace(/\n/g, '<br>')}</div>`).join('')}</div>` : ''}
+          ${overview.length ? `<div class="ssp-overview"><strong>※ 개요</strong><ol>${overview.map(line => `<li>${escape(line)}</li>`).join('')}</ol></div>` : ''}
+        </div>` : '';
+      return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h</span></div>
         <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브">
+          <defs><marker id="ssp-arrow-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475467"/></marker>
+            <marker id="ssp-arrow-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#475467"/></marker></defs>
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${eventMarks}${lines}
-        </svg>`;
+          ${zones}${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
+        </svg>${extras}`;
+    }
+    function renderChart() {
+      // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
+      const measured = Math.floor(($('chart').clientWidth || 0) - 24);
+      $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, 440);
+    }
+    /* 인쇄·PDF: 출력물처럼 A4 가로 한 장. 숨은 창에 같은 그림을 그려 인쇄 창을 연다(PDF로 저장 가능). */
+    function printHtml() {
+      const css = document.querySelector('link[href*="/efficiency/startup-shutdown.css"]')?.href || '/efficiency/startup-shutdown.css';
+      const plan = state.plan;
+      const meta = [unitLabel(plan.unit), plan.documentDate].filter(Boolean).join(' · ');
+      return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(plan.title.trim() || '기동 커브')}</title>
+        <link rel="stylesheet" href="${escape(css)}">
+        <style>@page { size: A4 landscape; margin: 8mm; } html, body { margin: 0; background: #fff; }
+          .ssp-print { width: 1060px; margin: 0 auto; } .ssp-print .ssp-chart { border: 0; padding: 0; margin: 0; }
+          .ssp-print .ssp-print-meta { text-align: right; color: #53627b; font-size: 12px; margin: 0 0 -18px; }
+          .ssp-print svg { max-height: 128mm; } .ssp-print .ssp-legend-rate { display: none; }
+          .ssp-print .ssp-chart-extra { flex-wrap: nowrap; margin: 2px 0 0; } .ssp-print .ssp-note-boxes { flex: 3 1 0; flex-wrap: nowrap; }
+          .ssp-print .ssp-note-box { flex: 1 1 0; min-width: 0; max-width: none; font-size: 10.5px; padding: 6px 8px; } .ssp-print .ssp-overview { flex: 2 1 0; font-size: 11.5px; }
+          * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
+        <body><div class="ssp ssp-print"><p class="ssp-print-meta">${escape(meta)}</p><figure class="ssp-chart">${chartMarkup(1060, 380, true)}</figure></div></body></html>`;
+    }
+    function printChart() {
+      const frame = document.createElement('iframe');
+      frame.setAttribute('aria-hidden', 'true');
+      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+      frame.onload = () => {
+        const win = frame.contentWindow;
+        const done = () => root.setTimeout(() => frame.remove(), 1000);
+        win.addEventListener('afterprint', done, { once: true });
+        root.setTimeout(() => { win.focus(); win.print(); }, 300); // 스타일이 적용될 시간을 준다
+      };
+      frame.srcdoc = printHtml();
+      document.body.appendChild(frame);
     }
 
     function renderCurve() { renderMeta(); renderGrid(); renderChart(); renderStatus(); }
+
 
     /* ---------------- 유동사 입고 계획 ---------------- */
     function renderSand() {
@@ -704,6 +799,8 @@
         if (!filled) { setMessage('채울 빈칸이 없습니다. 시작 온도와 목표 온도를 먼저 입력하세요.'); return; }
         state.plan.series.temp = temp; clearInvalid(key => key.startsWith('curve:temp:'));
         renderGrid(); renderChart(); setMessage(`온도 빈칸 ${filled}개를 승온율로 채웠습니다. 저장 전에 확인해 주세요.`, 'dirty');
+      } else if (button.hasAttribute('data-ssp-print')) {
+        printChart();
       } else if (button.hasAttribute('data-ssp-sand-add')) {
         if (addSandRow()) {
           renderSand(); renderStatus();
@@ -739,6 +836,7 @@
       state.sub = sub === 'sand' ? 'sand' : 'curve';
       panel.querySelectorAll('[data-ssp-sub]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspSub === state.sub)));
       panel.querySelectorAll('[data-ssp-subpane]').forEach(pane => { pane.hidden = pane.dataset.sspSubpane !== state.sub; });
+      if (state.sub === 'curve') renderChart(); // 유동사 계획을 고쳤으면 투입량 화살표가 바뀐다
     }
     function renderAll() { renderList(); renderCurve(); renderSand(); }
 
@@ -749,6 +847,7 @@
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId });
     root.dispatchEvent(new CustomEvent('gs-startup-shutdown-ready'));
+    root.GSStartupShutdown.printHtml = printHtml; // 인쇄 화면 확인용
     controller = {
       isDirty,
       selectView(view) {
