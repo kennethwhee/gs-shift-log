@@ -12,11 +12,24 @@ const {Element,inventoryReport,receiptFetch}=require('./helpers/cofiring-period-
 function deferred(){let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};}
 async function flush(){for(let i=0;i<30;i++)await Promise.resolve();}
 function blank(){return {unit1:{organic:null,manure:null},unit2:{organic:null,manure:null}};}
-function fixtureReference(spec){
-  const p=core.periodRange(spec.startLocal,spec.endLocal,spec.stepUnit,spec.stepValue);
-  return {kind:'cofiring_period_summary_v1',schemaVersion:1,...spec,summaries:core.requiredSeries.map(d=>({key:d.id,unit:d.unit,fuel:d.fuel,tag:d.queryTag,startValue:100,endValue:112,min:100,max:112,delta:12,usageTon:12,startQuality:'Good',endQuality:'Good',startTime:p.start,endTime:p.end,durationGoodSeconds:p.durationMinutes*60,durationBadSeconds:0,boundaryValid:true,durationCoverageValid:true}))};
+function fixtureReference(spec,stopped=null){
+  const p=core.periodRange(spec.startLocal,spec.endLocal,spec.stepUnit,spec.stepValue),use=d=>d.unit===stopped?0:12;
+  return {kind:'cofiring_period_summary_v1',schemaVersion:1,...spec,summaries:core.requiredSeries.map(d=>({key:d.id,unit:d.unit,fuel:d.fuel,tag:d.queryTag,startValue:100,endValue:100+use(d),min:100,max:100+use(d),delta:use(d),usageTon:use(d),startQuality:'Good',endQuality:'Good',startTime:p.start,endTime:p.end,durationGoodSeconds:p.durationMinutes*60,durationBadSeconds:0,boundaryValid:true,durationCoverageValid:true}))};
 }
-function mounted({savedId=null,receipt=0,inventory=true,receiptError=false}={}){
+// COFIRING_ALLOCATION_RATIO_V1: optional fake server for the real share store.
+function ratioFetch(server){
+  return async(url,init={})=>{
+    const respond=body=>({ok:true,status:200,json:async()=>body});
+    if((init.method||'GET')==='GET'){
+      const date=new URL(url,'https://review.invalid').searchParams.get('targetDate');
+      let best=null;for(const row of server.saved)if(row.effectiveDate<=date&&(!best||row.effectiveDate>=best.effectiveDate))best=row;
+      return respond({ok:true,targetDate:date,source:best?'saved':'default',effectiveDate:best?.effectiveDate??null,organic:best?.organic??50,manure:best?.manure??50,updatedByName:best?'검토 사용자':'',updatedAt:''});
+    }
+    const body=JSON.parse(init.body);server.posts.push(body);server.saved.push(body);
+    return respond({ok:true,entry:{...body,updatedByName:'검토 사용자',updatedAt:'2026-10-13T00:00:00Z'}});
+  };
+}
+function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopped=null,ratioServer=null}={}){
   const h={receipt,inventory,receiptError,receiptCalls:[],receiptGate:null,saves:[],syncGate:null,syncCalls:0,auth:'Bearer test-user-a',settingsGate:null,manualGate:null,loadGate:null,queryGate:null,savedId,loads:[],posts:[],events:[],clock:100,wallTime:Date.parse('2026-10-13T07:19:00+09:00'),timers:new Map(),frames:new Map(),timing:null};
   let serial=0,liveOptions,liveState={authenticated:true,canQuery:true,period:null,item:{saved:null,result:null,active:null,lastAttempt:null,loading:false,submitting:false,error:''}};
   const container=new Element();
@@ -36,7 +49,7 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false}={}){
   }
   function emit(){liveOptions.onChange(liveState);}
   function result(id){
-    const report=inventoryReport(fixtureReference(liveState.period));
+    const report=inventoryReport(fixtureReference(liveState.period,stopped));
     const start={organicDaySilo:9.110260009765625,organicStorageSiloA:57.65625,organicStorageSiloB:1.80908203125,total:68.57559204101562};
     const end={organicDaySilo:15.118408203125,organicStorageSiloA:61.13525390625,organicStorageSiloB:15.23681640625,total:91.490478515625};
     report.organicInventory.start=start;report.organicInventory.end=end;
@@ -60,7 +73,10 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false}={}){
   h.fail=message=>{assert.ok(liveState.item.active,'request exists');liveState.item.lastAttempt={...liveState.item.active,status:'failed',errorMessage:message};liveState.item.active=null;emit();};
   const setTimer=(f,ms)=>{const id=++serial;h.timers.set(id,{f,ms});return id;},clearTimer=id=>h.timers.delete(id);
   class FixedDate extends Date{constructor(...args){super(...(args.length?args:[h.wallTime]));}static now(){return h.wallTime;}}
-  const context=vm.createContext({Date:FixedDate,URLSearchParams,fetch:async(url)=>{
+  if(ratioServer){h.ratioServer={posts:[],saved:[],...ratioServer};}
+  const shareFetch=ratioServer?ratioFetch(h.ratioServer):null;
+  const context=vm.createContext({Date:FixedDate,URLSearchParams,...(ratioServer?{crypto:globalThis.crypto,URL}:{}),fetch:async(url,init)=>{
+    if(shareFetch&&url.startsWith('/api/cofiring-allocation-ratios'))return shareFetch(url,init);
     if(!url.startsWith('/api/solid-fuel-trouble'))return receiptFetch(url);
     h.receiptCalls.push(url);const gate=h.receiptGate;if(gate)await gate.promise;if(h.receiptError)throw Error('Synthetic receipt outage');
     const response=await receiptFetch(url),payload=await response.json();payload.receipts.organic=h.receipt;
@@ -72,6 +88,7 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false}={}){
   context.CofiringClickTimingV1={create:options=>(h.timing=createTiming(options))};
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../maintenance/cofiring-deadline-target-v1.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../maintenance/cofiring-shared-adjustment-sync-v2.js'),'utf8'),context);
+  if(ratioServer)vm.runInContext(fs.readFileSync(path.join(__dirname,'../maintenance/cofiring-allocation-ratio-storage.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../maintenance/cofiring-period-ui-v5.js'),'utf8'),context);
   h.controller=context.CofiringPeriodV5.mount(container);h.find=key=>container.querySelector(`[data-${key}]`);
   h.frame=()=>{const entry=h.frames.entries().next().value;assert.ok(entry,'animation frame scheduled');h.frames.delete(entry[0]);h.clock+=16;entry[1]();};
@@ -210,4 +227,81 @@ test('the organic share chosen on screen goes with the closing inputs',async t=>
   assert.equal(inputs.organicUnit1Percent,100);
   assert.equal(inputs.manual.unit1.organic,7.2086);
   assert.equal(Math.abs(inputs.manual.unit2.organic),0);
+});
+
+// COFIRING_IDLE_UNIT_READY_V1: 12-18 unit 2 was stopped and its organic share was 0%,
+// so it had no ratio at all and the daily view waited on "결과를 준비하고 있습니다" forever.
+test('a stopped unit with no organic share still reveals the daily result',async t=>{
+  for(const share of ['100','50']){
+    const h=mounted({receipt:30.12345,stopped:'unit2'});t.after(()=>h.controller.dispose());await h.ready();
+    const ratio=h.container.querySelector('[data-cfv-ratio="organic"]');ratio.value=share;await ratio.fire('input');await flush();
+    await useScope(h,{date:'2026-10-12',mode:'daily'});
+    assert.equal(h.container.classList.contains('cfv-summary-final-layout-pending'),true,share+'% pending before the result');
+    h.seed('saved-stopped-'+share);await flush();
+    const unit2=h.controller.getResult().units.unit2;
+    assert.equal(unit2.coal.quantity,0);assert.equal(unit2.bio.quantity,0);
+    assert.equal(Math.abs(unit2.organic.quantity)>0,share==='50',share+'% unit 2 organic');
+    assert.equal(h.container.classList.contains('cfv-summary-final-layout-pending'),false,share+'% revealed');
+    assert.equal(h.find('cfv-summary-loading').hidden,true,share+'% spinner hidden');
+  }
+});
+
+test('only a unit with complete zero use of every fuel counts as stopped',()=>{
+  const ui=require('../maintenance/cofiring-period-ui-v5.js');
+  const unit=(over={})=>({coal:{quantity:0,complete:true},bio:{quantity:0,complete:true},organic:{quantity:0},manure:{quantity:0},forest:{quantity:0},...over});
+  assert.equal(ui.idleUnit(unit()),true);
+  assert.equal(ui.idleUnit(unit({forest:undefined})),true);
+  assert.equal(ui.idleUnit(unit({organic:{quantity:-0}})),true);
+  assert.equal(ui.idleUnit(unit({organic:{quantity:0.5}})),false);
+  assert.equal(ui.idleUnit(unit({organic:{quantity:null}})),false);
+  assert.equal(ui.idleUnit(unit({coal:{quantity:0,complete:false}})),false);
+  assert.equal(ui.idleUnit(unit({bio:{quantity:3,complete:true}})),false);
+  assert.equal(ui.idleUnit(unit({forest:{quantity:1}})),false);
+  assert.equal(ui.idleUnit(null),false);
+});
+
+// COFIRING_ALLOCATION_RATIO_V1: shares are read from and saved to the server per date.
+test('the day\'s server share fills the screen and a daily edit is saved before closing',async t=>{
+  const h=mounted({receipt:30.12345,stopped:'unit2',ratioServer:{saved:[{effectiveDate:'2026-10-10',organic:100,manure:100}]}});
+  t.after(()=>h.controller.dispose());await h.ready();
+  await useScope(h,{date:'2026-10-12',mode:'daily'});await flush();
+  const organic=h.container.querySelector('[data-cfv-ratio="organic"]');
+  assert.equal(organic.value,'100');assert.equal(organic.disabled,false);
+  assert.match(h.find('cfv-ratio-source').textContent,/2026-10-10 저장값 이어받음/);
+  h.seed('saved-ratio');await flush();
+  let inputs=h.controller.getSnapshotInputs();
+  assert.equal(inputs.organicUnit1Percent,100);assert.equal(inputs.manual.unit1.organic,7.2086);assert.equal(Math.abs(inputs.manual.unit2.organic),0);
+  organic.value='70';await organic.fire('input');await flush();
+  assert.throws(()=>h.controller.getSnapshotInputs(),/유기성 배분비 저장을 확인한 뒤 마감합니다/);
+  assert.match(h.find('cfv-ratio-source').textContent,/배분비 수정됨 · 저장 대기/);
+  h.tick(700);await flush();
+  assert.deepEqual(h.ratioServer.posts.map(({effectiveDate,organic,manure})=>[effectiveDate,organic,manure]),[['2026-10-12',70,100]]);
+  assert.match(h.find('cfv-ratio-source').textContent,/이 날짜 저장값 · 검토 사용자/);
+  inputs=h.controller.getSnapshotInputs();
+  const usage=68.57559204101562+30.12345-91.490478515625,one=Math.round(usage*70/100*10000)/10000;
+  assert.equal(inputs.organicUnit1Percent,70);assert.equal(inputs.manual.unit1.organic,one);
+  assert.equal(inputs.manual.unit2.organic,Math.round((usage-one)*10000)/10000);
+});
+
+test('a share typed for one day is saved for that day when another day is chosen',async t=>{
+  const h=mounted({receipt:30.12345,ratioServer:{saved:[]}});t.after(()=>h.controller.dispose());await h.ready();
+  await useScope(h,{date:'2026-10-11',mode:'daily'});await flush();
+  assert.match(h.find('cfv-ratio-source').textContent,/저장값 없음 · 기본 50:50/);
+  const organic=h.container.querySelector('[data-cfv-ratio="organic"]');organic.value='100';await organic.fire('input');
+  await useScope(h,{date:'2026-10-12',mode:'daily'});await flush();
+  assert.deepEqual(h.ratioServer.posts.map(({effectiveDate,organic})=>[effectiveDate,organic]),[['2026-10-11',100]]);
+  assert.equal(organic.value,'100');
+  assert.match(h.find('cfv-ratio-source').textContent,/2026-10-11 저장값 이어받음/);
+});
+
+test('a period calculation starts from its first day\'s share and does not save edits',async t=>{
+  const h=mounted({receipt:30.12345,ratioServer:{saved:[{effectiveDate:'2026-10-01',organic:100,manure:100}]}});t.after(()=>h.controller.dispose());await h.ready();
+  await useScope(h,{mode:'period',start:'2026-10-10T00:00',end:'2026-10-12T00:00'});await flush();
+  const organic=h.container.querySelector('[data-cfv-ratio="organic"]');
+  assert.equal(organic.value,'100');
+  assert.match(h.find('cfv-ratio-source').textContent,/2026-10-01 배분비 · 기간 계산은 이 화면에서만 바뀝니다/);
+  organic.value='60';await organic.fire('input');await flush();
+  for(const ms of [700,300])if([...h.timers.values()].some(t=>t.ms===ms))h.tick(ms);
+  await flush();
+  assert.deepEqual(h.ratioServer.posts,[]);
 });

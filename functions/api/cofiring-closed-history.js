@@ -1,6 +1,7 @@
 import { validateClosedSnapshot, validDate, readClosedOrganicInventory } from '../_shared/cofiring-closed-validation.js';
 import adjustment from '../../maintenance/cofiring-period-adjustment-v56.js';
 import {listCorrections,snapshotEvidence,correctionWriteGuard} from '../_shared/cofiring-inventory-correction-store.js';
+import { effectiveAllocation } from '../_shared/cofiring-allocation-ratio.js';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{
   status,
@@ -384,6 +385,9 @@ export async function onRequestPost(context){
     const source=await db.prepare(`SELECT id,target_date,status,result_json FROM ois_data_requests
       WHERE id=? AND request_type='cofiring_period' AND status='complete' LIMIT 1`).bind(sourceRequestId).first();
     if(!source||source.target_date!==targetDate)return json({ok:false,message:'서버에서 완료된 DataPARC 조회 결과를 확인할 수 없습니다.'},409);
+    // COFIRING_ALLOCATION_RATIO_V1: the day's organic share is the server's saved
+    // (or inherited) value, never a per-browser preference.
+    const allocation=await effectiveAllocation(db,targetDate);
     let canonical;
     try{
       const storedReport=JSON.parse(source.result_json)?.report;
@@ -391,7 +395,7 @@ export async function onRequestPost(context){
       // Valid complete raw inventory retains its established close path. A
       // separate correction store outage cannot invalidate good source data.
       const corrections=needsCorrections?await listCorrections(db,targetDate+'T00:00',new Date(Date.parse(targetDate+'T00:00:00Z')+86400000).toISOString().slice(0,10)+'T00:00'):[];
-      canonical=validateClosedSnapshot({...body,targetDate,sourceRequestId},source,Date.now(),corrections);
+      canonical=validateClosedSnapshot({...body,targetDate,sourceRequestId},source,Date.now(),corrections,allocation);
       for(const entry of canonical.snapshot.organicCorrections||[])await snapshotEvidence(db,entry);
     }
     catch(error){return json({ok:false,code:'CALCULATION_MISMATCH',message:error.message},400);}

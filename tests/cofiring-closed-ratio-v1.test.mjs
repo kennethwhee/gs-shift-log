@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as fixture from './helpers/cofiring-review-fixture.mjs';
+import * as ratioApi from '../functions/api/cofiring-allocation-ratios.js';
 
-// COFIRING_CLOSED_ORGANIC_RATIO_V1
+// COFIRING_CLOSED_ORGANIC_RATIO_V1 + COFIRING_ALLOCATION_RATIO_V1
 // 2026-12-18: with unit 2 stopped the screen split organic usage 100:0, but the
-// server re-split it 50:50 and refused every close ("유기성 사용량이 서버의 ...").
+// server re-split it 50:50 and refused every close. A close now uses the day's
+// server share: the latest share saved on or before the day, otherwise 50:50.
 const require = createRequire(import.meta.url);
 const model = require('../maintenance/cofiring-inventory-correction.js');
 const contract = require('../maintenance/cofiring-live-contract.js');
@@ -29,66 +31,87 @@ function ratioPacket(unit1, unit2, share) {
   if (share !== undefined) body.snapshot.organicAllocation = { unit1Percent: share };
   return body;
 }
+async function saveShare(db, effectiveDate, organic, manure = organic) {
+  const request = new Request('https://review.invalid/api/cofiring-allocation-ratios', { method: 'POST',
+    headers: { Authorization: 'Bearer valid', 'Content-Type': 'application/json', 'X-ShiftLog-Client': 'desktop' },
+    body: JSON.stringify({ effectiveDate, organic, manure, requestId: crypto.randomUUID() }) });
+  const response = await ratioApi.onRequest({ request, env: { DB: db } });
+  assert.equal(response.status, 200, effectiveDate + ' share save');
+}
 const storedSnapshot = db => JSON.parse(fixture.stored(db).snapshot_json);
 
-test('a 100:0 organic split without its share is still refused (the 12-18 failure)', async t => {
+test('a 100:0 close without a saved server share is refused (the 12-18 failure)', async t => {
   const db = fixture.database(t);
-  const out = await fixture.call(db, { body: ratioPacket(20, 0) });
+  const out = await fixture.call(db, { body: ratioPacket(20, 0, 100) });
   assert.equal(out.status, 400);
   assert.equal(out.payload.code, 'CALCULATION_MISMATCH');
-  assert.match(out.payload.message, /유기성 사용량이 서버의 시작재고 \+ 입고량 - 종료재고 계산값과 다릅니다/);
+  assert.match(out.payload.message, /유기성 배분비가 서버 저장값\(50:50\)과 다릅니다/);
   assert.equal(fixture.stored(db), undefined);
 });
 
-test('the screen share closes 100:0 and is stored with the closed day', async t => {
+test('a share saved on an earlier day is inherited and closes 100:0', async t => {
   const db = fixture.database(t);
+  await saveShare(db, '2026-09-08', 100);
   const out = await fixture.call(db, { body: ratioPacket(20, 0, 100) });
   assert.equal(out.status, 200, out.payload.message);
   const snapshot = storedSnapshot(db);
-  assert.deepEqual(snapshot.organicAllocation, { unit1Percent: 100 });
+  assert.deepEqual(snapshot.organicAllocation, { unit1Percent: 100, effectiveDate: '2026-09-08' });
   assert.equal(snapshot.manual.unit1.organic, 20);
   assert.equal(snapshot.manual.unit2.organic, 0);
   assert.equal(snapshot.organicUsage.usage, 20);
   assert.equal(snapshot.organicUsage.allocation.unit1, 20);
   assert.equal(snapshot.organicUsage.allocation.unit2, 0);
   assert.equal(snapshot.organicUsage.allocation.mode, 'ratio');
-  assert.equal(snapshot.organicUsage.allocation.unit1Percent, 100);
 });
 
-test('other shares close with the same split as the screen', async t => {
-  for (const [share, unit1, unit2] of [[70, 14, 6], [0, 0, 20], [50, 10, 10]]) {
-    const db = fixture.database(t);
-    const out = await fixture.call(db, { body: ratioPacket(unit1, unit2, share) });
-    assert.equal(out.status, 200, share + '% ' + out.payload.message);
-    assert.deepEqual(storedSnapshot(db).organicAllocation, { unit1Percent: share });
-  }
-});
-
-test('a share that does not match the sent quantities is refused', async t => {
+test('the day\'s own share wins over earlier days and later days never apply', async t => {
   const db = fixture.database(t);
+  await saveShare(db, '2026-09-08', 100);
+  await saveShare(db, fixture.DATE, 70);
+  await saveShare(db, '2026-09-11', 0);
+  const refused = await fixture.call(db, { body: ratioPacket(20, 0, 100) });
+  assert.equal(refused.status, 400);
+  assert.match(refused.payload.message, /서버 저장값\(70:30\)/);
+  const out = await fixture.call(db, { body: ratioPacket(14, 6, 70) });
+  assert.equal(out.status, 200, out.payload.message);
+  assert.deepEqual(storedSnapshot(db).organicAllocation, { unit1Percent: 70, effectiveDate: fixture.DATE });
+});
+
+test('quantities that do not follow the server share are refused', async t => {
+  const db = fixture.database(t);
+  await saveShare(db, '2026-09-08', 100);
   const out = await fixture.call(db, { body: ratioPacket(10, 10, 100) });
   assert.equal(out.status, 400);
   assert.match(out.payload.message, /유기성 사용량이 서버의/);
+});
+
+test('an older screen without a share closes with the server share', async t => {
+  const db = fixture.database(t);
+  await saveShare(db, '2026-09-08', 100);
+  const out = await fixture.call(db, { body: ratioPacket(20, 0) });
+  assert.equal(out.status, 200, out.payload.message);
+  assert.deepEqual(storedSnapshot(db).organicAllocation, { unit1Percent: 100, effectiveDate: '2026-09-08' });
+});
+
+test('without any saved share the established 50:50 close is unchanged', async t => {
+  const db = fixture.database(t);
+  const out = await fixture.call(db, { body: fixture.packet() });
+  assert.equal(out.status, 200, out.payload.message);
+  const snapshot = storedSnapshot(db);
+  assert.deepEqual(snapshot.organicAllocation, { unit1Percent: 50, effectiveDate: null });
+  assert.equal(snapshot.organicUsage.allocation.mode, 'equal-50-50');
+  assert.equal(snapshot.organicUsage.allocation.unit1, 10);
 });
 
 test('an invalid share is refused before any split', async t => {
   for (const share of [101, -1, '100', null]) {
     const db = fixture.database(t);
     const body = ratioPacket(20, 0);
-    body.snapshot.organicAllocation = share === null ? { unit1Percent: null } : { unit1Percent: share };
+    body.snapshot.organicAllocation = { unit1Percent: share };
     const out = await fixture.call(db, { body });
     assert.equal(out.status, 400, String(share));
     assert.match(out.payload.message, /유기성 1호기 배분비를 확인해 주세요/);
   }
-});
-
-test('older screens without a share keep the established 50:50 close', async t => {
-  const db = fixture.database(t);
-  const out = await fixture.call(db, { body: fixture.packet() });
-  assert.equal(out.status, 200, out.payload.message);
-  const snapshot = storedSnapshot(db);
-  assert.equal(Object.hasOwn(snapshot, 'organicAllocation'), false);
-  assert.equal(snapshot.organicUsage.allocation.mode, 'equal-50-50');
 });
 
 // Corrected inventory (Storage B end confirmed by an operator) uses the other branch.

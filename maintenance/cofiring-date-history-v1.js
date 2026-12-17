@@ -658,6 +658,13 @@
       ()=>arm(true)
     );
 
+    // COFIRING_ALLOCATION_RATIO_V1: a share saved for the shown past day closes
+    // that day again with the new split (same as pressing 계산하기).
+    container.addEventListener?.(
+      'cofiring:allocation-ratio-saved',
+      event=>{if(event?.detail?.targetDate===dateInput?.value)arm(false);}
+    );
+
     dateInput?.addEventListener(
       'change',
       cancel

@@ -9,6 +9,7 @@
   const sharedScenario=root.CofiringSharedScenarioV7;
   const settingsApi=root.CofiringCalculationSettingsStorage;
   const manualApi=root.CofiringPeriodManualStorage;
+  const ratioApi=root.CofiringAllocationRatioStorage;
   const adjustmentApi=root.CofiringPeriodAdjustmentV56||(typeof require==='function'?require('./cofiring-period-adjustment-v56.js'):null);
   const deadlineTargetApi=root.CofiringDeadlineTargetV1||(typeof require==='function'?require('./cofiring-deadline-target-v1.js'):null);
   const bioTonnageApi=root.CofiringBioTonnageV1;
@@ -23,6 +24,8 @@
   const sum=values=>values.every(v=>typeof v==='number'&&Number.isFinite(v))?values.reduce((a,b)=>a+b,0):null;
   // COFIRING_TOTAL_HEAT_BASIS_V2_R3: legacy helper names retained for callers; values now use total fuel heat.
   function coalBioHeat(unit){const total=unit?.heats?.total;return typeof total==='number'&&Number.isFinite(total)?total:null;}
+  // COFIRING_IDLE_UNIT_READY_V1: complete source values with zero use of every fuel.
+  function idleUnit(unit){const zero=value=>typeof value==='number'&&value===0;return !!unit&&unit.coal?.complete===true&&unit.bio?.complete===true&&['coal','bio','organic','manure'].every(fuel=>zero(unit[fuel]?.quantity))&&(unit.forest==null||zero(unit.forest.quantity));}
   function coalBioRatio(unit){const direct=unit?.fuelRatios?.bio??unit?.ratios?.bio;if(typeof direct==='number'&&Number.isFinite(direct))return direct;const total=coalBioHeat(unit),bio=unit?.heats?.bio;return total!==null&&total>0&&typeof bio==='number'&&Number.isFinite(bio)?bio/total*100:null;}
   function combinedCoalBio(result){const total=result?.combined?.heats?.total,direct=result?.combined?.fuelRatios?.bio??result?.combined?.ratios?.bio,bio=result?.combined?.heats?.bio;const heat=typeof total==='number'&&Number.isFinite(total)?total:null;const ratio=typeof direct==='number'&&Number.isFinite(direct)?direct:heat!==null&&heat>0&&typeof bio==='number'&&Number.isFinite(bio)?bio/heat*100:null;return {heat,ratio};}
   // COFIRING_CALCULATION_BASIS_V1: classify the original source without changing
@@ -152,7 +155,7 @@
           <label>유기성 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="organic" style="width:68px"> % <span data-cfv-ratio-other="organic">2호기 50%</span></label>
           <label>축분 1호기 배분비 <input type="number" min="0" max="100" step="1" value="50" data-cfv-ratio="manure" style="width:68px"> % <span data-cfv-ratio-other="manure">2호기 50%</span></label>
           <button type="button" data-cfv-ratio-manure-apply title="현재 입력된 축분 총 사용량을 비율대로 다시 나눕니다. 저장 버튼으로 확정하세요.">축분 사용량 배분 적용</button>
-          <small>유기성은 재고 계산 후 자동 배분됩니다. 축분은 수정 버튼을 누른 후 배분 적용하세요. 배분비는 이 브라우저에 저장되며 사용량은 저장 버튼으로 확정됩니다.</small>
+          <small><b data-cfv-ratio-source></b>배분비는 날짜별로 서버에 저장되며, 저장 안 한 날짜는 앞 날짜 값을 이어받습니다. 유기성은 재고 계산 후 자동 배분, 축분은 수정 → 배분 적용 후 저장합니다.</small>
         </div>
         </div>
         <div class="cfv52-manual-grid">
@@ -545,34 +548,70 @@
       return input&&input.value.trim()!==''&&Number.isFinite(value)&&value>=0&&value<=100?value:null;
     };
     function ratioLabel(fuel){const ratio=ratioPercent(fuel);return ratio===null?'비율 확인 필요':ratio+':'+(100-ratio);}
-    // Ratio preferences are local to this browser; saved plant usage remains server-owned.
-    const RATIO_PREF_KEY='gs-shift-log.cofiring.unit-allocation-ratio.v2-r2';
-    function loadRatioPrefs(){
-      let saved={};try{saved=JSON.parse(root.localStorage?.getItem(RATIO_PREF_KEY)||'{}')||{};}catch(_){}
-      for(const fuel of ['organic','manure']){
-        const value=saved[fuel];
-        if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>100)continue;
-        const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
-        if(input)input.value=String(value);
-        const other=container.querySelector('[data-cfv-ratio-other="'+fuel+'"]');
-        if(other)other.textContent='2호기 '+(100-value)+'%';
+    // COFIRING_ALLOCATION_RATIO_V1: the day's shares come from the server. A daily
+    // edit is saved for that date (later unsaved dates inherit it); a period
+    // calculation starts from its first day's share and keeps edits on this screen.
+    let ratioDirty=false,ratioSaveTimer=null;
+    const otherShare=value=>'2호기 '+Math.round((100-value)*100)/100+'%';
+    function writeRatio(fuel,value){
+      const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');if(input)input.value=String(value);
+      const other=container.querySelector('[data-cfv-ratio-other="'+fuel+'"]');if(other)other.textContent=otherShare(value);
+    }
+    function ratioSourceText(s,daily){
+      if(s.loading)return ['배분비 불러오는 중',''];
+      if(s.error)return [s.error,'error'];
+      if(!daily){return [(s.source==='saved'?s.effectiveDate+' 배분비':'기본 50:50')+' · 기간 계산은 이 화면에서만 바뀝니다',''];}
+      if(ratioDirty)return s.saving?['배분비 저장 중','']:s.saveError?['배분비 저장 실패 · '+s.saveError,'error']:['배분비 수정됨 · 저장 대기',''];
+      if(s.source==='saved'&&s.effectiveDate===s.targetDate)return ['이 날짜 저장값'+(s.updatedByName?' · '+s.updatedByName:''),''];
+      if(s.source==='saved')return [s.effectiveDate+' 저장값 이어받음',''];
+      return ['저장값 없음 · 기본 50:50',''];
+    }
+    function paintRatio(){
+      if(!ratios)return;
+      const s=ratios.state(),daily=queryMode(container)==='daily';let changed=false;
+      if(s.loaded&&!ratioDirty){
+        for(const fuel of ['organic','manure']){
+          const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
+          if(input&&(String(input.value??'').trim()===''||Number(input.value)!==s[fuel])){writeRatio(fuel,s[fuel]);changed=true;}
+        }
       }
+      for(const fuel of ['organic','manure']){const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');if(input)input.disabled=mobile||s.loading;}
+      const label=container.querySelector('[data-cfv-ratio-source]');
+      if(label){const [text,tone]=ratioSourceText(s,daily);label.textContent=text?text+' · ':'';label.dataset.tone=tone;if(label.style)label.style.color=tone==='error'?'#b42318':'';}
+      if(changed&&reference&&storesReady()){updateOrganicInventoryUsage();calculate();}
     }
-    function saveRatioPrefs(){
+    function clearRatioSave(){if(ratioSaveTimer){root.clearTimeout?.(ratioSaveTimer);ratioSaveTimer=null;}}
+    function scheduleRatioSave(delay=700){clearRatioSave();if(!ratios||queryMode(container)!=='daily')return;ratioSaveTimer=root.setTimeout?.(()=>{ratioSaveTimer=null;void saveRatioNow();},delay)||null;}
+    function flushRatioSave(){clearRatioSave();if(ratioDirty)void saveRatioNow();}
+    async function saveRatioNow(){
+      if(!ratios||!ratioDirty||queryMode(container)!=='daily')return false;
       const organic=ratioPercent('organic'),manure=ratioPercent('manure');
-      if(organic===null||manure===null)return;
-      try{root.localStorage?.setItem(RATIO_PREF_KEY,JSON.stringify({organic,manure}));}catch(_){}
+      if(organic===null||manure===null){paintRatio();return false;}
+      const s=ratios.state();
+      if(!s.loaded||s.loading||!s.canEdit){paintRatio();return false;}
+      if(s.saving){scheduleRatioSave(300);return false;}
+      const date=s.targetDate,ok=await ratios.save({organic,manure});
+      if(disposed)return false;
+      const now=ratios.state();
+      if(now.targetDate!==date)return ok;
+      if(!ok){paintRatio();return false;}
+      // An edit typed while saving keeps the screen dirty and is saved next.
+      if(ratioPercent('organic')!==now.organic||ratioPercent('manure')!==now.manure){scheduleRatioSave(300);paintRatio();return true;}
+      ratioDirty=false;paintRatio();
+      if(root.CustomEvent)container.dispatchEvent?.(new root.CustomEvent('cofiring:allocation-ratio-saved',{detail:{targetDate:date}}));
+      return true;
     }
-    loadRatioPrefs();
+    async function refreshRatio(){if(!ratios||ratioDirty||disposed)return;await ratios.load({force:true});paintRatio();}
 
     for(const fuel of ['organic','manure']){
       const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
       input?.addEventListener('input',()=>{
         const ratio=ratioPercent(fuel),other=container.querySelector('[data-cfv-ratio-other="'+fuel+'"]');
-        if(other)other.textContent=ratio===null?'0~100 입력':'2호기 '+(100-ratio)+'%';
-        if(ratio!==null)saveRatioPrefs();
+        if(other)other.textContent=ratio===null?'0~100 입력':otherShare(ratio);
+        if(ratios){ratioDirty=true;if(ratioPercent('organic')!==null&&ratioPercent('manure')!==null)scheduleRatioSave();else clearRatioSave();paintRatio();}
         if(fuel==='organic'&&ratio!==null){updateOrganicInventoryUsage();if(reference&&storesReady())calculate();}
       });
+      input?.addEventListener('change',()=>{if(ratioDirty)flushRatioSave();});
     }
     container.querySelector('[data-cfv-ratio-manure-apply]')?.addEventListener('click',()=>{
       const ratio=ratioPercent('manure');
@@ -585,7 +624,6 @@
       const total=Number(x||0)+Number(y||0),one=Math.round(total*ratio/100*10000)/10000;
       a.value=one.toFixed(4);b.value=(Math.round((total-one)*10000)/10000).toFixed(4);
       manualDirty=true;manualTouched=true;
-      saveRatioPrefs();
       const label=container.querySelector('[data-cfv5-manual-state]');if(label)label.textContent='축분 '+ratioLabel('manure')+' 배분 · 미저장';
       if(reference&&storesReady())calculate();
     });
@@ -608,6 +646,7 @@
     const morningOrganicTouched=new Set(),morningOrganicAuto=new Map();
     const settings=settingsApi?.create({getHeaders:authHeaders,canEdit:()=>!isMobile(),onChange:()=>paintSettings()})||null;
     const manual=manualApi?.create({getHeaders:authHeaders,canEdit:()=>!isMobile(),onChange:()=>paintManual()})||null;
+    const ratios=ratioApi?.create({getHeaders:authHeaders,canEdit:()=>!isMobile(),onChange:()=>paintRatio()})||null;
     const live=liveApi?.createPeriod({getHeaders:authHeaders,canQuery:()=>!isMobile()&&selectedDayAvailability().ready,isVisible:()=>visible(),onChange:s=>paintLive(s),onTiming:event=>{if(!clickToken||!clickIsCurrent())return;if(event.name==='request_accepted')clickTiming?.acceptRequest(clickToken,event.requestId);clickTiming?.mark(clickToken,event.name,event.requestId);},onResult:r=>{if(!sameSelectedPeriod(r?.report?.reference)||!selectedDayAvailability().ready)return;reference={...r.report.reference,organicInventoryReady:r.report.organicInventoryReady===true,organicInventory:r.report.organicInventory||null,organicInventorySamples:r.report.organicInventorySamples||null};updateOrganicInventoryUsage();if(storesReady())calculate();}})||null;
     clickTiming=root.CofiringClickTimingV1?.create({isCurrent:()=>clickIsCurrent(),onChange:s=>paintClickTiming(s)});
     function clickIsCurrent(){try{return !!clickContext&&!disposed&&visible()&&clickContext.epoch===selectionEpoch&&clickContext.spec===JSON.stringify(currentSpec())&&clickContext.auth===String(authHeaders().Authorization||authHeaders().authorization||'');}catch(_){return false;}}
@@ -1115,6 +1154,9 @@
       }
       return UNITS.every(unit=>{
         const u=result.units?.[unit];
+        // COFIRING_IDLE_UNIT_READY_V1: a unit that burned no fuel at all in the
+        // period (stopped) has no ratio to wait for; its card shows — instead.
+        if(idleUnit(u))return true;
         const ratios=u?.fuelRatios||{};
         return coalBioRatio(u)!==null
           && Number.isFinite(Number(ratios.organicGroup))
@@ -1194,7 +1236,7 @@
       }finally{conflictRetrying=false;paintLive(live.state());}
     }
     function storeKey(){const p=periodSpec(container),h=authHeaders();return JSON.stringify([p.startLocal,p.endLocal,h.Authorization||h.authorization||'']);}
-    function storesReady(){return [settings,manual].every(store=>{const s=store?.state();return !!s?.loaded&&!s.loading&&!s.saving&&!s.error;});}
+    function storesReady(){return [settings,manual].every(store=>{const s=store?.state();return !!s?.loaded&&!s.loading&&!s.saving&&!s.error;})&&(!ratios||(s=>!!s.loaded&&!s.loading&&!s.error)(ratios.state()));}
     // COFIRING_CLOSED_MANUAL_RESTORE_V1
     async function restoreClosedManualSnapshot(){
       /*
@@ -1429,14 +1471,14 @@
         const draft=pendingDailyDraft?.signature===JSON.stringify(currentSpec())&&pendingDailyDraft.auth===String(authHeaders().Authorization||authHeaders().authorization||'')?pendingDailyDraft:null;pendingDailyDraft=null;
         usageEditSnapshot=draft?.usageEditSnapshot||null;
         selectedStoreKey=next;periodGeneration++;reference=null;lastResult=null;displayResult=null;adjustmentActive=false;settingsDirty=!!draft?.settings;manualDirty=!!draft?.manual;manualTouched=!!draft?.manualTouched;
-        settings?.select(p.targetDate);manual?.select(p.startLocal,p.endLocal);resetReceiptAuto();writeManual(container,manualApi.blank());
+        settings?.select(p.targetDate);manual?.select(p.startLocal,p.endLocal);clearRatioSave();ratioDirty=false;ratios?.select(p.targetDate);resetReceiptAuto();writeManual(container,manualApi.blank());
         if(draft?.manual)container.dataset.cfvUsageInputMode=draft.inputMode==='manual'?'manual':'auto';
         for(const [selector,value] of [...(draft?.manual||[]),...(draft?.settings||[])]){const input=container.querySelector(selector);if(input)input.value=value;}
       }
       const epoch=periodGeneration;live?.select(currentSpec());
-      await Promise.all([settings?.load({force})||true,manual?.load({force})||true]);
+      await Promise.all([settings?.load({force})||true,manual?.load({force})||true,ratios?.load({force})||true]);
       if(disposed||epoch!==periodGeneration||next!==storeKey())return false;
-      paintSettings();paintManual();const closedManualRestored=await restoreClosedManualSnapshot();if(!closedManualRestored)applyMorningMeetingOrganicDraft({recalculate:false});await syncReceiptTotals();if(!storesReady()){prepLabel('입력 기준 확인 필요','error');setStatus(container,settings?.state()?.error||manual?.state()?.error||'발열량과 사용량 저장 상태를 확인하고 있습니다.','error');return false;}if(reference)calculate();return true;
+      paintSettings();paintManual();paintRatio();const closedManualRestored=await restoreClosedManualSnapshot();if(!closedManualRestored)applyMorningMeetingOrganicDraft({recalculate:false});await syncReceiptTotals();if(!storesReady()){prepLabel('입력 기준 확인 필요','error');setStatus(container,settings?.state()?.error||manual?.state()?.error||ratios?.state()?.error||'발열량과 사용량 저장 상태를 확인하고 있습니다.','error');return false;}if(reference)calculate();return true;
     }
     function paintSettings(force=false){if(!settings||showDayUnavailable())return;const s=settings.state(),state=container.querySelector('[data-cfv5-settings-state]');if((force||!settingsDirty)&&s.loaded)writeSettings(container,s.settings);if(state)state.textContent=s.error?s.error:s.saving?'저장 중...':s.loading?'불러오는 중...':settingsDirty?'수정됨 · 미저장':s.source==='saved'?`${s.effectiveDate} 적용값${s.updatedByName?' · '+s.updatedByName:''}`:'기본값';for(const el of container.querySelectorAll('[data-cfv5-calorific],[data-cfv5-coefficient]'))el.disabled=mobile||s.saving;container.querySelector('[data-cfv5-settings-save]').disabled=mobile||!s.canEdit||s.saving;}
     function currentManualFromFields(){try{return readManual(container);}catch(_){return manual?.state().values||manualApi.blank();}}
@@ -1594,6 +1636,7 @@
       }catch(e){estimatedSnapshot=null;deadlineInputError=e.message||'계산 입력값을 확인해 주세요.';clearDeadlineRefresh();renderSummary(container,displayResult||lastResult,currentManualFromFields(),deadlineInputError);clickTiming?.fail(clickToken,'계산 오류');setStatus(container,deadlineInputError,'error');return null;}
     }
     async function periodChanged({deferReads=false,draft=null,capturedAt=Date.now()}={}){
+      flushRatioSave();
       if(!mobile){try{cfvSummaryLayoutPending(queryMode(container)==='daily');}catch(_){cfvSummaryLayoutPending(false);}}
       clearInputRecalc();restoringSaved=false;usageEditSnapshot=null;pendingDailyDraft=draft;try{if(queryMode(container)==='daily')captureDailySelection(container,capturedAt);}catch(_){}
       selectionEpoch++;receiptSyncGeneration++;receiptSyncState={status:'idle',signature:'',value:null};organicUsageState=null;deadlineInputError='';clearDayBoundary();clearDeadlineRefresh();live?.pause();selectedStoreKey='';resetReceiptAuto();writeManual(container,manualApi.blank());
@@ -1759,7 +1802,7 @@
         }
       });
     }
-    const observer=root.MutationObserver?new root.MutationObserver(()=>{if(visible()){if(showDayUnavailable()){cfvSummaryLayoutPending(false);return;}if(selectedStoreKey!==storeKey())void periodChanged();else{void adjustmentSync?.refresh({force:true});void inventoryCorrections?.refresh({force:true});if(displayResult)renderSummary(container,displayResult,currentManualFromFields(),deadlineInputError);void syncReceiptTotals();scheduleDeadlineRefresh();scheduleFastPrep(0);}}else{bioTonnageApi?.suspend?.(container);cfvSummaryLayoutPending(false);restoringSaved=false;clearDayBoundary();clearDeadlineRefresh();clickTiming?.cancel('화면 닫힘');fastPrepGeneration++;if(fastPrepTimer){root.clearTimeout?.(fastPrepTimer);fastPrepTimer=null;}live?.pause();}}):null;const view=container.closest?.('[data-efficiency-view]'),modal=root.document?.getElementById?.('efficiencyTeamModal');for(const node of [view,modal])if(node&&observer)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-hidden']});
+    const observer=root.MutationObserver?new root.MutationObserver(()=>{if(visible()){if(showDayUnavailable()){cfvSummaryLayoutPending(false);return;}if(selectedStoreKey!==storeKey())void periodChanged();else{void adjustmentSync?.refresh({force:true});void inventoryCorrections?.refresh({force:true});void refreshRatio();if(displayResult)renderSummary(container,displayResult,currentManualFromFields(),deadlineInputError);void syncReceiptTotals();scheduleDeadlineRefresh();scheduleFastPrep(0);}}else{bioTonnageApi?.suspend?.(container);cfvSummaryLayoutPending(false);restoringSaved=false;clearDayBoundary();clearDeadlineRefresh();clickTiming?.cancel('화면 닫힘');fastPrepGeneration++;if(fastPrepTimer){root.clearTimeout?.(fastPrepTimer);fastPrepTimer=null;}live?.pause();}}):null;const view=container.closest?.('[data-efficiency-view]'),modal=root.document?.getElementById?.('efficiencyTeamModal');for(const node of [view,modal])if(node&&observer)observer.observe(node,{attributes:true,attributeFilter:['hidden','aria-hidden']});
     const receiptMessageHandler=event=>{if(event.origin!==root.location?.origin||event.data?.type!=='solid-fuel:receipt-changed')return;if(queryMode(container)==='daily')void syncReceiptTotals();void inventoryCorrections?.refresh({force:true});};
     root.addEventListener?.('message',receiptMessageHandler);
     statusRefreshers.set(container,refreshStatusLine);
@@ -1774,9 +1817,9 @@
         if(JSON.stringify(actual.estimation)!==JSON.stringify(incoming.estimation))return false;
         renderDisplay(candidate,{adjusted:false});
         return true;
-      },getSnapshotInputs:()=>{const values=readManual(container);validateOrganicAllocationBeforeSave(values);return {settings:readSettings(container),manual:values,sourceRequestId:renderedRequestId,organicCorrections:organicUsageState?.corrections||[],organicUnit1Percent:values?.inputMode==='manual'?null:ratioPercent('organic')};},getSpec:currentSpec,dispose(){bioTonnageApi?.dispose?.(container);inventoryCorrections?.dispose();adjustmentSync?.dispose?.();statusRefreshers.delete(container);root.removeEventListener?.('message',receiptMessageHandler);receiptSyncGeneration++;clearInputRecalc();clearDayBoundary();clearDeadlineRefresh();clickTiming?.dispose();paintQueryOverlay({status:"idle"});queryOverlay?.remove?.();disposed=true;fastPrepGeneration++;if(fastPrepTimer)root.clearTimeout?.(fastPrepTimer);observer?.disconnect();morningCardObserver?.disconnect();if(morningCardBindTimer!==null)root.clearTimeout?.(morningCardBindTimer);adjuster?.dispose?.();settings?.dispose();manual?.dispose();live?.dispose();}};
+      },getSnapshotInputs:()=>{const values=readManual(container);if(ratios&&values?.inputMode!=='manual'&&queryMode(container)==='daily'){const r=ratios.state();if(ratioDirty||!r.loaded||r.loading||r.saving||r.error||r.saveError)throw new Error('유기성 배분비 저장을 확인한 뒤 마감합니다.');}validateOrganicAllocationBeforeSave(values);return {settings:readSettings(container),manual:values,sourceRequestId:renderedRequestId,organicCorrections:organicUsageState?.corrections||[],organicUnit1Percent:values?.inputMode==='manual'?null:ratioPercent('organic')};},getSpec:currentSpec,dispose(){clearRatioSave();ratios?.dispose();bioTonnageApi?.dispose?.(container);inventoryCorrections?.dispose();adjustmentSync?.dispose?.();statusRefreshers.delete(container);root.removeEventListener?.('message',receiptMessageHandler);receiptSyncGeneration++;clearInputRecalc();clearDayBoundary();clearDeadlineRefresh();clickTiming?.dispose();paintQueryOverlay({status:"idle"});queryOverlay?.remove?.();disposed=true;fastPrepGeneration++;if(fastPrepTimer)root.clearTimeout?.(fastPrepTimer);observer?.disconnect();morningCardObserver?.disconnect();if(morningCardBindTimer!==null)root.clearTimeout?.(morningCardBindTimer);adjuster?.dispose?.();settings?.dispose();manual?.dispose();live?.dispose();}};
   }
-  root.CofiringPeriodV5={mount,periodSpec,dailySpec,dailySelectionSpec,dayAvailability,defaultCalculationDate,queryMode,customSpec,currentDaySpec,selectedAvailability,targetReferenceMarkup,fuelUsageMarkup,markup,readSettings,readManual,manualForCalculation,coalBioHeat,coalBioRatio,combinedCoalBio,cachedReference,liveRequestPresentation};if(typeof module==='object'&&module.exports)module.exports=root.CofiringPeriodV5;
+  root.CofiringPeriodV5={mount,periodSpec,dailySpec,dailySelectionSpec,dayAvailability,defaultCalculationDate,queryMode,customSpec,currentDaySpec,selectedAvailability,targetReferenceMarkup,fuelUsageMarkup,markup,readSettings,readManual,manualForCalculation,coalBioHeat,coalBioRatio,idleUnit,combinedCoalBio,cachedReference,liveRequestPresentation};if(typeof module==='object'&&module.exports)module.exports=root.CofiringPeriodV5;
   if(root.document){const init=()=>{const container=root.document.querySelector('[data-cofiring-draft-root]');if(container)root.__cofiringPeriodV5Controller=mount(container);};if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',init,{once:true});else init();}
 })(typeof globalThis==='object'?globalThis:this);
 /* ===== COFIRING_BASIS_DETAIL_COMPACT_V10 ===== */

@@ -58,7 +58,7 @@ export function readClosedOrganicInventory(snapshot, targetDate, sourceRequestId
   }
 }
 
-export function validateClosedSnapshot(body, source, now = Date.now(), canonicalCorrections = []) {
+export function validateClosedSnapshot(body, source, now = Date.now(), canonicalCorrections = [], canonicalAllocation = null) {
   const snapshot = body.snapshot;
   if (!object(snapshot) || snapshot.schemaVersion !== 1 || snapshot.targetDate !== body.targetDate ||
       snapshot.sourceRequestId !== body.sourceRequestId || !validDate(body.targetDate)) {
@@ -107,11 +107,21 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
   if(inputMode==='manual')manual.inputMode='manual';
   // COFIRING_CLOSED_ORGANIC_RATIO_V1: the screen's unit-1 organic share travels with
   // the snapshot. Snapshots without it keep the established default split.
-  let organicUnit1Percent;
+  // COFIRING_ALLOCATION_RATIO_V1: a new close uses the server's saved (or inherited)
+  // share for the day; stored snapshots are re-checked with their own share.
+  let organicUnit1Percent,organicShareDate;
   if(inputMode!=='manual'&&snapshot.organicAllocation!==undefined&&snapshot.organicAllocation!==null){
     const value=object(snapshot.organicAllocation)?snapshot.organicAllocation.unit1Percent:NaN;
     if(!finite(value)||value<0||value>100)fail('유기성 1호기 배분비를 확인해 주세요.');
     organicUnit1Percent=value;
+  }
+  if(inputMode!=='manual'&&canonicalAllocation){
+    const server=canonicalAllocation.organic;
+    if(!finite(server)||server<0||server>100)fail('서버의 유기성 배분비를 확인하지 못했습니다.');
+    if(organicUnit1Percent!==undefined&&Math.abs(organicUnit1Percent-server)>0.000001){
+      fail(`유기성 배분비가 서버 저장값(${server}:${Math.round((100-server)*100)/100})과 다릅니다. 화면을 새로고침한 뒤 다시 계산해 주세요.`);
+    }
+    organicUnit1Percent=server;organicShareDate=canonicalAllocation.effectiveDate||null;
   }
   const inventoryReference={...saved.report.reference,organicInventoryReady:saved.report.organicInventoryReady,
     organicInventory:saved.report.organicInventory??null,organicInventorySamples:saved.report.organicInventorySamples};
@@ -220,7 +230,7 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
     schemaVersion: 1, validationVersion: 6, saveId: crypto.randomUUID(),
     targetDate: body.targetDate, period: spec, sourceRequestId: body.sourceRequestId,
     settings, manual, organicUsage, organicInventory: saved.report.reference.organicInventory ?? null,
-    ...(organicUnit1Percent===undefined?{}:{organicAllocation:{unit1Percent:organicUnit1Percent}}),
+    ...(organicUnit1Percent===undefined?{}:{organicAllocation:{unit1Percent:organicUnit1Percent,...(organicShareDate===undefined?{}:{effectiveDate:organicShareDate})}}),
     ...correctionSnapshot,
     manualBlankPolicy: inputMode==='manual'?'organic-explicit-manure-blank-zero':'organic-inventory-required-manure-blank-zero',
     ...(shown.adjustment?.applied===true?{originalResult}:{}), result, summary, capturedAt: new Date(now).toISOString()
