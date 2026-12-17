@@ -586,3 +586,11 @@ test('today SMP shows on one line on phones', () => {
   assert.match(css, /#smpTodaySummary \.smp-today-review \{ grid-column: 3; grid-row: 1;/);
   for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /smp-today\.css\?v=20261217-v9/);
 });
+
+test('the startup curve has a print preview that shows the A4 sheet without printing', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /data-ssp-preview[^>]*>출력 미리보기<\/button>\s*<button type="button" class="ssp-primary" data-ssp-print/);
+  assert.match(view, /frame\.srcdoc = printHtml\(\)\.replace/, 'the preview uses the same page as printing');
+  assert.match(view, /event\.key === 'Escape'/);
+  assert.match(read('efficiency/startup-shutdown.css'), /\[data-ssd-arrow-remove\], \[data-ssp-preview\]\) \{ display: none !important; \}/, 'hidden on phones');
+});

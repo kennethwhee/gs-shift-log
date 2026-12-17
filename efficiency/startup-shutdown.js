@@ -115,6 +115,7 @@
             <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
               <label class="ssp-check" title="유동사 입고 계획의 '사용' 합계를 화살표로 표시합니다"><input type="checkbox" data-ssp-sand-marks checked>유동사 투입량</label>
               <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
+              <button type="button" data-ssp-preview title="인쇄하지 않고 A4 출력 모양(노란 참고 사항 상자·개요 포함)을 화면에서 봅니다">출력 미리보기</button>
               <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
           </div>
           <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
@@ -619,6 +620,35 @@
       document.body.appendChild(frame);
     }
 
+    /* 출력 미리보기: 인쇄하지 않고 A4 가로 한 장 모양(노란 참고 사항 상자·개요 포함)을 화면 위에 띄운다. */
+    function openPreview() {
+      document.getElementById('sspPreview')?.remove();
+      const PAGE_W = 1123, PAGE_H = 794; // A4 가로(96dpi)
+      const layer = document.createElement('div');
+      layer.id = 'sspPreview'; layer.className = 'ssp-preview';
+      layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-label', '출력 미리보기');
+      layer.innerHTML = `<div class="ssp-preview-bar"><strong>출력 미리보기</strong><span>A4 가로 한 장 · 인쇄 / PDF와 같은 모양</span>
+          <button type="button" class="ssp-primary" data-preview-print>인쇄 / PDF</button><button type="button" data-preview-close>닫기</button></div>
+        <div class="ssp-preview-stage"><div class="ssp-preview-paper"><iframe title="출력 미리보기" tabindex="-1"></iframe></div></div>`;
+      const frame = layer.querySelector('iframe'), paper = layer.querySelector('.ssp-preview-paper'), stage = layer.querySelector('.ssp-preview-stage');
+      // 미리보기에서는 용지 여백(8mm)을 화면에도 그린다.
+      frame.srcdoc = printHtml().replace('</style>', ' body { padding: 30px 30px 0; box-sizing: border-box; }</style>');
+      const fit = () => {
+        const scale = Math.min(1, (stage.clientWidth - 32) / PAGE_W, (stage.clientHeight - 32) / PAGE_H);
+        frame.style.transform = `scale(${scale})`;
+        paper.style.width = `${Math.round(PAGE_W * scale)}px`; paper.style.height = `${Math.round(PAGE_H * scale)}px`;
+      };
+      const close = () => { root.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey, true); layer.remove(); panel.querySelector('[data-ssp-preview]')?.focus(); };
+      const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+      layer.addEventListener('click', event => {
+        if (event.target === layer || event.target.closest('[data-preview-close]')) close();
+        else if (event.target.closest('[data-preview-print]')) printChart();
+      });
+      root.addEventListener('resize', fit); document.addEventListener('keydown', onKey, true);
+      document.body.appendChild(layer); fit();
+      layer.querySelector('[data-preview-close]').focus();
+    }
+
     function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderChart(); renderStatus(); }
 
 
@@ -851,6 +881,8 @@
         renderGrid(); renderChart(); setMessage(`온도 빈칸 ${filled}개를 승온율로 채웠습니다. 저장 전에 확인해 주세요.`, 'dirty');
       } else if (button.hasAttribute('data-ssp-print')) {
         printChart();
+      } else if (button.hasAttribute('data-ssp-preview')) {
+        openPreview();
       } else if (button.hasAttribute('data-ssp-sand-add')) {
         if (addSandRow()) {
           renderSand(); renderStatus();
