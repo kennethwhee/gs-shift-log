@@ -594,12 +594,18 @@
         `<line x1="${X1}" x2="${X1 + 4}" y1="${yRight(tick).toFixed(1)}" y2="${yRight(tick).toFixed(1)}" class="ssp-baseline"/><text x="${X1 + 8}" y="${yRight(tick).toFixed(1)}" class="ssp-axis-right">${escape(M.format(tick, 0))}</text>`).join('');
       const zeroIndex = list.indexOf(0);
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
-      // 연료 전환: 위쪽 '연료 전환 [ ]hr'에 적은 hour에 세로 점선 + 글자(그래프 위 여백)
-      const fuel = plan.fuelSwitchHour;
-      const fuelLine = finite(fuel) && fuel >= list[0] && fuel <= list[list.length - 1] ? (() => {
-        const fx = xHour(fuel).toFixed(1);
-        return `<line x1="${fx}" x2="${fx}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-fuel-line"/><text x="${fx}" y="${Y0 - 8}" class="ssp-fuel-label">연료 전환</text>`;
-      })() : '';
+      // 주요 시점 세로 점선 + 글자(그래프 위 여백): 위쪽 칸에 적은 hour — 보일러 점화 빨강, 연료 전환 주황, Tie-in 파랑.
+      // 이웃 글자와 가까우면 글자를 그래프 안쪽 한 줄 아래로 내린다.
+      let lastMarkX = -Infinity, lastMarkY = 0;
+      const milestoneLines = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
+        .map(([key, label, kind]) => ({ hour: plan[key], label, kind }))
+        .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
+        .sort((a, b) => a.hour - b.hour)
+        .map(mark => {
+          const fx = xHour(mark.hour), ly = fx - lastMarkX < 66 && lastMarkY === Y0 - 8 ? Y0 + 10 : Y0 - 8;
+          lastMarkX = fx; lastMarkY = ly;
+          return `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/><text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
+        }).join('');
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
       const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
@@ -703,7 +709,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${fuelLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
         </svg>${extras}`;
     }
     function renderChart() {

@@ -821,12 +821,15 @@ test('the SMP view is compact on phones', () => {
   }
 });
 
-test('the 연료 전환 hour draws a dashed line on the startup chart', () => {
+test('보일러 점화 (red), 연료 전환 (orange) and Tie-in (blue) draw dashed lines on the startup chart', () => {
   const view = read('efficiency/startup-shutdown.js');
-  assert.match(view, /const fuelLine = finite\(fuel\) && fuel >= list\[0\] && fuel <= list\[list\.length - 1\]/);
-  assert.match(view, /class="ssp-fuel-line"\/><text x="\$\{fx\}" y="\$\{Y0 - 8\}" class="ssp-fuel-label">연료 전환<\/text>/);
-  assert.match(view, /\$\{zeroLine\}\$\{fuelLine\}/, 'drawn on screen and in the print');
-  assert.match(read('efficiency/startup-shutdown.css'), /\.ssp-chart \.ssp-fuel-line \{ stroke: #b45309;/);
+  assert.match(view, /\[\['ignitionHour', '보일러 점화', 'ignition'\], \['fuelSwitchHour', '연료 전환', 'fuel'\], \['tieInHour', 'Tie-in', 'tiein'\]\]/);
+  assert.match(view, /class="ssp-mark-line is-\$\{mark\.kind\}"\/><text x="\$\{fx\.toFixed\(1\)\}" y="\$\{ly\}" class="ssp-mark-label is-\$\{mark\.kind\}">/);
+  assert.match(view, /\$\{zeroLine\}\$\{milestoneLines\}/, 'drawn on screen and in the print');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-ignition \{ stroke: #dc2626; \}/);
+  assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-fuel \{ stroke: #b45309; \}/);
+  assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-tiein \{ stroke: #2563eb; \}/);
 });
 
 test('보일러 점화·연료 전환·Tie-in hours fill the 주요 작업 메모 without typing them twice', () => {

@@ -98,8 +98,14 @@
 .ssp-chart .ssp-gridline { stroke: #edf0f5; }
 .ssp-chart .ssp-baseline { stroke: #94a3b8; }
 .ssp-chart .ssp-zero-line { stroke: #c2410c; stroke-dasharray: 2 4; opacity: .55; }
-.ssp-chart .ssp-fuel-line { stroke: #b45309; stroke-width: 1.6; stroke-dasharray: 7 4; }
-.ssp-chart .ssp-fuel-label { text-anchor: middle; font-size: 11px; font-weight: 700; fill: #b45309; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.ssp-chart .ssp-mark-line { stroke-width: 1.6; stroke-dasharray: 7 4; } /* 주요 시점 세로 점선: 보일러 점화·연료 전환·Tie-in */
+.ssp-chart .ssp-mark-label { text-anchor: middle; font-size: 11px; font-weight: 700; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.ssp-chart .ssp-mark-line.is-ignition { stroke: #dc2626; }
+.ssp-chart .ssp-mark-label.is-ignition { fill: #dc2626; }
+.ssp-chart .ssp-mark-line.is-fuel { stroke: #b45309; }
+.ssp-chart .ssp-mark-label.is-fuel { fill: #b45309; }
+.ssp-chart .ssp-mark-line.is-tiein { stroke: #2563eb; }
+.ssp-chart .ssp-mark-label.is-tiein { fill: #2563eb; }
 .ssp-chart text { font-size: 12px; fill: #53627b; }
 .ssp-chart .ssp-axis-left { text-anchor: end; dominant-baseline: middle; }
 .ssp-chart .ssp-axis-right { text-anchor: start; dominant-baseline: middle; }
