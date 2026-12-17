@@ -239,8 +239,9 @@
 
   const limitFor = (heating, previous) => previous >= heating.pivot ? heating.above : heating.below;
   const limitAt = (plan, hour, previous) => limitFor(plan.heating, previous);
-  /* 그래프 음영 "승온: 40℃/h 구간": 온도가 오르기 시작한 값부터 기준 온도(550℃)에 닿는 값까지.
-     아직 기준 온도에 못 미치면 마지막으로 오른 값까지. 오르는 값이 없으면 null. */
+  /* 그래프 음영 "승온: 40℃/h 구간"(점에서 점까지): 온도가 오르기 시작한 점부터 기준 온도(550℃) 미만인 마지막 점까지.
+     예: 0hr 30℃ → … → 9hr 510℃ → 10hr 550℃ 이면 0hr ~ 9hr(550℃ 이상 점부터는 80℃/h 구간).
+     아직 기준 온도에 못 미치면 마지막으로 오른 점까지. 오르는 값이 없으면 null. */
   function heatingZone(plan) {
     const temp = plan.series.temp || {};
     const recorded = hours(plan).filter(hour => isFiniteNumber(temp[String(hour)]));
@@ -248,13 +249,12 @@
     for (let index = 1; index < recorded.length; index++) {
       const previous = temp[String(recorded[index - 1])], current = temp[String(recorded[index])];
       if (previous >= plan.heating.pivot) break;
-      if (current > previous) {
-        if (from === null) from = recorded[index - 1];
-        to = recorded[index];
-        if (current >= plan.heating.pivot) break;
-      }
+      if (current > previous && from === null) from = recorded[index - 1];
+      if (from === null) continue;
+      if (current >= plan.heating.pivot) { to = recorded[index - 1]; break; } // 기준 온도 이상이 되는 점 바로 앞 점까지
+      if (current > previous) to = recorded[index];
     }
-    return from === null ? null : { from, to, rate: plan.heating.below };
+    return from === null || to === null || to <= from ? null : { from, to, rate: plan.heating.below };
   }
   /* 앞에 적은 온도 대비 시간당 상승폭이 기준 승온율을 넘는 시간을 찾는다.
      중간이 비어 있으면(1:00 → 8:00) 시간 수로 나눈다. 앞 값이 없으면 검사하지 않는다. */

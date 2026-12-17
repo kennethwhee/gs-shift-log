@@ -476,7 +476,9 @@ test('heating rate: 40℃/h below 550℃ and 80℃/h from 550℃, gaps joined pe
   assert.equal(checks['14'].over, false);
   assert.equal(checks['16'].over, true, '710 -> 800 is 90℃/h');
   const zone = M.heatingZone(plan);
-  assert.deepEqual([zone.from, zone.to, zone.rate], [0, 13, 40], 'shaded from the start of the climb until 550℃');
+  assert.deepEqual([zone.from, zone.to, zone.rate], [0, 6, 40], 'shaded point to point: start of the climb to the last point below 550℃');
+  const curve = { ...plan, series: { ...plan.series, temp: { '-1': 30, '0': 30, '1': 110, '2': 190, '3': 270, '4': 310, '5': 350, '6': 390, '7': 430, '8': 470, '9': 510, '10': 550, '11': 630 } } };
+  assert.deepEqual([M.heatingZone(curve).from, M.heatingZone(curve).to], [0, 9], '0hr ~ 9hr like the printed curve (550℃ at 10hr is the 80℃/h band)');
   plan.series.temp = { '0': 30, '1': 70 };
   assert.deepEqual([M.heatingZone(plan).from, M.heatingZone(plan).to], [0, 1], 'not yet at 550℃: until the last rise');
   plan.series.temp = { '0': 30, '1': 30 };
@@ -516,6 +518,7 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.match(view, /data-ssp-print/);
   assert.match(view, /data-ssp-meta="fuelSwitchHour"/);
   assert.match(view, /M\.heatingZone\(plan\)/, 'the 40℃/h shading comes from the 550 below/above rates');
+  assert.match(view, /const left = xHour\(heat\.from\), right = xHour\(heat\.to\);/, 'shading starts and ends exactly at the points');
   assert.doesNotMatch(view, /data-ssp-zone/, 'no separate zone table');
 });
 
@@ -907,8 +910,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v30/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v27/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261217-v18/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v28/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261217-v19/);
   }
 });
 

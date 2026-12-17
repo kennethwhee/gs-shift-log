@@ -1005,10 +1005,10 @@
         lastX = x(index);
         return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssp-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
-      // 승온 구간: 온도가 오르기 시작해 기준 온도(550℃)에 닿을 때까지 음영 + "승온: 40℃/h 구간"
+      // 승온 구간: 온도가 오르기 시작한 점부터 기준 온도(550℃) 미만 마지막 점까지 — 점에서 점까지만 음영 + "승온: 40℃/h 구간"
       const heat = M.heatingZone(plan);
       const zones = heat ? (() => {
-        const left = xHour(heat.from) - step / 2, right = xHour(heat.to) + step / 2;
+        const left = xHour(heat.from), right = xHour(heat.to);
         return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-zone"/>
           <text x="${((left + right) / 2).toFixed(1)}" y="${Y0 + 16}" class="ssp-zone-label">승온: ${escape(M.format(heat.rate))}℃/h 구간</text>`;
       })() : '';
