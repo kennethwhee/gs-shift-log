@@ -870,7 +870,11 @@ test('the startup screen has 보일러 점화 / 연료 전환 / Tie-in boxes and
   assert.match(view, /px = xHour\(hour\)/, 'a milestone between columns is drawn between them');
   const css = read('efficiency/startup-shutdown.css');
   const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
-  assert.match(phone, /\.ssp-milestones \{ grid-column: 1 \/ -1; display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  // 휴대폰: 0시 기준 시각 · 표시 시간 · 보일러 점화 · 연료 전환 · Tie-in 한 줄(좁은 화면이면 주요 시점 세 칸만 다음 줄)
+  assert.match(phone, /\.ssp-curve-settings \{ display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px 5px;/);
+  assert.match(phone, /\.ssp \.ssp-curve-settings > label:first-child \{ flex: 1 1 112px; min-width: 112px; \}/, 'the date box keeps room for 2026. 12. 20. 13:00');
+  assert.match(phone, /\.ssp-milestones \{ display: flex; flex: none; align-items: flex-end; gap: 0 5px; \}/);
+  assert.match(phone, /\.ssp-range input \{ width: 32px !important;/);
   assert.match(phone, /\.ssp-row-events input\.has-auto::placeholder \{ color: #b45309 !important; \}/, 'visible on phones too');
 });
 
@@ -902,7 +906,7 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v27/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v28/);
     assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v25/);
   }
 });
