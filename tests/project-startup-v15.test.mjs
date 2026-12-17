@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
-import { onRequest, normalizePlan } from '../functions/api/startup-plans.js';
+import { onRequest, normalizePlan, normalizeShutdownPlan } from '../functions/api/startup-plans.js';
 
 const root = new URL('../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');
@@ -248,7 +248,7 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
   assert.match(view, /Y0 = 26, Y1 = 440;/, 'the plot area is about 410px tall');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v7/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v8/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -292,7 +292,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v6/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v8/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -344,4 +344,78 @@ test('bed sand rows can be ticked as received, shown in green with a done count'
   assert.match(view, /badge\.textContent = `완료 \$\{done\}\/\$\{rows\.length\}`/);
   assert.match(css, /\.ssp-sand tr\.is-done td \{ background: #ecfdf3; \}/);
   assert.match(css, /\.ssp-sand thead th:nth-child\(n\+2\):nth-child\(-n\+6\) \{ width: 14%; \}/);
+});
+
+const shutdownSample = () => ({
+  title: '[2025년 5월 계획예방정비] #1·2호기 Boiler Shut-down Curve', unit: 'unit1', documentDate: '2025-05-01', notes: 'Interval 1~2hr',
+  points: [
+    { date: '2025-05-01', clock: '07:00', output: 169, temp: 880, silo: 410, load1: 100, load2: 100, event: 'Day silo 410t' },
+    { date: '2025-05-01', clock: '22:00', output: 40, temp: 680, silo: 0, load1: 0, load2: 45, event: '#1 Boiler 정지' },
+    { date: '2025-05-02', clock: '00:00', output: 0, temp: 660, silo: null, load1: 0, load2: 0, event: '' }
+  ],
+  bedAsh: { rows: [{ date: '2025-05-02', clock: '08:00', materialBin: 65, ashSilo: 20, discharged: null, note: '' }, { date: '2025-05-02', clock: '10:00', materialBin: 58, ashSilo: 35, discharged: 14.5, note: '1차' }],
+    surgeBin: { remaining: 3.5, date: '2025-05-02', clock: '16:00', note: '배출 완료' } }
+});
+
+test('shutdown plans are saved, listed and updated separately from startup plans', async () => {
+  const db = await setup();
+  const created = await call(db, { method: 'POST', body: { kind: 'shutdown', plan: shutdownSample(), requestId: rid() } });
+  assert.equal(created.status, 201);
+  assert.equal(created.payload.item.kind, 'shutdown');
+  assert.deepEqual(created.payload.item.plan, shutdownSample());
+  assert.equal((await call(db, { query: '?kind=shutdown' })).payload.items.length, 1);
+  assert.equal((await call(db, { query: '?kind=startup' })).payload.items.length, 0);
+  const id = created.payload.item.id;
+  const edit = shutdownSample(); edit.bedAsh.surgeBin.remaining = 2.8;
+  const saved = await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: edit, expectedRevision: 1, requestId: rid() } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.payload.item.plan.bedAsh.surgeBin.remaining, 2.8);
+  // A startup-shaped plan cannot overwrite a shutdown plan.
+  assert.equal((await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: samplePlan(), expectedRevision: 2, requestId: rid() } })).status, 400);
+  assert.equal((await call(db, { method: 'POST', body: { kind: 'shutdown', plan: samplePlan(), requestId: rid() } })).status, 400);
+});
+
+test('shutdown plan values are checked', () => {
+  const plan = shutdownSample();
+  assert.ok(normalizeShutdownPlan(plan));
+  const bad = change => normalizeShutdownPlan({ ...plan, ...change });
+  assert.equal(bad({ title: '' }), null);
+  assert.equal(bad({ points: [{ ...plan.points[0], clock: '1900' }] }), null);
+  assert.equal(bad({ points: [{ ...plan.points[0], temp: '880' }] }), null);
+  assert.equal(bad({ points: [{ ...plan.points[0], extra: 1 }] }), null);
+  assert.equal(bad({ points: Array.from({ length: 121 }, () => ({ ...plan.points[0] })) }), null);
+  assert.equal(bad({ bedAsh: { ...plan.bedAsh, surgeBin: { remaining: 'x' } } }), null);
+  assert.equal(bad({ bedAsh: { ...plan.bedAsh, rows: [{ date: '2025-02-30' }] } }), null);
+  const minimal = normalizeShutdownPlan({ title: '정지', unit: 'unit2' });
+  assert.deepEqual(minimal.points, []);
+  assert.deepEqual(minimal.bedAsh, { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } });
+});
+
+test('shutdown model: next column time, axes, discharge totals and change detection', () => {
+  const M = loadModel();
+  assert.deepEqual({ ...M.nextPointTime([{ date: '2025-05-01', clock: '23:00' }], 1) }, { date: '2025-05-02', clock: '00:00' });
+  assert.deepEqual({ ...M.nextPointTime([{ date: '2025-05-02', clock: '00:00' }], 2) }, { date: '2025-05-02', clock: '02:00' });
+  assert.deepEqual({ ...M.nextPointTime([], 1) }, { date: '', clock: '' });
+  const plan = M.shutdownWithDefaults(shutdownSample());
+  assert.deepEqual({ ...M.shutdownAxes(plan).left }, { min: 0, max: 1100, step: 100 });
+  assert.deepEqual({ ...M.shutdownAxes(plan).right }, { min: 0, max: 200, step: 20 });
+  const totals = M.bedAshTotals([{ discharged: null }, { discharged: 14.5 }, { discharged: 16 }]);
+  assert.deepEqual(Array.from(totals.rows, row => row.cumulative), [null, 14.5, 30.5]);
+  assert.equal(totals.total, 30.5);
+  const changed = M.clone(plan); changed.bedAsh.surgeBin.remaining = 1;
+  assert.equal(M.sameShutdown(plan, M.shutdownWithDefaults(shutdownSample())), true);
+  assert.equal(M.sameShutdown(plan, changed), false);
+});
+
+test('the shutdown tab has a curve and a bed ash tab, and the startup editor leaves it alone', () => {
+  const html = read('index.html');
+  const view = read('efficiency/shutdown-plan.js');
+  const startup = read('efficiency/startup-shutdown.js');
+  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v1'), 'shutdown loads after the startup screen');
+  assert.match(startup, /<section data-ssp-pane="shutdown" data-ssd-root hidden><\/section>/);
+  assert.match(startup, /input\.closest\('\[data-ssd-root\]'\)/, 'startup keyboard/paste handlers skip the shutdown tab');
+  assert.match(view, /data-ssd-sub="curve"[\s\S]*data-ssd-sub="bedash"/);
+  assert.match(view, /Bed Ash Surge Bin/);
+  assert.match(view, /const KIND = 'shutdown';/);
+  assert.doesNotMatch(view, /유동사 입고/, 'no bed sand tab in shutdown');
 });

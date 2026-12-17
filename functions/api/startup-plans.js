@@ -175,6 +175,69 @@ export function normalizePlan(input) {
   };
 }
 
+/* 정지 계획(SHUTDOWN_PLANS_V1): 시점(열)마다 날짜·시간과 값, Bed Ash 배출 기록, Surge Bin 최종 잔량. */
+const MAX_POINTS = 120;
+const MAX_BED_ASH_ROWS = 240;
+const POINT_NUMBERS = ['output', 'temp', 'silo', 'load1', 'load2'];
+export function normalizeShutdownPlan(input) {
+  if (!isObject(input)) return null;
+  if (Object.keys(input).some(key => !['title', 'unit', 'documentDate', 'points', 'notes', 'bedAsh'].includes(key))) return null;
+  const title = cleanText(input.title, 100);
+  if (!title || !UNITS.includes(input.unit)) return null;
+  const documentDate = input.documentDate ?? '';
+  if (documentDate !== '' && !validDate(documentDate)) return null;
+  const notes = input.notes === undefined ? '' : cleanText(input.notes, 4000);
+  if (notes === null) return null;
+  const number = value => value === null || value === undefined ? null : finiteIn(value, -100000, 100000) ? value : undefined;
+  const dateOk = value => value === '' || validDate(value);
+  const clockOk = value => value === '' || validClock(value);
+
+  const pointsInput = input.points ?? [];
+  if (!Array.isArray(pointsInput) || pointsInput.length > MAX_POINTS) return null;
+  const points = [];
+  for (const point of pointsInput) {
+    if (!isObject(point) || Object.keys(point).some(key => !['date', 'clock', 'event', ...POINT_NUMBERS].includes(key))) return null;
+    const date = point.date ?? '', clock = point.clock ?? '';
+    if (!dateOk(date) || !clockOk(clock)) return null;
+    const event = point.event === undefined ? '' : cleanText(point.event, 60);
+    if (event === null) return null;
+    const output = { date, clock };
+    for (const key of POINT_NUMBERS) {
+      const value = number(point[key]);
+      if (value === undefined) return null;
+      output[key] = value;
+    }
+    output.event = event;
+    points.push(output);
+  }
+
+  const bedAshInput = input.bedAsh ?? {};
+  if (!isObject(bedAshInput) || Object.keys(bedAshInput).some(key => !['rows', 'surgeBin'].includes(key))) return null;
+  const rowsInput = bedAshInput.rows ?? [];
+  if (!Array.isArray(rowsInput) || rowsInput.length > MAX_BED_ASH_ROWS) return null;
+  const rows = [];
+  for (const row of rowsInput) {
+    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'materialBin', 'ashSilo', 'discharged', 'note'].includes(key))) return null;
+    const date = row.date ?? '', clock = row.clock ?? '';
+    if (!dateOk(date) || !clockOk(clock)) return null;
+    const materialBin = number(row.materialBin), ashSilo = number(row.ashSilo), discharged = number(row.discharged);
+    const note = row.note === undefined ? '' : cleanText(row.note, 60);
+    if (materialBin === undefined || ashSilo === undefined || discharged === undefined || note === null) return null;
+    rows.push({ date, clock, materialBin, ashSilo, discharged, note });
+  }
+  const surgeInput = bedAshInput.surgeBin ?? {};
+  if (!isObject(surgeInput) || Object.keys(surgeInput).some(key => !['remaining', 'date', 'clock', 'note'].includes(key))) return null;
+  const remaining = number(surgeInput.remaining);
+  const surgeDate = surgeInput.date ?? '', surgeClock = surgeInput.clock ?? '';
+  const surgeNote = surgeInput.note === undefined ? '' : cleanText(surgeInput.note, 200);
+  if (remaining === undefined || !dateOk(surgeDate) || !clockOk(surgeClock) || surgeNote === null) return null;
+  return {
+    title, unit: input.unit, documentDate, points, notes,
+    bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }
+  };
+}
+const normalizeFor = (kind, plan) => kind === 'shutdown' ? normalizeShutdownPlan(plan) : normalizePlan(plan);
+
 async function ensureTable(db) {
   if (readyDatabases.has(db)) return;
   await db.prepare(`CREATE TABLE IF NOT EXISTS ${TABLE} (
@@ -209,7 +272,7 @@ function summary(row) {
 }
 function detail(row) {
   let plan = null;
-  try { plan = normalizePlan(JSON.parse(row.plan_json)); } catch { plan = null; }
+  try { plan = normalizeFor(row.kind, JSON.parse(row.plan_json)); } catch { plan = null; }
   return plan ? { ...summary(row), plan } : null;
 }
 async function userName(db, employeeNo) {
@@ -267,7 +330,7 @@ async function handlePost(context, user) {
   if (error) return error;
   if (!isObject(body) || Object.keys(body).some(key => !['kind', 'plan', 'requestId'].includes(key)) ||
       !KINDS.includes(body.kind) || !validRequestId(body.requestId)) return fail('계획 종류와 저장 정보를 확인해 주세요.', 400);
-  const plan = normalizePlan(body.plan);
+  const plan = normalizeFor(body.kind, body.plan);
   if (!plan) return fail('제목·호기와 입력값 형식을 확인해 주세요.', 400);
   const text = planJson(plan);
   if (!text) return fail('저장 내용이 너무 큽니다.', 413);
@@ -301,14 +364,15 @@ async function handlePut(context, user) {
   if (error) return error;
   if (!isObject(body) || Object.keys(body).some(key => !['plan', 'expectedRevision', 'requestId'].includes(key)) ||
       !integerIn(body.expectedRevision, 1, 1e9) || !validRequestId(body.requestId)) return fail('저장 정보를 확인해 주세요.', 400);
-  const plan = normalizePlan(body.plan);
-  if (!plan) return fail('제목·호기와 입력값 형식을 확인해 주세요.', 400);
-  const text = planJson(plan);
-  if (!text) return fail('저장 내용이 너무 큽니다.', 413);
   const db = context.env.DB;
   await ensureTable(db);
   const current = await findLive(db, id);
   if (!current) return fail('계획을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+  // 기동·정지 계획은 형식이 달라서, 저장된 계획의 종류에 맞춰 검사한다.
+  const plan = normalizeFor(current.kind, body.plan);
+  if (!plan) return fail('제목·호기와 입력값 형식을 확인해 주세요.', 400);
+  const text = planJson(plan);
+  if (!text) return fail('저장 내용이 너무 큽니다.', 413);
   if (current.last_request_id === body.requestId) {
     if (current.plan_json !== text || current.updated_by_id !== user.employeeNo) {
       return fail('이미 다른 내용으로 처리된 저장 요청입니다.', 409, { code: 'REQUEST_CONFLICT' });

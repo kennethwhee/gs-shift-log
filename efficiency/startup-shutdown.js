@@ -100,7 +100,7 @@
           </div>
         </section>
       </section>
-      <section data-ssp-pane="shutdown" hidden><div class="ssp-empty"><strong>정지 계획</strong><p>정지 계획 화면은 준비 중입니다.</p></div></section>
+      <section data-ssp-pane="shutdown" data-ssd-root hidden></section>
     </div>`;
 
     const $ = name => panel.querySelector('[data-ssp-' + name + ']');
@@ -621,7 +621,7 @@
     }
     panel.addEventListener('keydown', event => {
       const input = event.target;
-      if (!input.matches?.('table input[data-r]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!input.matches?.('table input[data-r]') || input.closest('[data-ssd-root]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const dateTime = input.type === 'datetime-local';
       const allSelected = !dateTime && input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
       const atStart = !dateTime && (allSelected || (input.selectionStart === 0 && input.selectionEnd === 0));
@@ -636,7 +636,7 @@
     });
     panel.addEventListener('paste', event => {
       const input = event.target;
-      if (!input.matches?.('table input[data-r]')) return;
+      if (!input.matches?.('table input[data-r]') || input.closest('[data-ssd-root]')) return; // 정지 탭은 shutdown-plan.js가 처리
       const text = event.clipboardData?.getData('text/plain') || '';
       if (!/[\t\n]/.test(text.replace(/\r?\n$/, ''))) return; // 한 칸 붙여넣기는 기본 동작
       event.preventDefault();
@@ -733,6 +733,7 @@
       state.top = top === 'shutdown' ? 'shutdown' : 'startup';
       panel.querySelectorAll('[data-ssp-top]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspTop === state.top)));
       panel.querySelectorAll('[data-ssp-pane]').forEach(pane => { pane.hidden = pane.dataset.sspPane !== state.top; });
+      root.dispatchEvent(new CustomEvent('gs-startup-shutdown-top', { detail: state.top }));
     }
     function selectSub(sub) {
       state.sub = sub === 'sand' ? 'sand' : 'curve';
@@ -745,6 +746,9 @@
       if (!isDirty()) return;
       event.preventDefault(); event.returnValue = '';
     });
+    // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
+    root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId });
+    root.dispatchEvent(new CustomEvent('gs-startup-shutdown-ready'));
     controller = {
       isDirty,
       selectView(view) {
