@@ -285,6 +285,25 @@
 .ssp-bottom > .ssp-extra-inputs { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 0; }
 @media (max-width: 1100px) { .ssp-bottom { grid-template-columns: minmax(0, 1fr); } }
 .ssp-arrows .ssp-section-heading button { flex: none; }
+/* 참고 사항 노란 상자(REF_BOXES_V1) 입력: 상자마다 hr + 내용. hr를 적으면 그래프에서 그 시간 작업 상자 아래에 붙는다 */
+.ssp-refs { display: grid; gap: 0; min-width: 0; }
+.ssp-refs .ssp-section-heading h4 small { color: var(--ssp-muted); font-size: 12px; font-weight: 450; }
+.ssp-refs .ssp-section-heading button { flex: none; }
+.ssp-ref-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.ssp-ref-card { display: grid; gap: 4px; min-width: 0; padding: 6px 8px 8px 10px; border: 1px solid #ecd38a; border-left: 4px solid #e0a800; border-radius: 4px; background: #fff8d6; }
+.ssp-ref-head { display: flex; align-items: center; gap: 6px; min-width: 0; color: #6b5a1e; font-size: 12px; }
+.ssp-ref-head label { display: flex; align-items: center; gap: 4px; flex: none; font-weight: 700; }
+.ssp .ssp-ref-head input { width: 64px; min-height: 28px; padding: 2px 6px; text-align: center; }
+.ssp-ref-when { flex: 1 1 auto; min-width: 0; overflow: hidden; color: #8a6d00; text-overflow: ellipsis; white-space: nowrap; }
+.ssp .ssp-ref-head button { flex: none; width: 26px; min-height: 26px; height: 26px; padding: 0; border: 0; background: transparent; color: #8a6d00; font-size: 16px; line-height: 1; }
+.ssp .ssp-ref-head button:hover:not(:disabled) { background: transparent; color: #b42318; }
+.ssp .ssp-ref-card textarea { min-height: 88px; max-height: 280px; field-sizing: content; border-color: #ecd38a; background: rgba(255, 255, 255, .6); font-size: 13px; line-height: 1.45; } /* 내용만큼 늘어남(Chrome·Edge) */
+.ssp-ref-empty { margin: 0; color: var(--ssp-muted); font-size: 12px; }
+/* 그래프 안 노란 상자 + 점선 화살표(그 시간 작업 상자를 가리킴) */
+.ssp-chart .ssp-ref-box { fill: #fff8d6; stroke: #e2c46a; stroke-width: 1; }
+.ssp-chart .ssp-ref-edge { fill: #e0a800; }
+.ssp-chart .ssp-ref-text { fill: #2f2a12; font-weight: 500; }
+.ssp-chart .ssp-ref-arrow { fill: none; stroke: #475467; stroke-width: 1.2; stroke-dasharray: 2 3; }
 .ssp-arrow-table { table-layout: fixed; }
 .ssp-arrow-table thead th:nth-child(1), .ssp-arrow-table thead th:nth-child(2) { width: 92px; }
 .ssp-arrow-table thead th:nth-child(4) { width: 40px; }
@@ -539,6 +558,16 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-print { display: none !important; } /* 출력은 PC에서 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-pdf], [data-ssd-preview], [data-ssd-print], [data-ssd-pdf]) { display: none !important; } /* PDF 저장·정지 출력도 PC에서 */
+  /* 참고 사항 노란 상자: 휴대폰은 보기만(추가·삭제 숨김, 빈 상자 숨김, 작게) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-ref-add], [data-ssp-ref-remove], .ssp-ref-empty) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-refs.is-empty, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ref-card:has(textarea:placeholder-shown) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-refs .ssp-section-heading { margin-bottom: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-refs .ssp-section-heading h4 small { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ref-list { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ref-card { gap: 2px; padding: 4px 6px 5px 8px; border-left-width: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ref-head { gap: 4px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ref-head input { width: 34px !important; height: 20px !important; min-height: 20px !important; padding: 0 2px !important; font-size: 10.5px !important; background: #fff !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-extra-inputs .ssp-ref-card textarea { border-color: #ecd38a !important; background: rgba(255, 255, 255, .6) !important; }
   /* 표 칸 지우기·더하기는 PC에서만. '승온율 초과 표시'는 휴대폰에도 있음(그 휴대폰 화면에만 적용, 저장은 PC) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-col-tools, .ssp-col-remove) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-row-action { width: 0 !important; padding: 0 !important; }

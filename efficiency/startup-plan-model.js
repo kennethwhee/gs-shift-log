@@ -10,7 +10,7 @@
   ]);
   // 승온율 기준: 550℃ 미만 40℃/h, 550℃ 이상 80℃/h (2026-12 #2호기 Start-Up Curve 기준, 계획마다 바꿀 수 있음)
   const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 40, above: 80 });
-  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000, arrows: 12, arrowChars: 60 });
+  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000, arrows: 12, arrowChars: 60, noteBoxes: 12, noteChars: 800 });
   /* 유동사 입고 계획 메모 칸: 특이사항·문제사항·전달사항 */
   const MEMO_FIELDS = Object.freeze([
     Object.freeze({ key: 'special', label: '특이사항' }),
@@ -35,7 +35,8 @@
       // 그래프 화살표(직접 입력): [{ from, to, text }] → 그래프에 <--- text ---> 
       arrows: [],
       series: { output: {}, temp: {}, load1: {}, load2: {} },
-      events: {}, notes: '',
+      // 참고 사항 노란 상자: [{ hour, text }] — hour를 적으면 그래프의 그 시간 작업 상자 아래에 붙는다. notes는 예전 형식(빈 줄로 나눈 글)
+      events: {}, notes: '', noteBoxes: [],
       sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo() }
     };
   }
@@ -351,6 +352,16 @@
       .map(row => ({ from: Math.min(row.from, row.to), to: Math.max(row.from, row.to), text: String(row.text || '').trim() }));
   }
 
+  /* 참고 사항 노란 상자(REF_BOXES_V1): [{ hour, text }]. hour를 적으면 그래프에서 그 시간 작업 상자 아래에 붙인다(출력물처럼).
+     hour가 없거나 표시 범위 밖이면 출력물 아래 '참고 사항'에 나온다. 예전 '참고 사항'(빈 줄로 나눈 글)은 hour 없는 상자로 옮긴다. */
+  const notesToBoxes = text => String(text || '').split(/\n\s*\n/).map(part => part.trim()).filter(Boolean).map(part => ({ hour: null, text: part }));
+  function notePlacement(plan) {
+    const list = hours(plan), first = list[0], last = list[list.length - 1];
+    const boxes = (plan.noteBoxes || []).map(box => ({ hour: isFiniteNumber(box?.hour) ? box.hour : null, text: String(box?.text || '').trim() })).filter(box => box.text);
+    const placed = box => box.hour !== null && box.hour >= first && box.hour <= last;
+    return { anchored: boxes.filter(placed).sort((a, b) => a.hour - b.hour), loose: [...boxes.filter(box => !placed(box)), ...notesToBoxes(plan.notes)] };
+  }
+
   /* 유동사 재고: 기초 재고 + 누적 입고 − 누적 사용. 기초 재고가 없으면 재고를 계산하지 않는다. */
   function sandBalance(sand) {
     let stock = isFiniteNumber(sand.openingStock) ? sand.openingStock : null;
@@ -418,6 +429,7 @@
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
       events: Object.fromEntries(Object.entries(sortHours(plan.events)).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
       notes: String(plan.notes || '').trim(),
+      noteBoxes: (plan.noteBoxes || []).map(box => ({ hour: isFiniteNumber(box.hour) ? box.hour : null, text: String(box.text || '').trim() })),
       sand: {
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true })),
@@ -437,6 +449,10 @@
     if (!isFiniteNumber(copy.ignitionHour)) copy.ignitionHour = null;
     if (!isFiniteNumber(copy.tieInHour)) copy.tieInHour = null;
     if (!Array.isArray(copy.arrows)) copy.arrows = [];
+    // 참고 사항: 예전 한 칸 글은 hour 없는 노란 상자들로 옮긴다(출력물 아래에 그대로 나옴 — hour를 적으면 그래프에 붙음)
+    copy.noteBoxes = [...(Array.isArray(copy.noteBoxes) ? copy.noteBoxes : []).map(box => ({ hour: isFiniteNumber(box?.hour) ? box.hour : null, text: String(box?.text || '') })),
+      ...notesToBoxes(copy.notes)];
+    copy.notes = '';
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
     if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
@@ -546,7 +562,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, MILESTONES, milestoneLabels, eventEntries,
+    columnClocks, setClockEdit, rateMarksOn, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

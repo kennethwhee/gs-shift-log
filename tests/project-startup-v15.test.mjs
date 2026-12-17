@@ -866,7 +866,7 @@ test('the startup screen has 보일러 점화 / 연료 전환 / Tie-in boxes and
   for (const key of ['ignitionHour', 'fuelSwitchHour', 'tieInHour']) assert.match(view, new RegExp(`data-ssp-meta="${key}"`));
   assert.match(view, /<div class="ssp-milestones"/);
   assert.match(view, /placeholder="\$\{escape\(auto\)\}" class="has-auto"/, 'the memo cell shows the automatic text until something is typed');
-  assert.match(view, /const eventMarks = M\.eventEntries\(plan\)/, 'chart and print boxes come from memos + milestones');
+  assert.match(view, /const events = M\.eventEntries\(plan\)/, 'chart and print boxes come from memos + milestones');
   assert.match(view, /px = xHour\(hour\)/, 'a milestone between columns is drawn between them');
   const css = read('efficiency/startup-shutdown.css');
   const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
@@ -906,8 +906,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v28/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v25/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v29/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v26/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261217-v18/);
   }
 });
 
@@ -984,4 +985,72 @@ test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, 
   assert.match(shutdown, /function chartMarkup\(width, bottom, forPrint = false\)[\s\S]*?\(!forPrint \|\| pointIndex === 0 \|\| value !== points\[pointIndex - 1\]\[2\]\)[\s\S]*?if \(forPrint\) return svg;/, 'printed shutdown chart writes a repeated value once');
   assert.match(css, /\.ssp-report-kicker\.is-shutdown \{ color: #b91c1c; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp :is\(\[data-ssp-pdf\], \[data-ssd-preview\], \[data-ssd-print\], \[data-ssd-pdf\]\) \{ display: none !important; \}/, 'printing and PDF are on the PC');
+});
+
+test('참고 사항 yellow boxes sit under the work box at their hour (like the printed curve); 개요 stays at the bottom', () => {
+  const M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  // 예전 계획: 한 칸 글(빈 줄로 나눔) → hour 없는 노란 상자들(출력물 아래에 그대로)
+  const legacy = M.withDefaults({ ...M.newPlan('unit2', '2026-12-12'), notes: '1. NRV 확인\n2. Limestone 확인\n\n※ 250톤 이상\n\n1. CC 0.2 이하', noteBoxes: undefined });
+  assert.deepEqual(plain(legacy.noteBoxes), [{ hour: null, text: '1. NRV 확인\n2. Limestone 확인' }, { hour: null, text: '※ 250톤 이상' }, { hour: null, text: '1. CC 0.2 이하' }]);
+  assert.equal(legacy.notes, '');
+  assert.equal(M.same(legacy, M.withDefaults(legacy)), true, 'converting again changes nothing');
+  // hour를 적으면 그래프의 그 시간 아래(anchored), 표시 범위 밖·hour 없음은 출력물 아래(loose)
+  const plan = { ...legacy, hourFrom: -12, hourTo: 22, noteBoxes: [{ hour: 9, text: '※ 250톤 이상' }, { hour: 0, text: '1. NRV 확인' }, { hour: null, text: '공통 메모' }, { hour: 40, text: '범위 밖' }, { hour: 13, text: '   ' }] };
+  const placed = M.notePlacement(plan);
+  assert.deepEqual(plain(placed.anchored.map(box => [box.hour, box.text])), [[0, '1. NRV 확인'], [9, '※ 250톤 이상']], 'sorted by hour, empty boxes skipped');
+  assert.deepEqual(plain(placed.loose.map(box => box.text)), ['공통 메모', '범위 밖']);
+  assert.equal(M.same(plan, { ...plan, noteBoxes: plan.noteBoxes.map((box, index) => index ? box : { ...box, hour: 10 }) }), false, 'changing an hour is a change to save');
+  assert.equal(M.LIMITS.noteBoxes, 12);
+  // 저장 API: [{ hour, text }] 최대 12개, hour는 -48~168, 줄바꿈 유지
+  const base = { ...samplePlan(), notes: '' };
+  assert.deepEqual(normalizePlan({ ...base, noteBoxes: [{ hour: 0, text: '1. NRV\n2. FBHE' }, { hour: null, text: '' }] }).noteBoxes, [{ hour: 0, text: '1. NRV\n2. FBHE' }, { hour: null, text: '' }]);
+  assert.deepEqual(normalizePlan(base).noteBoxes, [], 'older plans have no boxes');
+  assert.equal(normalizePlan({ ...base, noteBoxes: [{ hour: 500, text: 'x' }] }), null);
+  assert.equal(normalizePlan({ ...base, noteBoxes: [{ hour: 0, text: 'x', color: 'red' }] }), null);
+  assert.equal(normalizePlan({ ...base, noteBoxes: Array.from({ length: 13 }, () => ({ hour: null, text: 'x' })) }), null);
+  // 화면: 상자마다 hr + 내용, 그 시간(날짜·시각·작업)이 옆에 보임
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.doesNotMatch(view, /data-ssp-meta="notes"/, 'the single 참고 사항 box became yellow boxes with an hour');
+  assert.match(view, /<section class="ssp-refs" data-ssp-ref-section[\s\S]*?data-ssp-ref-add>상자 추가<\/button>/);
+  assert.match(view, /data-ssp-ref-hour data-index="\$\{index\}"[\s\S]*?data-ssp-ref-when="\$\{index\}"[\s\S]*?data-ssp-ref-remove="\$\{index\}"[\s\S]*?<textarea data-ssp-ref-text/);
+  assert.match(view, /const work = M\.eventEntries\(plan\)\.find\(entry => entry\.hour === hour\)\?\.text;/, 'shows which work box the note points to');
+  assert.match(view, /노란 상자 hour는 \$\{M\.LIMITS\.hourMin\}~\$\{M\.LIMITS\.hourMax\} 사이 정수로/);
+  // 그래프: 작업 상자 아래 노란 상자 + 점선 화살표, 화살표는 다른 작업 상자 뒤를 지나지 않게
+  assert.match(view, /const refs = layoutRefs\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\[forPrint \? 'print' : isPhone\(\) \? 'phone' : 'screen'\]\);/);
+  assert.match(view, /const blockers = eventRects\.filter\(item => item\.level > rect\.level\);/);
+  assert.match(view, /\$\{sandMarks\}\$\{refArrows\}\$\{eventMarks\}\$\{refBoxes\}\$\{lines\}/, 'arrows go behind the work boxes');
+  assert.match(view, /class="ssp-ref-box"[\s\S]*?class="ssp-ref-edge"[\s\S]*?class="ssp-ref-text"/);
+  // 출력: 그래프(노란 상자 포함)를 A4 한 장에 맞추고, 아래칸은 개요 + hour 없는 참고 사항만
+  assert.match(view, /chartMarkup\(1060, bottom \? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight\(plan\)\)/);
+  assert.match(view, /const Y1 = maxHeight \? Math\.min\(plotBottom, Math\.max\(230, Math\.floor\(maxHeight - below\)\)\) : plotBottom;/);
+  assert.match(view, /const notes = Array\.isArray\(plan\.noteBoxes\) \? M\.notePlacement\(plan\)\.loose\.map\(box => box\.text\)/);
+  assert.match(css, /\.ssp-chart \.ssp-ref-box \{ fill: #fff8d6;/);
+  assert.match(css, /\.ssp-chart \.ssp-ref-arrow \{ fill: none; stroke: #475467; stroke-width: 1\.2; stroke-dasharray: 2 3; \}/);
+  // 휴대폰: 보기만(추가·삭제 숨김, 빈 상자 숨김)
+  assert.match(css, /:is\(\[data-ssp-ref-add\], \[data-ssp-ref-remove\], \.ssp-ref-empty\) \{ display: none !important; \}/);
+  assert.match(view, /const readOnly = isPhone\(\) \? ' readonly' : '';/);
+});
+
+test('yellow boxes are placed next to their hour without overlapping, wider when there is room', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const src = view.match(/  function layoutRefs\(notes, xHour, W, mode\) \{[\s\S]*?\n  \}\n/)[0];
+  const layoutRefs = new Function(`${src}; return layoutRefs;`)();
+  const mode = { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 };
+  const xHour = hour => 64 + 26.5 * (hour + 15.5); // 1060px, 칸 26.5px
+  const long = '1. NRV 후단 Drain Manual Valve Open 상태 확인\n2. FBHE SH 2-2 용접 작업에 따라 기동 중 Drain Valve 100% Open 하여 내부 이물질 충분히 배출';
+  const { boxes, rows } = layoutRefs([{ hour: 0, text: long }, { hour: 9, text: '※ 참고사항(연료전환 전 유동사 250톤 이상 필요)' }, { hour: 13, text: '1. #1 Main Steam CC. 0.2uS/cm 이하 (조건)' }], xHour, 1060, mode);
+  assert.equal(rows.length, 1, 'one row like the printed curve');
+  boxes.forEach((box, index) => {
+    assert.ok(box.left >= 4 && box.left + box.width <= 1056, 'inside the chart');
+    assert.ok(box.width >= mode.min && box.width <= mode.max);
+    if (index) assert.ok(box.left >= boxes[index - 1].left + boxes[index - 1].width + 8, 'no overlap');
+  });
+  assert.ok(boxes[0].left <= xHour(0) && xHour(0) <= boxes[0].left + boxes[0].width, 'first box starts at its hour');
+  assert.ok(boxes[0].lines.length >= 3, 'long text wraps into lines');
+  assert.ok(boxes[0].lines.every(line => line.length > 0));
+  // 너무 많으면 다음 줄로
+  const crowded = layoutRefs(Array.from({ length: 6 }, (_, index) => ({ hour: index, text: '가나다라마바사 아자차카타파하 '.repeat(3) })), xHour, 1060, mode);
+  assert.ok(crowded.rows.length >= 2);
+  assert.ok(crowded.boxes.every(box => box.left >= 4 && box.left + box.width <= 1056));
 });

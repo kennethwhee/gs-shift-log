@@ -185,10 +185,67 @@
           * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
         <body>${body}</body></html>`;
   }
-  /* 커브 보고서 아래칸: 개요(줄마다 번호) | 참고 사항(빈 줄로 나눈 노란 상자). 둘 다 비면 없음 */
-  function reportBottom(plan) {
-    const notes = String(plan.notes || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
+  /* 노란 참고 사항 상자 배치(REF_BOXES_V1): 각 상자를 그 시간 화살표 근처(상자 왼쪽 = 화살표 − 24)에 두고,
+     다음 상자 자리까지 폭을 쓰며 줄을 바꾼다(최소~최대 폭). 앞 상자와 겹치면 오른쪽으로 밀고, 그래프 끝을 넘으면 다음 줄로. */
+  function layoutRefs(notes, xHour, W, mode) {
+    const em = char => /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u203b]/.test(char) ? 1 : /[A-Z0-9#%&@]/.test(char) ? 0.64 : /[a-z]/.test(char) ? 0.54 : /\s/.test(char) ? 0.3 : 0.45;
+    const width = text => [...text].reduce((sum, char) => sum + em(char) * mode.font, 0);
+    const wrap = (text, max) => text.split('\n').flatMap(paragraph => {
+      const lines = [];
+      let line = '';
+      for (const token of paragraph.split(/(\s+)/).filter(Boolean)) {
+        if (width(line + token) <= max) { line += token; continue; }
+        if (line.trim()) lines.push(line.trimEnd());
+        line = /^\s+$/.test(token) ? '' : token;
+        while (width(line) > max) { // 아주 긴 낱말은 글자 단위로 자른다
+          let cut = line.length - 1;
+          while (cut > 1 && width(line.slice(0, cut)) > max) cut--;
+          lines.push(line.slice(0, cut)); line = line.slice(cut);
+        }
+      }
+      if (line.trim() || !lines.length) lines.push(line.trimEnd());
+      return lines;
+    });
+    const PAD = 19; // 왼쪽 띠·안쪽 여백
+    const boxes = [], rows = [];
+    let row = 0, right = -Infinity;
+    notes.forEach((note, index) => {
+      const ax = xHour(note.hour);
+      const nextLeft = index + 1 < notes.length ? xHour(notes[index + 1].hour) - 32 : W - 4;
+      const later = (notes.length - index - 1) * (mode.min + 8); // 뒤 상자들이 최소 폭으로 들어갈 자리
+      const roomAt = left => Math.min(mode.max, Math.max(mode.min, nextLeft - left, Math.min(mode.pref, W - 4 - later - left)), W - 4 - left);
+      let left = Math.max(ax - 24, right + 8, 4), room = roomAt(left);
+      if (room < mode.min && right > -Infinity) { row += 1; right = -Infinity; left = Math.max(ax - 24, 4); room = roomAt(left); }
+      if (room < mode.min) { room = mode.min; left = Math.max(4, W - 4 - room); }
+      const lines = wrap(note.text, room - PAD);
+      const boxWidth = Math.min(room, Math.max(96, ...lines.map(line => width(line) + PAD)));
+      const height = Math.round(lines.length * mode.line + 10);
+      boxes.push({ hour: note.hour, ax, left, width: boxWidth, lines, height, row });
+      rows[row] = Math.max(rows[row] || 0, height);
+      right = left + boxWidth;
+    });
+    return { boxes, rows, mode };
+  }
+  /* 커브 보고서 아래칸: 개요(줄마다 번호) | 참고 사항(hour를 적지 않은 노란 상자). 둘 다 비면 없음.
+     기동은 hour를 적은 노란 상자를 그래프의 그 시간 아래에 그리므로 여기에는 나머지만. 정지는 예전처럼 빈 줄로 나눈 글. */
+  function reportBottomParts(plan) {
+    const notes = Array.isArray(plan.noteBoxes) ? M.notePlacement(plan).loose.map(box => box.text)
+      : String(plan.notes || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
     const overview = String(plan.overview || '').split('\n').map(line => line.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+    return { notes, overview };
+  }
+  /* 아래칸 높이 어림(px): 출력에서 그래프 높이를 정할 때 쓴다(실제로 넘치면 인쇄·PDF가 조금 줄여 한 장에 맞춤) */
+  function reportBottomHeight(plan) {
+    const { notes, overview } = reportBottomParts(plan);
+    if (!notes.length && !overview.length) return 0;
+    const wide = !notes.length || !overview.length;
+    const lines = (text, chars) => text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0);
+    const overviewH = overview.length ? 30 + overview.reduce((sum, line) => sum + lines(line, wide ? 150 : 58), 0) * 15.5 : 0;
+    const notesH = notes.length ? 42 + Math.max(...notes.map(text => lines(text, wide ? 48 : 30))) * 15.5 : 0;
+    return Math.max(overviewH, notesH) + 6;
+  }
+  function reportBottom(plan) {
+    const { notes, overview } = reportBottomParts(plan);
     if (!notes.length && !overview.length) return '';
     return `<section class="ssp-report-bottom${notes.length && overview.length ? '' : ' is-single'}">
           ${overview.length ? `<div class="ssp-report-box"><h2>※ 개요</h2><ol>${overview.map(line => `<li>${escape(line)}</li>`).join('')}</ol></div>` : ''}
@@ -471,7 +528,10 @@
           ${arrowSection('ssp')}
           <div class="ssp-extra-inputs">
             <label class="ssp-notes">개요 <small>한 줄에 하나씩, 인쇄하면 번호가 붙습니다</small><textarea data-ssp-meta="overview" rows="4" maxlength="2000" placeholder="정비일정 : 2026.12.12 ~ 2026.12.16&#10;#2 Steam Blowing 실시(BLR Load 60%, Main Steam Pr. 80barg)&#10;저압·고압 수용가 공급 : 고압보조보일러 기동"></textarea></label>
-            <label class="ssp-notes">참고 사항 <small>빈 줄로 나누면 노란 상자가 여러 개 생깁니다</small><textarea data-ssp-meta="notes" rows="4" maxlength="4000" placeholder="예: 1. NRV 후단 Drain Manual Valve Open 상태 확인&#10;2. Limestone 투입 이상 유무 사전 확인 요망&#10;&#10;※ 참고사항(연료전환 전 유동사 250톤 이상 필요)"></textarea></label>
+            <section class="ssp-refs" data-ssp-ref-section aria-label="참고 사항(노란 상자)">
+              <div class="ssp-section-heading"><h4>참고 사항 <small>노란 상자 · hr를 적으면 그래프에서 그 시간 작업 상자 아래에 붙습니다</small></h4><button type="button" data-ssp-ref-add>상자 추가</button></div>
+              <div class="ssp-ref-list" data-ssp-ref-list></div>
+            </section>
           </div>
           </div>
         </section>
@@ -737,7 +797,16 @@
         if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // PC: 기본은 켬, 끈 계획만 false로 저장
         state.message = ''; renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
-      else if (input.matches('[data-ssp-meta="ignitionHour"], [data-ssp-meta="fuelSwitchHour"], [data-ssp-meta="tieInHour"]')) {
+      else if (input.matches('[data-ssp-ref-hour]')) {
+        const box = state.plan.noteBoxes[Number(input.dataset.index)];
+        if (!box) return;
+        const value = input.value.trim() === '' ? null : Number(input.value);
+        if (value !== null && (!Number.isInteger(value) || value < M.LIMITS.hourMin || value > M.LIMITS.hourMax)) {
+          setMessage(`노란 상자 hour는 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 정수로 적어 주세요. 비우면 출력물 아래에 나옵니다.`, 'error');
+          input.value = finite(box.hour) ? String(box.hour) : ''; return;
+        }
+        box.hour = value; setMessage(''); renderChart(); renderStatus();
+      } else if (input.matches('[data-ssp-meta="ignitionHour"], [data-ssp-meta="fuelSwitchHour"], [data-ssp-meta="tieInHour"]')) {
         // 주요 시점 hour: 적은 hour의 주요 작업 메모(표·그래프)에 자동으로 들어간다
         const key = input.dataset.sspMeta, name = M.MILESTONES.find(item => item.key === key)?.name || key;
         const value = input.value.trim() === '' ? null : Number(input.value);
@@ -752,7 +821,10 @@
     panel.addEventListener('input', event => {
       const input = event.target;
       if (input.matches('[data-ssp-meta="title"]')) { state.plan.title = input.value; state.message = ''; renderChart(); renderStatus(); }
-      else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderChart(); renderStatus(); }
+      else if (input.matches('[data-ssp-ref-text]')) {
+        const box = state.plan.noteBoxes[Number(input.dataset.index)];
+        if (box) { box.text = input.value.slice(0, M.LIMITS.noteChars); state.message = ''; renderChart(); renderStatus(); }
+      }
       else if (input.matches('[data-ssp-meta="overview"]')) { state.plan.overview = input.value.slice(0, 2000); state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssp-cell]')) updateCurveCell(input);
       else if (input.matches('[data-ssp-clock]')) {
@@ -862,12 +934,40 @@
 
     /* ---------------- 그래프 ----------------
        화면과 인쇄가 같은 그림을 쓴다. width: 그릴 폭(px), plotBottom: 그래프 아래쪽 y(높이). */
-    function chartMarkup(width, plotBottom = 440, forPrint = false) {
+    /* 노란 참고 사항 상자 글자 크기·폭: 출력(A4), PC 화면, 휴대폰(그래프를 줄여 보여 주므로 크게 그림) */
+    const REF_MODES = { print: { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 }, screen: { font: 11, line: 14.5, min: 170, pref: 230, max: 340 }, phone: { font: 16, line: 21, min: 250, pref: 330, max: 440 } };
+    /* maxHeight(출력): 그래프 전체 높이 한도. 작업 상자·노란 상자가 많으면 그래프(축) 높이를 줄여 A4 한 장에 맞춘다. */
+    function chartMarkup(width, plotBottom = 440, forPrint = false, maxHeight = 0) {
       const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
-      const W = width, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = plotBottom;
+      const W = width, X0 = 64, X1 = W - 88, Y0 = 26;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
+      const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
+      // ---- 그래프 아래를 먼저 배치한다(주요 작업 상자 줄 수, 노란 참고 사항 상자): 출력은 이 높이를 빼고 그래프 높이를 정한다 ----
+      const rowGap = forPrint ? 23 : 26; // 출력은 작업 상자 줄 간격을 조금 좁게(A4 한 장)
+      const levels = [];
+      const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
+      const fit = text => {
+        if (textWidth(text) <= 230) return text;
+        let short = text;
+        while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1);
+        return short + '…';
+      };
+      // 주요 작업: 직접 적은 메모 + 위쪽 칸의 보일러 점화·연료 전환·Tie-in(자동). 표에 없는 hour도 칸 사이에 그린다
+      const events = M.eventEntries(plan).filter(entry => entry.hour >= list[0] && entry.hour <= list[list.length - 1]).map(({ hour, text }) => {
+        const index = list.indexOf(hour), c = index >= 0 ? clocks[index] : M.clock(plan.baseTime, hour);
+        const label = fit(text), px = xHour(hour), width = textWidth(label) + 14;
+        const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
+        let level = levels.findIndex(right => right < cx - width / 2 - 4);
+        if (level < 0) { level = levels.length; levels.push(0); }
+        levels[level] = cx + width / 2;
+        return { hour, text, c, label, px, width, cx, level };
+      });
+      const refs = layoutRefs(M.notePlacement(plan).anchored, xHour, W, REF_MODES[forPrint ? 'print' : isPhone() ? 'phone' : 'screen']);
+      const refRows = refs.rows.length ? refs.rows.reduce((sum, height) => sum + height, 0) + (refs.rows.length - 1) * 10 : 0;
+      const below = refs.rows.length ? 74 + levels.length * rowGap + refRows : 58 + levels.length * rowGap; // x축 아래(시간 글자·작업 상자·노란 상자)
+      const Y1 = maxHeight ? Math.min(plotBottom, Math.max(230, Math.floor(maxHeight - below))) : plotBottom;
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
       const checks = marksOn() ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
@@ -892,7 +992,6 @@
         }).join('');
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
-      const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
       const dayStarts = new Set(clocks.map((c, index) => c.showDay ? index : -1).filter(index => index >= 0));
       let lastX = -Infinity;
       const xLabels = list.map((hour, index) => {
@@ -956,30 +1055,41 @@
         }).join('');
         return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
       }).join('');
-      // 주요 작업: 예전 모양 그대로(그래프 아래 한 줄 상자, 겹치면 아래 줄로). 날짜·시각·hour는 마우스를 올리면 보인다.
-      const levels = [];
-      const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
-      const fit = text => {
-        if (textWidth(text) <= 230) return text;
-        let short = text;
-        while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1);
-        return short + '…';
-      };
-      const eventTop = Y1 + 62, rowGap = forPrint ? 23 : 26; // 출력은 작업 상자 줄 간격을 조금 좁게(A4 한 장)
-      // 주요 작업: 직접 적은 메모 + 위쪽 칸의 보일러 점화·연료 전환·Tie-in(자동). 표에 없는 hour도 칸 사이에 그린다
-      const eventMarks = M.eventEntries(plan).filter(entry => entry.hour >= list[0] && entry.hour <= list[list.length - 1]).map(({ hour, text }) => {
-        const index = list.indexOf(hour), c = index >= 0 ? clocks[index] : M.clock(plan.baseTime, hour);
-        const label = fit(text), px = xHour(hour), width = textWidth(label) + 14;
-        const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
-        let level = levels.findIndex(right => right < cx - width / 2 - 4);
-        if (level < 0) { level = levels.length; levels.push(0); }
-        levels[level] = cx + width / 2;
+      // 주요 작업 상자: 예전 모양 그대로(그래프 아래 한 줄 상자, 겹치면 아래 줄로). 날짜·시각·hour는 마우스를 올리면 보인다.
+      const eventTop = Y1 + 62;
+      const eventMarks = events.map(({ hour, text, c, label, px, width, cx, level }) => {
         const ty = eventTop + level * rowGap;
         return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
           <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
           <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
       }).join('');
-      const H = eventTop + levels.length * rowGap - 4;
+      // 노란 참고 사항 상자(REF_BOXES_V1): 작업 상자 아래 줄에 두고, 점선 화살표로 그 시간 작업 상자를 가리킨다(출력물처럼).
+      // 화살표를 작업 상자보다 먼저 그려, 다른 상자와 겹치는 부분은 상자 뒤로 지나가게 한다.
+      const refTop = eventTop + levels.length * rowGap + 8, rowTops = [];
+      refs.rows.reduce((top, height) => { rowTops.push(top); return top + height + 10; }, refTop);
+      const eventRects = events.map(event => ({ hour: event.hour, left: event.cx - event.width / 2, right: event.cx + event.width / 2, level: event.level }));
+      const refArrows = refs.boxes.map(box => {
+        const top = rowTops[box.row], rect = eventRects.find(item => item.hour === box.hour);
+        let tx = box.ax, ty = Y1 + 51;
+        if (rect) {
+          // 그 시간 작업 상자 아래 가운데 쪽을 가리키되, 더 아래 줄에 있는 다른 작업 상자 뒤를 지나지 않는 자리를 고른다
+          ty = eventTop + rect.level * rowGap + 11;
+          const blockers = eventRects.filter(item => item.level > rect.level);
+          const free = value => !blockers.some(item => value > item.left - 4 && value < item.right + 4);
+          const lo = rect.left + 6, hi = rect.right - 6, want = Math.min(Math.max(box.ax, lo), hi);
+          const spots = [want, ...blockers.flatMap(item => [item.left - 5, item.right + 5])].filter(value => value >= lo && value <= hi && free(value));
+          tx = spots.length ? spots.reduce((best, value) => Math.abs(value - want) < Math.abs(best - want) ? value : best) : want;
+        }
+        const bx = Math.min(Math.max(tx, box.left + 10), box.left + box.width - 10);
+        const d = Math.abs(bx - tx) < 0.5 ? `M${tx.toFixed(1)} ${top} V${ty.toFixed(1)}` : `M${bx.toFixed(1)} ${top} V${top - 8} H${tx.toFixed(1)} V${ty.toFixed(1)}`;
+        return `<path d="${d}" class="ssp-ref-arrow" marker-end="url(#ssp-arrow-end)"/>`;
+      }).join('');
+      const refBoxes = refs.boxes.map(box => {
+        const top = rowTops[box.row], first = top + 5 + refs.mode.line * 0.8;
+        return `<g class="ssp-ref"><rect x="${box.left.toFixed(1)}" y="${top}" width="${box.width.toFixed(1)}" height="${box.height}" rx="2" class="ssp-ref-box"/><rect x="${(box.left + 0.5).toFixed(1)}" y="${top + 0.5}" width="3" height="${box.height - 1}" class="ssp-ref-edge"/>
+          <text class="ssp-ref-text" style="font-size:${refs.mode.font}px">${box.lines.map((line, index) => `<tspan x="${(box.left + 10).toFixed(1)}" y="${(first + index * refs.mode.line).toFixed(1)}">${escape(line)}</tspan>`).join('')}</text><title>${escape(`${box.hour}hr 참고 사항`)}</title></g>`;
+      }).join('');
+      const H = Y1 + below;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:10px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
       const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브">
@@ -987,7 +1097,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
@@ -998,6 +1108,7 @@
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
       $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, plotBottom());
+      syncRefWhen();
     }
     /* ---------------- 출력(인쇄·PDF 저장·미리보기): 보고용으로 정리한 A4 ----------------
        기동 커브: A4 가로 한 장 — 제목·주요 시점 표, 범례, 그래프, 개요·참고 사항, 작성/출력 정보.
@@ -1017,7 +1128,8 @@
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:9px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
       const rule = `승온 기준 ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h`;
       const bottom = reportBottom(plan);
-      const svg = chartMarkup(1060, bottom ? 296 : 370, true); // A4 가로 한 장에 들어가게
+      // A4 가로 한 장(내용 약 730px): 제목·범례(약 92)·작성 정보(약 30)·아래칸(개요 등)을 빼고 그래프(노란 상자 포함)를 맞춘다
+      const svg = chartMarkup(1060, bottom ? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight(plan));
       const body = `<div class="ssp ssp-report">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
         <div class="ssp-report-legend">${legend}<span class="ssp-report-rule">${rule}</span></div>
@@ -1101,7 +1213,32 @@
       afterColumns(`빈 칸 ${removed}개를 지웠습니다. 저장해야 반영됩니다.`);
     }
 
-    function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderChart(); renderStatus(); }
+    function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderRefs(); renderChart(); renderStatus(); }
+
+    /* ---------------- 참고 사항 노란 상자(입력) ---------------- */
+    // 상자마다 hr를 적으면 그 시간(날짜·시각·작업)이 옆에 보이고, 그래프에서 그 시간 작업 상자 아래에 붙는다.
+    function refWhen(hour) {
+      if (!finite(hour)) return 'hr를 비우면 출력물 아래 참고 사항에 나옵니다';
+      const plan = state.plan, list = M.hours(plan);
+      if (hour < list[0] || hour > list[list.length - 1]) return '표시 시간 밖 · 출력물 아래에 나옵니다';
+      const index = list.indexOf(hour), c = index >= 0 ? M.columnClocks(plan, list)[index] : M.clock(plan.baseTime, hour);
+      const work = M.eventEntries(plan).find(entry => entry.hour === hour)?.text;
+      return [[c.day, c.time].filter(Boolean).join(' '), work].filter(Boolean).join(' · ') || `${hour}hr`;
+    }
+    function syncRefWhen() {
+      panel.querySelectorAll('[data-ssp-ref-when]').forEach(span => { span.textContent = refWhen(state.plan.noteBoxes[Number(span.dataset.sspRefWhen)]?.hour); });
+    }
+    function renderRefs() {
+      const boxes = state.plan.noteBoxes || (state.plan.noteBoxes = []);
+      const readOnly = isPhone() ? ' readonly' : '';
+      $('ref-list').innerHTML = boxes.map((box, index) => `<div class="ssp-ref-card">
+          <div class="ssp-ref-head"><label>hr<input type="number" data-ssp-ref-hour data-index="${index}" min="${M.LIMITS.hourMin}" max="${M.LIMITS.hourMax}" step="1" value="${finite(box.hour) ? box.hour : ''}" aria-label="${index + 1}번 노란 상자 hour"></label>
+            <span class="ssp-ref-when" data-ssp-ref-when="${index}">${escape(refWhen(box.hour))}</span>
+            <button type="button" data-ssp-ref-remove="${index}" aria-label="${index + 1}번 노란 상자 삭제" title="삭제">×</button></div>
+          <textarea data-ssp-ref-text data-index="${index}" rows="4" maxlength="${M.LIMITS.noteChars}"${readOnly} aria-label="${index + 1}번 노란 상자 내용" placeholder="예: 1. NRV 후단 Drain Manual Valve Open 상태 확인&#10;2. Limestone 투입 이상 유무 사전 확인 요망">${escape(box.text || '')}</textarea>
+        </div>`).join('') || '<p class="ssp-ref-empty">상자 추가를 누르고 hr와 내용을 적으면, 그래프에서 그 시간 작업 상자 아래에 노란 상자로 붙습니다.</p>';
+      $('ref-section').classList.toggle('is-empty', !boxes.some(box => String(box.text || '').trim()));
+    }
 
 
     /* ---------------- 유동사 입고 계획 ---------------- */
@@ -1371,6 +1508,15 @@
         addColumn();
       } else if (button.hasAttribute('data-ssp-col-empty')) {
         removeEmptyColumns();
+      } else if (button.hasAttribute('data-ssp-ref-add')) {
+        const boxes = state.plan.noteBoxes || (state.plan.noteBoxes = []);
+        if (boxes.length >= M.LIMITS.noteBoxes) { setMessage(`노란 상자는 최대 ${M.LIMITS.noteBoxes}개입니다.`, 'error'); return; }
+        boxes.push({ hour: null, text: '' }); renderRefs(); renderStatus();
+        panel.querySelector(`[data-ssp-ref-hour][data-index="${boxes.length - 1}"]`)?.focus();
+      } else if (button.dataset.sspRefRemove !== undefined) {
+        const index = Number(button.dataset.sspRefRemove), box = state.plan.noteBoxes[index];
+        if (box && String(box.text || '').trim() && !root.confirm('이 노란 상자를 지울까요? 저장해야 반영됩니다.')) return;
+        state.plan.noteBoxes.splice(index, 1); renderRefs(); renderChart(); renderStatus();
       } else if (button.hasAttribute('data-ssp-arrow-add')) {
         const rows = state.plan.arrows || (state.plan.arrows = []);
         if (rows.length >= M.LIMITS.arrows) { setMessage(`그래프 화살표는 최대 ${M.LIMITS.arrows}개입니다.`, 'error'); return; }

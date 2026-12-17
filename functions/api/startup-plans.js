@@ -112,10 +112,29 @@ function normalizeArrows(value) {
   return arrows;
 }
 
+/* 참고 사항 노란 상자(기동): [{ hour, text }]. hour를 적으면 그래프의 그 시간 작업 상자 아래에 붙는다.
+   예전 계획에는 없어서 빈 목록(예전 '참고 사항' 글은 notes에 그대로). 형식이 틀리면 null. */
+const MAX_NOTE_BOXES = 12;
+const NOTE_BOX_CHARS = 800;
+function normalizeNoteBoxes(value) {
+  const input = value ?? [];
+  if (!Array.isArray(input) || input.length > MAX_NOTE_BOXES) return null;
+  const boxes = [];
+  for (const box of input) {
+    if (!isObject(box) || Object.keys(box).some(key => !['hour', 'text'].includes(key))) return null;
+    const hour = box.hour ?? null;
+    if (hour !== null && !finiteIn(hour, HOUR_MIN, HOUR_MAX)) return null;
+    const text = box.text === undefined ? '' : cleanText(box.text, NOTE_BOX_CHARS);
+    if (text === null) return null;
+    boxes.push({ hour: hour === null ? null : Math.round(hour * 100) / 100, text });
+  }
+  return boxes;
+}
+
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'noteBoxes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -226,12 +245,14 @@ export function normalizePlan(input) {
   if ((ignitionHour !== null && !integerIn(ignitionHour, HOUR_MIN, HOUR_MAX)) || (tieInHour !== null && !integerIn(tieInHour, HOUR_MIN, HOUR_MAX))) return null;
   const arrows = normalizeArrows(input.arrows);
   if (!arrows) return null;
+  const noteBoxes = normalizeNoteBoxes(input.noteBoxes);
+  if (!noteBoxes) return null;
   const clockEdits = normalizeClockEdits(input.clockEdits, hourFrom, hourTo, hours);
   if (!clockEdits) return null;
   // 승온율 초과 빨간 표시: 끈 계획만 false로 저장(기본 켬)
   if (input.rateMarks !== undefined && typeof input.rateMarks !== 'boolean') return null;
   return {
-    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes,
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes, noteBoxes,
     sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
     ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {})
   };
