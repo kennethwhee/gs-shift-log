@@ -164,18 +164,14 @@
 .ssp-sand-side h4 { margin-bottom: 8px; }
 .ssp-sand-side .ssp-hint { margin-top: 8px; }
 .ssp-sand-side .ssp-side-gap { margin-top: 20px; }
-.ssp-contacts { table-layout: fixed; }
-.ssp-contacts td:first-child { min-width: 0; }
-.ssp-contacts thead th:nth-child(1) { width: 20%; }
-.ssp-contacts thead th:nth-child(2) { width: 22%; }
-.ssp-contacts thead th:nth-child(3) { width: 26%; }
-.ssp-contacts thead th:nth-child(5) { width: 36px; }
 /* 메모: 특이사항·문제사항·전달사항 */
 .ssp-memo { margin-top: 20px; }
 .ssp-memo h4 { margin-bottom: 8px; }
 .ssp-memo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.ssp-memo-grid label { display: grid; gap: 4px; color: #40516b; font-size: 13px; font-weight: 650; }
-.ssp-memo-grid textarea { min-height: 120px; font-size: 14px; font-weight: 400; }
+.ssp-memo-grid label, .ssp-memo-field { display: grid; gap: 4px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssp-memo-grid textarea, .ssp-memo-field textarea { min-height: 120px; font-size: 14px; font-weight: 400; }
+.ssp-memo-field small { color: var(--ssp-muted); font-size: 12px; font-weight: 450; }
+.ssp-memo-field textarea { min-height: 150px; }
 @media (max-width: 800px) { .ssp-memo-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .ssp-empty { margin-top: 24px; padding: 36px 20px; border: 1px dashed #cfd8e3; border-radius: 8px; text-align: center; color: var(--ssp-muted); }

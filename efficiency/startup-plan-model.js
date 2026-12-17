@@ -8,14 +8,20 @@
     Object.freeze({ key: 'load2', label: '#2 Load', unit: '%', axis: 'right', color: '#2f6fdf' })
   ]);
   const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 80, above: 100 });
-  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, contactRows: 30, memoChars: 2000 });
+  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, memoChars: 2000 });
   /* 유동사 입고 계획 메모 칸: 특이사항·문제사항·전달사항 */
   const MEMO_FIELDS = Object.freeze([
     Object.freeze({ key: 'special', label: '특이사항' }),
     Object.freeze({ key: 'issue', label: '문제사항' }),
     Object.freeze({ key: 'handover', label: '전달사항' })
   ]);
-  const emptyMemo = () => ({ special: '', issue: '', handover: '' });
+  /* 메모 저장 칸: 위 3개 + 기사님 연락처(drivers, 자유 메모) */
+  const MEMO_KEYS = Object.freeze(['special', 'issue', 'handover', 'drivers']);
+  const emptyMemo = () => ({ special: '', issue: '', handover: '', drivers: '' });
+  /* 잠깐 쓰였던 연락처 표(contacts) 값을 메모 글로 옮긴다: "이름 / 업체·차량 / 전화번호 / 메모" 한 줄씩. */
+  const contactsText = contacts => (Array.isArray(contacts) ? contacts : [])
+    .map(row => ['name', 'company', 'phone', 'note'].map(key => String(row?.[key] || '').trim()).filter(Boolean).join(' / '))
+    .filter(Boolean).join('\n');
   const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(value);
 
   function newPlan(unit = 'unit2', today = '') {
@@ -24,7 +30,7 @@
       heating: { ...HEATING_DEFAULTS },
       series: { output: {}, temp: {}, load1: {}, load2: {} },
       events: {}, notes: '',
-      sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo(), contacts: [] }
+      sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo() }
     };
   }
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -217,8 +223,7 @@
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim() })),
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
-        memo: Object.fromEntries(MEMO_FIELDS.map(({ key }) => [key, String(plan.sand.memo?.[key] || '').trim()])),
-        contacts: (plan.sand.contacts || []).map(row => ({ name: String(row.name || '').trim(), company: String(row.company || '').trim(), phone: String(row.phone || '').trim(), note: String(row.note || '').trim() }))
+        memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       }
     };
   }
@@ -229,7 +234,8 @@
     const copy = clone(plan);
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
-    copy.sand.contacts = Array.isArray(copy.sand.contacts) ? copy.sand.contacts : [];
+    if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
+    delete copy.sand.contacts;
     return copy;
   }
 

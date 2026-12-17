@@ -58,8 +58,7 @@ const samplePlan = () => ({
   events: { '-1': '#2 BLR LNG 점화', '13': 'Full Load' }, notes: '1. 일정 변동 가능',
   sand: { openingStock: 140, rows: [{ date: '2025-10-20', clock: '21:00', in: 0, use: 0, note: '기동' }, { date: '2025-10-21', clock: '00:00', in: 30, use: 30, note: '신사' }],
     reuse: [{ label: 'Bio 하역', count: 367, unitTon: 0.7 }],
-    memo: { special: 'Bio 하역 지연 가능', issue: '', handover: '야간조 신사 2대 추가' },
-    contacts: [{ name: '김기사', company: '신사 운송 12가3456', phone: '010-1234-5678', note: '오전만 가능' }] }
+    memo: { special: 'Bio 하역 지연 가능', issue: '', handover: '야간조 신사 2대 추가', drivers: '김기사 010-1234-5678' } }
 });
 let sequence = 0;
 const rid = () => 'req-' + String(++sequence).padStart(4, '0') + '-0000-0000-0000';
@@ -248,7 +247,7 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v4/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v5/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -292,37 +291,39 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v4/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v5/);
 });
 
-test('bed sand plans keep a memo and driver contacts, and older plans get empty ones', () => {
+test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
   const plan = samplePlan();
   const saved = normalizePlan(plan);
   assert.deepEqual(saved.sand.memo, plan.sand.memo);
-  assert.deepEqual(saved.sand.contacts, plan.sand.contacts);
-  const { memo, contacts, ...olderSand } = plan.sand;
-  const older = normalizePlan({ ...plan, sand: olderSand });
-  assert.deepEqual(older.sand.memo, { special: '', issue: '', handover: '' });
-  assert.deepEqual(older.sand.contacts, []);
+  assert.equal('contacts' in saved.sand, false);
+  const { memo, ...olderSand } = plan.sand;
+  assert.deepEqual(normalizePlan({ ...plan, sand: olderSand }).sand.memo, { special: '', issue: '', handover: '', drivers: '' });
+  // A plan saved with the short-lived contact table keeps its numbers as memo text.
+  const table = normalizePlan({ ...plan, sand: { ...olderSand, contacts: [
+    { name: '김기사', company: '신사 운송 12가3456', phone: '010-1234-5678', note: '오전만 가능' }, { name: '박기사', company: '', phone: '010-9999-0000', note: '' }] } });
+  assert.equal(table.sand.memo.drivers, '김기사 / 신사 운송 12가3456 / 010-1234-5678 / 오전만 가능\n박기사 / 010-9999-0000');
+  assert.equal('contacts' in table.sand, false);
   const bad = sand => normalizePlan({ ...plan, sand: { ...plan.sand, ...sand } });
   assert.equal(bad({ memo: { other: 'x' } }), null);
   assert.equal(bad({ contacts: [{ name: '김', email: 'x' }] }), null);
-  assert.equal(bad({ contacts: Array.from({ length: 31 }, () => ({ name: 'a' })) }), null);
-  assert.equal(normalizePlan({ ...plan, sand: { ...plan.sand, memo: { special: 'x'.repeat(2100) } } }).sand.memo.special.length, 2000);
+  assert.equal(normalizePlan({ ...plan, sand: { ...plan.sand, memo: { drivers: 'x'.repeat(2100) } } }).sand.memo.drivers.length, 2000);
   const M = loadModel();
-  const filled = M.withDefaults({ ...M.newPlan(), sand: { openingStock: 10, rows: [], reuse: [] } });
-  assert.deepEqual({ ...filled.sand.memo }, { special: '', issue: '', handover: '' });
-  assert.equal(filled.sand.contacts.length, 0);
+  const filled = M.withDefaults({ ...M.newPlan(), sand: { openingStock: 10, rows: [], reuse: [], contacts: [{ name: '김기사', phone: '010-1' }] } });
+  assert.deepEqual({ ...filled.sand.memo }, { special: '', issue: '', handover: '', drivers: '김기사 / 010-1' });
+  assert.equal('contacts' in filled.sand, false);
   assert.equal(M.same(filled, M.withDefaults(filled)), true);
-  const changed = M.clone(filled); changed.sand.memo.issue = '레벨계 이상';
-  assert.equal(M.same(filled, changed), false, 'memo edits count as changes');
+  const changed = M.clone(filled); changed.sand.memo.drivers += '\n박기사';
+  assert.equal(M.same(filled, changed), false, 'driver memo edits count as changes');
 });
 
-test('the sand screen has equal-width columns, a memo area and a contact list', () => {
+test('the sand screen has equal-width columns, a memo area and a driver contacts memo', () => {
   const view = read('efficiency/startup-shutdown.js');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(css, /\.ssp-sand thead th:nth-child\(-n\+5\) \{ width: 14%; \}/);
   assert.match(view, /data-ssp-memo="\$\{field\.key\}"/);
-  assert.match(view, /data-ssp-contacts/);
-  assert.match(view, /<th scope="col">이름<\/th><th scope="col">업체·차량<\/th><th scope="col">전화번호<\/th><th scope="col">메모<\/th>/);
+  assert.match(view, /<textarea data-ssp-memo="drivers"/);
+  assert.doesNotMatch(view, /data-ssp-contacts|data-ssp-contact-field/, 'the contact table is gone');
 });
