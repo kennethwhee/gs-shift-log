@@ -30,8 +30,8 @@
     return {
       title: '', unit, documentDate: today, baseTime: '', hourFrom: -4, hourTo: 19,
       heating: { ...HEATING_DEFAULTS },
-      // 개요(번호 붙는 줄), 연료 전환 hour(유동사 투입량 화살표 기준)
-      overview: '', fuelSwitchHour: null,
+      // 개요(번호 붙는 줄). 주요 시점 hour: 보일러 점화·연료 전환·Tie-in(주요 작업 메모에 자동으로 들어감, 연료 전환은 유동사 화살표 기준도)
+      overview: '', ignitionHour: null, fuelSwitchHour: null, tieInHour: null,
       // 그래프 화살표(직접 입력): [{ from, to, text }] → 그래프에 <--- text ---> 
       arrows: [],
       series: { output: {}, temp: {}, load1: {}, load2: {} },
@@ -313,6 +313,38 @@
     return marks;
   }
 
+  /* 기동 주요 시점(위쪽 칸): 적은 hour의 '주요 작업 메모'에 자동으로 들어간다(따로 적지 않아도 됨).
+     같은 hour에 같은 뜻의 메모(예: '#2 보일러 점화', '보일러 연료 전환', 'Tie-in')를 이미 적었으면 자동 글자는 빼서 겹치지 않게 한다. */
+  const MILESTONES = Object.freeze([
+    Object.freeze({ key: 'ignitionHour', name: '보일러 점화', label: unit => `#${unit} 보일러 점화`, keyword: '점화' }),
+    Object.freeze({ key: 'fuelSwitchHour', name: '연료 전환', label: () => '보일러 연료 전환', keyword: '연료전환' }),
+    Object.freeze({ key: 'tieInHour', name: 'Tie-in', label: () => 'Tie-in', keyword: 'tiein' })
+  ]);
+  const squash = text => String(text || '').toLowerCase().replace(/[\s\-_.·]/g, '');
+  /* hour → 자동으로 들어가는 글자 목록 */
+  function milestoneLabels(plan) {
+    const unit = plan.unit === 'unit1' ? 1 : 2, labels = new Map();
+    for (const item of MILESTONES) {
+      const hour = plan[item.key];
+      if (!isFiniteNumber(hour)) continue;
+      labels.set(hour, [...(labels.get(hour) || []), { label: item.label(unit), keyword: item.keyword }]);
+    }
+    return labels;
+  }
+  /* 그래프·인쇄에 쓰는 주요 작업: 직접 적은 메모 + 주요 시점(자동). hour 순서 [{hour, text, auto, typed}] */
+  function eventEntries(plan) {
+    const auto = milestoneLabels(plan), typed = new Map();
+    for (const [key, value] of Object.entries(plan.events || {})) {
+      const text = String(value || '').trim();
+      if (text) typed.set(Number(key), text);
+    }
+    return [...new Set([...typed.keys(), ...auto.keys()])].sort((a, b) => a - b).map(hour => {
+      const own = typed.get(hour) || '';
+      const labels = (auto.get(hour) || []).filter(item => !squash(own).includes(item.keyword)).map(item => item.label);
+      return { hour, text: [...labels, own].filter(Boolean).join(' · '), auto: labels, typed: own };
+    }).filter(entry => entry.text);
+  }
+
   /* 그래프 화살표(직접 입력): 시작·끝 hour가 모두 있고 서로 다른 줄만, 왼쪽→오른쪽 순서로. */
   function customArrows(plan) {
     return (plan.arrows || []).filter(row => isFiniteNumber(row.from) && isFiniteNumber(row.to) && row.from !== row.to)
@@ -381,6 +413,7 @@
       title: String(plan.title || '').trim(), unit: plan.unit, documentDate: plan.documentDate || '', baseTime: plan.baseTime || '',
       hourFrom: plan.hourFrom, hourTo: plan.hourTo, ...(Array.isArray(plan.hours) && plan.hours.length ? { hours: plan.hours.slice() } : {}), heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
       overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
+      ignitionHour: isFiniteNumber(plan.ignitionHour) ? plan.ignitionHour : null, tieInHour: isFiniteNumber(plan.tieInHour) ? plan.tieInHour : null,
       arrows: (plan.arrows || []).map(row => ({ from: isFiniteNumber(row.from) ? row.from : null, to: isFiniteNumber(row.to) ? row.to : null, text: String(row.text || '').trim() })),
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
       events: Object.fromEntries(Object.entries(sortHours(plan.events)).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
@@ -401,6 +434,8 @@
     const copy = clone(plan);
     if (typeof copy.overview !== 'string') copy.overview = '';
     if (!isFiniteNumber(copy.fuelSwitchHour)) copy.fuelSwitchHour = null;
+    if (!isFiniteNumber(copy.ignitionHour)) copy.ignitionHour = null;
+    if (!isFiniteNumber(copy.tieInHour)) copy.tieInHour = null;
     if (!Array.isArray(copy.arrows)) copy.arrows = [];
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
@@ -511,7 +546,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn,
+    columnClocks, setClockEdit, rateMarksOn, MILESTONES, milestoneLabels, eventEntries,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

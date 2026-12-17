@@ -828,3 +828,42 @@ test('the 연료 전환 hour draws a dashed line on the startup chart', () => {
   assert.match(view, /\$\{zeroLine\}\$\{fuelLine\}/, 'drawn on screen and in the print');
   assert.match(read('efficiency/startup-shutdown.css'), /\.ssp-chart \.ssp-fuel-line \{ stroke: #b45309;/);
 });
+
+test('보일러 점화·연료 전환·Tie-in hours fill the 주요 작업 메모 without typing them twice', () => {
+  const M = loadModel();
+  const plan = M.withDefaults({ ...samplePlan(), unit: 'unit2', events: { '-12': '보일러 수세 3~4회', '0': '#2 보일러 점화', '9': '보일러 연료 전환', '16': 'Tie-in', '8': 'MS Pr. 30bar NRV' } });
+  assert.deepEqual([plan.ignitionHour, plan.tieInHour], [null, null], 'plans saved before have none');
+  const texts = target => JSON.parse(JSON.stringify(M.eventEntries(target).map(entry => [entry.hour, entry.text])));
+  plan.ignitionHour = 0; plan.fuelSwitchHour = 9; plan.tieInHour = 16;
+  assert.deepEqual(texts(plan), [[-12, '보일러 수세 3~4회'], [0, '#2 보일러 점화'], [8, 'MS Pr. 30bar NRV'], [9, '보일러 연료 전환'], [16, 'Tie-in']], 'memos already typed are not doubled');
+  plan.events = { '8': 'MS Pr. 30bar NRV' };
+  assert.deepEqual(texts(plan), [[0, '#2 보일러 점화'], [8, 'MS Pr. 30bar NRV'], [9, '보일러 연료 전환'], [16, 'Tie-in']], 'filled in automatically');
+  plan.fuelSwitchHour = 8;
+  assert.deepEqual(texts(plan)[1], [8, '보일러 연료 전환 · MS Pr. 30bar NRV'], 'shares the box with a memo at the same hour');
+  assert.equal(M.eventEntries({ ...plan, unit: 'unit1' })[0].text, '#1 보일러 점화');
+  const canon = M.canonical(plan);
+  assert.deepEqual([canon.ignitionHour, canon.fuelSwitchHour, canon.tieInHour], [0, 8, 16]);
+  assert.equal(M.same(plan, { ...plan, tieInHour: null }), false, 'a change to save');
+});
+
+test('the API keeps the 보일러 점화 and Tie-in hours', () => {
+  const saved = normalizePlan({ ...samplePlan(), ignitionHour: 0, fuelSwitchHour: 9, tieInHour: 16 });
+  assert.deepEqual([saved.ignitionHour, saved.fuelSwitchHour, saved.tieInHour], [0, 9, 16]);
+  const older = normalizePlan(samplePlan());
+  assert.deepEqual([older.ignitionHour, older.tieInHour], [null, null]);
+  assert.equal(normalizePlan({ ...samplePlan(), tieInHour: 16.5 }), null);
+  assert.equal(normalizePlan({ ...samplePlan(), ignitionHour: 500 }), null);
+});
+
+test('the startup screen has 보일러 점화 / 연료 전환 / Tie-in boxes and shows them as 주요 작업', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  for (const key of ['ignitionHour', 'fuelSwitchHour', 'tieInHour']) assert.match(view, new RegExp(`data-ssp-meta="${key}"`));
+  assert.match(view, /<div class="ssp-milestones"/);
+  assert.match(view, /placeholder="\$\{escape\(auto\)\}" class="has-auto"/, 'the memo cell shows the automatic text until something is typed');
+  assert.match(view, /const eventMarks = M\.eventEntries\(plan\)/, 'chart and print boxes come from memos + milestones');
+  assert.match(view, /px = xHour\(hour\)/, 'a milestone between columns is drawn between them');
+  const css = read('efficiency/startup-shutdown.css');
+  const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
+  assert.match(phone, /\.ssp-milestones \{ grid-column: 1 \/ -1; display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  assert.match(phone, /\.ssp-row-events input\.has-auto::placeholder \{ color: #b45309 !important; \}/, 'visible on phones too');
+});

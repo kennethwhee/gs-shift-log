@@ -115,7 +115,7 @@ function normalizeArrows(value) {
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'arrows', 'clockEdits', 'rateMarks'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -221,6 +221,9 @@ export function normalizePlan(input) {
   if (overview === null) return null;
   const fuelSwitchHour = input.fuelSwitchHour ?? null;
   if (fuelSwitchHour !== null && !integerIn(fuelSwitchHour, HOUR_MIN, HOUR_MAX)) return null;
+  // 주요 시점 hour: 보일러 점화·Tie-in(연료 전환과 같은 형식). 예전 계획은 null.
+  const ignitionHour = input.ignitionHour ?? null, tieInHour = input.tieInHour ?? null;
+  if ((ignitionHour !== null && !integerIn(ignitionHour, HOUR_MIN, HOUR_MAX)) || (tieInHour !== null && !integerIn(tieInHour, HOUR_MIN, HOUR_MAX))) return null;
   const arrows = normalizeArrows(input.arrows);
   if (!arrows) return null;
   const clockEdits = normalizeClockEdits(input.clockEdits, hourFrom, hourTo, hours);
@@ -229,7 +232,7 @@ export function normalizePlan(input) {
   if (input.rateMarks !== undefined && typeof input.rateMarks !== 'boolean') return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes,
-    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, arrows,
+    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
     ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {})
   };
 }

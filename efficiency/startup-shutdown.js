@@ -163,7 +163,11 @@
               <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="기준 온도 미만 승온율">℃/h</span>
               <span>이상 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="기준 온도 이상 승온율">℃/h</span>
             </fieldset>
-            <label title="이 hour에 그래프 세로 점선 '연료 전환'을 그립니다. 유동사 입고 계획을 채우면 '연료 전환 전 유동사 투입량' 화살표도 여기서 나눕니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
+            <div class="ssp-milestones" title="적은 hour의 '주요 작업 메모'에 자동으로 들어갑니다(따로 적지 않아도 됨)">
+              <label>보일러 점화<span class="ssp-range"><input type="number" data-ssp-meta="ignitionHour" min="-48" max="168" step="1" placeholder="예: 0" aria-label="보일러 점화 hour"><span>hr</span></span></label>
+              <label title="이 hour에 그래프 세로 점선 '연료 전환'도 그립니다. 유동사 입고 계획을 채우면 '연료 전환 전 유동사 투입량' 화살표도 여기서 나눕니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
+              <label>Tie-in<span class="ssp-range"><input type="number" data-ssp-meta="tieInHour" min="-48" max="168" step="1" placeholder="예: 16" aria-label="Tie-in hour"><span>hr</span></span></label>
+            </div>
           </div>
           <figure class="ssp-chart" data-ssp-chart></figure>
           <div class="ssp-grid-tools">
@@ -449,12 +453,16 @@
         if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // PC: 기본은 켬, 끈 계획만 false로 저장
         state.message = ''; renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
-      else if (input.matches('[data-ssp-meta="fuelSwitchHour"]')) {
+      else if (input.matches('[data-ssp-meta="ignitionHour"], [data-ssp-meta="fuelSwitchHour"], [data-ssp-meta="tieInHour"]')) {
+        // 주요 시점 hour: 적은 hour의 주요 작업 메모(표·그래프)에 자동으로 들어간다
+        const key = input.dataset.sspMeta, name = M.MILESTONES.find(item => item.key === key)?.name || key;
         const value = input.value.trim() === '' ? null : Number(input.value);
         if (value !== null && (!Number.isInteger(value) || value < M.LIMITS.hourMin || value > M.LIMITS.hourMax)) {
-          setMessage(`연료 전환은 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 정수 hour로 적어 주세요.`, 'error'); renderMeta(); return;
+          setMessage(`${name}은 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 정수 hour로 적어 주세요.`, 'error'); renderMeta(); return;
         }
-        state.plan.fuelSwitchHour = value; setMessage(''); renderChart(); renderStatus();
+        state.plan[key] = value;
+        setMessage(value !== null && !M.hours(state.plan).includes(value) ? `${name} ${value}hr 칸이 표에 없어 그래프에만 표시됩니다. 칸 추가로 넣을 수 있습니다.` : '');
+        renderGrid(); renderChart(); renderStatus();
       }
     });
     panel.addEventListener('input', event => {
@@ -517,8 +525,11 @@
           const value = plan.series[item.key][String(hour)];
           return `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" inputmode="decimal" autocomplete="off" data-ssp-cell="${item.key}" data-hour="${hour}" data-r="${rowIndex}" data-c="${columnIndex}" value="${finite(value) ? String(value) : ''}" aria-label="${escape(seriesLabel(item, plan))} ${hour}hr"></td>`;
         }), 'ssp-row-' + item.key));
-      const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) =>
-        `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(plan.events[String(hour)] || '')}" title="${escape(plan.events[String(hour)] || '')}" aria-label="${hour}hr 주요 작업"></td>`), 'ssp-row-events');
+      const autoLabels = M.milestoneLabels(plan); // 보일러 점화·연료 전환·Tie-in(위쪽 칸)
+      const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) => {
+        const typed = plan.events[String(hour)] || '', auto = (autoLabels.get(hour) || []).map(item => item.label).join(' · ');
+        return `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(typed)}"${auto ? ` placeholder="${escape(auto)}" class="has-auto"` : ''} title="${escape(eventTitle(auto, typed))}" aria-label="${hour}hr 주요 작업"></td>`;
+      }), 'ssp-row-events');
       $('grid').innerHTML = `<caption class="ssp-sr-only">시간별 발전량·온도·부하 입력</caption><thead>
         ${head('일', clockCells('date', clocks, 'ssp'), 'ssp-head-day')}
         ${head('시간', clockCells('time', clocks, 'ssp'), 'ssp-head-time')}
@@ -527,12 +538,14 @@
       $('col-count').textContent = colCount(list);
       renderRates();
     }
+    // 주요 작업 칸 설명: 자동(위쪽 칸) 글자와 직접 적은 메모
+    function eventTitle(auto, typed) { return [auto && `자동(위쪽 칸): ${auto}`, typed].filter(Boolean).join(' / '); }
     function updateCurveCell(input) {
       const key = input.dataset.sspCell, hour = String(input.dataset.hour);
       if (key === 'events') {
         const text = input.value.trim();
         if (text) state.plan.events[hour] = input.value.slice(0, 60); else delete state.plan.events[hour];
-        input.title = input.value;
+        input.title = eventTitle(input.placeholder, input.value);
       } else {
         const value = M.parseNumber(input.value);
         markInvalid(`curve:${key}:${hour}`, input, Number.isNaN(value));
@@ -660,9 +673,10 @@
         return short + '…';
       };
       const eventTop = Y1 + 62;
-      const eventMarks = list.map((hour, index) => [hour, index, String(plan.events[String(hour)] || '').trim()]).filter(([, , text]) => text).map(([hour, index, text]) => {
-        const c = clocks[index];
-        const label = fit(text), px = x(index), width = textWidth(label) + 14;
+      // 주요 작업: 직접 적은 메모 + 위쪽 칸의 보일러 점화·연료 전환·Tie-in(자동). 표에 없는 hour도 칸 사이에 그린다
+      const eventMarks = M.eventEntries(plan).filter(entry => entry.hour >= list[0] && entry.hour <= list[list.length - 1]).map(({ hour, text }) => {
+        const index = list.indexOf(hour), c = index >= 0 ? clocks[index] : M.clock(plan.baseTime, hour);
+        const label = fit(text), px = xHour(hour), width = textWidth(label) + 14;
         const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
         let level = levels.findIndex(right => right < cx - width / 2 - 4);
         if (level < 0) { level = levels.length; levels.push(0); }

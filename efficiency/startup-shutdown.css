@@ -62,7 +62,9 @@
 .ssp-status[data-state="error"] { color: #b42318; font-weight: 600; }
 .ssp-meta { display: grid; grid-template-columns: minmax(0, 1fr) 120px 170px; gap: 10px; margin: 10px 0 0; }
 .ssp-toprow + .ssp-status { margin: 4px 0 6px; }
-.ssp-meta label, .ssp-curve-settings > label { display: grid; gap: 3px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssp-meta label, .ssp-curve-settings > label, .ssp-milestones > label { display: grid; gap: 3px; color: #40516b; font-size: 13px; font-weight: 650; }
+/* 주요 시점(보일러 점화·연료 전환·Tie-in): 적은 hour의 주요 작업 메모에 자동으로 들어간다 */
+.ssp-milestones { display: flex; align-items: flex-end; gap: 10px; }
 
 /* 기동 커브 / 유동사 입고 계획 탭 */
 .ssp-sub-tabs { display: flex; gap: 8px; margin: 4px 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--ssp-line); }
@@ -134,6 +136,7 @@
 .ssp-grid input { width: 100%; min-width: 52px; height: 30px; min-height: 30px; padding: 2px 4px; border: 0; border-radius: 0; text-align: center; font-size: 13px; background: transparent; }
 .ssp-grid input:focus { position: relative; z-index: 1; outline: 2px solid #217346; outline-offset: -2px; background: #fff; }
 .ssp-grid .ssp-row-events input { min-width: 52px; font-size: 12px; text-align: left; }
+.ssp .ssp-grid .ssp-row-events input.has-auto::placeholder { color: #b45309; opacity: 1; font-weight: 600; } /* 위쪽 칸에서 자동으로 들어온 글자 */
 .ssp-grid .ssp-row-temp th { color: #8a5a00; }
 .ssp-grid .ssp-row-output th { color: #b42318; }
 .ssp-grid .ssp-row-load2 th { color: #1d4ed8; }
@@ -307,7 +310,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"])::-webkit-calendar-picker-indicator { display: none; }
   /* 보기 전용: '예: …' 안내 글자를 값으로 오해하지 않게 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp ::placeholder { color: transparent !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-meta label, .ssp-curve-settings > label, .ssp-plan-select, .ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge label) { gap: 1px !important; min-width: 0; overflow: hidden; font-size: 10.5px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-meta label, .ssp-curve-settings > label, .ssp-milestones > label, .ssp-plan-select, .ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge label) { gap: 1px !important; min-width: 0; overflow: hidden; font-size: 10.5px !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-hint, .ssp-notes small, .ssp-memo-field small, .ssp-row-buttons) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp h4 { font-size: 12px; }
 
@@ -335,7 +338,10 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs button { flex: 1 1 0; min-width: 0 !important; min-height: 28px !important; padding: 1px 6px !important; border-radius: 6px !important; font-size: 12.5px !important; }
 
   /* 커브 설정: 0시 기준 시각·표시 시간·연료 전환 한 줄. 승온율 기준은 그래프 범례에 같은 내용이 있어 숨김 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 0 6px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 3px 6px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-milestones { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 0 6px; }
+  /* 자동으로 들어온 주요 작업 글자는 휴대폰에서도 보이게(다른 칸의 '예:' 안내는 투명) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-grid .ssp-row-events input.has-auto::placeholder { color: #b45309 !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings input[type="datetime-local"] { padding: 1px 5px !important; font-size: 11.5px !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range { gap: 2px; font-size: 10.5px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range input { width: 36px !important; padding: 1px 2px !important; text-align: center; }
