@@ -45,6 +45,7 @@ function validDateTime(value) {
   const time = Date.parse(value + ':00Z');
   return Number.isFinite(time) && new Date(time).toISOString().slice(0, 16) === value;
 }
+const validClock = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 const finiteIn = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const integerIn = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const hourKey = key => /^-?\d{1,3}$/.test(key) && integerIn(Number(key), HOUR_MIN, HOUR_MAX);
@@ -115,13 +116,20 @@ export function normalizePlan(input) {
   const number = value => value === null || value === undefined ? null : finiteIn(value, -100000, 100000) ? value : undefined;
   const rows = [];
   for (const row of rowsInput) {
-    if (!isObject(row) || Object.keys(row).some(key => !['time', 'in', 'use', 'note'].includes(key))) return null;
-    const time = row.time ?? '';
-    if (time !== '' && !validDateTime(time)) return null;
+    // 날짜(date)·시간(clock)을 따로 저장한다. 예전 형식의 일시(time)는 날짜·시간으로 나눠 받는다.
+    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'time', 'in', 'use', 'note'].includes(key))) return null;
+    let date = row.date ?? '', clock = row.clock ?? '';
+    const legacy = row.time ?? '';
+    if (legacy !== '') {
+      if (!validDateTime(legacy) || date !== '' || clock !== '') return null;
+      date = legacy.slice(0, 10); clock = legacy.slice(11, 16);
+    }
+    if (date !== '' && !validDate(date)) return null;
+    if (clock !== '' && !validClock(clock)) return null;
     const incoming = number(row.in), use = number(row.use);
     const note = row.note === undefined ? '' : cleanText(row.note, 60);
     if (incoming === undefined || use === undefined || note === null) return null;
-    rows.push({ time, in: incoming, use, note });
+    rows.push({ date, clock, in: incoming, use, note });
   }
   const reuse = [];
   for (const row of reuseInput) {

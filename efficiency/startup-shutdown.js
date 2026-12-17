@@ -82,7 +82,7 @@
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span></h4>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
-              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">날짜는 1220, 시간은 1900처럼 숫자로 입력하면 2025-12-20, 19:00으로 바뀝니다. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
             </div>
             <aside class="ssp-sand-side">
               <h4>물량 계산 <small>재이용·신사 입고</small></h4>
@@ -99,7 +99,7 @@
     const $ = name => panel.querySelector('[data-ssp-' + name + ']');
     const state = {
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
-      current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), message: '', messageKind: ''
+      current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: ''
     };
     state.saved = M.clone(state.plan);
     const visible = () => modal.classList.contains('is-open') && !panel.hidden;
@@ -108,7 +108,7 @@
       catch (_) { return { Accept: 'application/json', ...extra }; }
     };
     const signedIn = () => /^Bearer\s+\S+/i.test(String(authHeaders().Authorization || ''));
-    const isDirty = () => !M.same(state.plan, state.saved) || state.invalid.size > 0;
+    const isDirty = () => !M.same(state.plan, state.saved) || state.invalid.size > 0 || state.pending.size > 0;
     const requestId = () => root.crypto?.randomUUID ? root.crypto.randomUUID()
       : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -183,6 +183,7 @@
       state.plan = M.clone(plan);
       state.saved = M.clone(plan);
       state.invalid.clear();
+      state.pending.clear();
       renderAll();
     }
     function confirmDiscard(action) {
@@ -212,6 +213,9 @@
     /* ---------------- 저장·삭제 ---------------- */
     async function save() {
       if (state.saving) return;
+      // 입력 중인 날짜·시간 칸이 있으면 먼저 정리한다(blur 때 change가 먼저 실행됨).
+      if (panel.contains(document.activeElement) && document.activeElement.matches('input')) document.activeElement.blur();
+      state.pending.clear();
       if (state.invalid.size) { setMessage(`숫자가 아닌 칸이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`, 'error'); return; }
       const plan = M.canonical(state.plan);
       if (!plan.title) { setMessage('제목을 입력해 주세요.', 'error'); panel.querySelector('[data-ssp-meta="title"]').focus(); return; }
@@ -267,6 +271,10 @@
     }
     panel.addEventListener('change', event => {
       const input = event.target;
+      if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
+        state.pending.delete(`${input.dataset.sspSandField}:${input.dataset.index}`);
+        updateSandCell(input); return;
+      }
       if (input.matches('[data-ssp-meta="hourFrom"], [data-ssp-meta="hourTo"]')) {
         const from = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourFrom"]').value));
         const to = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourTo"]').value));
@@ -303,6 +311,10 @@
       if (input.matches('[data-ssp-meta="title"]')) { state.plan.title = input.value; state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssp-cell]')) updateCurveCell(input);
+      else if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
+        // 날짜·시간은 칸을 벗어날 때 정리한다. 그 전까지는 '변경사항 있음'으로만 표시.
+        state.pending.add(`${input.dataset.sspSandField}:${input.dataset.index}`); state.message = ''; renderStatus();
+      }
       else if (input.matches('[data-ssp-sand-field]')) updateSandCell(input);
       else if (input.matches('[data-ssp-reuse-field]')) updateReuseCell(input);
       else if (input.matches('[data-ssp-opening]')) {
@@ -465,19 +477,23 @@
     /* ---------------- 유동사 입고 계획 ---------------- */
     function renderSand() {
       const sand = state.plan.sand, balance = M.sandBalance(sand);
+      // 표를 다시 그리면 저장된 값만 보이므로, 표 안의 '알아볼 수 없는 값' 표시와 입력 중 표시는 지운다(기초 재고 칸은 유지).
+      clearInvalid(key => key.startsWith('sand:') || key.startsWith('reuse:'));
+      state.pending.clear();
       const opening = $('opening');
       if (document.activeElement !== opening) opening.value = finite(sand.openingStock) ? String(sand.openingStock) : '';
       const rows = balance.rows.map((row, index) => `<tr data-index="${index}">
-        <td><input type="datetime-local" step="60" data-ssp-sand-field="time" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.time)}" aria-label="${index + 1}행 일시"></td>
-        <td><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="1" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
-        <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
-        <td class="ssp-stock" data-ssp-stock="${index}" data-c="3">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
-        <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="4" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
+        <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="16" data-ssp-sand-field="date" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.date)}" placeholder="예: 1220" title="1220, 12/20, 2025-12-20 처럼 입력" aria-label="${index + 1}행 날짜"></td>
+        <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="10" data-ssp-sand-field="clock" data-index="${index}" data-r="${index}" data-c="1" value="${escape(row.clock)}" placeholder="예: 1900" title="1900 → 19:00, 900 → 09:00" aria-label="${index + 1}행 시간"></td>
+        <td><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
+        <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="3" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
+        <td class="ssp-stock" data-ssp-stock="${index}" data-c="4">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
+        <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="5" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
         <td class="ssp-row-action"><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
-        <thead><tr><th scope="col">구분(일시)</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="6" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
-        <tfoot><tr><th scope="row">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
+        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
+        <tfoot><tr><th scope="row" colspan="2">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
       renderSandTotals();
       renderReuse();
     }
@@ -495,7 +511,23 @@
     function updateSandCell(input) {
       const index = Number(input.dataset.index), key = input.dataset.sspSandField, row = state.plan.sand.rows[index];
       if (!row) return;
-      if (key === 'time') row.time = input.value || '';
+      if (key === 'date' || key === 'clock') {
+        // 칸을 벗어날 때(Enter·Tab·클릭) 정리한다: 1900 → 19:00, 1220 → 2025-12-20.
+        const parsed = key === 'date' ? M.parseDateText(input.value, sandYear(index)) : M.parseClock(input.value);
+        markInvalid(`sand:${index}:${key}`, input, parsed === false);
+        if (parsed === false) { renderStatus(); return; }
+        row[key] = parsed || '';
+        input.value = row[key];
+        // 시간만 적고 날짜가 비어 있으면 윗줄 날짜를 이어 쓴다.
+        if (key === 'clock' && row.clock && !row.date) {
+          const previous = state.plan.sand.rows.slice(0, index).reverse().find(item => item.date);
+          if (previous) {
+            row.date = previous.date;
+            const dateInput = panel.querySelector(`[data-ssp-sand-field="date"][data-index="${index}"]`);
+            if (dateInput) { dateInput.value = row.date; markInvalid(`sand:${index}:date`, dateInput, false); }
+          }
+        }
+      }
       else if (key === 'note') row.note = input.value.slice(0, 60);
       else {
         const value = M.parseNumber(input.value);
@@ -504,9 +536,15 @@
       }
       state.message = ''; renderSandTotals(); renderStatus();
     }
+    /* 연도 없이 적은 날짜(1220)에 붙일 연도: 윗줄 날짜 → 0시 기준 시각 → 작성일 → 올해. */
+    function sandYear(index) {
+      const previous = state.plan.sand.rows.slice(0, index).reverse().find(item => item.date);
+      const source = previous?.date || state.plan.baseTime || state.plan.documentDate || todayKst();
+      return source.slice(0, 4);
+    }
     function addSandRow(values = {}) {
       if (state.plan.sand.rows.length >= M.LIMITS.sandRows) { setMessage(`유동사 표는 최대 ${M.LIMITS.sandRows}행입니다.`, 'error'); return false; }
-      state.plan.sand.rows.push({ time: M.nextSandTime(state.plan), in: null, use: null, note: '', ...values });
+      state.plan.sand.rows.push({ ...M.nextSandTime(state.plan), in: null, use: null, note: '', ...values });
       return true;
     }
     function renderReuse() {
@@ -567,15 +605,6 @@
       else if (event.key === 'ArrowLeft' && atStart) handled = move(input, 0, -1);
       if (handled) event.preventDefault();
     });
-    function parseExcelDateTime(text) {
-      const value = String(text || '').trim();
-      let match = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})[ T]+(\d{1,2}):(\d{2})/.exec(value);
-      let parts = match ? [match[1], match[2], match[3], match[4], match[5]] : null;
-      if (!parts) { match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/.exec(value); if (match) parts = [match[3], match[1], match[2], match[4], match[5]]; }
-      if (!parts) return '';
-      const iso = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}T${parts[3].padStart(2, '0')}:${parts[4]}`;
-      return M.addHours(iso, 0) === iso ? iso : '';
-    }
     panel.addEventListener('paste', event => {
       const input = event.target;
       if (!input.matches?.('table input[data-r]')) return;
@@ -588,16 +617,33 @@
       if (isSand) {
         const needed = r0 + matrix.length - state.plan.sand.rows.length;
         for (let i = 0; i < needed; i++) if (!addSandRow()) break;
-        matrix.forEach((cells, dr) => cells.forEach((value, dc) => {
-          const row = state.plan.sand.rows[r0 + dr], column = c0 + dc;
+        // 열: 0 날짜, 1 시간, 2 입고, 3 사용, 4 재고(자동 계산이라 무시), 5 비고.
+        // 날짜 칸에 "2025-10-20 21:00"처럼 일시가 한 칸으로 붙어 오면(예전 엑셀 양식) 날짜·시간으로 나눈다.
+        let rejected = 0;
+        matrix.forEach((cells, dr) => {
+          const index = r0 + dr, row = state.plan.sand.rows[index];
           if (!row) return;
-          if (column === 0) row.time = parseExcelDateTime(value) || row.time;
-          else if (column === 1 || column === 2) { const number = M.parseNumber(value); if (!Number.isNaN(number)) row[column === 1 ? 'in' : 'use'] = number; }
-          else if (column === 4) row.note = value.trim().slice(0, 60);
-        }));
+          let values = cells, start = c0;
+          if (c0 === 0) {
+            const combined = M.parseDateTimeText(cells[0], sandYear(index));
+            if (combined?.clock) { values = [combined.date, combined.clock, ...cells.slice(1)]; start = 0; }
+          }
+          values.forEach((value, dc) => {
+            const column = start + dc, text = String(value).trim();
+            if (column === 0 || column === 1) {
+              if (!text) return;
+              const parsed = column === 0 ? M.parseDateText(text, sandYear(index)) : M.parseClock(text);
+              if (parsed) row[column === 0 ? 'date' : 'clock'] = parsed; else rejected++;
+            } else if (column === 2 || column === 3) {
+              const number = M.parseNumber(text);
+              if (Number.isNaN(number)) rejected++; else row[column === 2 ? 'in' : 'use'] = number;
+            } else if (column === 5) row.note = text.slice(0, 60);
+          });
+        });
+        state.pending.clear();
         clearInvalid(key => key.startsWith('sand:'));
         renderSand(); renderStatus();
-        setMessage(`${matrix.length}행을 붙여 넣었습니다. 재고 열은 자동 계산값을 사용합니다.`);
+        setMessage(`${matrix.length}행을 붙여 넣었습니다. 재고 열은 자동 계산값을 사용합니다.${rejected ? ` 알아볼 수 없는 값 ${rejected}칸은 넣지 않았습니다.` : ''}`, rejected ? 'dirty' : '');
         return;
       }
       let skipped = 0, written = 0;
@@ -630,10 +676,14 @@
         state.plan.series.temp = temp; clearInvalid(key => key.startsWith('curve:temp:'));
         renderGrid(); renderChart(); setMessage(`온도 빈칸 ${filled}개를 승온율로 채웠습니다. 저장 전에 확인해 주세요.`, 'dirty');
       } else if (button.hasAttribute('data-ssp-sand-add')) {
-        if (addSandRow()) { renderSand(); renderStatus(); panel.querySelector(`[data-ssp-sand-field="in"][data-index="${state.plan.sand.rows.length - 1}"]`)?.focus(); }
+        if (addSandRow()) {
+          renderSand(); renderStatus();
+          const last = state.plan.sand.rows.length - 1;
+          panel.querySelector(`[data-ssp-sand-field="${state.plan.sand.rows[last].date ? 'in' : 'date'}"][data-index="${last}"]`)?.focus();
+        }
       } else if (button.dataset.sspSandRemove !== undefined) {
         const index = Number(button.dataset.sspSandRemove);
-        state.plan.sand.rows.splice(index, 1); clearInvalid(key => key.startsWith('sand:'));
+        state.plan.sand.rows.splice(index, 1); clearInvalid(key => key.startsWith('sand:')); state.pending.clear();
         renderSand(); renderStatus();
       } else if (button.hasAttribute('data-ssp-reuse-add')) {
         if (state.plan.sand.reuse.length >= M.LIMITS.reuseRows) { setMessage(`물량 계산은 최대 ${M.LIMITS.reuseRows}행입니다.`, 'error'); return; }

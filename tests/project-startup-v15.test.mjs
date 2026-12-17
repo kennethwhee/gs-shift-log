@@ -56,7 +56,7 @@ const samplePlan = () => ({
   hourFrom: -4, hourTo: 19, heating: { pivot: 550, below: 80, above: 100 },
   series: { output: { '-4': 75, '13': 170 }, temp: { '-1': 20, '0': 50, '1': 130 }, load1: { '0': 100 }, load2: { '-1': 0 } },
   events: { '-1': '#2 BLR LNG 점화', '13': 'Full Load' }, notes: '1. 일정 변동 가능',
-  sand: { openingStock: 140, rows: [{ time: '2025-10-20T21:00', in: 0, use: 0, note: '기동' }, { time: '2025-10-21T00:00', in: 30, use: 30, note: '신사' }],
+  sand: { openingStock: 140, rows: [{ date: '2025-10-20', clock: '21:00', in: 0, use: 0, note: '기동' }, { date: '2025-10-21', clock: '00:00', in: 30, use: 30, note: '신사' }],
     reuse: [{ label: 'Bio 하역', count: 367, unitTon: 0.7 }] }
 });
 let sequence = 0;
@@ -246,5 +246,49 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v2/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v3/);
+});
+
+test('bed sand rows keep date and time separately and accept the old combined format', () => {
+  const plan = samplePlan();
+  const legacy = normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ time: '2025-10-20T21:00', in: 30, use: null, note: '' }] } });
+  assert.deepEqual(legacy.sand.rows, [{ date: '2025-10-20', clock: '21:00', in: 30, use: null, note: '' }]);
+  const partial = normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ date: '2025-10-20', clock: '', in: null, use: null, note: '' }, { date: '', clock: '07:00', in: 5, use: null, note: '' }] } });
+  assert.deepEqual(partial.sand.rows.map(row => [row.date, row.clock]), [['2025-10-20', ''], ['', '07:00']]);
+  const bad = rows => normalizePlan({ ...plan, sand: { ...plan.sand, rows } });
+  assert.equal(bad([{ date: '2025-10-20', clock: '24:00', in: null, use: null, note: '' }]), null);
+  assert.equal(bad([{ date: '2025-02-30', clock: '', in: null, use: null, note: '' }]), null);
+  assert.equal(bad([{ date: '2025-10-20', clock: '1900', in: null, use: null, note: '' }]), null, 'the screen sends 19:00, not 1900');
+  assert.equal(bad([{ time: '2025-10-20T21:00', date: '2025-10-20', in: null, use: null, note: '' }]), null);
+});
+
+test('typed times and dates are read like the operators write them', () => {
+  const M = loadModel();
+  const clocks = { '1900': '19:00', '900': '09:00', '0030': '00:30', '9': '09:00', '19': '19:00', '19:30': '19:30', '7:05': '07:05',
+    '21:00:00': '21:00', '오후 7:00': '19:00', '오전 12:30': '00:30', '7:00 PM': '19:00', '12:00 AM': '00:00' };
+  for (const [text, expected] of Object.entries(clocks)) assert.equal(M.parseClock(text), expected, text);
+  for (const text of ['2400', '1960', '25', 'abc', '19-00', '오후 13:00']) assert.equal(M.parseClock(text), false, text);
+  assert.equal(M.parseClock('  '), null);
+  const dates = { '1220': '2025-12-20', '12/20': '2025-12-20', '12-20': '2025-12-20', '1.5': '2025-01-05', '2026-01-03': '2026-01-03',
+    '2026.1.3': '2026-01-03', '20260103': '2026-01-03', '12/20/2025': '2025-12-20', '12월 20일': '2025-12-20', '2026년 1월 3일': '2026-01-03', '12/20(토)': '2025-12-20' };
+  for (const [text, expected] of Object.entries(dates)) assert.equal(M.parseDateText(text, '2025'), expected, text);
+  for (const text of ['1332', '0230', '2/30', 'abc', '2025-13-01']) assert.equal(M.parseDateText(text, '2025'), false, text);
+  assert.deepEqual({ ...M.parseDateTimeText('2025-10-20 21:00', '2025') }, { date: '2025-10-20', clock: '21:00' });
+  assert.deepEqual({ ...M.parseDateTimeText('10/20/2025 9:00 PM', '2025') }, { date: '2025-10-20', clock: '21:00' });
+  assert.deepEqual({ ...M.parseDateTimeText('2025-10-20', '2025') }, { date: '2025-10-20', clock: '' });
+  const plan = M.newPlan(); plan.baseTime = '2025-10-18T14:30';
+  assert.deepEqual({ ...M.nextSandTime(plan) }, { date: '2025-10-18', clock: '14:30' });
+  plan.sand.rows = [{ date: '2025-10-20', clock: '23:00' }];
+  assert.deepEqual({ ...M.nextSandTime(plan) }, { date: '2025-10-21', clock: '00:00' }, 'next hour crosses midnight');
+  plan.sand.rows.push({ date: '2025-10-22', clock: '' });
+  assert.deepEqual({ ...M.nextSandTime(plan) }, { date: '2025-10-22', clock: '' });
+});
+
+test('the sand table shows a date column before a typed time column', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /<th scope="col">날짜<\/th><th scope="col">시간<\/th><th scope="col">입고/);
+  assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
+  assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
+  assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v3/);
 });

@@ -54,6 +54,61 @@
     return { day: Number(value.slice(5, 7)) + '/' + Number(value.slice(8, 10)), time: value.slice(11, 16), value };
   }
 
+  /* 시간: 키보드로 "1900" → "19:00", "900" → "09:00", "9" → "09:00", "19:30", "오후 7:00", "7:00 PM".
+     빈칸은 null, 알아볼 수 없으면 false. */
+  function parseClock(text) {
+    let value = String(text ?? '').replace(/\s+/g, '').toUpperCase();
+    if (value === '') return null;
+    let half = '';
+    const marker = /^(오전|오후|AM|PM)|(AM|PM)$/.exec(value);
+    if (marker) {
+      half = (marker[1] || marker[2]) === '오후' || (marker[1] || marker[2]) === 'PM' ? 'pm' : 'am';
+      value = value.replace(/^(오전|오후|AM|PM)|(AM|PM)$/, '');
+    }
+    let hour, minute;
+    let match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value);
+    if (match) { hour = Number(match[1]); minute = Number(match[2]); }
+    else if (/^\d{3,4}$/.test(value)) { const padded = value.padStart(4, '0'); hour = Number(padded.slice(0, 2)); minute = Number(padded.slice(2)); }
+    else if (/^\d{1,2}$/.test(value)) { hour = Number(value); minute = 0; }
+    else return false;
+    if (half) {
+      if (hour < 1 || hour > 12) return false;
+      hour = half === 'pm' ? (hour % 12) + 12 : hour % 12;
+    }
+    if (hour > 23 || minute > 59) return false;
+    return String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+  }
+  /* 날짜: "2025-12-20", "2025.12.20", "20251220", "12/20/2025", "12/20", "12-20", "1220", "12월 20일".
+     연도가 없으면 refYear를 쓴다. 빈칸은 null, 알아볼 수 없으면 false. */
+  function parseDateText(text, refYear) {
+    const value = String(text ?? '').replace(/\s+/g, '').replace(/\([^)]*\)$/, '').replace(/\.$/, '');
+    if (value === '') return null;
+    let parts = null;
+    let match;
+    if ((match = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/.exec(value))) parts = [match[1], match[2], match[3]];
+    else if ((match = /^(\d{4})(\d{2})(\d{2})$/.exec(value))) parts = [match[1], match[2], match[3]];
+    else if ((match = /^(\d{1,2})[-./](\d{1,2})[-./](\d{4})$/.exec(value))) parts = [match[3], match[1], match[2]];
+    else if ((match = /^(\d{1,2})[-./](\d{1,2})$/.exec(value))) parts = [refYear, match[1], match[2]];
+    else if ((match = /^(\d{2})(\d{2})$/.exec(value))) parts = [refYear, match[1], match[2]];
+    else if ((match = /^(?:(\d{4})년)?(\d{1,2})월(\d{1,2})일?$/.exec(value))) parts = [match[1] || refYear, match[2], match[3]];
+    if (!parts || !/^\d{4}$/.test(String(parts[0]))) return false;
+    const iso = `${parts[0]}-${String(parts[1]).padStart(2, '0')}-${String(parts[2]).padStart(2, '0')}`;
+    const time = Date.parse(iso + 'T00:00:00Z');
+    return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === iso ? iso : false;
+  }
+  /* 엑셀에서 붙여 넣은 일시 한 칸("2025-10-20 21:00", "10/20/2025 9:00 PM"). 시간이 없으면 clock은 ''. */
+  function parseDateTimeText(text, refYear) {
+    const value = String(text ?? '').trim().replace('T', ' ');
+    const space = value.indexOf(' ');
+    if (space < 0) { const date = parseDateText(value, refYear); return date ? { date, clock: '' } : null; }
+    const date = parseDateText(value.slice(0, space), refYear);
+    const clock = parseClock(value.slice(space + 1));
+    return date && clock ? { date, clock } : null;
+  }
+  const joinDateTime = (date, clock) => date && clock ? `${date}T${clock}` : '';
+  const splitDateTime = value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(value || ''))
+    ? { date: value.slice(0, 10), clock: value.slice(11, 16) } : { date: '', clock: '' };
+
   const limitFor = (heating, previous) => previous >= heating.pivot ? heating.above : heating.below;
   /* 앞 시간 온도 대비 상승폭이 기준 승온율을 넘는 시간을 찾는다. 앞 시간이 비어 있으면 검사하지 않는다. */
   function rateChecks(plan) {
@@ -109,12 +164,15 @@
     });
     return { rows, total: counted ? total : null };
   }
+  /* 새 행의 날짜·시간: 마지막으로 날짜가 있는 행 + 1시간(시간이 없으면 같은 날짜). 행이 없으면 0시 기준 시각. */
   function nextSandTime(plan) {
     const rows = plan.sand.rows || [];
     for (let index = rows.length - 1; index >= 0; index--) {
-      if (rows[index].time) return addHours(rows[index].time, 1);
+      const { date, clock } = rows[index];
+      if (date && clock) return splitDateTime(addHours(joinDateTime(date, clock), 1));
+      if (date) return { date, clock: '' };
     }
-    return plan.baseTime || '';
+    return splitDateTime(plan.baseTime);
   }
 
   /* 축 눈금: 엑셀 양식처럼 둥근 간격(온도 0~900 / 100, 부하·출력 0~300 / 50)을 기본으로 하고
@@ -150,7 +208,7 @@
       notes: String(plan.notes || '').trim(),
       sand: {
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
-        rows: (plan.sand.rows || []).map(row => ({ time: row.time || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim() })),
+        rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim() })),
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null }))
       }
     };
@@ -159,6 +217,6 @@
 
   root.GSStartupPlanModel = Object.freeze({
     SERIES, HEATING_DEFAULTS, LIMITS, newPlan, clone, parseNumber, format, hours, addHours, clock,
-    rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

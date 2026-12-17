@@ -147,7 +147,10 @@
 .ssp-sand input[inputmode="decimal"], .ssp-reuse input[inputmode="decimal"] { text-align: right; }
 .ssp-sand input[type="datetime-local"] { min-width: 190px; }
 .ssp-sand input:focus, .ssp-reuse input:focus { outline: 2px solid #217346; outline-offset: -2px; background: #fff; }
-.ssp-sand td:nth-child(2), .ssp-sand td:nth-child(3) { width: 92px; }
+.ssp-sand td:nth-child(1) { width: 122px; }
+.ssp-sand td:nth-child(2) { width: 84px; }
+.ssp-sand td:nth-child(3), .ssp-sand td:nth-child(4) { width: 92px; }
+.ssp-sand [data-ssp-sand-field="date"], .ssp-sand [data-ssp-sand-field="clock"] { text-align: center; }
 .ssp-stock { padding: 0 8px !important; text-align: right !important; background: #f8fafc; color: #0f5132; font-weight: 650; }
 .ssp-stock.is-negative { color: #b42318; }
 .ssp-row-action { width: 36px; }
