@@ -105,11 +105,20 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
   const inputMode=snapshot.manual?.inputMode;
   if(inputMode!==undefined&&!['auto','manual'].includes(inputMode))fail('사용량 입력 방식을 확인해 주세요.');
   if(inputMode==='manual')manual.inputMode='manual';
+  // COFIRING_CLOSED_ORGANIC_RATIO_V1: the screen's unit-1 organic share travels with
+  // the snapshot. Snapshots without it keep the established default split.
+  let organicUnit1Percent;
+  if(inputMode!=='manual'&&snapshot.organicAllocation!==undefined&&snapshot.organicAllocation!==null){
+    const value=object(snapshot.organicAllocation)?snapshot.organicAllocation.unit1Percent:NaN;
+    if(!finite(value)||value<0||value>100)fail('유기성 1호기 배분비를 확인해 주세요.');
+    organicUnit1Percent=value;
+  }
   const inventoryReference={...saved.report.reference,organicInventoryReady:saved.report.organicInventoryReady,
     organicInventory:saved.report.organicInventory??null,organicInventorySamples:saved.report.organicInventorySamples};
   const organicUsage=inputMode==='manual'
     ?core.organicManualUsage(manual,spec)
-    :inventoryCorrection.usage(inventoryReference,manual.receipts.organic,spec,canonicalCorrections);
+    :inventoryCorrection.usage(inventoryReference,manual.receipts.organic,spec,canonicalCorrections,
+      organicUnit1Percent===undefined?{}:{unit1Percent:organicUnit1Percent});
   if(!organicUsage.ok)fail(organicUsage.message+' 마감하지 않았습니다.');
   if(organicUsage.provisional===true)fail('추정 재고로 계산한 임시 결과는 마감할 수 없습니다. 확인값과 근거를 저장해 주세요.');
   const usedCorrections=organicUsage.corrections||[],shownCorrections=correctionIdentities(snapshot.organicCorrections??[]);
@@ -211,6 +220,7 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
     schemaVersion: 1, validationVersion: 6, saveId: crypto.randomUUID(),
     targetDate: body.targetDate, period: spec, sourceRequestId: body.sourceRequestId,
     settings, manual, organicUsage, organicInventory: saved.report.reference.organicInventory ?? null,
+    ...(organicUnit1Percent===undefined?{}:{organicAllocation:{unit1Percent:organicUnit1Percent}}),
     ...correctionSnapshot,
     manualBlankPolicy: inputMode==='manual'?'organic-explicit-manure-blank-zero':'organic-inventory-required-manure-blank-zero',
     ...(shown.adjustment?.applied===true?{originalResult}:{}), result, summary, capturedAt: new Date(now).toISOString()

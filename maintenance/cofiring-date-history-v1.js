@@ -183,6 +183,8 @@
         settings:clone(inputs.settings),
         manual:clone(inputs.manual),
         organicCorrections:clone(inputs.organicCorrections||[]),
+        // COFIRING_CLOSED_ORGANIC_RATIO_V1: the server splits organic usage with this share.
+        ...(Number.isFinite(inputs.organicUnit1Percent)?{organicAllocation:{unit1Percent:inputs.organicUnit1Percent}}:{}),
         summary:clone(summary),
         capturedAt:new Date().toISOString()
       }

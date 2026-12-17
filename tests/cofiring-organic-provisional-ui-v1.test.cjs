@@ -199,3 +199,15 @@ test('one versioned core and UI loader each requests the organic-zero revision',
     assert.equal(url.searchParams.get('organicZero'),'20261013-v1',asset);
   }
 });
+
+// COFIRING_CLOSED_ORGANIC_RATIO_V1: the closing snapshot carries the share used on screen.
+test('the organic share chosen on screen goes with the closing inputs',async t=>{
+  const h=mounted({receipt:30.12345});t.after(()=>h.controller.dispose());await h.ready();h.seed('saved-share');await flush();
+  assert.equal(h.controller.getSnapshotInputs().organicUnit1Percent,50);
+  const ratio=h.container.querySelector('[data-cfv-ratio="organic"]');ratio.value='100';await ratio.fire('input');await flush();
+  const inputs=h.controller.getSnapshotInputs();
+  // 68.5756 t + 30.12345 t - 91.4905 t of the fixture inventory, all to unit 1.
+  assert.equal(inputs.organicUnit1Percent,100);
+  assert.equal(inputs.manual.unit1.organic,7.2086);
+  assert.equal(Math.abs(inputs.manual.unit2.organic),0);
+});

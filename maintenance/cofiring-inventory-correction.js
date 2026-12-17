@@ -203,8 +203,20 @@
     const provisionalZero=options.allowProvisionalZero===true&&rawUsage<0;
     const base={...resolved,basis:resolved.autoEstimates?.length?'dataparc-estimated-inventory-balance-v2':'operator-corrected-inventory-balance-v1',startLocal:spec.startLocal,endLocal:spec.endLocal,startTotal,endTotal,receipt,rawUsage,provisionalZero};
     if(rawUsage<-.05&&!provisionalZero)return {...base,ok:false,code:'ORGANIC_BALANCE_NEGATIVE',message:'시작재고 + 입고량보다 종료재고가 큽니다. 원본 값과 보완값을 확인해 주세요.',usage:null,allocation:null};
-    const quantity=Math.max(0,rawUsage),half=Math.round(quantity/2*10000)/10000;
-    return {...base,ok:true,usage:quantity,allocation:{unit1:half,unit2:half,total:half*2,diff:quantity-half*2,ok:true,mode:'equal-50-50'},
+    const quantity=Math.max(0,rawUsage);
+    // COFIRING_CLOSED_ORGANIC_RATIO_V1: an explicit unit-1 share splits exactly like
+    // core.organicInventoryUsage and the browser; without one the equal split is unchanged.
+    let allocation;
+    if(options.unit1Percent!==undefined){
+      const ratio=Number(options.unit1Percent);
+      if(!finite(ratio)||ratio<0||ratio>100)return {...base,ok:false,code:'ORGANIC_RATIO_INVALID',message:'1호기 배분비는 0~100%여야 합니다.',usage:null,allocation:null};
+      const one=Math.round(quantity*ratio/100*10000)/10000,two=Math.round((quantity-one)*10000)/10000;
+      allocation={unit1:one,unit2:two,total:one+two,diff:quantity-one-two,ok:true,mode:ratio===50?'equal-50-50':'ratio',unit1Percent:ratio};
+    }else{
+      const half=Math.round(quantity/2*10000)/10000;
+      allocation={unit1:half,unit2:half,total:half*2,diff:quantity-half*2,ok:true,mode:'equal-50-50'};
+    }
+    return {...base,ok:true,usage:quantity,allocation,
       ...(provisionalZero?{code:'ORGANIC_BALANCE_NEGATIVE',message:'원본 사용량 '+rawUsage.toFixed(2)+' t · 0.00 t 임시 표시 · 입고량·재고수지 확인 필요.'}:
         provisional?{message:'추정 재고로 계산한 임시 결과입니다. 동일 시각의 인접 날짜 근거를 확인했더라도 확정값은 아닙니다. 확인 재고를 저장하기 전에는 마감할 수 없습니다.'}:{message:'확인한 재고 보완값으로 계산했습니다. 원본 DataPARC 품질은 변경하지 않습니다.'})};
   }
