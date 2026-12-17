@@ -208,9 +208,17 @@
 .ssd-bedash [data-ssd-ash="date"], .ssd-bedash [data-ssd-ash="clock"] { text-align: center; }
 .ssd-surge { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 14px; border: 1px solid var(--ssp-line); border-radius: 8px; background: #fbfcfe; }
 .ssd-surge label { display: grid; gap: 4px; color: #40516b; font-size: 13px; font-weight: 650; }
-.ssd-surge .ssd-surge-remaining { grid-column: 1 / -1; }
-.ssd-surge .ssd-surge-remaining input { width: 180px; font-size: 18px; font-weight: 700; }
+/* 최종 잔량: 항목 [ ] ton 한 줄씩, 아래 Total */
+.ssd-surge .ssd-final { grid-column: 1 / -1; display: grid; gap: 8px; }
+.ssd-surge .ssd-final-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ssd-surge .ssd-final-row input { width: 150px; font-size: 16px; font-weight: 650; }
+.ssd-surge .ssd-final-auto { min-height: 38px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssd-surge .ssd-final-auto small { display: block; color: var(--ssp-muted); font-size: 11px; font-weight: 450; }
+.ssd-surge .ssd-final-auto output { min-width: 150px; padding: 6px 10px; border: 1px dashed #cbd5e1; border-radius: 5px; background: #f8fafc; text-align: right; font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; color: #1e293b; }
+.ssd-surge .ssd-final-total { margin-top: 2px; padding: 10px 12px; border-radius: 6px; background: #ecfdf3; border: 1px solid #abefc6; color: #067647; }
+.ssd-surge .ssd-final-total small { display: block; color: #3f7d5c; font-size: 11px; font-weight: 450; }
+.ssd-surge .ssd-final-total strong { font-size: 20px; font-variant-numeric: tabular-nums; }
 .ssd-surge .ssd-surge-note { grid-column: 1 / -1; }
 .ssd-surge textarea { font-weight: 400; }
 .ssd-surge [data-ssd-surge="date"], .ssd-surge [data-ssd-surge="clock"] { text-align: center; }
-.ssd-surge .ssp-unit-input { justify-self: start; }
+.ssd-surge .ssp-unit-input { flex: none; }

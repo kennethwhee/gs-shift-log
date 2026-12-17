@@ -292,7 +292,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v10/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v11/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -387,6 +387,7 @@ test('shutdown plan values are checked, and the short-lived time-point format is
   const minimal = normalizeShutdownPlan({ title: '정지', unit: 'unit2' });
   assert.equal(minimal.hourFrom, -16); assert.equal(minimal.hourTo, 48);
   assert.deepEqual(minimal.bedAsh, { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } });
+  assert.equal(bad({ bedAsh: { ...plan.bedAsh, surgeBin: { ...plan.bedAsh.surgeBin, ashSilo: 40 } } }), null, 'bin and silo remainders come from the table, not the surge box');
   const legacy = normalizeShutdownPlan({ title: '정지', unit: 'unit1', points: [
     { date: '2025-05-01', clock: '22:00', output: 40, temp: 680, silo: 0, load1: 0, load2: 45, event: '#1 정지' },
     { date: '2025-05-02', clock: '02:00', output: 0, temp: 620, silo: null, load1: 0, load2: 0, event: '' },
@@ -408,6 +409,12 @@ test('shutdown model: axes, discharge totals, next row time and change detection
   const totals = M.bedAshTotals([{ discharged: null }, { discharged: 14.5 }, { discharged: 16 }]);
   assert.deepEqual(Array.from(totals.rows, row => row.cumulative), [null, 14.5, 30.5]);
   assert.equal(totals.total, 30.5);
+  const final = M.finalRemaining(plan.bedAsh);
+  assert.equal(final.materialBin.value, 58, 'last Bed Material Bin value in the table');
+  assert.equal(final.ashSilo.clock, '10:00');
+  assert.equal(final.total, 3.5 + 58 + 35, 'Total = typed Surge Bin + last Bin + last Silo');
+  assert.equal(M.finalRemaining({ rows: [{ materialBin: 50, ashSilo: 20 }, { materialBin: null, ashSilo: 25 }], surgeBin: { remaining: null } }).total, 75, 'each column uses its own last value; blank surge is skipped');
+  assert.equal(M.finalRemaining({ rows: [], surgeBin: { remaining: null } }).total, null);
   assert.equal(M.sameShutdown(plan, M.shutdownWithDefaults(shutdownSample())), true);
   const changed = M.clone(plan); changed.series.temp['4'] = 620;
   assert.equal(M.sameShutdown(plan, changed), false);
@@ -419,7 +426,7 @@ test('the shutdown tab works like startup: base time, hour range, hour grid and 
   const html = read('index.html');
   const view = read('efficiency/shutdown-plan.js');
   const startup = read('efficiency/startup-shutdown.js');
-  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v3'), 'shutdown loads after the startup screen');
+  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v4'), 'shutdown loads after the startup screen');
   assert.match(startup, /<section data-ssp-pane="shutdown" data-ssd-root hidden><\/section>/);
   assert.match(startup, /input\.closest\('\[data-ssd-root\]'\)/, 'startup keyboard/paste handlers skip the shutdown tab');
   assert.match(view, /data-ssd-meta="baseTime"[\s\S]*data-ssd-meta="hourFrom"[\s\S]*data-ssd-meta="hourTo"/);

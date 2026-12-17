@@ -258,6 +258,22 @@
       bedAsh: { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } }
     };
   }
+  /* 배출 기록 표에서 그 열에 마지막으로 적은 값(과 그 행의 날짜·시간). 없으면 null. */
+  function lastRecorded(rows, key) {
+    for (let index = (rows || []).length - 1; index >= 0; index--) {
+      if (isFiniteNumber(rows[index][key])) return { value: rows[index][key], date: rows[index].date || '', clock: rows[index].clock || '' };
+    }
+    return null;
+  }
+  /* 배출 완료 후 최종 잔량: Surge Bin은 수기 입력, Bed Material Bin·Bed Ash Silo는 배출 기록 표의 마지막 값.
+     Total = 세 값 합계(빈 값은 빼고 더함, 모두 비면 null). */
+  function finalRemaining(bedAsh) {
+    const surge = isFiniteNumber(bedAsh?.surgeBin?.remaining) ? bedAsh.surgeBin.remaining : null;
+    const materialBin = lastRecorded(bedAsh?.rows, 'materialBin');
+    const ashSilo = lastRecorded(bedAsh?.rows, 'ashSilo');
+    const values = [surge, materialBin?.value, ashSilo?.value].filter(isFiniteNumber);
+    return { surge, materialBin, ashSilo, total: values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) * 1000) / 1000 : null };
+  }
   function shutdownWithDefaults(plan) {
     const copy = clone(plan || {});
     const base = newShutdownPlan(copy.unit || 'unit1', copy.documentDate || '');
@@ -317,7 +333,7 @@
 
   root.GSStartupPlanModel = Object.freeze({
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
-    bedAshTotals, shutdownCanonical, sameShutdown,
+    bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });

@@ -250,6 +250,7 @@ export function normalizeShutdownPlan(source) {
     rows.push({ date, clock, materialBin, ashSilo, discharged, note });
   }
   const surgeInput = bedAshInput.surgeBin ?? {};
+  // Surge Bin 최종 잔량(ton)은 수기 입력. Bed Material Bin·Bed Ash Silo 잔량과 Total은 화면이 배출 기록 표에서 계산한다.
   if (!isObject(surgeInput) || Object.keys(surgeInput).some(key => !['remaining', 'date', 'clock', 'note'].includes(key))) return null;
   const remaining = number(surgeInput.remaining);
   const surgeDate = surgeInput.date ?? '', surgeClock = surgeInput.clock ?? '';

@@ -63,12 +63,17 @@
           <div class="ssp-sand-main">
             <div class="ssp-section-heading"><h4>Bed Ash 배출 기록 <span data-ssd-unit-label></span></h4></div>
             <div class="ssp-grid-scroll"><table class="ssp-reuse ssd-bedash" data-ssd-bedash></table></div>
-            <div class="ssp-row-buttons"><button type="button" data-ssd-bedash-add>행 추가</button><span class="ssp-hint">Bed Material Bin·Bed Ash Silo Level과 배출량을 적으세요. 누적 배출량은 자동으로 더합니다. 날짜는 1220, 시간은 1900처럼 입력합니다.</span></div>
+            <div class="ssp-row-buttons"><button type="button" data-ssd-bedash-add>행 추가</button><span class="ssp-hint">Bed Material Bin·Bed Ash Silo 잔량과 배출량을 적으세요. 누적 배출량은 자동으로 더하고, 마지막 기록이 오른쪽 최종 잔량으로 갑니다. 날짜는 1220, 시간은 1900처럼 입력합니다.</span></div>
           </div>
           <aside class="ssp-sand-side">
-            <h4>Bed Ash Surge Bin <small>배출 완료 후 최종 잔량</small></h4>
+            <h4>최종 잔량 <small>배출 완료 후</small></h4>
             <div class="ssd-surge">
-              <label class="ssd-surge-remaining">최종 잔량<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssd-surge="remaining" aria-label="Surge Bin 최종 잔량 (ton)"><span>ton</span></span></label>
+              <div class="ssd-final">
+                <label class="ssd-final-row"><span>Bed Ash Surge Bin 최종 잔량</span><span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssd-surge="remaining" aria-label="Bed Ash Surge Bin 최종 잔량 (ton)"><span>ton</span></span></label>
+                <div class="ssd-final-row ssd-final-auto"><span>Bed Material Bin 최종 잔량 <small data-ssd-final-from="materialBin"></small></span><output data-ssd-final="materialBin">—</output></div>
+                <div class="ssd-final-row ssd-final-auto"><span>Bed Ash Silo 최종 잔량 <small data-ssd-final-from="ashSilo"></small></span><output data-ssd-final="ashSilo">—</output></div>
+                <div class="ssd-final-row ssd-final-total"><span>Total 잔량 <small>Surge Bin + Bed Material Bin + Bed Ash Silo</small></span><strong data-ssd-final-total>—</strong></div>
+              </div>
               <label>확인 날짜<input type="text" inputmode="numeric" maxlength="16" data-ssd-surge="date" placeholder="예: 0502"></label>
               <label>확인 시간<input type="text" inputmode="numeric" maxlength="10" data-ssd-surge="clock" placeholder="예: 1400"></label>
               <label class="ssd-surge-note">메모<textarea data-ssd-surge="note" rows="3" maxlength="200" placeholder="예: 배출 완료, 잔량 Level 기준 확인"></textarea></label>
@@ -364,7 +369,7 @@
         ${cell(row, index, 'note', 5, 'maxlength="60"', '비고')}
         <td class="ssp-row-action"><button type="button" data-ssd-bedash-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('bedash').innerHTML = `<caption class="ssp-sr-only">Bed Ash 배출 기록</caption>
-        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">Bed Material Bin<br><small>Level</small></th><th scope="col">Bed Ash Silo<br><small>Level</small></th><th scope="col">배출량 <small>ton</small></th><th scope="col">누적 배출 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">Bed Material Bin<br><small>ton</small></th><th scope="col">Bed Ash Silo<br><small>ton</small></th><th scope="col">배출량 <small>ton</small></th><th scope="col">누적 배출 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 배출 기록을 시작하세요.</td></tr>'}</tbody>
         <tfoot><tr><th scope="row" colspan="4">합계</th><td data-ssd-ash-total>${totals.total === null ? '' : escape(M.format(totals.total, 2))}</td><td></td><td colspan="2"></td></tr></tfoot>`;
       clearInvalid(key => key.startsWith('ash:'));
@@ -375,6 +380,7 @@
       totals.rows.forEach((row, index) => { const cell = pane.querySelector(`[data-ssd-cumulative="${index}"]`); if (cell) cell.textContent = row.cumulative === null ? '—' : M.format(row.cumulative, 2); });
       const total = pane.querySelector('[data-ssd-ash-total]');
       if (total) total.textContent = totals.total === null ? '' : M.format(totals.total, 2);
+      renderFinalTotal();
     }
     function updateAshCell(input, committing) {
       const index = Number(input.dataset.index), key = input.dataset.ssdAsh, row = state.plan.bedAsh.rows[index];
@@ -402,6 +408,17 @@
         input.value = finite(value) ? String(value) : (value || '');
         markInvalid(`surge:${input.dataset.ssdSurge}`, input, false);
       });
+      renderFinalTotal();
+    }
+    /* Bed Material Bin·Bed Ash Silo는 왼쪽 배출 기록 표의 마지막 값, Surge Bin은 수기 입력. */
+    function renderFinalTotal() {
+      const final = M.finalRemaining(state.plan.bedAsh);
+      for (const key of ['materialBin', 'ashSilo']) {
+        const item = final[key];
+        $(`final="${key}"`).textContent = item ? `${M.format(item.value, 2)} ton` : '—';
+        $(`final-from="${key}"`).textContent = item ? `표 마지막 기록${item.clock ? ' ' + (item.date ? `${Number(item.date.slice(5, 7))}/${Number(item.date.slice(8, 10))} ` : '') + item.clock : ''}` : '표에 기록 없음';
+      }
+      $('final-total').textContent = final.total === null ? '—' : `${M.format(final.total, 2)} ton`;
     }
     function updateSurge(input, committing) {
       const key = input.dataset.ssdSurge, surge = state.plan.bedAsh.surgeBin;
@@ -410,6 +427,7 @@
         const value = M.parseNumber(input.value);
         markInvalid('surge:remaining', input, Number.isNaN(value));
         if (!Number.isNaN(value)) surge.remaining = value;
+        renderFinalTotal();
       } else {
         if (!committing) { state.pending.add(`surge:${key}`); state.message = ''; renderStatus(); return; }
         state.pending.delete(`surge:${key}`);
