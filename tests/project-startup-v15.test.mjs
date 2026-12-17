@@ -906,8 +906,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v29/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v26/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v30/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v27/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261217-v18/);
   }
 });
@@ -1026,6 +1026,10 @@ test('참고 사항 yellow boxes sit under the work box at their hour (like the 
   assert.match(view, /const Y1 = maxHeight \? Math\.min\(plotBottom, Math\.max\(230, Math\.floor\(maxHeight - below\)\)\) : plotBottom;/);
   assert.match(view, /const notes = Array\.isArray\(plan\.noteBoxes\) \? M\.notePlacement\(plan\)\.loose\.map\(box => box\.text\)/);
   assert.match(css, /\.ssp-chart \.ssp-ref-box \{ fill: #fff8d6;/);
+  // 입력 칸은 은은하게: 흰 카드 + 왼쪽 연한 노란 띠·작은 노란 표시만(그래프·출력의 상자만 노랗게)
+  assert.match(css, /\.ssp-ref-card \{[^}]*border-left: 3px solid #f0d27a;[^}]*background: #fff; \}/);
+  assert.match(css, /\.ssp-ref-head label::before \{ content: ""; width: 9px; height: 9px;/);
+  assert.doesNotMatch(css, /\.ssp-ref-card \{[^}]*background: #fff8d6/);
   assert.match(css, /\.ssp-chart \.ssp-ref-arrow \{ fill: none; stroke: #475467; stroke-width: 1\.2; stroke-dasharray: 2 3; \}/);
   // 휴대폰: 보기만(추가·삭제 숨김, 빈 상자 숨김)
   assert.match(css, /:is\(\[data-ssp-ref-add\], \[data-ssp-ref-remove\], \.ssp-ref-empty\) \{ display: none !important; \}/);

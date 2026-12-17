@@ -1226,14 +1226,14 @@
       return [[c.day, c.time].filter(Boolean).join(' '), work].filter(Boolean).join(' · ') || `${hour}hr`;
     }
     function syncRefWhen() {
-      panel.querySelectorAll('[data-ssp-ref-when]').forEach(span => { span.textContent = refWhen(state.plan.noteBoxes[Number(span.dataset.sspRefWhen)]?.hour); });
+      panel.querySelectorAll('[data-ssp-ref-when]').forEach(span => { span.textContent = span.title = refWhen(state.plan.noteBoxes[Number(span.dataset.sspRefWhen)]?.hour); });
     }
     function renderRefs() {
       const boxes = state.plan.noteBoxes || (state.plan.noteBoxes = []);
       const readOnly = isPhone() ? ' readonly' : '';
       $('ref-list').innerHTML = boxes.map((box, index) => `<div class="ssp-ref-card">
           <div class="ssp-ref-head"><label>hr<input type="number" data-ssp-ref-hour data-index="${index}" min="${M.LIMITS.hourMin}" max="${M.LIMITS.hourMax}" step="1" value="${finite(box.hour) ? box.hour : ''}" aria-label="${index + 1}번 노란 상자 hour"></label>
-            <span class="ssp-ref-when" data-ssp-ref-when="${index}">${escape(refWhen(box.hour))}</span>
+            <span class="ssp-ref-when" data-ssp-ref-when="${index}" title="${escape(refWhen(box.hour))}">${escape(refWhen(box.hour))}</span>
             <button type="button" data-ssp-ref-remove="${index}" aria-label="${index + 1}번 노란 상자 삭제" title="삭제">×</button></div>
           <textarea data-ssp-ref-text data-index="${index}" rows="4" maxlength="${M.LIMITS.noteChars}"${readOnly} aria-label="${index + 1}번 노란 상자 내용" placeholder="예: 1. NRV 후단 Drain Manual Valve Open 상태 확인&#10;2. Limestone 투입 이상 유무 사전 확인 요망">${escape(box.text || '')}</textarea>
         </div>`).join('') || '<p class="ssp-ref-empty">상자 추가를 누르고 hr와 내용을 적으면, 그래프에서 그 시간 작업 상자 아래에 노란 상자로 붙습니다.</p>';
