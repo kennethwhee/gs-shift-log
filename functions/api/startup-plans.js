@@ -24,6 +24,8 @@ const HOUR_MAX = 168;
 const MAX_HOURS = 120;
 const MAX_SAND_ROWS = 240;
 const MAX_REUSE_ROWS = 40;
+const MAX_CONTACT_ROWS = 30;
+const MEMO_KEYS = ['special', 'issue', 'handover'];
 const readyDatabases = new WeakSet();
 
 const json = (body, status = 200) => Response.json(body, {
@@ -107,7 +109,7 @@ export function normalizePlan(input) {
   if (notes === null) return null;
 
   const sandInput = input.sand ?? {};
-  if (!isObject(sandInput) || Object.keys(sandInput).some(key => !['openingStock', 'rows', 'reuse'].includes(key))) return null;
+  if (!isObject(sandInput) || Object.keys(sandInput).some(key => !['openingStock', 'rows', 'reuse', 'memo', 'contacts'].includes(key))) return null;
   const openingStock = sandInput.openingStock ?? null;
   if (openingStock !== null && !finiteIn(openingStock, -100000, 100000)) return null;
   const rowsInput = sandInput.rows ?? [];
@@ -139,9 +141,31 @@ export function normalizePlan(input) {
     if (label === null || count === undefined || unitTon === undefined) return null;
     reuse.push({ label, count, unitTon });
   }
+  // 특이사항·문제사항·전달사항(각 2000자)과 기사님 연락처(최대 30행). 예전 계획에는 없어서 빈 값으로 채운다.
+  const memoInput = sandInput.memo ?? {};
+  if (!isObject(memoInput) || Object.keys(memoInput).some(key => !MEMO_KEYS.includes(key))) return null;
+  const memo = {};
+  for (const key of MEMO_KEYS) {
+    const text = memoInput[key] === undefined ? '' : cleanText(memoInput[key], 2000);
+    if (text === null) return null;
+    memo[key] = text;
+  }
+  const contactsInput = sandInput.contacts ?? [];
+  if (!Array.isArray(contactsInput) || contactsInput.length > MAX_CONTACT_ROWS) return null;
+  const contacts = [];
+  for (const row of contactsInput) {
+    if (!isObject(row) || Object.keys(row).some(key => !['name', 'company', 'phone', 'note'].includes(key))) return null;
+    const contact = {};
+    for (const [key, max] of [['name', 40], ['company', 40], ['phone', 30], ['note', 80]]) {
+      const text = row[key] === undefined ? '' : cleanText(row[key], max);
+      if (text === null) return null;
+      contact[key] = text;
+    }
+    contacts.push(contact);
+  }
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, heating, series, events, notes,
-    sand: { openingStock, rows, reuse }
+    sand: { openingStock, rows, reuse, memo, contacts }
   };
 }
 

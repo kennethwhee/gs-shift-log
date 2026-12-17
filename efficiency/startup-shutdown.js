@@ -19,6 +19,7 @@
     const time = new Date(iso);
     return Number.isFinite(time.getTime()) ? time.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   };
+  const MEMO_PLACEHOLDERS = { special: '예: Bio 하역 지연 가능', issue: '예: #2 Sand Silo 레벨계 이상', handover: '예: 야간조 신사 차량 2대 추가 입고 예정' };
   let controller = null;
   root.GSStartupShutdown = {
     selectView: view => controller?.selectView(view),
@@ -82,13 +83,20 @@
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span></h4>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
-              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">날짜는 1220, 시간은 1900처럼 숫자로 입력하면 2025-12-20, 19:00으로 바뀝니다. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+              <section class="ssp-memo" aria-label="특이사항·문제사항·전달사항">
+                <h4>메모</h4>
+                <div class="ssp-memo-grid">${M.MEMO_FIELDS.map(field => `<label>${field.label}<textarea data-ssp-memo="${field.key}" rows="5" maxlength="${M.LIMITS.memoChars}" placeholder="${MEMO_PLACEHOLDERS[field.key]}"></textarea></label>`).join('')}</div>
+              </section>
             </div>
             <aside class="ssp-sand-side">
               <h4>물량 계산 <small>재이용·신사 입고</small></h4>
               <div class="ssp-grid-scroll"><table class="ssp-reuse" data-ssp-reuse></table></div>
               <div class="ssp-row-buttons"><button type="button" data-ssp-reuse-add>행 추가</button></div>
               <p class="ssp-hint">물량 = 수량 × 단위중량. 예: Bio 하역 367EA × 0.7ton, 신사 차량 10대 × 30ton</p>
+              <h4 class="ssp-side-gap">기사님 연락처 <small>이름·전화번호·메모</small></h4>
+              <div class="ssp-grid-scroll"><table class="ssp-reuse ssp-contacts" data-ssp-contacts></table></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-contact-add>행 추가</button></div>
             </aside>
           </div>
         </section>
@@ -180,8 +188,8 @@
     /* ---------------- 계획 열기 ---------------- */
     function applyPlan(item, plan) {
       state.current = item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
-      state.plan = M.clone(plan);
-      state.saved = M.clone(plan);
+      state.plan = M.withDefaults(plan);
+      state.saved = M.withDefaults(plan);
       state.invalid.clear();
       state.pending.clear();
       renderAll();
@@ -317,6 +325,11 @@
       }
       else if (input.matches('[data-ssp-sand-field]')) updateSandCell(input);
       else if (input.matches('[data-ssp-reuse-field]')) updateReuseCell(input);
+      else if (input.matches('[data-ssp-memo]')) { state.plan.sand.memo[input.dataset.sspMemo] = input.value.slice(0, M.LIMITS.memoChars); state.message = ''; renderStatus(); }
+      else if (input.matches('[data-ssp-contact-field]')) {
+        const row = state.plan.sand.contacts[Number(input.dataset.index)];
+        if (row) { row[input.dataset.sspContactField] = input.value.slice(0, Number(input.maxLength) > 0 ? Number(input.maxLength) : 80); state.message = ''; renderStatus(); }
+      }
       else if (input.matches('[data-ssp-opening]')) {
         const value = M.parseNumber(input.value);
         markInvalid('opening', input, Number.isNaN(value));
@@ -496,6 +509,22 @@
         <tfoot><tr><th scope="row" colspan="2">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
       renderSandTotals();
       renderReuse();
+      renderMemo();
+      renderContacts();
+    }
+    function renderMemo() {
+      panel.querySelectorAll('[data-ssp-memo]').forEach(area => {
+        if (document.activeElement !== area) area.value = state.plan.sand.memo[area.dataset.sspMemo] || '';
+      });
+    }
+    function renderContacts() {
+      const contacts = state.plan.sand.contacts;
+      const cell = (row, index, key, column, label, extra = '') => `<td><input type="${key === 'phone' ? 'tel' : 'text'}" autocomplete="off" ${extra} data-ssp-contact-field="${key}" data-index="${index}" data-r="${index}" data-c="${column}" value="${escape(row[key])}" aria-label="${index + 1}행 ${label}"></td>`;
+      $('contacts').innerHTML = `<caption class="ssp-sr-only">기사님 연락처</caption>
+        <thead><tr><th scope="col">이름</th><th scope="col">업체·차량</th><th scope="col">전화번호</th><th scope="col">메모</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${contacts.map((row, index) => `<tr>${cell(row, index, 'name', 0, '이름', 'maxlength="40"')}${cell(row, index, 'company', 1, '업체·차량', 'maxlength="40"')}${cell(row, index, 'phone', 2, '전화번호', 'maxlength="30" placeholder="010-0000-0000"')}${cell(row, index, 'note', 3, '메모', 'maxlength="80"')}
+          <td class="ssp-row-action"><button type="button" data-ssp-contact-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('') ||
+          '<tr><td colspan="5" class="ssp-empty-row">기사님 이름·전화번호를 적어 두세요.</td></tr>'}</tbody>`;
     }
     function renderSandTotals() {
       const balance = M.sandBalance(state.plan.sand);
@@ -689,6 +718,12 @@
         if (state.plan.sand.reuse.length >= M.LIMITS.reuseRows) { setMessage(`물량 계산은 최대 ${M.LIMITS.reuseRows}행입니다.`, 'error'); return; }
         state.plan.sand.reuse.push({ label: '', count: null, unitTon: null }); renderReuse(); renderStatus();
         panel.querySelector(`[data-ssp-reuse-field="label"][data-index="${state.plan.sand.reuse.length - 1}"]`)?.focus();
+      } else if (button.hasAttribute('data-ssp-contact-add')) {
+        if (state.plan.sand.contacts.length >= M.LIMITS.contactRows) { setMessage(`연락처는 최대 ${M.LIMITS.contactRows}행입니다.`, 'error'); return; }
+        state.plan.sand.contacts.push({ name: '', company: '', phone: '', note: '' }); renderContacts(); renderStatus();
+        panel.querySelector(`[data-ssp-contact-field="name"][data-index="${state.plan.sand.contacts.length - 1}"]`)?.focus();
+      } else if (button.dataset.sspContactRemove !== undefined) {
+        state.plan.sand.contacts.splice(Number(button.dataset.sspContactRemove), 1); renderContacts(); renderStatus();
       } else if (button.dataset.sspReuseRemove !== undefined) {
         state.plan.sand.reuse.splice(Number(button.dataset.sspReuseRemove), 1); clearInvalid(key => key.startsWith('reuse:'));
         renderReuse(); renderStatus();

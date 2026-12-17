@@ -8,7 +8,14 @@
     Object.freeze({ key: 'load2', label: '#2 Load', unit: '%', axis: 'right', color: '#2f6fdf' })
   ]);
   const HEATING_DEFAULTS = Object.freeze({ pivot: 550, below: 80, above: 100 });
-  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40 });
+  const LIMITS = Object.freeze({ hourMin: -48, hourMax: 168, maxHours: 120, sandRows: 240, reuseRows: 40, contactRows: 30, memoChars: 2000 });
+  /* 유동사 입고 계획 메모 칸: 특이사항·문제사항·전달사항 */
+  const MEMO_FIELDS = Object.freeze([
+    Object.freeze({ key: 'special', label: '특이사항' }),
+    Object.freeze({ key: 'issue', label: '문제사항' }),
+    Object.freeze({ key: 'handover', label: '전달사항' })
+  ]);
+  const emptyMemo = () => ({ special: '', issue: '', handover: '' });
   const isFiniteNumber = value => typeof value === 'number' && Number.isFinite(value);
 
   function newPlan(unit = 'unit2', today = '') {
@@ -17,7 +24,7 @@
       heating: { ...HEATING_DEFAULTS },
       series: { output: {}, temp: {}, load1: {}, load2: {} },
       events: {}, notes: '',
-      sand: { openingStock: null, rows: [], reuse: [] }
+      sand: { openingStock: null, rows: [], reuse: [], memo: emptyMemo(), contacts: [] }
     };
   }
   const clone = value => JSON.parse(JSON.stringify(value));
@@ -209,14 +216,25 @@
       sand: {
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim() })),
-        reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null }))
+        reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
+        memo: Object.fromEntries(MEMO_FIELDS.map(({ key }) => [key, String(plan.sand.memo?.[key] || '').trim()])),
+        contacts: (plan.sand.contacts || []).map(row => ({ name: String(row.name || '').trim(), company: String(row.company || '').trim(), phone: String(row.phone || '').trim(), note: String(row.note || '').trim() }))
       }
     };
   }
   const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
+  /* 예전에 저장한 계획에 없는 칸(메모·연락처)을 빈 값으로 채운다. */
+  function withDefaults(plan) {
+    const copy = clone(plan);
+    copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
+    copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
+    copy.sand.contacts = Array.isArray(copy.sand.contacts) ? copy.sand.contacts : [];
+    return copy;
+  }
+
   root.GSStartupPlanModel = Object.freeze({
-    SERIES, HEATING_DEFAULTS, LIMITS, newPlan, clone, parseNumber, format, hours, addHours, clock,
+    SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

@@ -147,9 +147,10 @@
 .ssp-sand input[inputmode="decimal"], .ssp-reuse input[inputmode="decimal"] { text-align: right; }
 .ssp-sand input[type="datetime-local"] { min-width: 190px; }
 .ssp-sand input:focus, .ssp-reuse input:focus { outline: 2px solid #217346; outline-offset: -2px; background: #fff; }
-.ssp-sand td:nth-child(1) { width: 122px; }
-.ssp-sand td:nth-child(2) { width: 84px; }
-.ssp-sand td:nth-child(3), .ssp-sand td:nth-child(4) { width: 92px; }
+/* 날짜·시간·입고·사용·재고는 같은 폭, 비고는 남은 폭(약 1/4), 삭제 버튼 칸은 고정 */
+.ssp-sand { table-layout: fixed; }
+.ssp-sand thead th:nth-child(-n+5) { width: 14%; }
+.ssp-sand thead th:nth-child(7) { width: 40px; }
 .ssp-sand [data-ssp-sand-field="date"], .ssp-sand [data-ssp-sand-field="clock"] { text-align: center; }
 .ssp-stock { padding: 0 8px !important; text-align: right !important; background: #f8fafc; color: #0f5132; font-weight: 650; }
 .ssp-stock.is-negative { color: #b42318; }
@@ -159,8 +160,23 @@
 .ssp-row-action button:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
 .ssp-empty-row { padding: 18px !important; color: var(--ssp-muted); }
 .ssp-row-buttons { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.ssp-row-buttons > button { flex: none; white-space: nowrap; }
 .ssp-sand-side h4 { margin-bottom: 8px; }
 .ssp-sand-side .ssp-hint { margin-top: 8px; }
+.ssp-sand-side .ssp-side-gap { margin-top: 20px; }
+.ssp-contacts { table-layout: fixed; }
+.ssp-contacts td:first-child { min-width: 0; }
+.ssp-contacts thead th:nth-child(1) { width: 20%; }
+.ssp-contacts thead th:nth-child(2) { width: 22%; }
+.ssp-contacts thead th:nth-child(3) { width: 26%; }
+.ssp-contacts thead th:nth-child(5) { width: 36px; }
+/* 메모: 특이사항·문제사항·전달사항 */
+.ssp-memo { margin-top: 20px; }
+.ssp-memo h4 { margin-bottom: 8px; }
+.ssp-memo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ssp-memo-grid label { display: grid; gap: 4px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssp-memo-grid textarea { min-height: 120px; font-size: 14px; font-weight: 400; }
+@media (max-width: 800px) { .ssp-memo-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .ssp-empty { margin-top: 24px; padding: 36px 20px; border: 1px dashed #cfd8e3; border-radius: 8px; text-align: center; color: var(--ssp-muted); }
 .ssp-empty strong { display: block; margin-bottom: 4px; color: var(--ssp-ink); font-size: 16px; }
