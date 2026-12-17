@@ -369,3 +369,18 @@
     justify-content: flex-start;
   }
 }
+
+/* COFIRING_USAGE_HEAD_STABLE_V1 (2026-12-18): status text and the three buttons stay on
+   one line whatever the status says. A short "저장 v1 · 이름" label kept a 92px basis
+   wider than its text, so the fit-content row overflowed and pushed 저장 down. */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header > .cfv52-manual-actions {
+  flex-wrap: nowrap;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header .cfv52-manual-actions [data-cfv5-manual-state] {
+  flex: 0 1 auto;
+  text-align: right;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header .cfv52-manual-actions > button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
