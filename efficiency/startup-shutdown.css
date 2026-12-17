@@ -269,117 +269,139 @@
 .ssp-preview-stage { display: grid; place-items: center; overflow: auto; padding: 16px; }
 .ssp-preview-paper { position: relative; overflow: hidden; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
 .ssp-preview-paper iframe { position: absolute; left: 0; top: 0; width: 1123px; height: 794px; border: 0; transform-origin: 0 0; background: #fff; }
-/* 휴대폰(STARTUP_MOBILE_V2): 기동/정지 화면을 촘촘하게(작은 글씨·낮은 칸·좁은 간격). PC 화면은 그대로.
-   휴대폰은 보기 전용: 저장은 서버가 PC에서만 받는다(/api/startup-plans writeGuard). 입력 칸과 수정 버튼을 막는다. */
+/* 휴대폰(STARTUP_MOBILE_V3): 아주 촘촘하게 — 한 줄에 여러 칸, 작은 글씨, 빈 칸·입력 안내는 숨김. PC 화면은 그대로.
+   휴대폰은 보기 전용: 저장은 서버가 PC에서만 받는다(/api/startup-plans writeGuard). 입력 칸과 수정 버튼을 막는다.
+   (메모 칸은 스크립트가 읽기 전용으로 바꿔 손가락으로 내용을 넘겨 볼 수 있게 한다) */
 @media screen and (max-width: 768px) {
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView.is-active { padding: 0 6px 10px !important; overflow-x: hidden !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 12.5px; line-height: 1.35; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView.is-active { padding: 0 6px 8px !important; overflow-x: hidden !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp { width: 100% !important; min-width: 0 !important; max-width: 100% !important; font-size: 12px; line-height: 1.3; }
 
   /* 공통 칸·버튼 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input, select, textarea) { min-height: 28px !important; padding: 2px 7px !important; border-radius: 4px !important; font-size: 12.5px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input, select):not([type="checkbox"]) { height: 28px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp button { min-height: 28px !important; padding: 2px 9px !important; border-radius: 4px !important; font-size: 12px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-meta label, .ssp-curve-settings > label, .ssp-plan-select, .ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge label) { gap: 1px !important; font-size: 11px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-hint, .ssp-rate-note, .ssp-notes small, .ssp-memo-field small) { font-size: 10.5px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp h3 { font-size: 15px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp h4 { font-size: 12.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input, select, textarea) { min-height: 26px !important; padding: 1px 6px !important; border-radius: 4px !important; font-size: 12px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input, select):not([type="checkbox"]) { height: 26px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp button { min-height: 26px !important; padding: 1px 8px !important; border-radius: 4px !important; font-size: 12px !important; }
+  /* iPhone 날짜 칸이 칸 밖으로 넘치지 않게 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"]) { -webkit-appearance: none; appearance: none; display: block; width: 100% !important; min-width: 0 !important; max-width: 100%; text-align: left; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"])::-webkit-date-and-time-value { text-align: left; margin: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(input[type="date"], input[type="datetime-local"])::-webkit-calendar-picker-indicator { display: none; }
+  /* 보기 전용: '예: …' 안내 글자를 값으로 오해하지 않게 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp ::placeholder { color: transparent !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-meta label, .ssp-curve-settings > label, .ssp-plan-select, .ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge label) { gap: 1px !important; min-width: 0; overflow: hidden; font-size: 10.5px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-hint, .ssp-notes small, .ssp-memo-field small, .ssp-row-buttons) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp h4 { font-size: 12px; }
 
-  /* 제목줄: 기동/정지 + 탭 + 보기 전용 안내 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heading { flex-wrap: wrap; gap: 4px 8px; padding: 6px 0 5px; margin-bottom: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heading::after { content: "보기 전용 · 수정·저장은 PC에서"; flex: 1 0 100%; padding: 2px 7px; border-radius: 4px; background: #f1f5f9; color: #53627b; font-size: 10.5px; font-weight: 600; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-top-tabs { padding: 2px; gap: 2px; border-radius: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-top-tabs button { min-width: 52px !important; min-height: 24px !important; padding: 1px 10px !important; font-size: 12px !important; }
+  /* 맨 위: [기동|정지] 탭 + 보기 전용 (제목 글자는 위 메뉴에 있으므로 숨김) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heading { flex-wrap: nowrap; gap: 6px; padding: 4px 0 6px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heading h3 { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heading::after { content: "보기 전용 · 저장은 PC"; flex: none; padding: 2px 6px; border-radius: 4px; background: #f1f5f9; color: #53627b; font-size: 10px; font-weight: 600; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-top-tabs { flex: 1 1 auto; padding: 2px; gap: 2px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-top-tabs button { flex: 1 1 0; min-width: 0 !important; min-height: 26px !important; padding: 1px 8px !important; font-size: 12.5px !important; }
 
-  /* 계획 선택 + 최신 불러오기 한 줄 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-planbar { flex-wrap: nowrap; align-items: flex-end; gap: 5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-select { flex: 1 1 auto; min-width: 0; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-buttons { flex: none; flex-wrap: nowrap; gap: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-status { min-height: 0; margin: 2px 0 4px !important; font-size: 10.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-status:empty { display: none; }
-  /* 제목 한 줄 + 호기·작성일 한 줄 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta { display: grid !important; grid-template-columns: 72px minmax(0, 1fr); gap: 4px 5px; margin-top: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta .ssp-title-field { grid-column: 1 / -1; width: auto !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta :is(label, input, select) { min-width: 0 !important; width: 100% !important; }
+  /* 계획 선택 + 새로고침(↻) 한 줄. 제목·호기·작성일은 계획 목록과 그래프 제목에 같은 내용이 있어 숨김 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-planbar { flex-wrap: nowrap; align-items: center; gap: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-planbar .ssp-plan-select { flex: 1 1 auto; min-width: 0; font-size: 0 !important; gap: 0 !important; }
+  /* 계획 목록은 16px: 아이폰은 이보다 작은 글자 칸을 누르면 화면을 확대한다 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-plan-select select { height: 30px !important; min-height: 30px !important; font-size: 16px !important; font-weight: 600; text-overflow: ellipsis; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-buttons { flex: none; gap: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-reload], [data-ssd-reload]) { width: 30px; min-width: 30px; height: 30px; padding: 0 !important; font-size: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-reload], [data-ssd-reload])::before { content: "↻"; font-size: 17px; line-height: 1; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-status { min-height: 0; margin: 3px 0 0 !important; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-status:is(:empty, [data-state=""]) { display: none; }
 
-  /* 기동 커브 / 유동사 탭 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs { gap: 5px; margin-bottom: 6px; padding-bottom: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs button { flex: 1 1 0; min-width: 0; min-height: 30px !important; padding: 2px 8px !important; border-radius: 6px !important; font-size: 12.5px !important; }
+  /* 기동 커브 / 유동사 입고 계획, 정지 커브 / Bed Ash 배출 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs { gap: 4px; margin: 6px 0; padding-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs button { flex: 1 1 0; min-width: 0 !important; min-height: 28px !important; padding: 1px 6px !important; border-radius: 6px !important; font-size: 12.5px !important; }
 
-  /* 커브 설정: 기준 시각·표시 시간·연료 전환 한 줄, 승온율 기준 한 줄 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 4px 5px; margin-bottom: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings input[type="datetime-local"] { width: 100% !important; padding: 2px 4px !important; font-size: 11.5px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range { gap: 2px; font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range input { width: 38px !important; padding: 2px 3px !important; text-align: center; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heating { grid-column: 1 / -1; grid-row: 2; flex-wrap: nowrap; gap: 6px; padding: 0 7px 4px; font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heating legend { padding: 0 3px; font-size: 10.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heating span { gap: 2px; white-space: nowrap; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heating input { width: 44px !important; min-height: 24px !important; height: 24px !important; padding: 1px 3px !important; text-align: center; }
+  /* 커브 설정: 0시 기준 시각·표시 시간·연료 전환 한 줄. 승온율 기준은 그래프 범례에 같은 내용이 있어 숨김 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 0 6px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings input[type="datetime-local"] { padding: 1px 5px !important; font-size: 11.5px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range { gap: 2px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-range input { width: 36px !important; padding: 1px 2px !important; text-align: center; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-heating { display: none !important; }
 
-  /* 그래프: 글씨가 읽히는 크기로 두고 옆으로 밀어서 본다 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 6px; padding: 4px 4px 2px; border-radius: 6px; }
+  /* 그래프: 글씨가 읽히는 크기로 두고 옆으로 밀어서 본다(세로는 휴대폰에서 낮게 그림) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart { overflow-x: auto; -webkit-overflow-scrolling: touch; margin-bottom: 4px; padding: 4px 2px 0; border-radius: 6px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart svg { width: 700px !important; max-width: none !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption { position: sticky; left: 0; flex-wrap: wrap; gap: 2px 8px; font-size: 13px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption span { font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend { position: sticky; left: 0; justify-content: flex-start; gap: 2px 10px; margin: 2px 0; font-size: 10.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend i { width: 12px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend .ssp-legend-rate { padding: 0 5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption { position: sticky; left: 0; justify-content: flex-start; flex-wrap: wrap; gap: 0 6px; padding: 0 4px; font-size: 12.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-chart figcaption span { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend { position: sticky; left: 0; justify-content: flex-start; gap: 1px 8px; margin: 1px 0 0; padding: 0 4px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend i { width: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-legend .ssp-legend-rate { padding: 0 4px; }
 
-  /* 입력 표 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid-tools { flex-direction: row !important; align-items: center !important; gap: 6px; margin-bottom: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid-tools > .ssp-hint { display: none; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid-tools > div { gap: 8px; flex-wrap: wrap; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-check { gap: 3px; font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-check input { width: 14px !important; height: 14px !important; min-height: 0 !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid th, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid td { font-size: 10.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid tbody th, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead th[scope="row"] { min-width: 96px; max-width: 120px; padding: 1px 5px; overflow: hidden; text-overflow: ellipsis; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead td, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead th[scope="col"] { min-width: 34px; padding: 1px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid input { min-width: 34px !important; height: 22px !important; min-height: 22px !important; padding: 0 2px !important; border: 0 !important; border-radius: 0 !important; font-size: 11px !important; background: transparent !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid .ssp-row-events input { font-size: 10.5px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-rate-note { margin: 3px 0 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-extra-inputs { grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-extra-inputs textarea, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo-grid textarea, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo-field textarea, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge textarea { min-height: 56px !important; font-size: 12px !important; line-height: 1.4; }
+  /* 입력 표(보기만) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid-tools { flex-direction: row !important; align-items: center !important; justify-content: flex-end; gap: 6px; margin-bottom: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid-tools > div { gap: 10px; flex-wrap: wrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-check { gap: 3px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-check input { width: 13px !important; height: 13px !important; min-height: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid th, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid td { font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid tbody th, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead th[scope="row"] { min-width: 88px; max-width: 110px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead td, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid thead th[scope="col"] { min-width: 32px; padding: 0 1px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid input { min-width: 32px !important; height: 20px !important; min-height: 20px !important; padding: 0 2px !important; border: 0 !important; border-radius: 0 !important; font-size: 10.5px !important; background: transparent !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid .ssp-row-events input { font-size: 10px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-rate-note { margin: 3px 0 4px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-rate-note:not([data-over="true"]) { display: none; }
 
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-memo-grid, .ssp-memo-field) textarea { height: 60px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-extra-inputs textarea { height: 76px !important; }
-
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-bottom { grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 2px 0 8px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-bottom > .ssp-extra-inputs { gap: 6px; }
+  /* 그래프 화살표 + 개요·참고 사항: 한 줄씩 아래로, 비어 있으면 숨김 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-bottom { grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 4px 0 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-bottom > .ssp-extra-inputs { gap: 6px; margin: 0; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrows:has(.ssp-empty-row) { display: none; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(1), html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(2) { width: 52px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrows .ssp-section-heading { margin-bottom: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrows .ssp-section-heading h4 small { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(1), html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(2) { width: 44px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(4) { width: 0; padding: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge-note):has(textarea:placeholder-shown) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo:not(:has(textarea:not(:placeholder-shown))) { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-extra-inputs, .ssp-memo-grid, .ssp-memo-field, .ssd-surge) textarea { height: auto !important; min-height: 0 !important; max-height: 7.6em; overflow: auto; font-size: 11.5px !important; line-height: 1.4; }
 
-  /* 유동사 입고 계획 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-layout { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-section-heading { flex-wrap: wrap; gap: 4px 8px; margin-bottom: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-opening { gap: 4px; font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input input { width: 92px !important; padding-right: 30px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input > span { top: 6px; right: 6px; font-size: 10.5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand { min-width: 460px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) :is(th, td) { font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) thead th { padding: 3px 3px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) tfoot :is(th, td) { padding: 3px 5px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) input:not([type="checkbox"]) { height: 24px !important; min-height: 24px !important; padding: 0 4px !important; border: 0 !important; border-radius: 0 !important; font-size: 11.5px !important; background: transparent !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-done-cell input { width: 15px !important; height: 15px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-row-buttons { margin-top: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo { margin-top: 10px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo h4, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-side h4 { margin-bottom: 4px; }
+  /* 유동사 입고 계획: 표가 화면 폭에 들어가게 칸 폭을 정함 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-section-heading { flex-wrap: nowrap; align-items: center; gap: 6px; margin-bottom: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-section-heading h4 { min-width: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-opening { flex: none; gap: 3px; font-size: 10.5px; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input input { width: 76px !important; padding-right: 26px !important; text-align: right; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input > span { top: 6px; right: 5px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-done-count { padding: 0 6px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) :is(th, td) { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) thead th { padding: 2px 1px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.15; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) thead th small { font-size: 9px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) tfoot :is(th, td) { padding: 2px 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) input:not([type="checkbox"]) { height: 22px !important; min-height: 22px !important; padding: 0 3px !important; border: 0 !important; border-radius: 0 !important; font-size: 11px !important; background: transparent !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-done-cell input { width: 14px !important; height: 14px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand thead th:nth-child(1) { width: 26px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssd-bedash) thead th:nth-child(2) { width: 66px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssd-bedash) thead th:nth-child(3) { width: 40px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand thead th:nth-child(n+4):nth-child(-n+6) { width: 46px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-bedash thead th:nth-child(1) { width: 66px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-bedash thead th:nth-child(2) { width: 40px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-bedash thead th:nth-child(n+3):nth-child(-n+6) { width: 46px; }
+  /* Bed Ash 표 머리글: 휴대폰은 Material / Silo 로 짧게 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-bedash .ssd-head-long { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssd-bedash) thead th:nth-child(8) { width: 0; padding: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-empty-row { padding: 8px !important; font-size: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-empty-row::after { content: "기록 없음"; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo { margin-top: 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo h4, html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-side h4 { margin-bottom: 3px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo-grid { gap: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-side .ssp-side-gap { margin-top: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-side .ssp-side-gap { margin-top: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand-side:has(.ssp-reuse .ssp-empty-row) > :is(h4, .ssp-grid-scroll) { display: none; }
 
-  /* 정지: Bed Ash·최종 잔량 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-bedash { min-width: 460px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge { gap: 6px; padding: 8px; border-radius: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final { gap: 4px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-row { gap: 6px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-row input { width: 100px !important; font-size: 13px !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-auto { min-height: 28px; font-size: 11px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-auto output { min-width: 100px; padding: 3px 7px; font-size: 13px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-total { padding: 6px 8px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-total strong { font-size: 15px; }
+  /* 정지: Bed Ash 최종 잔량 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge { gap: 4px 6px; padding: 6px 8px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final { gap: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-row { gap: 6px; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-row input { width: 84px !important; font-size: 12px !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-auto { min-height: 24px; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge :is(.ssd-final-auto, .ssd-final-total) small { font-size: 9.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-auto output { min-width: 84px; padding: 2px 6px; font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-total { padding: 4px 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge .ssd-final-total strong { font-size: 14px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-surge > label:has(input:placeholder-shown) { display: none; }
 
   /* 보기 전용: 입력 칸을 누를 수 없게, 수정 버튼은 숨김 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(input:not([type="checkbox"]), textarea, select):not([data-ssp-list]):not([data-ssd-list]) { pointer-events: none !important; background: #f8fafc !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(input:not([type="checkbox"]), select):not([data-ssp-list]):not([data-ssd-list]) { pointer-events: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView input[data-ssp-sand-done] { pointer-events: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-meta, .ssp-curve-settings, .ssp-extra-inputs, .ssp-memo, .ssp-sand-side, .ssd-surge, .ssp-section-heading) :is(input, textarea, select) { background: #f8fafc !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-row-action) { width: 0 !important; padding: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-row-action { width: 0 !important; padding: 0 !important; }
 }

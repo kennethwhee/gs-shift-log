@@ -251,7 +251,8 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, 440\)/, 'the plot area is about 410px tall');
+  assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, plotBottom\(\)\)/, 'the plot area is about 410px tall');
+  assert.match(view, /const plotBottom = \(\) => isPhone\(\) \? 360 : 440;/, 'phones draw a lower chart');
   assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v\d+/);
 });
 
@@ -593,4 +594,31 @@ test('the startup curve has a print preview that shows the A4 sheet without prin
   assert.match(view, /frame\.srcdoc = printHtml\(\)\.replace/, 'the preview uses the same page as printing');
   assert.match(view, /event\.key === 'Escape'/);
   assert.match(read('efficiency/startup-shutdown.css'), /\[data-ssd-arrow-remove\], \[data-ssp-preview\]\) \{ display: none !important; \}/, 'hidden on phones');
+});
+
+test('phones get a very compact, read-only startup/shutdown view', () => {
+  const css = read('efficiency/startup-shutdown.css');
+  const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
+  assert.ok(phone.length > 0 && /max-width: 768px/.test(phone));
+  assert.match(phone, /\.ssp-heading h3 \{ display: none; \}/, 'the 기동/정지 title is already in the menu');
+  assert.match(phone, /\.ssp-meta \{ display: none !important; \}/, 'title, unit and date are already in the plan list and chart title');
+  assert.match(read('efficiency/shutdown-plan.js'), /const nearDay = /, 'shutdown hour labels do not pile up next to a date label');
+  assert.match(phone, /-webkit-appearance: none; appearance: none; display: block; width: 100% !important; min-width: 0 !important;/, 'iPhone date boxes stay inside their cell');
+  assert.match(phone, /\.ssp-plan-select select \{[^}]*font-size: 16px !important;/, 'no iPhone zoom when picking a plan');
+  assert.match(phone, /\.ssp-heating \{ display: none !important; \}/, 'the heating rule is in the chart legend');
+  assert.match(phone, /:has\(textarea:placeholder-shown\) \{ display: none !important; \}/, 'empty memo boxes are hidden');
+  assert.match(phone, /::placeholder \{ color: transparent !important; \}/);
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /area\.readOnly = isPhone\(\)/, 'memo boxes are read-only on phones but can be scrolled');
+  assert.match(read('efficiency/shutdown-plan.js'), /Y1 = plotBottom\(\)/);
+});
+
+test('bed ash table headers read Material / Silo on phones and stay full on PC', () => {
+  const view = read('efficiency/shutdown-plan.js');
+  assert.match(view, /<span class="ssd-head-long">Bed <\/span>Material<span class="ssd-head-long"> Bin<\/span>/);
+  assert.match(view, /<span class="ssd-head-long">Bed Ash <\/span>Silo/);
+  const css = read('efficiency/startup-shutdown.css');
+  const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
+  assert.match(phone, /\.ssd-bedash \.ssd-head-long \{ display: none; \}/);
+  assert.doesNotMatch(css.slice(0, css.indexOf('STARTUP_MOBILE_V3')), /ssd-head-long/, 'PC keeps Bed Material Bin / Bed Ash Silo');
 });

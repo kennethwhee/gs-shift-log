@@ -61,6 +61,11 @@
     return true;
   }
 
+  /* 휴대폰(768px 이하)은 보기 전용 화면: 그래프를 낮게 그리고, 메모 칸은 읽기 전용(손가락으로 내용을 넘겨 볼 수 있게) */
+  const phoneQuery = root.matchMedia ? root.matchMedia('(max-width: 768px)') : null;
+  const isPhone = () => Boolean(phoneQuery?.matches);
+  const plotBottom = () => isPhone() ? 360 : 440;
+
   let controller = null;
   root.GSStartupShutdown = {
     selectView: view => controller?.selectView(view),
@@ -588,7 +593,7 @@
     function renderChart() {
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
-      $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, 440);
+      $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, plotBottom());
     }
     /* 인쇄·PDF: 출력물처럼 A4 가로 한 장. 숨은 창에 같은 그림을 그려 인쇄 창을 연다(PDF로 저장 가능). */
     function printHtml() {
@@ -936,7 +941,10 @@
     });
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId,
-      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell });
+      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom });
+    // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
+    const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
+    phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });
     root.dispatchEvent(new CustomEvent('gs-startup-shutdown-ready'));
     root.GSStartupShutdown.printHtml = printHtml; // 인쇄 화면 확인용
     controller = {
@@ -944,6 +952,7 @@
       selectView(view) {
         // 기동/정지 화면에서만 효율팀 창을 브라우저 크기에 맞게 넓힌다. 다른 메뉴로 가면 원래 크기.
         if (view === VIEW) modal.dataset.sspWide = 'true'; else delete modal.dataset.sspWide;
+        if (view === VIEW) syncPhoneReadOnly();
         if (view !== VIEW || !visible()) return;
         renderStatus();
         void loadList();

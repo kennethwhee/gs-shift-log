@@ -23,7 +23,7 @@
   if (!start()) root.addEventListener('gs-startup-shutdown-ready', start, { once: true });
 
   function build(shared, pane) {
-    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell } = shared;
+    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom } = shared;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -296,7 +296,7 @@
     function renderChart() {
       const plan = state.plan, list = M.hours(plan), axes = M.shutdownAxes(plan), showLabels = $('labels').checked;
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
-      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = 440;
+      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = plotBottom(); // 휴대폰은 낮게
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
@@ -310,11 +310,16 @@
       // 칸이 좁으면 hour·시각 글자를 2·3·6칸마다 하나씩만 쓴다(겹치지 않게). 0시는 항상 표시.
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
       let previousDay = '';
+      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
+      const dayStarts = new Set(clocks.map((c, index) => { const start = c.day && c.day !== previousDay; if (c.day) previousDay = c.day; return start ? index : -1; }).filter(index => index >= 0));
+      let lastX = -Infinity;
       const xLabels = list.map((hour, index) => {
-        const c = M.clock(plan.baseTime, hour);
-        const dayLabel = c.day && c.day !== previousDay ? c.day : '';
-        if (c.day) previousDay = c.day;
-        if (hour % every !== 0 && !dayLabel) return '';
+        const c = clocks[index];
+        const dayLabel = dayStarts.has(index) ? c.day : '';
+        // 날짜가 바뀌는 칸은 항상 쓰고, 나머지는 간격(every)마다 쓰되 이웃 글자와 30px 안쪽이면 건너뛴다(기동과 같은 방식).
+        const nearDay = [...dayStarts].some(other => other !== index && Math.abs(x(other) - x(index)) < 30);
+        if (!dayLabel && (hour % every !== 0 || nearDay || x(index) - lastX < 30)) return '';
+        lastX = x(index);
         return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssd-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
       // 발전량은 기동처럼 빨간 선(마름모). 나머지 모양도 기동과 비슷하게.
@@ -331,7 +336,7 @@
           .map(([hour, index, value]) => [x(index), y(value), value, hour]);
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
         const dots = points.map(([px, py, value, hour]) => `<g>${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
-          ${showLabels && value !== 0 ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
+          ${showLabels && value !== 0 ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
         return `<g class="ssd-series-${item.key}">${path}${dots}</g>`;
       }).join('');
       const levels = [];
@@ -379,7 +384,7 @@
         ${cell(row, index, 'note', 5, 'maxlength="60"', '비고')}
         <td class="ssp-row-action"><button type="button" data-ssd-bedash-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('bedash').innerHTML = `<caption class="ssp-sr-only">Bed Ash 배출 기록</caption>
-        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">Bed Material Bin<br><small>ton</small></th><th scope="col">Bed Ash Silo<br><small>ton</small></th><th scope="col">배출량 <small>ton</small></th><th scope="col">누적 배출 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col"><span class="ssd-head-long">Bed </span>Material<span class="ssd-head-long"> Bin</span><br><small>ton</small></th><th scope="col"><span class="ssd-head-long">Bed Ash </span>Silo<br><small>ton</small></th><th scope="col">배출량 <small>ton</small></th><th scope="col">누적 배출 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 배출 기록을 시작하세요.</td></tr>'}</tbody>
         <tfoot><tr><th scope="row" colspan="4">합계</th><td data-ssd-ash-total>${totals.total === null ? '' : escape(M.format(totals.total, 2))}</td><td></td><td colspan="2"></td></tr></tfoot>`;
       clearInvalid(key => key.startsWith('ash:'));
