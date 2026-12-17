@@ -725,7 +725,8 @@ test('both screens show × on hour headers and column tools on PC only', () => {
   assert.match(read('efficiency/startup-shutdown.js'), /hour === 0 \? ''/, 'no × on the 0 column');
   const css = read('efficiency/startup-shutdown.css');
   const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
-  assert.match(phone, /\.ssp :is\(\.ssp-col-tools, \.ssp-col-remove, \.ssp-rate-toggle\) \{ display: none !important; \}/, 'phones are read-only');
+  assert.match(phone, /\.ssp :is\(\.ssp-col-tools, \.ssp-col-remove\) \{ display: none !important; \}/, 'phones are read-only');
+  assert.doesNotMatch(phone, /ssp-rate-toggle\) \{ display: none/, 'the rate mark switch is on phones too');
 });
 
 test('the 일 and 시간 rows fill in from the 0시 time and can be edited per column', () => {
@@ -780,7 +781,10 @@ test('both screens draw editable 일·시간 cells and use them in the chart; th
   assert.match(view, /<input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시/);
   assert.match(view, /if \(input\.checked\) delete state\.plan\.rateMarks; else state\.plan\.rateMarks = false;/);
   assert.match(view, /input\.classList\.toggle\('is-over', isOver && marks\)/);
-  assert.match(view, /const checks = M\.rateMarksOn\(plan\) \? M\.rateChecks\(plan\) : \{\};/, 'no red rings in the chart or print when off');
+  assert.match(view, /const checks = marksOn\(\) \? M\.rateChecks\(plan\) : \{\};/, 'no red rings in the chart or print when off');
+  assert.match(view, /if \(isPhone\(\)\) \{ setPhoneRateMarks\(input\.checked\); renderRates\(\); renderChart\(\); return; \}/, 'phones remember it on the phone (saving is PC only)');
+  assert.match(view, /function marksOn\(\) \{ return isPhone\(\) && phoneRateMarks !== null \? phoneRateMarks : M\.rateMarksOn\(state\.plan\); \}/);
+  assert.ok(view.indexOf('let phoneRateMarks') < view.indexOf('function renderMeta'), 'declared before the first render');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(css, /\.ssp \.ssp-grid thead \.ssp-clock-cell input\.is-edited \{ color: #1d4ed8; font-weight: 700; \}/);
 });
@@ -815,4 +819,12 @@ test('the SMP view is compact on phones', () => {
     assert.match(read(page), /smp-dispatch\.css\?v=20261217-v9/);
     assert.match(read(page), /smp-dispatch\.js\?v=20261217-v9/);
   }
+});
+
+test('the 연료 전환 hour draws a dashed line on the startup chart', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /const fuelLine = finite\(fuel\) && fuel >= list\[0\] && fuel <= list\[list\.length - 1\]/);
+  assert.match(view, /class="ssp-fuel-line"\/><text x="\$\{fx\}" y="\$\{Y0 - 8\}" class="ssp-fuel-label">연료 전환<\/text>/);
+  assert.match(view, /\$\{zeroLine\}\$\{fuelLine\}/, 'drawn on screen and in the print');
+  assert.match(read('efficiency/startup-shutdown.css'), /\.ssp-chart \.ssp-fuel-line \{ stroke: #b45309;/);
 });

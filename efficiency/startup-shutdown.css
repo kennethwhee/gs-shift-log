@@ -96,6 +96,8 @@
 .ssp-chart .ssp-gridline { stroke: #edf0f5; }
 .ssp-chart .ssp-baseline { stroke: #94a3b8; }
 .ssp-chart .ssp-zero-line { stroke: #c2410c; stroke-dasharray: 2 4; opacity: .55; }
+.ssp-chart .ssp-fuel-line { stroke: #b45309; stroke-width: 1.6; stroke-dasharray: 7 4; }
+.ssp-chart .ssp-fuel-label { text-anchor: middle; font-size: 11px; font-weight: 700; fill: #b45309; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
 .ssp-chart text { font-size: 12px; fill: #53627b; }
 .ssp-chart .ssp-axis-left { text-anchor: end; dominant-baseline: middle; }
 .ssp-chart .ssp-axis-right { text-anchor: start; dominant-baseline: middle; }
@@ -425,7 +427,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView input[data-ssp-sand-done] { pointer-events: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-meta, .ssp-curve-settings, .ssp-extra-inputs, .ssp-memo, .ssp-sand-side, .ssd-surge, .ssp-section-heading) :is(input, textarea, select) { background: #f8fafc !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
-  /* 표 칸 지우기·더하기, 승온율 초과 표시 끄기(계획과 함께 저장)도 PC에서만 */
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-col-tools, .ssp-col-remove, .ssp-rate-toggle) { display: none !important; }
+  /* 표 칸 지우기·더하기는 PC에서만. '승온율 초과 표시'는 휴대폰에도 있음(그 휴대폰 화면에만 적용, 저장은 PC) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-col-tools, .ssp-col-remove) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-row-action { width: 0 !important; padding: 0 !important; }
 }

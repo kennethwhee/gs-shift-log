@@ -163,14 +163,14 @@
               <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="기준 온도 미만 승온율">℃/h</span>
               <span>이상 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="기준 온도 이상 승온율">℃/h</span>
             </fieldset>
-            <label title="유동사 투입량 화살표를 이 hour에서 나눕니다(연료 전환 전 투입량)">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
+            <label title="이 hour에 그래프 세로 점선 '연료 전환'을 그립니다. 유동사 입고 계획을 채우면 '연료 전환 전 유동사 투입량' 화살표도 여기서 나눕니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
           </div>
           <figure class="ssp-chart" data-ssp-chart></figure>
           <div class="ssp-grid-tools">
             <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 1:00·8:00·12:00처럼 띄엄띄엄 적어도 선은 이어집니다.</p>
             <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
               <label class="ssp-check" title="유동사 입고 계획의 '사용' 합계를 화살표로 표시합니다"><input type="checkbox" data-ssp-sand-marks checked>유동사 투입량</label>
-              <label class="ssp-check ssp-rate-toggle" title="끄면 승온율을 넘는 칸과 그래프 점을 빨간색으로 표시하지 않습니다. 계획과 함께 저장되고 인쇄에도 적용됩니다."><input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시</label>
+              <label class="ssp-check ssp-rate-toggle" title="끄면 승온율을 넘는 칸과 그래프 점을 빨간색으로 표시하지 않습니다. PC는 계획과 함께 저장되고 인쇄에도 적용됩니다. 휴대폰은 그 휴대폰에만 적용됩니다."><input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시</label>
               <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
               <button type="button" data-ssp-preview title="인쇄하지 않고 A4 출력 모양(노란 참고 사항 상자·개요 포함)을 화면에서 봅니다">출력 미리보기</button>
               <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
@@ -225,6 +225,11 @@
     };
     const signedIn = () => /^Bearer\s+\S+/i.test(String(authHeaders().Authorization || ''));
     const isDirty = () => !M.same(state.plan, state.saved) || state.invalid.size > 0 || state.pending.size > 0;
+    /* 승온율 초과 빨간 표시: PC는 계획에 저장(rateMarks), 휴대폰은 저장할 수 없으므로 이 휴대폰에만 기억한다.
+       휴대폰에서 고른 적이 없으면 계획(PC에서 저장한 값)을 따른다. */
+    const PHONE_RATE_KEY = 'gsShiftLog.startup.rateMarksPhone';
+    let phoneRateMarks = null;
+    try { const saved = root.localStorage?.getItem(PHONE_RATE_KEY); phoneRateMarks = saved === 'on' ? true : saved === 'off' ? false : null; } catch (_) { phoneRateMarks = null; }
     const requestId = () => root.crypto?.randomUUID ? root.crypto.randomUUID()
       : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
 
@@ -393,7 +398,7 @@
         if (input.value !== String(value)) input.value = String(value);
       });
       panel.querySelectorAll('[data-ssp-heating]').forEach(input => { input.value = String(plan.heating[input.dataset.sspHeating]); });
-      $('rate-marks').checked = M.rateMarksOn(plan);
+      $('rate-marks').checked = marksOn();
       $('sand-unit').textContent = `(#${unitNo(plan.unit)}호기)`;
     }
     panel.addEventListener('change', event => {
@@ -440,7 +445,8 @@
         }
         state.plan.heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-rate-marks]')) {
-        if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // 기본은 켬: 끈 계획만 false로 저장
+        if (isPhone()) { setPhoneRateMarks(input.checked); renderRates(); renderChart(); return; } // 휴대폰: 이 휴대폰 화면에만
+        if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // PC: 기본은 켬, 끈 계획만 false로 저장
         state.message = ''; renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
       else if (input.matches('[data-ssp-meta="fuelSwitchHour"]')) {
@@ -483,6 +489,11 @@
       input.setAttribute('aria-invalid', String(invalid));
     }
     function clearInvalid(test) { [...state.invalid].filter(test).forEach(key => state.invalid.delete(key)); }
+    function setPhoneRateMarks(on) {
+      phoneRateMarks = on;
+      try { root.localStorage?.setItem(PHONE_RATE_KEY, on ? 'on' : 'off'); } catch (_) { /* 저장이 막혀도 지금 화면에는 적용 */ }
+    }
+    function marksOn() { return isPhone() && phoneRateMarks !== null ? phoneRateMarks : M.rateMarksOn(state.plan); }
     function commitClockCell(input) {
       const kind = input.dataset.sspClock, hour = input.dataset.hour;
       state.pending.delete(`clock:${kind}:${hour}`);
@@ -533,7 +544,7 @@
       renderChart(); renderStatus();
     }
     function renderRates() {
-      const checks = M.rateChecks(state.plan), marks = M.rateMarksOn(state.plan);
+      const checks = M.rateChecks(state.plan), marks = marksOn();
       let over = 0;
       panel.querySelectorAll('[data-ssp-cell="temp"]').forEach(input => {
         const check = checks[input.dataset.hour];
@@ -543,11 +554,12 @@
         input.title = check ? `앞 값 대비 시간당 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃${check.gap > 1 ? ` (${check.gap}시간 평균)` : ''} (기준 ${M.format(check.limit)}℃/h)` : '';
       });
       const h = state.plan.heating;
+      const rule = `${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h`;
       $('rate-note').innerHTML = !marks
-        ? `승온율 초과 빨간 표시를 껐습니다${over ? `(초과 ${over}곳)` : ''} · 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h. 다시 보려면 '승온율 초과 표시'를 켜세요.`
+        ? `승온율 초과 빨간 표시를 껐습니다${over ? `(초과 ${over}곳)` : ''} · 기준: ${rule}. 다시 보려면 '승온율 초과 표시'를 켜세요.`
         : over
-        ? `<strong>승온율 초과 ${over}곳</strong> · 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h (앞 시간 온도 기준). 빨간 칸에 마우스를 올리면 상승폭이 보입니다.`
-        : `승온율 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h. 초과하는 칸은 빨간색으로 표시합니다.`;
+        ? `<strong>승온율 초과 ${over}곳</strong> · 기준: ${rule} (앞 시간 온도 기준). 빨간 칸에 마우스를 올리면 상승폭이 보입니다.`
+        : `승온율 기준: ${rule}. 초과하는 칸은 빨간색으로 표시합니다.`;
       $('rate-note').dataset.over = String(marks && over > 0);
     }
 
@@ -561,7 +573,7 @@
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
-      const checks = M.rateMarksOn(plan) ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
+      const checks = marksOn() ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
       const grid = M.ticks(axes.left).map(tick => {
         const y = yLeft(tick).toFixed(1);
         return `<line x1="${X0}" x2="${X1}" y1="${y}" y2="${y}" class="ssp-gridline"/><text x="${X0 - 8}" y="${y}" class="ssp-axis-left">${escape(M.format(tick, 0))}</text>`;
@@ -569,6 +581,12 @@
         `<line x1="${X1}" x2="${X1 + 4}" y1="${yRight(tick).toFixed(1)}" y2="${yRight(tick).toFixed(1)}" class="ssp-baseline"/><text x="${X1 + 8}" y="${yRight(tick).toFixed(1)}" class="ssp-axis-right">${escape(M.format(tick, 0))}</text>`).join('');
       const zeroIndex = list.indexOf(0);
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
+      // 연료 전환: 위쪽 '연료 전환 [ ]hr'에 적은 hour에 세로 점선 + 글자(그래프 위 여백)
+      const fuel = plan.fuelSwitchHour;
+      const fuelLine = finite(fuel) && fuel >= list[0] && fuel <= list[list.length - 1] ? (() => {
+        const fx = xHour(fuel).toFixed(1);
+        return `<line x1="${fx}" x2="${fx}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-fuel-line"/><text x="${fx}" y="${Y0 - 8}" class="ssp-fuel-label">연료 전환</text>`;
+      })() : '';
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
       const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
@@ -671,7 +689,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
+          ${zones}${grid}${zeroLine}${fuelLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${eventMarks}${lines}
         </svg>${extras}`;
     }
     function renderChart() {
