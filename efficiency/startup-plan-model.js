@@ -221,7 +221,7 @@
       notes: String(plan.notes || '').trim(),
       sand: {
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
-        rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim() })),
+        rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true })),
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       }

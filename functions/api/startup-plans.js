@@ -119,7 +119,9 @@ export function normalizePlan(input) {
   const rows = [];
   for (const row of rowsInput) {
     // 날짜(date)·시간(clock)을 따로 저장한다. 예전 형식의 일시(time)는 날짜·시간으로 나눠 받는다.
-    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'time', 'in', 'use', 'note'].includes(key))) return null;
+    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'time', 'in', 'use', 'note', 'done'].includes(key))) return null;
+    // done: 입고 완료 체크(예전 행에는 없어서 false)
+    if (row.done !== undefined && typeof row.done !== 'boolean') return null;
     let date = row.date ?? '', clock = row.clock ?? '';
     const legacy = row.time ?? '';
     if (legacy !== '') {
@@ -131,7 +133,7 @@ export function normalizePlan(input) {
     const incoming = number(row.in), use = number(row.use);
     const note = row.note === undefined ? '' : cleanText(row.note, 60);
     if (incoming === undefined || use === undefined || note === null) return null;
-    rows.push({ date, clock, in: incoming, use, note });
+    rows.push({ date, clock, in: incoming, use, note, done: row.done === true });
   }
   const reuse = [];
   for (const row of reuseInput) {

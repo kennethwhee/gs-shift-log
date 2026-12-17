@@ -80,7 +80,7 @@
         <section data-ssp-subpane="sand" hidden>
           <div class="ssp-sand-layout">
             <div class="ssp-sand-main">
-              <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span></h4>
+              <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span></h4>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
               <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
@@ -278,6 +278,11 @@
     }
     panel.addEventListener('change', event => {
       const input = event.target;
+      if (input.matches('[data-ssp-sand-done]')) {
+        const row = state.plan.sand.rows[Number(input.dataset.index)];
+        if (row) { row.done = input.checked; input.closest('tr').classList.toggle('is-done', row.done); renderDoneCount(); state.message = ''; renderStatus(); }
+        return;
+      }
       if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
         state.pending.delete(`${input.dataset.sspSandField}:${input.dataset.index}`);
         updateSandCell(input); return;
@@ -490,7 +495,8 @@
       state.pending.clear();
       const opening = $('opening');
       if (document.activeElement !== opening) opening.value = finite(sand.openingStock) ? String(sand.openingStock) : '';
-      const rows = balance.rows.map((row, index) => `<tr data-index="${index}">
+      const rows = balance.rows.map((row, index) => `<tr data-index="${index}"${row.done ? ' class="is-done"' : ''}>
+        <td class="ssp-done-cell"><input type="checkbox" data-ssp-sand-done data-index="${index}"${row.done ? ' checked' : ''} title="입고 완료" aria-label="${index + 1}행 입고 완료"></td>
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="16" data-ssp-sand-field="date" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.date)}" placeholder="예: 1220" title="1220, 12/20, 2025-12-20 처럼 입력" aria-label="${index + 1}행 날짜"></td>
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="10" data-ssp-sand-field="clock" data-index="${index}" data-r="${index}" data-c="1" value="${escape(row.clock)}" placeholder="예: 1900" title="1900 → 19:00, 900 → 09:00" aria-label="${index + 1}행 시간"></td>
         <td><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
@@ -499,12 +505,21 @@
         <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="5" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
         <td class="ssp-row-action"><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
-        <thead><tr><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="7" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
-        <tfoot><tr><th scope="row" colspan="2">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
+        <thead><tr><th scope="col" title="입고 완료">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
+        <tfoot><tr><th scope="row" colspan="3">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
       renderSandTotals();
+      renderDoneCount();
       renderReuse();
       renderMemo();
+    }
+    /* 입고 완료 체크한 행 수: 제목 옆에 "완료 2/5" */
+    function renderDoneCount() {
+      const rows = state.plan.sand.rows, done = rows.filter(row => row.done).length;
+      const badge = $('done-count');
+      badge.hidden = rows.length === 0;
+      badge.textContent = `완료 ${done}/${rows.length}`;
+      badge.classList.toggle('is-all', rows.length > 0 && done === rows.length);
     }
     function renderMemo() {
       panel.querySelectorAll('[data-ssp-memo]').forEach(area => {
@@ -558,7 +573,7 @@
     }
     function addSandRow(values = {}) {
       if (state.plan.sand.rows.length >= M.LIMITS.sandRows) { setMessage(`유동사 표는 최대 ${M.LIMITS.sandRows}행입니다.`, 'error'); return false; }
-      state.plan.sand.rows.push({ ...M.nextSandTime(state.plan), in: null, use: null, note: '', ...values });
+      state.plan.sand.rows.push({ ...M.nextSandTime(state.plan), in: null, use: null, note: '', done: false, ...values });
       return true;
     }
     function renderReuse() {

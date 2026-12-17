@@ -56,7 +56,7 @@ const samplePlan = () => ({
   hourFrom: -4, hourTo: 19, heating: { pivot: 550, below: 80, above: 100 },
   series: { output: { '-4': 75, '13': 170 }, temp: { '-1': 20, '0': 50, '1': 130 }, load1: { '0': 100 }, load2: { '-1': 0 } },
   events: { '-1': '#2 BLR LNG 점화', '13': 'Full Load' }, notes: '1. 일정 변동 가능',
-  sand: { openingStock: 140, rows: [{ date: '2025-10-20', clock: '21:00', in: 0, use: 0, note: '기동' }, { date: '2025-10-21', clock: '00:00', in: 30, use: 30, note: '신사' }],
+  sand: { openingStock: 140, rows: [{ date: '2025-10-20', clock: '21:00', in: 0, use: 0, note: '기동', done: true }, { date: '2025-10-21', clock: '00:00', in: 30, use: 30, note: '신사', done: false }],
     reuse: [{ label: 'Bio 하역', count: 367, unitTon: 0.7 }],
     memo: { special: 'Bio 하역 지연 가능', issue: '', handover: '야간조 신사 2대 추가', drivers: '김기사 010-1234-5678' } }
 });
@@ -247,13 +247,13 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v5/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v6/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
   const plan = samplePlan();
   const legacy = normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ time: '2025-10-20T21:00', in: 30, use: null, note: '' }] } });
-  assert.deepEqual(legacy.sand.rows, [{ date: '2025-10-20', clock: '21:00', in: 30, use: null, note: '' }]);
+  assert.deepEqual(legacy.sand.rows, [{ date: '2025-10-20', clock: '21:00', in: 30, use: null, note: '', done: false }]);
   const partial = normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ date: '2025-10-20', clock: '', in: null, use: null, note: '' }, { date: '', clock: '07:00', in: 5, use: null, note: '' }] } });
   assert.deepEqual(partial.sand.rows.map(row => [row.date, row.clock]), [['2025-10-20', ''], ['', '07:00']]);
   const bad = rows => normalizePlan({ ...plan, sand: { ...plan.sand, rows } });
@@ -291,7 +291,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v5/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v6/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -322,8 +322,25 @@ test('bed sand plans keep memos, including the driver contacts memo, and older p
 test('the sand screen has equal-width columns, a memo area and a driver contacts memo', () => {
   const view = read('efficiency/startup-shutdown.js');
   const css = read('efficiency/startup-shutdown.css');
-  assert.match(css, /\.ssp-sand thead th:nth-child\(-n\+5\) \{ width: 14%; \}/);
+  assert.match(css, /\.ssp-sand thead th:nth-child\(n\+2\):nth-child\(-n\+6\) \{ width: 14%; \}/);
   assert.match(view, /data-ssp-memo="\$\{field\.key\}"/);
   assert.match(view, /<textarea data-ssp-memo="drivers"/);
   assert.doesNotMatch(view, /data-ssp-contacts|data-ssp-contact-field/, 'the contact table is gone');
+});
+
+test('bed sand rows can be ticked as received, shown in green with a done count', () => {
+  const plan = samplePlan();
+  assert.deepEqual(normalizePlan(plan).sand.rows.map(row => row.done), [true, false]);
+  assert.equal(normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ date: '', clock: '', in: 1, use: null, note: '', done: 'yes' }] } }), null);
+  const M = loadModel();
+  const a = M.withDefaults(plan); const b = M.clone(a);
+  b.sand.rows[1].done = true;
+  assert.equal(M.same(a, b), false, 'ticking a row is a change to save');
+  const view = read('efficiency/startup-shutdown.js');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /<th scope="col" title="입고 완료">완료<\/th><th scope="col">날짜<\/th>/);
+  assert.match(view, /data-ssp-sand-done data-index="\$\{index\}"/);
+  assert.match(view, /badge\.textContent = `완료 \$\{done\}\/\$\{rows\.length\}`/);
+  assert.match(css, /\.ssp-sand tr\.is-done td \{ background: #ecfdf3; \}/);
+  assert.match(css, /\.ssp-sand thead th:nth-child\(n\+2\):nth-child\(-n\+6\) \{ width: 14%; \}/);
 });

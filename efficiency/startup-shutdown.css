@@ -149,14 +149,24 @@
 .ssp-sand input:focus, .ssp-reuse input:focus { outline: 2px solid #217346; outline-offset: -2px; background: #fff; }
 /* 날짜·시간·입고·사용·재고는 같은 폭, 비고는 남은 폭(약 1/4), 삭제 버튼 칸은 고정 */
 .ssp-sand { table-layout: fixed; }
-.ssp-sand thead th:nth-child(-n+5) { width: 14%; }
-.ssp-sand thead th:nth-child(7) { width: 40px; }
+.ssp-sand thead th:nth-child(1) { width: 52px; }
+.ssp-sand thead th:nth-child(n+2):nth-child(-n+6) { width: 14%; }
+.ssp-sand thead th:nth-child(8) { width: 40px; }
+/* 입고 완료 체크: 행을 연한 초록으로, 왼쪽에 초록 띠, 글자는 흐리게 */
+.ssp-done-cell { text-align: center !important; }
+.ssp-done-cell input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: #12b76a; cursor: pointer; vertical-align: middle; }
+.ssp-sand tr.is-done td { background: #ecfdf3; }
+.ssp-sand tr.is-done td.ssp-stock { background: #dcfae6; }
+.ssp-sand tr.is-done td:first-child { box-shadow: inset 4px 0 0 #12b76a; }
+.ssp-sand tr.is-done input:not([type="checkbox"]) { color: #5f6f84; }
+.ssp-done-count { display: inline-block; margin-left: 6px; padding: 1px 9px; border: 1px solid #c8d1dc; border-radius: 999px; background: #f6f8fb; color: #40516b; font-size: 12px; font-weight: 650; vertical-align: 2px; }
+.ssp-done-count.is-all { border-color: #75e0a7; background: #ecfdf3; color: #067647; }
 .ssp-sand [data-ssp-sand-field="date"], .ssp-sand [data-ssp-sand-field="clock"] { text-align: center; }
 .ssp-stock { padding: 0 8px !important; text-align: right !important; background: #f8fafc; color: #0f5132; font-weight: 650; }
 .ssp-stock.is-negative { color: #b42318; }
 .ssp-row-action { width: 36px; }
 .ssp-reuse td:first-child { min-width: 150px; }
-.ssp-row-action button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; color: #8592a8; font-size: 16px; line-height: 1; }
+.ssp-row-action button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; color: #8592a8; font-size: 16px; line-height: 1; }
 .ssp-row-action button:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
 .ssp-empty-row { padding: 18px !important; color: var(--ssp-muted); }
 .ssp-row-buttons { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
