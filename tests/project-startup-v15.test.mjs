@@ -247,7 +247,8 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
   assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v6/);
+  assert.match(view, /Y0 = 26, Y1 = 440;/, 'the plot area is about 410px tall');
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v7/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {

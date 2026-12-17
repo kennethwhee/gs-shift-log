@@ -408,7 +408,7 @@
       const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
-      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = 300;
+      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = 440; // 그래프 높이 약 410px(예전 270px)
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
