@@ -1,0 +1,240 @@
+// 효율팀 > 기동/정지 (STARTUP_PLANS_V1): 저장 API, 계산 모델, 화면 연결 검사
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
+import { onRequest, normalizePlan } from '../functions/api/startup-plans.js';
+
+const root = new URL('../', import.meta.url);
+const read = path => fs.readFileSync(new URL(path, root), 'utf8');
+
+function createD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`CREATE TABLE users (employee_no TEXT PRIMARY KEY, name TEXT, role TEXT, is_active INTEGER);
+    CREATE TABLE employees (employee_no TEXT PRIMARY KEY, default_role TEXT);
+    CREATE TABLE shift_log_sessions (token_hash TEXT PRIMARY KEY, employee_no TEXT, expires_at TEXT, last_used_at TEXT);`);
+  return {
+    sqlite,
+    prepare(sql) {
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async first() { const row = sqlite.prepare(sql).get(...args); return row ? { ...row } : null; },
+        async all() { return { results: sqlite.prepare(sql).all(...args).map(row => ({ ...row })) }; },
+        async run() { const info = sqlite.prepare(sql).run(...args); return { meta: { changes: Number(info.changes) } }; }
+      };
+      return statement;
+    }
+  };
+}
+async function addUser(db, employeeNo, name, token, role = 'user') {
+  db.sqlite.prepare('INSERT INTO users VALUES (?,?,?,1)').run(employeeNo, name, role);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  db.sqlite.prepare('INSERT INTO shift_log_sessions VALUES (?,?,?,?)').run(hash, employeeNo, new Date(Date.now() + 3600000).toISOString(), '');
+}
+async function setup() {
+  const db = createD1();
+  await addUser(db, '1001', '이휘근', 'token-a');
+  await addUser(db, '1002', '김효율', 'token-b');
+  await addUser(db, '2014081', '관리자', 'token-admin');
+  return db;
+}
+const BASE = 'https://gs-shift-log.pages.dev/api/startup-plans';
+async function call(db, { method = 'GET', query = '', token = 'token-a', body, headers = {} } = {}) {
+  const init = { method, headers: { ...(token ? { Authorization: 'Bearer ' + token } : {}), ...headers } };
+  if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    init.headers = { 'Content-Type': 'application/json', 'X-ShiftLog-Client': 'desktop', ...init.headers };
+  } else if (method !== 'GET') init.headers = { 'X-ShiftLog-Client': 'desktop', ...init.headers };
+  const response = await onRequest({ request: new Request(BASE + query, init), env: { DB: db } });
+  return { status: response.status, payload: await response.json() };
+}
+const samplePlan = () => ({
+  title: '#2 BLR FBHE S/H 2-2 Start-Up Curve (Tube Rupture)', unit: 'unit2', documentDate: '2025-10-19', baseTime: '2025-10-18T14:30',
+  hourFrom: -4, hourTo: 19, heating: { pivot: 550, below: 80, above: 100 },
+  series: { output: { '-4': 75, '13': 170 }, temp: { '-1': 20, '0': 50, '1': 130 }, load1: { '0': 100 }, load2: { '-1': 0 } },
+  events: { '-1': '#2 BLR LNG 점화', '13': 'Full Load' }, notes: '1. 일정 변동 가능',
+  sand: { openingStock: 140, rows: [{ time: '2025-10-20T21:00', in: 0, use: 0, note: '기동' }, { time: '2025-10-21T00:00', in: 30, use: 30, note: '신사' }],
+    reuse: [{ label: 'Bio 하역', count: 367, unitTon: 0.7 }] }
+});
+let sequence = 0;
+const rid = () => 'req-' + String(++sequence).padStart(4, '0') + '-0000-0000-0000';
+
+test('startup plan API requires a signed-in session', async () => {
+  const db = await setup();
+  assert.equal((await call(db, { token: '' })).status, 401);
+  assert.equal((await call(db, { token: 'wrong' })).status, 401);
+});
+
+test('startup plans are created, listed, read and keep empty cells distinct from zero', async () => {
+  const db = await setup();
+  const created = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() } });
+  assert.equal(created.status, 201);
+  assert.equal(created.payload.item.revision, 1);
+  assert.equal(created.payload.item.createdByName, '이휘근');
+  assert.equal(created.payload.item.plan.series.load2['-1'], 0);
+  assert.equal(created.payload.item.plan.series.load2['0'], undefined);
+  const list = await call(db, { token: 'token-b', query: '?kind=startup' });
+  assert.deepEqual(list.payload.items.map(item => [item.id, item.title, item.unit]), [[created.payload.item.id, samplePlan().title, 'unit2']]);
+  assert.equal(list.payload.items[0].plan, undefined);
+  const one = await call(db, { token: 'token-b', query: '?id=' + created.payload.item.id });
+  assert.deepEqual(one.payload.item.plan.sand, samplePlan().sand);
+  assert.equal((await call(db, { query: '?kind=shutdown' })).payload.items.length, 0);
+});
+
+test('a repeated create request is replayed instead of duplicated', async () => {
+  const db = await setup();
+  const requestId = rid();
+  const first = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId } });
+  const second = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId } });
+  assert.equal(second.status, 200);
+  assert.equal(second.payload.replayed, true);
+  assert.equal(second.payload.item.id, first.payload.item.id);
+  const changed = samplePlan(); changed.title = '다른 제목';
+  assert.equal((await call(db, { method: 'POST', body: { kind: 'startup', plan: changed, requestId } })).status, 409);
+  assert.equal((await call(db, { query: '?kind=startup' })).payload.items.length, 1);
+});
+
+test('updates need the current revision and never overwrite a newer save', async () => {
+  const db = await setup();
+  const { payload } = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() } });
+  const id = payload.item.id;
+  const editA = samplePlan(); editA.series.temp['2'] = 210;
+  const savedA = await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: editA, expectedRevision: 1, requestId: rid() } });
+  assert.equal(savedA.status, 200);
+  assert.equal(savedA.payload.item.revision, 2);
+  const editB = samplePlan(); editB.series.temp['2'] = 999;
+  const stale = await call(db, { token: 'token-b', method: 'PUT', query: '?id=' + id, body: { plan: editB, expectedRevision: 1, requestId: rid() } });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.payload.code, 'REVISION_CONFLICT');
+  assert.equal(stale.payload.current.revision, 2);
+  const latest = await call(db, { query: '?id=' + id });
+  assert.equal(latest.payload.item.plan.series.temp['2'], 210);
+  const byB = await call(db, { token: 'token-b', method: 'PUT', query: '?id=' + id, body: { plan: editB, expectedRevision: 2, requestId: rid() } });
+  assert.equal(byB.payload.item.updatedByName, '김효율');
+  assert.equal(byB.payload.item.createdByName, '이휘근');
+});
+
+test('writes are refused from phones and from other sites', async () => {
+  const db = await setup();
+  const phone = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() }, headers: { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile' } });
+  assert.equal(phone.status, 403);
+  const foreign = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() }, headers: { Origin: 'https://example.com' } });
+  assert.equal(foreign.status, 403);
+  const noClient = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() }, headers: { 'X-ShiftLog-Client': 'mobile' } });
+  assert.equal(noClient.status, 403);
+});
+
+test('invalid plans are rejected and values outside the hour range are dropped', () => {
+  const plan = samplePlan();
+  assert.equal(normalizePlan({ ...plan, title: '  ' }), null);
+  assert.equal(normalizePlan({ ...plan, unit: 'unit3' }), null);
+  assert.equal(normalizePlan({ ...plan, hourFrom: 1 }), null);
+  assert.equal(normalizePlan({ ...plan, hourFrom: -48, hourTo: 100 }), null, 'more than 120 columns');
+  assert.equal(normalizePlan({ ...plan, series: { ...plan.series, temp: { '0': '50' } } }), null, 'numbers must be numbers');
+  assert.equal(normalizePlan({ ...plan, series: { ...plan.series, temp: { '0': Number.NaN } } }), null);
+  assert.equal(normalizePlan({ ...plan, baseTime: '2025-02-30T10:00' }), null);
+  assert.equal(normalizePlan({ ...plan, extra: 1 }), null);
+  assert.equal(normalizePlan({ ...plan, sand: { ...plan.sand, rows: [{ time: '', in: 'x', use: null, note: '' }] } }), null);
+  const trimmed = normalizePlan({ ...plan, hourTo: 5 });
+  assert.deepEqual(trimmed.series.output, { '-4': 75 });
+  assert.deepEqual(trimmed.events, { '-1': '#2 BLR LNG 점화' });
+});
+
+test('only the author or a super administrator can delete, and deleted plans leave the list', async () => {
+  const db = await setup();
+  const { payload } = await call(db, { method: 'POST', body: { kind: 'startup', plan: samplePlan(), requestId: rid() } });
+  const id = payload.item.id;
+  const other = await call(db, { token: 'token-b', method: 'DELETE', query: `?id=${id}&revision=1` });
+  assert.equal(other.status, 403);
+  const stale = await call(db, { method: 'DELETE', query: `?id=${id}&revision=9` });
+  assert.equal(stale.status, 409);
+  const admin = await call(db, { token: 'token-admin', method: 'DELETE', query: `?id=${id}&revision=1` });
+  assert.equal(admin.payload.deleted, true);
+  assert.equal((await call(db, { query: '?kind=startup' })).payload.items.length, 0);
+  assert.equal((await call(db, { query: '?id=' + id })).status, 404);
+  const row = db.sqlite.prepare('SELECT deleted_by_id, plan_json FROM startup_shutdown_plans WHERE id = ?').get(id);
+  assert.equal(row.deleted_by_id, '2014081');
+  assert.ok(row.plan_json.length > 0, 'deleted plans are kept for recovery');
+});
+
+function loadModel() {
+  const context = { console };
+  context.globalThis = context;
+  vm.createContext(context);
+  vm.runInContext(read('efficiency/startup-plan-model.js'), context);
+  return context.GSStartupPlanModel;
+}
+
+test('model reproduces the Excel heating formula and checks the heating rate', () => {
+  const M = loadModel();
+  const plan = M.newPlan('unit2', '2025-10-19');
+  plan.series.temp = { '-1': 20, '0': 50, '7': 550, '8': 550, '9': 650 };
+  const { temp, filled } = M.fillByRate(plan);
+  assert.equal(filled, 6);
+  assert.deepEqual([1, 2, 3, 4, 5, 6].map(hour => temp[String(hour)]), [130, 210, 290, 370, 450, 530]);
+  plan.series.temp = temp;
+  const checks = M.rateChecks(plan);
+  assert.equal(checks['1'].rise, 80);
+  assert.equal(checks['1'].over, false);
+  assert.equal(checks['9'].limit, 100, '550 and above uses the upper rate');
+  assert.equal(checks['9'].over, false);
+  plan.series.temp['7'] = 650;
+  assert.equal(M.rateChecks(plan)['7'].over, true, '530 -> 650 exceeds 80/h');
+  assert.equal(M.rateChecks(plan)['-4'], undefined, 'no check without a previous value');
+});
+
+test('model keeps blanks, parses pasted Excel numbers and balances sand stock', () => {
+  const M = loadModel();
+  assert.equal(M.parseNumber(''), null);
+  assert.equal(M.parseNumber(' - '), null);
+  assert.equal(M.parseNumber('1,234.5'), 1234.5);
+  assert.equal(M.parseNumber('0'), 0);
+  assert.ok(Number.isNaN(M.parseNumber('abc')));
+  const balance = M.sandBalance({ openingStock: 140, rows: [{ in: 0, use: 0 }, { in: 30, use: 30 }, { in: 30, use: null }, { in: null, use: 50 }] });
+  assert.deepEqual(Array.from(balance.rows, row => row.stock), [140, 140, 170, 120]);
+  assert.equal(balance.totalIn, 60);
+  assert.equal(balance.totalUse, 80);
+  assert.equal(M.sandBalance({ openingStock: null, rows: [{ in: 30, use: 0 }] }).rows[0].stock, null, 'no opening stock, no computed stock');
+  const reuse = M.reuseTotals([{ count: 367, unitTon: 0.7 }, { count: 105, unitTon: 0.5 }, { count: null, unitTon: 30 }]);
+  assert.ok(Math.abs(reuse.total - 309.4) < 1e-9);
+  assert.equal(reuse.rows[2].ton, null);
+  assert.equal(M.addHours('2025-10-18T14:30', 10), '2025-10-19T00:30');
+  assert.deepEqual({ ...M.clock('2025-10-18T14:30', -4) }, { day: '10/18', time: '10:30', value: '2025-10-18T10:30' });
+});
+
+test('model axes follow the Excel template and widen for larger values', () => {
+  const M = loadModel();
+  const plan = M.newPlan();
+  assert.deepEqual({ ...M.axes(plan).left }, { min: 0, max: 900, step: 100 });
+  assert.deepEqual({ ...M.axes(plan).right }, { min: 0, max: 300, step: 50 });
+  plan.series.temp = { '0': 960 };
+  plan.series.output = { '0': 340 };
+  assert.equal(M.axes(plan).left.max, 1000);
+  assert.equal(M.axes(plan).right.max, 350);
+  const a = M.newPlan(); const b = M.clone(a);
+  b.series.temp['30'] = 100; // 범위 밖 값은 비교에서 제외
+  assert.equal(M.same(a, b), true);
+  b.series.temp['3'] = 100;
+  assert.equal(M.same(a, b), false);
+});
+
+test('efficiency menu shows the PC-only startup/shutdown view and loads its files', () => {
+  const html = read('index.html');
+  const script = read('script.js');
+  assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?data-efficiency-tab="startup-shutdown"/);
+  assert.match(html, /id="efficiencyStartupShutdownView"\s+data-efficiency-view="startup-shutdown"/);
+  const model = html.indexOf('/efficiency/startup-plan-model.js');
+  const view = html.indexOf('/efficiency/startup-shutdown.js');
+  assert.ok(model > 0 && view > model, 'model loads before the view');
+  assert.match(html, /\/efficiency\/startup-shutdown\.css/);
+  assert.match(script, /"startup-shutdown",/);
+  assert.match(script, /window\.GSStartupShutdown\?\.selectView\(selectedView\);/);
+  assert.match(read('efficiency/startup-shutdown.css'), /max-width: 768px\)[^}]*#efficiencyStartupShutdownTab \{ display: none !important; \}/);
+  const view_ = read('efficiency/startup-shutdown.js');
+  assert.match(view_, /'X-ShiftLog-Client': 'desktop'/);
+  assert.match(view_, /data-ssp-sub="curve"[\s\S]*data-ssp-sub="sand"/);
+  assert.match(view_, /data-ssp-top="startup"[\s\S]*data-ssp-top="shutdown"/);
+});

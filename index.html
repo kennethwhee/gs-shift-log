@@ -421,6 +421,10 @@
 <link rel="stylesheet" href="/efficiency/smp-today.css?v=20261201-v7">
 <script src="/efficiency/smp-today.js?v=20261201-v7" defer></script>
 <script src="/efficiency/smp-dispatch.js?v=20261201-v8" defer></script>
+<!-- STARTUP_PLANS_V1 -->
+<link rel="stylesheet" href="/efficiency/startup-shutdown.css?v=20261217-v1">
+<script src="/efficiency/startup-plan-model.js?v=20261217-v1" defer></script>
+<script src="/efficiency/startup-shutdown.js?v=20261217-v1" defer></script>
 
   <link rel="stylesheet" href="/maintenance/morning-meeting-mechanical-preview-compact-v3.css?v=20261104-v3">
   <link rel="stylesheet" href="/maintenance/cofiring-basis-readability-v2.css?v=20261114-v2">
@@ -5153,6 +5157,14 @@
     <span class="efficiency-team-tab__label">SMP 감발 검토</span>
   </button>
 
+  <!-- 기동/정지 (STARTUP_PLANS_V1, PC 전용) -->
+  <button type="button" class="efficiency-team-tab" id="efficiencyStartupShutdownTab"
+    data-efficiency-tab="startup-shutdown" role="tab" aria-selected="false"
+    aria-controls="efficiencyStartupShutdownView">
+    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18M4 17c3 0 4-2 6-6s3-6 5-6 3 2 5 2" /></svg></span>
+    <span class="efficiency-team-tab__label">기동/정지</span>
+  </button>
+
 <!-- 석회석 -->
   <button
     type="button"
@@ -5267,6 +5279,10 @@
 <section class="efficiency-team-view" id="efficiencySmpDispatchView"
   data-efficiency-view="smp-dispatch" role="tabpanel"
   aria-labelledby="efficiencySmpDispatchTab" aria-hidden="true" hidden></section>
+
+<section class="efficiency-team-view" id="efficiencyStartupShutdownView"
+  data-efficiency-view="startup-shutdown" role="tabpanel"
+  aria-labelledby="efficiencyStartupShutdownTab" aria-hidden="true" hidden></section>
 
 <section class="efficiency-team-view" id="efficiencyCofiringMonitorView"
   data-efficiency-view="cofiring-monitor" role="tabpanel"

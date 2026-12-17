@@ -1,0 +1,680 @@
+/* STARTUP_PLANS_V1: 효율팀 > 기동/정지
+   - 기동: 계획 선택·저장, [기동 커브](엑셀식 입력 → 그래프) / [유동사 입고 계획](재고 Balance)
+   - 정지: 준비 중
+   저장은 PC 화면에서만(/api/startup-plans). 모바일 메뉴에는 표시하지 않는다. */
+(function (root) {
+  'use strict';
+  const M = root.GSStartupPlanModel;
+  if (!M || !root.document) return;
+  const document = root.document;
+  const API = '/api/startup-plans';
+  const VIEW = 'startup-shutdown';
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
+  const todayKst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const unitLabel = unit => unit === 'unit1' ? '1호기' : '2호기';
+  const unitNo = unit => unit === 'unit1' ? '1' : '2';
+  const seriesLabel = (item, plan) => item.key === 'temp' ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
+  const timeLabel = iso => {
+    const time = new Date(iso);
+    return Number.isFinite(time.getTime()) ? time.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  };
+  let controller = null;
+  root.GSStartupShutdown = {
+    selectView: view => controller?.selectView(view),
+    isDirty: () => Boolean(controller?.isDirty())
+  };
+
+  function init() {
+    const panel = document.getElementById('efficiencyStartupShutdownView');
+    const modal = document.getElementById('efficiencyTeamModal');
+    if (!panel || !modal || panel.dataset.sspBound === 'true') return;
+    panel.dataset.sspBound = 'true';
+    panel.innerHTML = `<div class="ssp">
+      <header class="ssp-heading"><h3>기동/정지</h3>
+        <div class="ssp-top-tabs" role="tablist" aria-label="기동/정지 구분">
+          <button type="button" role="tab" data-ssp-top="startup" aria-selected="true">기동</button>
+          <button type="button" role="tab" data-ssp-top="shutdown" aria-selected="false">정지</button>
+        </div></header>
+      <section data-ssp-pane="startup">
+        <div class="ssp-planbar">
+          <label class="ssp-plan-select">기동 계획<select data-ssp-list aria-label="저장된 기동 계획"></select></label>
+          <div class="ssp-plan-buttons">
+            <button type="button" data-ssp-new>새 계획</button>
+            <button type="button" data-ssp-reload>최신 내용 불러오기</button>
+            <button type="button" data-ssp-delete>삭제</button>
+            <button type="button" class="ssp-primary" data-ssp-save>저장</button>
+          </div>
+        </div>
+        <p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
+        <div class="ssp-meta">
+          <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssp-meta="title" placeholder="예: #2 BLR FBHE S/H 2-2 Start-Up Curve (Tube Rupture)"></label>
+          <label>호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
+          <label>작성일<input type="date" data-ssp-meta="documentDate"></label>
+        </div>
+        <div class="ssp-sub-tabs" role="tablist" aria-label="기동 계획 항목">
+          <button type="button" role="tab" data-ssp-sub="curve" aria-selected="true">기동 커브</button>
+          <button type="button" role="tab" data-ssp-sub="sand" aria-selected="false">유동사 입고 계획</button>
+        </div>
+        <section data-ssp-subpane="curve">
+          <div class="ssp-curve-settings">
+            <label>0시 기준 시각<input type="datetime-local" data-ssp-meta="baseTime" step="60"></label>
+            <label>표시 시간<span class="ssp-range"><input type="number" data-ssp-meta="hourFrom" min="-48" max="0" step="1" aria-label="시작 hour"><span>~</span><input type="number" data-ssp-meta="hourTo" min="1" max="168" step="1" aria-label="마지막 hour"><span>hr</span></span></label>
+            <fieldset class="ssp-heating"><legend>승온율 기준 (Cyclone Outlet Temp)</legend>
+              <span><input type="number" data-ssp-heating="pivot" min="0" max="1500" step="1" aria-label="기준 온도">℃ 미만</span>
+              <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="기준 온도 미만 승온율">℃/h</span>
+              <span>이상 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="기준 온도 이상 승온율">℃/h</span>
+            </fieldset>
+          </div>
+          <figure class="ssp-chart" data-ssp-chart></figure>
+          <div class="ssp-grid-tools">
+            <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 빈칸은 그래프에 표시하지 않습니다.</p>
+            <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
+              <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button></div>
+          </div>
+          <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
+          <p class="ssp-rate-note" data-ssp-rate-note></p>
+          <label class="ssp-notes">참고 사항<textarea data-ssp-meta="notes" rows="4" maxlength="4000" placeholder="예: 1. 보일러 유동 상태 및 수질 개선 여부에 따라 일정 변동 가능"></textarea></label>
+        </section>
+        <section data-ssp-subpane="sand" hidden>
+          <div class="ssp-sand-layout">
+            <div class="ssp-sand-main">
+              <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span></h4>
+                <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
+              <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+            </div>
+            <aside class="ssp-sand-side">
+              <h4>물량 계산 <small>재이용·신사 입고</small></h4>
+              <div class="ssp-grid-scroll"><table class="ssp-reuse" data-ssp-reuse></table></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-reuse-add>행 추가</button></div>
+              <p class="ssp-hint">물량 = 수량 × 단위중량. 예: Bio 하역 367EA × 0.7ton, 신사 차량 10대 × 30ton</p>
+            </aside>
+          </div>
+        </section>
+      </section>
+      <section data-ssp-pane="shutdown" hidden><div class="ssp-empty"><strong>정지 계획</strong><p>정지 계획 화면은 준비 중입니다.</p></div></section>
+    </div>`;
+
+    const $ = name => panel.querySelector('[data-ssp-' + name + ']');
+    const state = {
+      top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
+      current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), message: '', messageKind: ''
+    };
+    state.saved = M.clone(state.plan);
+    const visible = () => modal.classList.contains('is-open') && !panel.hidden;
+    const authHeaders = (extra = {}) => {
+      try { return typeof root.getShiftLogAuthHeaders === 'function' ? root.getShiftLogAuthHeaders(extra) : { Accept: 'application/json', ...extra }; }
+      catch (_) { return { Accept: 'application/json', ...extra }; }
+    };
+    const signedIn = () => /^Bearer\s+\S+/i.test(String(authHeaders().Authorization || ''));
+    const isDirty = () => !M.same(state.plan, state.saved) || state.invalid.size > 0;
+    const requestId = () => root.crypto?.randomUUID ? root.crypto.randomUUID()
+      : Array.from(root.crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+
+    async function request(url, init = {}) {
+      const response = await root.fetch(url, { ...init, headers: authHeaders(init.headers || {}), credentials: 'same-origin', cache: 'no-store' });
+      let payload = null;
+      try { payload = await response.json(); } catch (_) { payload = null; }
+      if (!response.ok || payload?.ok !== true) {
+        const error = new Error(payload?.message || '서버 응답을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+        error.status = response.status; error.payload = payload;
+        throw error;
+      }
+      return payload;
+    }
+
+    /* ---------------- 상태 표시 ---------------- */
+    function setMessage(message, kind = '') { state.message = message; state.messageKind = kind; renderStatus(); }
+    function renderStatus() {
+      const dirty = isDirty();
+      let text = state.message;
+      let kind = state.messageKind;
+      if (!text) {
+        if (!signedIn()) { text = '로그인 후 사용할 수 있습니다.'; kind = 'error'; }
+        else if (state.invalid.size) { text = `숫자가 아닌 칸이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`; kind = 'error'; }
+        else if (dirty) { text = state.current ? '변경사항 있음 · 저장 전' : '새 계획 · 저장 전'; kind = 'dirty'; }
+        else if (state.current) { text = `저장됨 · ${state.current.updatedByName} ${timeLabel(state.current.updatedAt)}`; kind = 'saved'; }
+        else text = '새 계획을 입력하거나 저장된 계획을 선택하세요.';
+      }
+      $('status').textContent = text;
+      $('status').dataset.state = kind;
+      const busy = Boolean(state.saving || state.planRequest);
+      $('save').disabled = busy || !signedIn() || (!dirty && Boolean(state.current));
+      $('delete').disabled = busy || !state.current;
+      $('reload').disabled = busy || !state.current;
+      $('new').disabled = busy;
+      $('list').disabled = busy;
+      panel.toggleAttribute('aria-busy', busy);
+    }
+
+    /* ---------------- 목록 ---------------- */
+    function renderList() {
+      const select = $('list');
+      const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
+      for (const item of state.list) {
+        const parts = [item.title, unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
+        options.push(`<option value="${item.id}">${escape(parts)} (${escape(item.updatedByName)})</option>`);
+      }
+      if (state.current && !state.list.some(item => item.id === state.current.id)) {
+        options.push(`<option value="${state.current.id}">${escape(state.current.title)}</option>`);
+      }
+      select.innerHTML = options.join('');
+      select.value = state.current ? String(state.current.id) : '';
+    }
+    async function loadList() {
+      if (!signedIn() || state.listRequest) { renderStatus(); return; }
+      state.listRequest = (async () => {
+        try {
+          const payload = await request(API + '?kind=startup', { method: 'GET' });
+          if (!Array.isArray(payload.items)) throw new Error('계획 목록 응답을 확인하지 못했습니다.');
+          state.list = payload.items; state.listLoaded = true;
+          renderList();
+        } catch (error) {
+          setMessage(error.message || '계획 목록을 불러오지 못했습니다.', 'error');
+        } finally { state.listRequest = null; }
+      })();
+      return state.listRequest;
+    }
+
+    /* ---------------- 계획 열기 ---------------- */
+    function applyPlan(item, plan) {
+      state.current = item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
+      state.plan = M.clone(plan);
+      state.saved = M.clone(plan);
+      state.invalid.clear();
+      renderAll();
+    }
+    function confirmDiscard(action) {
+      if (!isDirty()) return true;
+      return root.confirm(`저장하지 않은 변경사항이 있습니다. ${action} 입력한 내용이 사라집니다. 계속할까요?`);
+    }
+    async function openPlan(id) {
+      if (!id) { applyPlan(null, M.newPlan(state.plan.unit, todayKst())); setMessage(''); return; }
+      const controllerToken = {};
+      state.planRequest = controllerToken; renderStatus();
+      setMessage('계획을 불러오는 중…');
+      try {
+        const payload = await request(API + '?id=' + encodeURIComponent(id), { method: 'GET' });
+        if (state.planRequest !== controllerToken) return;
+        if (!payload.item?.plan || payload.item.id !== Number(id)) throw new Error('선택한 계획과 응답이 다릅니다. 다시 선택해 주세요.');
+        state.planRequest = null;
+        applyPlan(payload.item, payload.item.plan);
+        setMessage('');
+      } catch (error) {
+        if (state.planRequest !== controllerToken) return;
+        state.planRequest = null;
+        renderList();
+        setMessage(error.message || '계획을 불러오지 못했습니다.', 'error');
+      }
+    }
+
+    /* ---------------- 저장·삭제 ---------------- */
+    async function save() {
+      if (state.saving) return;
+      if (state.invalid.size) { setMessage(`숫자가 아닌 칸이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`, 'error'); return; }
+      const plan = M.canonical(state.plan);
+      if (!plan.title) { setMessage('제목을 입력해 주세요.', 'error'); panel.querySelector('[data-ssp-meta="title"]').focus(); return; }
+      state.saving = true; setMessage('저장 중…');
+      try {
+        const body = state.current
+          ? { plan, expectedRevision: state.current.revision, requestId: requestId() }
+          : { kind: 'startup', plan, requestId: requestId() };
+        const url = state.current ? API + '?id=' + state.current.id : API;
+        const payload = await request(url, {
+          method: state.current ? 'PUT' : 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-ShiftLog-Client': 'desktop' },
+          body: JSON.stringify(body)
+        });
+        if (!payload.item?.plan) throw new Error('저장 결과를 확인하지 못했습니다. 최신 내용 불러오기로 확인해 주세요.');
+        const { plan: savedPlan, ...summary } = payload.item;
+        state.list = [summary, ...state.list.filter(item => item.id !== summary.id)];
+        state.saving = false;
+        applyPlan(payload.item, savedPlan);
+        setMessage(`저장했습니다 · ${summary.updatedByName} ${timeLabel(summary.updatedAt)}`, 'saved');
+      } catch (error) {
+        state.saving = false;
+        setMessage(error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.', 'error');
+      }
+    }
+    async function remove() {
+      if (!state.current || state.saving) return;
+      if (!root.confirm(`'${state.current.title}' 계획을 삭제할까요? 목록에서 사라집니다.`)) return;
+      state.saving = true; setMessage('삭제 중…');
+      try {
+        await request(`${API}?id=${state.current.id}&revision=${state.current.revision}`, { method: 'DELETE', headers: { 'X-ShiftLog-Client': 'desktop' } });
+        const id = state.current.id;
+        state.list = state.list.filter(item => item.id !== id);
+        state.saving = false;
+        applyPlan(null, M.newPlan(state.plan.unit, todayKst()));
+        setMessage('삭제했습니다.', 'saved');
+      } catch (error) {
+        state.saving = false;
+        setMessage(error.message || '삭제하지 못했습니다.', 'error');
+      }
+    }
+
+    /* ---------------- 메타·설정 입력 ---------------- */
+    function renderMeta() {
+      const plan = state.plan;
+      panel.querySelectorAll('[data-ssp-meta]').forEach(input => {
+        const key = input.dataset.sspMeta;
+        const value = plan[key] ?? '';
+        if (input.value !== String(value)) input.value = String(value);
+      });
+      panel.querySelectorAll('[data-ssp-heating]').forEach(input => { input.value = String(plan.heating[input.dataset.sspHeating]); });
+      $('sand-unit').textContent = `(#${unitNo(plan.unit)}호기)`;
+    }
+    panel.addEventListener('change', event => {
+      const input = event.target;
+      if (input.matches('[data-ssp-meta="hourFrom"], [data-ssp-meta="hourTo"]')) {
+        const from = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourFrom"]').value));
+        const to = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourTo"]').value));
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from < M.LIMITS.hourMin || from > 0 || to < 1 || to > M.LIMITS.hourMax || to - from + 1 > M.LIMITS.maxHours) {
+          setMessage(`표시 시간은 ${M.LIMITS.hourMin}~0 시작, 1~${M.LIMITS.hourMax} 끝, 최대 ${M.LIMITS.maxHours}칸입니다.`, 'error');
+          renderMeta(); return;
+        }
+        const outside = M.SERIES.some(item => Object.keys(state.plan.series[item.key]).some(key => Number(key) < from || Number(key) > to)) ||
+          Object.keys(state.plan.events).some(key => Number(key) < from || Number(key) > to);
+        if (outside && !root.confirm('범위 밖으로 나가는 칸의 값은 저장할 때 지워집니다. 계속할까요?')) { renderMeta(); return; }
+        state.plan.hourFrom = from; state.plan.hourTo = to;
+        clearInvalid(key => key.startsWith('curve:'));
+        setMessage(''); renderCurve();
+      } else if (input.matches('[data-ssp-meta="unit"]')) {
+        state.plan.unit = input.value === 'unit1' ? 'unit1' : 'unit2';
+        renderMeta(); renderCurve(); renderStatus();
+      } else if (input.matches('[data-ssp-meta="baseTime"]')) {
+        state.plan.baseTime = input.value || '';
+        renderGrid(); renderChart(); renderStatus();
+      } else if (input.matches('[data-ssp-meta="documentDate"]')) {
+        state.plan.documentDate = input.value || ''; renderChart(); renderStatus();
+      } else if (input.matches('[data-ssp-heating]')) {
+        const value = Number(input.value), key = input.dataset.sspHeating;
+        const [min, max] = key === 'pivot' ? [0, 1500] : [1, 500];
+        if (input.value === '' || !Number.isFinite(value) || value < min || value > max) {
+          setMessage(key === 'pivot' ? '기준 온도는 0~1500℃입니다.' : '승온율은 1~500℃/h입니다.', 'error');
+          input.value = String(state.plan.heating[key]); return;
+        }
+        state.plan.heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
+      } else if (input.matches('[data-ssp-labels]')) renderChart();
+    });
+    panel.addEventListener('input', event => {
+      const input = event.target;
+      if (input.matches('[data-ssp-meta="title"]')) { state.plan.title = input.value; state.message = ''; renderChart(); renderStatus(); }
+      else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderStatus(); }
+      else if (input.matches('[data-ssp-cell]')) updateCurveCell(input);
+      else if (input.matches('[data-ssp-sand-field]')) updateSandCell(input);
+      else if (input.matches('[data-ssp-reuse-field]')) updateReuseCell(input);
+      else if (input.matches('[data-ssp-opening]')) {
+        const value = M.parseNumber(input.value);
+        markInvalid('opening', input, Number.isNaN(value));
+        if (!Number.isNaN(value)) state.plan.sand.openingStock = value;
+        state.message = ''; renderSandTotals(); renderStatus();
+      }
+    });
+
+    function markInvalid(key, input, invalid) {
+      if (invalid) state.invalid.add(key); else state.invalid.delete(key);
+      input.classList.toggle('is-invalid', invalid);
+      input.setAttribute('aria-invalid', String(invalid));
+    }
+    function clearInvalid(test) { [...state.invalid].filter(test).forEach(key => state.invalid.delete(key)); }
+
+    /* ---------------- 기동 커브 표 ---------------- */
+    function renderGrid() {
+      const plan = state.plan, list = M.hours(plan);
+      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
+      const head = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells.join('')}</tr>`;
+      let previousDay = '';
+      const dayCells = clocks.map((value, index) => {
+        const show = value.day && value.day !== previousDay; previousDay = value.day || previousDay;
+        return `<td class="ssp-day${list[index] === 0 ? ' is-zero' : ''}">${show ? escape(value.day) : ''}</td>`;
+      });
+      const rows = M.SERIES.map((item, rowIndex) => head(
+        `${escape(seriesLabel(item, plan))} <small>${item.unit}</small>`,
+        list.map((hour, columnIndex) => {
+          const value = plan.series[item.key][String(hour)];
+          return `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" inputmode="decimal" autocomplete="off" data-ssp-cell="${item.key}" data-hour="${hour}" data-r="${rowIndex}" data-c="${columnIndex}" value="${finite(value) ? String(value) : ''}" aria-label="${escape(seriesLabel(item, plan))} ${hour}hr"></td>`;
+        }), 'ssp-row-' + item.key));
+      const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) =>
+        `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(plan.events[String(hour)] || '')}" title="${escape(plan.events[String(hour)] || '')}" aria-label="${hour}hr 주요 작업"></td>`), 'ssp-row-events');
+      $('grid').innerHTML = `<caption class="ssp-sr-only">시간별 발전량·온도·부하 입력</caption><thead>
+        ${head('일', dayCells, 'ssp-head-day')}
+        ${head('시간', clocks.map((value, index) => `<td${list[index] === 0 ? ' class="is-zero"' : ''}>${escape(value.time)}</td>`), 'ssp-head-time')}
+        ${head('hour', list.map(hour => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}>${hour}</th>`), 'ssp-head-hour')}
+        </thead><tbody>${rows.join('')}${events}</tbody>`;
+      renderRates();
+    }
+    function updateCurveCell(input) {
+      const key = input.dataset.sspCell, hour = String(input.dataset.hour);
+      if (key === 'events') {
+        const text = input.value.trim();
+        if (text) state.plan.events[hour] = input.value.slice(0, 60); else delete state.plan.events[hour];
+        input.title = input.value;
+      } else {
+        const value = M.parseNumber(input.value);
+        markInvalid(`curve:${key}:${hour}`, input, Number.isNaN(value));
+        if (value === null) delete state.plan.series[key][hour];
+        else if (!Number.isNaN(value)) state.plan.series[key][hour] = value;
+        if (key === 'temp') renderRates();
+      }
+      state.message = '';
+      renderChart(); renderStatus();
+    }
+    function renderRates() {
+      const checks = M.rateChecks(state.plan);
+      let over = 0;
+      panel.querySelectorAll('[data-ssp-cell="temp"]').forEach(input => {
+        const check = checks[input.dataset.hour];
+        const isOver = Boolean(check?.over);
+        if (isOver) over++;
+        input.classList.toggle('is-over', isOver);
+        input.title = check ? `앞 시간 대비 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃ (기준 ${M.format(check.limit)}℃/h)` : '';
+      });
+      const h = state.plan.heating;
+      $('rate-note').innerHTML = over
+        ? `<strong>승온율 초과 ${over}곳</strong> · 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h (앞 시간 온도 기준). 빨간 칸에 마우스를 올리면 상승폭이 보입니다.`
+        : `승온율 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h. 초과하는 칸은 빨간색으로 표시합니다.`;
+      $('rate-note').dataset.over = String(over > 0);
+    }
+
+    /* ---------------- 그래프 ---------------- */
+    function renderChart() {
+      const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
+      const W = 1100, X0 = 64, X1 = 1012, Y0 = 26, Y1 = 300;
+      const step = (X1 - X0) / list.length;
+      const x = index => X0 + step * (index + 0.5);
+      const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
+      const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
+      const checks = M.rateChecks(plan);
+      const grid = M.ticks(axes.left).map(tick => {
+        const y = yLeft(tick).toFixed(1);
+        return `<line x1="${X0}" x2="${X1}" y1="${y}" y2="${y}" class="ssp-gridline"/><text x="${X0 - 8}" y="${y}" class="ssp-axis-left">${escape(M.format(tick, 0))}</text>`;
+      }).join('') + M.ticks(axes.right).map(tick =>
+        `<line x1="${X1}" x2="${X1 + 4}" y1="${yRight(tick).toFixed(1)}" y2="${yRight(tick).toFixed(1)}" class="ssp-baseline"/><text x="${X1 + 8}" y="${yRight(tick).toFixed(1)}" class="ssp-axis-right">${escape(M.format(tick, 0))}</text>`).join('');
+      const zeroIndex = list.indexOf(0);
+      const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
+      const xLabels = list.map((hour, index) => {
+        const c = M.clock(plan.baseTime, hour);
+        return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}`;
+      }).join('');
+      const marker = (shape, cx, cy, color) => {
+        if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
+        if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
+        if (shape === 'triangle') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 8h-9.2z" fill="${color}"/>`;
+        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.6" fill="${color}"/>`;
+      };
+      const shapes = { output: 'diamond', temp: 'square', load1: 'square', load2: 'triangle' };
+      const labelOffset = { temp: -11, output: -10, load1: -10, load2: 16 };
+      const lines = M.SERIES.map(item => {
+        const values = plan.series[item.key];
+        const y = item.axis === 'left' ? yLeft : yRight;
+        const segments = []; let current = [];
+        list.forEach((hour, index) => {
+          const value = values[String(hour)];
+          if (finite(value)) current.push([x(index), y(value), value, hour]);
+          else if (current.length) { segments.push(current); current = []; }
+        });
+        if (current.length) segments.push(current);
+        const paths = segments.filter(points => points.length > 1)
+          .map(points => `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>`).join('');
+        const points = segments.flat().map(([px, py, value, hour]) => {
+          const over = item.key === 'temp' && checks[String(hour)]?.over;
+          return `<g>${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
+            <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}</title></g>
+            ${showLabels ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
+        }).join('');
+        return `<g class="ssp-series-${item.key}">${paths}${points}</g>`;
+      }).join('');
+      // 주요 작업: 그래프 아래 띠에 겹치지 않게 줄을 바꿔 표시한다.
+      const levels = [];
+      const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
+      const fit = text => {
+        if (textWidth(text) <= 230) return text;
+        let short = text;
+        while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1);
+        return short + '…';
+      };
+      const eventMarks = list.map((hour, index) => [hour, index, String(plan.events[String(hour)] || '').trim()]).filter(([, , text]) => text).map(([hour, index, text]) => {
+        const label = fit(text), cx = x(index), width = textWidth(label) + 14;
+        let level = levels.findIndex(right => right < cx - width / 2 - 4);
+        if (level < 0) { level = levels.length; levels.push(0); }
+        levels[level] = cx + width / 2;
+        const ty = Y1 + 50 + level * 26;
+        return `<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
+          <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
+          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${hour}hr ${escape(text)}</title></text>`;
+      }).join('');
+      const H = Y1 + 44 + Math.max(levels.length, 0) * 26 + 10;
+      const title = plan.title.trim() || '제목 없음';
+      const legend = M.SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
+      $('chart').innerHTML = `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
+        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h</span></div>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브">
+          <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
+          <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
+          <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
+          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${eventMarks}${lines}
+        </svg>`;
+    }
+
+    function renderCurve() { renderMeta(); renderGrid(); renderChart(); renderStatus(); }
+
+    /* ---------------- 유동사 입고 계획 ---------------- */
+    function renderSand() {
+      const sand = state.plan.sand, balance = M.sandBalance(sand);
+      const opening = $('opening');
+      if (document.activeElement !== opening) opening.value = finite(sand.openingStock) ? String(sand.openingStock) : '';
+      const rows = balance.rows.map((row, index) => `<tr data-index="${index}">
+        <td><input type="datetime-local" step="60" data-ssp-sand-field="time" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.time)}" aria-label="${index + 1}행 일시"></td>
+        <td><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="1" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
+        <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
+        <td class="ssp-stock" data-ssp-stock="${index}" data-c="3">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
+        <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="4" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
+        <td class="ssp-row-action"><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
+      $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
+        <thead><tr><th scope="col">구분(일시)</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="6" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
+        <tfoot><tr><th scope="row">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
+      renderSandTotals();
+      renderReuse();
+    }
+    function renderSandTotals() {
+      const balance = M.sandBalance(state.plan.sand);
+      balance.rows.forEach((row, index) => {
+        const cell = panel.querySelector(`[data-ssp-stock="${index}"]`);
+        if (cell) { cell.textContent = finite(row.stock) ? M.format(row.stock, 2) : '—'; cell.classList.toggle('is-negative', finite(row.stock) && row.stock < 0); }
+      });
+      const set = (key, value, prefix = '') => { const cell = panel.querySelector(`[data-ssp-total="${key}"]`); if (cell) cell.textContent = value === null ? '' : prefix + M.format(value, 2); };
+      set('in', balance.rows.length ? balance.totalIn : null);
+      set('use', balance.rows.length ? balance.totalUse : null);
+      set('stock', balance.closingStock, '최종 ');
+    }
+    function updateSandCell(input) {
+      const index = Number(input.dataset.index), key = input.dataset.sspSandField, row = state.plan.sand.rows[index];
+      if (!row) return;
+      if (key === 'time') row.time = input.value || '';
+      else if (key === 'note') row.note = input.value.slice(0, 60);
+      else {
+        const value = M.parseNumber(input.value);
+        markInvalid(`sand:${index}:${key}`, input, Number.isNaN(value));
+        if (!Number.isNaN(value)) row[key] = value;
+      }
+      state.message = ''; renderSandTotals(); renderStatus();
+    }
+    function addSandRow(values = {}) {
+      if (state.plan.sand.rows.length >= M.LIMITS.sandRows) { setMessage(`유동사 표는 최대 ${M.LIMITS.sandRows}행입니다.`, 'error'); return false; }
+      state.plan.sand.rows.push({ time: M.nextSandTime(state.plan), in: null, use: null, note: '', ...values });
+      return true;
+    }
+    function renderReuse() {
+      const totals = M.reuseTotals(state.plan.sand.reuse);
+      $('reuse').innerHTML = `<caption class="ssp-sr-only">재이용·신사 입고 물량 계산</caption>
+        <thead><tr><th scope="col">구분</th><th scope="col">수량 <small>EA·대</small></th><th scope="col">단위중량 <small>ton</small></th><th scope="col">물량 <small>ton</small></th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${totals.rows.map((row, index) => `<tr>
+          <td><input type="text" maxlength="40" data-ssp-reuse-field="label" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.label)}" aria-label="${index + 1}행 구분"></td>
+          <td><input type="text" inputmode="decimal" data-ssp-reuse-field="count" data-index="${index}" data-r="${index}" data-c="1" value="${finite(row.count) ? String(row.count) : ''}" aria-label="${index + 1}행 수량"></td>
+          <td><input type="text" inputmode="decimal" data-ssp-reuse-field="unitTon" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.unitTon) ? String(row.unitTon) : ''}" aria-label="${index + 1}행 단위중량"></td>
+          <td class="ssp-stock" data-ssp-reuse-ton="${index}">${row.ton === null ? '—' : escape(M.format(row.ton, 2))}</td>
+          <td class="ssp-row-action"><button type="button" data-ssp-reuse-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('') ||
+          '<tr><td colspan="5" class="ssp-empty-row">필요할 때 행을 추가하세요.</td></tr>'}</tbody>
+        <tfoot><tr><th scope="row" colspan="3">합계</th><td data-ssp-reuse-total>${totals.total === null ? '' : escape(M.format(totals.total, 2))}</td><td></td></tr></tfoot>`;
+    }
+    function updateReuseCell(input) {
+      const index = Number(input.dataset.index), key = input.dataset.sspReuseField, row = state.plan.sand.reuse[index];
+      if (!row) return;
+      if (key === 'label') row.label = input.value.slice(0, 40);
+      else {
+        const value = M.parseNumber(input.value);
+        markInvalid(`reuse:${index}:${key}`, input, Number.isNaN(value));
+        if (!Number.isNaN(value)) row[key] = value;
+      }
+      const totals = M.reuseTotals(state.plan.sand.reuse);
+      const cell = panel.querySelector(`[data-ssp-reuse-ton="${index}"]`);
+      if (cell) cell.textContent = totals.rows[index].ton === null ? '—' : M.format(totals.rows[index].ton, 2);
+      panel.querySelector('[data-ssp-reuse-total]').textContent = totals.total === null ? '' : M.format(totals.total, 2);
+      state.message = ''; renderStatus();
+    }
+
+    /* ---------------- 엑셀식 이동·붙여넣기 ---------------- */
+    const cellAt = (table, r, c) => table.querySelector(`input[data-r="${r}"][data-c="${c}"]`);
+    function move(input, dr, dc) {
+      const table = input.closest('table');
+      let r = Number(input.dataset.r), c = Number(input.dataset.c);
+      // 세로 이동은 한 칸, 가로 이동은 자동 계산 칸(재고 등)을 건너뛴다.
+      for (let step = 0; step < 3; step++) {
+        r += dr; c += dc;
+        const next = cellAt(table, r, c);
+        if (next) { next.focus(); if (next.type !== 'datetime-local') next.select?.(); return true; }
+        if (dr) return false;
+      }
+      return false;
+    }
+    panel.addEventListener('keydown', event => {
+      const input = event.target;
+      if (!input.matches?.('table input[data-r]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      const dateTime = input.type === 'datetime-local';
+      const allSelected = !dateTime && input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
+      const atStart = !dateTime && (allSelected || (input.selectionStart === 0 && input.selectionEnd === 0));
+      const atEnd = !dateTime && (allSelected || (input.selectionStart === input.value.length && input.selectionEnd === input.value.length));
+      let handled = false;
+      if (event.key === 'Enter') handled = move(input, event.shiftKey ? -1 : 1, 0) || true;
+      else if (event.key === 'ArrowDown' && !dateTime) handled = move(input, 1, 0);
+      else if (event.key === 'ArrowUp' && !dateTime) handled = move(input, -1, 0);
+      else if (event.key === 'ArrowRight' && atEnd) handled = move(input, 0, 1);
+      else if (event.key === 'ArrowLeft' && atStart) handled = move(input, 0, -1);
+      if (handled) event.preventDefault();
+    });
+    function parseExcelDateTime(text) {
+      const value = String(text || '').trim();
+      let match = /^(\d{4})[-./](\d{1,2})[-./](\d{1,2})[ T]+(\d{1,2}):(\d{2})/.exec(value);
+      let parts = match ? [match[1], match[2], match[3], match[4], match[5]] : null;
+      if (!parts) { match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/.exec(value); if (match) parts = [match[3], match[1], match[2], match[4], match[5]]; }
+      if (!parts) return '';
+      const iso = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}T${parts[3].padStart(2, '0')}:${parts[4]}`;
+      return M.addHours(iso, 0) === iso ? iso : '';
+    }
+    panel.addEventListener('paste', event => {
+      const input = event.target;
+      if (!input.matches?.('table input[data-r]')) return;
+      const text = event.clipboardData?.getData('text/plain') || '';
+      if (!/[\t\n]/.test(text.replace(/\r?\n$/, ''))) return; // 한 칸 붙여넣기는 기본 동작
+      event.preventDefault();
+      const matrix = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
+      const table = input.closest('table'), r0 = Number(input.dataset.r), c0 = Number(input.dataset.c);
+      const isSand = table.matches('[data-ssp-sand]');
+      if (isSand) {
+        const needed = r0 + matrix.length - state.plan.sand.rows.length;
+        for (let i = 0; i < needed; i++) if (!addSandRow()) break;
+        matrix.forEach((cells, dr) => cells.forEach((value, dc) => {
+          const row = state.plan.sand.rows[r0 + dr], column = c0 + dc;
+          if (!row) return;
+          if (column === 0) row.time = parseExcelDateTime(value) || row.time;
+          else if (column === 1 || column === 2) { const number = M.parseNumber(value); if (!Number.isNaN(number)) row[column === 1 ? 'in' : 'use'] = number; }
+          else if (column === 4) row.note = value.trim().slice(0, 60);
+        }));
+        clearInvalid(key => key.startsWith('sand:'));
+        renderSand(); renderStatus();
+        setMessage(`${matrix.length}행을 붙여 넣었습니다. 재고 열은 자동 계산값을 사용합니다.`);
+        return;
+      }
+      let skipped = 0, written = 0;
+      matrix.forEach((cells, dr) => cells.forEach((value, dc) => {
+        const target = cellAt(table, r0 + dr, c0 + dc);
+        if (!target) { if (value.trim()) skipped++; return; }
+        target.value = value.trim(); written++;
+        target.dispatchEvent(new Event('input', { bubbles: true }));
+      }));
+      setMessage(`${written}칸을 붙여 넣었습니다.${skipped ? ` 표 범위를 벗어난 ${skipped}칸은 넣지 않았습니다. 표시 시간을 늘려 주세요.` : ''}`, skipped ? 'dirty' : '');
+    });
+
+    /* ---------------- 버튼 ---------------- */
+    panel.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button || !panel.contains(button) || button.disabled) return;
+      if (button.dataset.sspTop) selectTop(button.dataset.sspTop);
+      else if (button.dataset.sspSub) selectSub(button.dataset.sspSub);
+      else if (button.hasAttribute('data-ssp-save')) void save();
+      else if (button.hasAttribute('data-ssp-delete')) void remove();
+      else if (button.hasAttribute('data-ssp-new')) {
+        if (!confirmDiscard('새 계획을 열면')) return;
+        applyPlan(null, M.newPlan(state.plan.unit, todayKst())); setMessage('');
+        panel.querySelector('[data-ssp-meta="title"]').focus();
+      } else if (button.hasAttribute('data-ssp-reload')) {
+        if (state.current && confirmDiscard('최신 내용을 불러오면')) { void openPlan(state.current.id); void loadList(); }
+      } else if (button.hasAttribute('data-ssp-fill')) {
+        const { temp, filled } = M.fillByRate(state.plan);
+        if (!filled) { setMessage('채울 빈칸이 없습니다. 시작 온도와 목표 온도를 먼저 입력하세요.'); return; }
+        state.plan.series.temp = temp; clearInvalid(key => key.startsWith('curve:temp:'));
+        renderGrid(); renderChart(); setMessage(`온도 빈칸 ${filled}개를 승온율로 채웠습니다. 저장 전에 확인해 주세요.`, 'dirty');
+      } else if (button.hasAttribute('data-ssp-sand-add')) {
+        if (addSandRow()) { renderSand(); renderStatus(); panel.querySelector(`[data-ssp-sand-field="in"][data-index="${state.plan.sand.rows.length - 1}"]`)?.focus(); }
+      } else if (button.dataset.sspSandRemove !== undefined) {
+        const index = Number(button.dataset.sspSandRemove);
+        state.plan.sand.rows.splice(index, 1); clearInvalid(key => key.startsWith('sand:'));
+        renderSand(); renderStatus();
+      } else if (button.hasAttribute('data-ssp-reuse-add')) {
+        if (state.plan.sand.reuse.length >= M.LIMITS.reuseRows) { setMessage(`물량 계산은 최대 ${M.LIMITS.reuseRows}행입니다.`, 'error'); return; }
+        state.plan.sand.reuse.push({ label: '', count: null, unitTon: null }); renderReuse(); renderStatus();
+        panel.querySelector(`[data-ssp-reuse-field="label"][data-index="${state.plan.sand.reuse.length - 1}"]`)?.focus();
+      } else if (button.dataset.sspReuseRemove !== undefined) {
+        state.plan.sand.reuse.splice(Number(button.dataset.sspReuseRemove), 1); clearInvalid(key => key.startsWith('reuse:'));
+        renderReuse(); renderStatus();
+      }
+    });
+    $('list').addEventListener('change', event => {
+      const id = event.target.value;
+      if (!confirmDiscard('다른 계획을 열면')) { renderList(); return; }
+      void openPlan(id ? Number(id) : null);
+    });
+
+    function selectTop(top) {
+      state.top = top === 'shutdown' ? 'shutdown' : 'startup';
+      panel.querySelectorAll('[data-ssp-top]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspTop === state.top)));
+      panel.querySelectorAll('[data-ssp-pane]').forEach(pane => { pane.hidden = pane.dataset.sspPane !== state.top; });
+    }
+    function selectSub(sub) {
+      state.sub = sub === 'sand' ? 'sand' : 'curve';
+      panel.querySelectorAll('[data-ssp-sub]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspSub === state.sub)));
+      panel.querySelectorAll('[data-ssp-subpane]').forEach(pane => { pane.hidden = pane.dataset.sspSubpane !== state.sub; });
+    }
+    function renderAll() { renderList(); renderCurve(); renderSand(); }
+
+    root.addEventListener('beforeunload', event => {
+      if (!isDirty()) return;
+      event.preventDefault(); event.returnValue = '';
+    });
+    controller = {
+      isDirty,
+      selectView(view) {
+        if (view !== VIEW || !visible()) return;
+        renderStatus();
+        void loadList();
+      }
+    };
+    renderAll();
+    if (visible()) controller.selectView(VIEW);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
+  else init();
+})(typeof globalThis === 'object' ? globalThis : this);

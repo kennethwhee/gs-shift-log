@@ -86311,6 +86311,8 @@ function switchEfficiencyTeamView(
 
       "smp-dispatch",
 
+      "startup-shutdown",
+
       "limestone",
 
       "auxiliary-materials",
@@ -86550,6 +86552,7 @@ function switchEfficiencyTeamView(
   // GS_EFFICIENCY_MOBILE_MENU_V1: dedicated GET-only reader; lazy solid-fuel frame.
   window.GSEfficiencyMobileV1?.selectView(selectedView);
   window.GSSmpDispatch?.selectView(selectedView);
+  window.GSStartupShutdown?.selectView(selectedView);
 }
 
 /* =====================================================

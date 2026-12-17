@@ -1,0 +1,344 @@
+/* 효율팀 기동/정지 계획 API (STARTUP_PLANS_V1)
+
+   GET    /api/startup-plans?kind=startup        저장된 계획 목록(삭제 제외, 최근 수정순)
+   GET    /api/startup-plans?id=N                계획 1건(기동 커브 + 유동사 입고 계획)
+   POST   /api/startup-plans                     {kind, plan, requestId} 새 계획
+   PUT    /api/startup-plans?id=N                {plan, expectedRevision, requestId} 수정
+   DELETE /api/startup-plans?id=N&revision=R     삭제 표시(작성자 또는 최고관리자)
+
+   규칙
+   - 로그인한 직원만 사용. 저장·삭제는 같은 사이트의 PC 화면 요청만 받는다.
+   - revision이 다르면 409와 서버 최신값을 돌려주고 덮어쓰지 않는다.
+   - 빈 칸은 저장하지 않는다(0과 구분). 숫자가 아닌 값은 거절한다.
+   - 테이블은 DB 연결마다 처음 한 번만 만든다. */
+import { authenticateEmployeeRequest } from '../_shared/employee-auth.js';
+
+const TABLE = 'startup_shutdown_plans';
+const KINDS = ['startup', 'shutdown'];
+const UNITS = ['unit1', 'unit2'];
+const SERIES = ['output', 'temp', 'load1', 'load2'];
+const MAX_BODY_BYTES = 131072;
+const MAX_PLAN_BYTES = 98304;
+const HOUR_MIN = -48;
+const HOUR_MAX = 168;
+const MAX_HOURS = 120;
+const MAX_SAND_ROWS = 240;
+const MAX_REUSE_ROWS = 40;
+const readyDatabases = new WeakSet();
+
+const json = (body, status = 200) => Response.json(body, {
+  status,
+  headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
+});
+const fail = (message, status, extra = {}) => json({ ok: false, message, ...extra }, status);
+const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const cleanText = (value, max) => typeof value === 'string'
+  ? value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max) : null;
+
+function validDate(value) {
+  if (typeof value !== 'string' || !/^20\d{2}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + 'T00:00:00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+function validDateTime(value) {
+  if (typeof value !== 'string' || !/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + ':00Z');
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 16) === value;
+}
+const finiteIn = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+const integerIn = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+const hourKey = key => /^-?\d{1,3}$/.test(key) && integerIn(Number(key), HOUR_MIN, HOUR_MAX);
+
+function hourMap(input, hourFrom, hourTo, check) {
+  if (input === undefined) return {};
+  if (!isObject(input)) return null;
+  const output = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!hourKey(key)) return null;
+    const hour = Number(key);
+    if (hour < hourFrom || hour > hourTo) continue; // 표시 범위 밖 값은 저장하지 않는다.
+    const normalized = check(value);
+    if (normalized === null) return null;
+    if (normalized !== '') output[String(hour)] = normalized;
+  }
+  return output;
+}
+
+/* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
+export function normalizePlan(input) {
+  if (!isObject(input)) return null;
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand'];
+  if (Object.keys(input).some(key => !allowed.includes(key))) return null;
+  const title = cleanText(input.title, 100);
+  if (!title) return null;
+  if (!UNITS.includes(input.unit)) return null;
+  const documentDate = input.documentDate ?? '';
+  if (documentDate !== '' && !validDate(documentDate)) return null;
+  const baseTime = input.baseTime ?? '';
+  if (baseTime !== '' && !validDateTime(baseTime)) return null;
+  const { hourFrom, hourTo } = input;
+  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX) || hourTo - hourFrom + 1 > MAX_HOURS) return null;
+
+  const heatingInput = input.heating ?? {};
+  if (!isObject(heatingInput) || Object.keys(heatingInput).some(key => !['pivot', 'below', 'above'].includes(key))) return null;
+  const heating = {};
+  for (const [key, min, max] of [['pivot', 0, 1500], ['below', 1, 500], ['above', 1, 500]]) {
+    if (!finiteIn(heatingInput[key], min, max)) return null;
+    heating[key] = heatingInput[key];
+  }
+
+  const seriesInput = input.series ?? {};
+  if (!isObject(seriesInput) || Object.keys(seriesInput).some(key => !SERIES.includes(key))) return null;
+  const series = {};
+  for (const key of SERIES) {
+    const values = hourMap(seriesInput[key], hourFrom, hourTo,
+      value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null);
+    if (!values) return null;
+    series[key] = values;
+  }
+  const events = hourMap(input.events, hourFrom, hourTo, value => {
+    if (value === null) return '';
+    const text = cleanText(value, 60);
+    return text === null ? null : text;
+  });
+  if (!events) return null;
+  const notes = input.notes === undefined ? '' : cleanText(input.notes, 4000);
+  if (notes === null) return null;
+
+  const sandInput = input.sand ?? {};
+  if (!isObject(sandInput) || Object.keys(sandInput).some(key => !['openingStock', 'rows', 'reuse'].includes(key))) return null;
+  const openingStock = sandInput.openingStock ?? null;
+  if (openingStock !== null && !finiteIn(openingStock, -100000, 100000)) return null;
+  const rowsInput = sandInput.rows ?? [];
+  const reuseInput = sandInput.reuse ?? [];
+  if (!Array.isArray(rowsInput) || rowsInput.length > MAX_SAND_ROWS || !Array.isArray(reuseInput) || reuseInput.length > MAX_REUSE_ROWS) return null;
+  const number = value => value === null || value === undefined ? null : finiteIn(value, -100000, 100000) ? value : undefined;
+  const rows = [];
+  for (const row of rowsInput) {
+    if (!isObject(row) || Object.keys(row).some(key => !['time', 'in', 'use', 'note'].includes(key))) return null;
+    const time = row.time ?? '';
+    if (time !== '' && !validDateTime(time)) return null;
+    const incoming = number(row.in), use = number(row.use);
+    const note = row.note === undefined ? '' : cleanText(row.note, 60);
+    if (incoming === undefined || use === undefined || note === null) return null;
+    rows.push({ time, in: incoming, use, note });
+  }
+  const reuse = [];
+  for (const row of reuseInput) {
+    if (!isObject(row) || Object.keys(row).some(key => !['label', 'count', 'unitTon'].includes(key))) return null;
+    const label = row.label === undefined ? '' : cleanText(row.label, 40);
+    const count = number(row.count), unitTon = number(row.unitTon);
+    if (label === null || count === undefined || unitTon === undefined) return null;
+    reuse.push({ label, count, unitTon });
+  }
+  return {
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, heating, series, events, notes,
+    sand: { openingStock, rows, reuse }
+  };
+}
+
+async function ensureTable(db) {
+  if (readyDatabases.has(db)) return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ${TABLE} (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    document_date TEXT NOT NULL DEFAULT '',
+    plan_json TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    create_request_id TEXT NOT NULL UNIQUE,
+    last_request_id TEXT NOT NULL,
+    created_by_id TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by_id TEXT NOT NULL,
+    updated_by_name TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by_id TEXT
+  )`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_${TABLE}_kind_updated ON ${TABLE}(kind, deleted_at, updated_at DESC)`).run();
+  readyDatabases.add(db);
+}
+
+function summary(row) {
+  return {
+    id: Number(row.id), kind: row.kind, title: row.title, unit: row.unit, documentDate: row.document_date || '',
+    revision: Number(row.revision), createdById: row.created_by_id, createdByName: row.created_by_name, createdAt: row.created_at,
+    updatedByName: row.updated_by_name, updatedAt: row.updated_at
+  };
+}
+function detail(row) {
+  let plan = null;
+  try { plan = normalizePlan(JSON.parse(row.plan_json)); } catch { plan = null; }
+  return plan ? { ...summary(row), plan } : null;
+}
+async function userName(db, employeeNo) {
+  const row = await db.prepare('SELECT name FROM users WHERE employee_no = ? LIMIT 1').bind(employeeNo).first();
+  return String(row?.name || '').trim() || employeeNo;
+}
+const parseId = value => /^\d{1,12}$/.test(String(value || '')) ? Number(value) : null;
+const validRequestId = value => typeof value === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(value);
+
+function writeGuard(request) {
+  const origin = request.headers.get('Origin');
+  if (origin && origin !== new URL(request.url).origin) return fail('같은 업무일지 화면에서 저장해 주세요.', 403);
+  if (request.headers.get('X-ShiftLog-Client') !== 'desktop' || /Android|iPhone|iPad|iPod|Mobile/i.test(request.headers.get('User-Agent') || '')) {
+    return fail('기동/정지 계획은 PC 화면에서 저장할 수 있습니다.', 403);
+  }
+  return null;
+}
+async function readBody(request) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type') || '')) return { error: fail('JSON 형식으로 보내 주세요.', 415) };
+  if (Number(request.headers.get('Content-Length') || 0) > MAX_BODY_BYTES) return { error: fail('저장 내용이 너무 큽니다.', 413) };
+  const raw = await request.text();
+  if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return { error: fail('저장 내용이 너무 큽니다.', 413) };
+  try { return { body: JSON.parse(raw) }; } catch { return { error: fail('저장 요청 형식이 올바르지 않습니다.', 400) }; }
+}
+function planJson(plan) {
+  const text = JSON.stringify(plan);
+  return new TextEncoder().encode(text).length > MAX_PLAN_BYTES ? null : text;
+}
+const findLive = (db, id) => db.prepare(`SELECT * FROM ${TABLE} WHERE id = ? AND deleted_at IS NULL LIMIT 1`).bind(id).first();
+
+async function handleGet(context) {
+  const db = context.env.DB;
+  await ensureTable(db);
+  const params = new URL(context.request.url).searchParams;
+  if (params.has('id')) {
+    const id = parseId(params.get('id'));
+    if (!id) return fail('계획 번호를 확인해 주세요.', 400);
+    const row = await findLive(db, id);
+    if (!row) return fail('계획을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+    const item = detail(row);
+    if (!item) return fail('저장된 계획 형식을 읽지 못했습니다.', 500);
+    return json({ ok: true, item });
+  }
+  const kind = params.get('kind') || 'startup';
+  if (!KINDS.includes(kind)) return fail('계획 종류를 확인해 주세요.', 400);
+  const result = await db.prepare(`SELECT id, kind, title, unit, document_date, revision, created_by_id, created_by_name, created_at, updated_by_name, updated_at
+    FROM ${TABLE} WHERE kind = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 300`).bind(kind).all();
+  return json({ ok: true, kind, items: (result?.results || []).map(summary) });
+}
+
+async function handlePost(context, user) {
+  const guard = writeGuard(context.request);
+  if (guard) return guard;
+  const { body, error } = await readBody(context.request);
+  if (error) return error;
+  if (!isObject(body) || Object.keys(body).some(key => !['kind', 'plan', 'requestId'].includes(key)) ||
+      !KINDS.includes(body.kind) || !validRequestId(body.requestId)) return fail('계획 종류와 저장 정보를 확인해 주세요.', 400);
+  const plan = normalizePlan(body.plan);
+  if (!plan) return fail('제목·호기와 입력값 형식을 확인해 주세요.', 400);
+  const text = planJson(plan);
+  if (!text) return fail('저장 내용이 너무 큽니다.', 413);
+  const db = context.env.DB;
+  await ensureTable(db);
+  const repeated = await db.prepare(`SELECT * FROM ${TABLE} WHERE create_request_id = ? LIMIT 1`).bind(body.requestId).first();
+  if (repeated) {
+    if (repeated.created_by_id !== user.employeeNo || repeated.plan_json !== text || repeated.kind !== body.kind) {
+      return fail('이미 다른 내용으로 처리된 저장 요청입니다.', 409, { code: 'REQUEST_CONFLICT' });
+    }
+    return json({ ok: true, item: detail(repeated), replayed: true });
+  }
+  const name = await userName(db, user.employeeNo);
+  const at = new Date().toISOString();
+  await db.prepare(`INSERT INTO ${TABLE}(kind, title, unit, document_date, plan_json, revision, create_request_id, last_request_id,
+      created_by_id, created_by_name, created_at, updated_by_id, updated_by_name, updated_at)
+    VALUES(?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(body.kind, plan.title, plan.unit, plan.documentDate, text, body.requestId, body.requestId,
+      user.employeeNo, name, at, user.employeeNo, name, at).run();
+  const saved = await db.prepare(`SELECT * FROM ${TABLE} WHERE create_request_id = ? LIMIT 1`).bind(body.requestId).first();
+  if (!saved) return fail('저장 완료를 확인하지 못했습니다.', 500);
+  return json({ ok: true, item: detail(saved), replayed: false }, 201);
+}
+
+async function handlePut(context, user) {
+  const guard = writeGuard(context.request);
+  if (guard) return guard;
+  const id = parseId(new URL(context.request.url).searchParams.get('id'));
+  if (!id) return fail('계획 번호를 확인해 주세요.', 400);
+  const { body, error } = await readBody(context.request);
+  if (error) return error;
+  if (!isObject(body) || Object.keys(body).some(key => !['plan', 'expectedRevision', 'requestId'].includes(key)) ||
+      !integerIn(body.expectedRevision, 1, 1e9) || !validRequestId(body.requestId)) return fail('저장 정보를 확인해 주세요.', 400);
+  const plan = normalizePlan(body.plan);
+  if (!plan) return fail('제목·호기와 입력값 형식을 확인해 주세요.', 400);
+  const text = planJson(plan);
+  if (!text) return fail('저장 내용이 너무 큽니다.', 413);
+  const db = context.env.DB;
+  await ensureTable(db);
+  const current = await findLive(db, id);
+  if (!current) return fail('계획을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+  if (current.last_request_id === body.requestId) {
+    if (current.plan_json !== text || current.updated_by_id !== user.employeeNo) {
+      return fail('이미 다른 내용으로 처리된 저장 요청입니다.', 409, { code: 'REQUEST_CONFLICT' });
+    }
+    return json({ ok: true, item: detail(current), replayed: true });
+  }
+  if (Number(current.revision) !== body.expectedRevision) {
+    return fail(`${current.updated_by_name}님이 먼저 저장한 내용이 있습니다. 최신 내용을 불러온 뒤 다시 입력해 주세요.`, 409,
+      { code: 'REVISION_CONFLICT', current: summary(current) });
+  }
+  const name = await userName(db, user.employeeNo);
+  const at = new Date().toISOString();
+  const result = await db.prepare(`UPDATE ${TABLE} SET title = ?, unit = ?, document_date = ?, plan_json = ?, revision = revision + 1,
+      last_request_id = ?, updated_by_id = ?, updated_by_name = ?, updated_at = ?
+    WHERE id = ? AND revision = ? AND deleted_at IS NULL`)
+    .bind(plan.title, plan.unit, plan.documentDate, text, body.requestId, user.employeeNo, name, at, id, body.expectedRevision).run();
+  if (Number(result?.meta?.changes) !== 1) {
+    const latest = await findLive(db, id);
+    return fail('다른 저장과 겹쳤습니다. 최신 내용을 불러온 뒤 다시 입력해 주세요.', 409,
+      { code: 'REVISION_CONFLICT', current: latest ? summary(latest) : null });
+  }
+  const saved = await findLive(db, id);
+  if (!saved || Number(saved.revision) !== body.expectedRevision + 1) return fail('저장 완료를 확인하지 못했습니다.', 500);
+  return json({ ok: true, item: detail(saved), replayed: false });
+}
+
+async function handleDelete(context, user) {
+  const guard = writeGuard(context.request);
+  if (guard) return guard;
+  const params = new URL(context.request.url).searchParams;
+  const id = parseId(params.get('id'));
+  const revision = Number(params.get('revision'));
+  if (!id || !integerIn(revision, 1, 1e9)) return fail('삭제할 계획을 확인해 주세요.', 400);
+  const db = context.env.DB;
+  await ensureTable(db);
+  const current = await findLive(db, id);
+  if (!current) return json({ ok: true, id, deleted: false });
+  if (current.created_by_id !== user.employeeNo && !user.isSuperAdmin) {
+    return fail(`작성자(${current.created_by_name})나 최고관리자만 삭제할 수 있습니다.`, 403);
+  }
+  if (Number(current.revision) !== revision) {
+    return fail('삭제 전에 다른 저장이 있었습니다. 최신 내용을 확인한 뒤 다시 삭제해 주세요.', 409,
+      { code: 'REVISION_CONFLICT', current: summary(current) });
+  }
+  const at = new Date().toISOString();
+  const result = await db.prepare(`UPDATE ${TABLE} SET deleted_at = ?, deleted_by_id = ? WHERE id = ? AND revision = ? AND deleted_at IS NULL`)
+    .bind(at, user.employeeNo, id, revision).run();
+  if (Number(result?.meta?.changes) !== 1) return fail('삭제 전에 다른 저장이 있었습니다. 다시 확인해 주세요.', 409, { code: 'REVISION_CONFLICT' });
+  return json({ ok: true, id, deleted: true });
+}
+
+async function route(context) {
+  const auth = await authenticateEmployeeRequest(context);
+  if (auth.error) return auth.error;
+  const method = context.request.method;
+  if (method === 'GET') return handleGet(context);
+  if (method === 'POST') return handlePost(context, auth.user);
+  if (method === 'PUT') return handlePut(context, auth.user);
+  if (method === 'DELETE') return handleDelete(context, auth.user);
+  return fail('지원하지 않는 요청 방식입니다.', 405);
+}
+
+export async function onRequest(context) {
+  if (!context.env?.DB) return fail('D1 바인딩 DB가 등록되지 않았습니다.', 503);
+  try {
+    return await route(context);
+  } catch (error) {
+    console.error('startup plans failed:', error instanceof Error ? error.message : 'unknown error');
+    return fail('기동/정지 계획을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.', 500);
+  }
+}
