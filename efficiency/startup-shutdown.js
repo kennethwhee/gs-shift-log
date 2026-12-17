@@ -168,6 +168,239 @@
   }
   const plotBottom = () => isPhone() ? 360 : 440;
 
+  /* ---------------- 출력 공통(기동·정지): 보고서 틀, 인쇄, 미리보기, PDF 저장 ---------------- */
+  const kstText = iso => { const time = Date.parse(iso); return Number.isFinite(time) ? new Date(time + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''; };
+  const dayOfWeek = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? '일월화수목금토'[new Date(date + 'T00:00:00Z').getUTCDay()] : '';
+  const shortDate = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} (${dayOfWeek(date)})` : '';
+  function reportFoot(current) {
+    const who = current ? `작성 ${escape(current.updatedByName || current.createdByName || '')} · 최종 수정 ${escape(kstText(current.updatedAt))}` : '저장 전 계획';
+    return `<footer class="ssp-report-foot"><span>${who}</span><span>GS Shift Log · 출력 ${escape(kstText(new Date().toISOString()))}</span></footer>`;
+  }
+  function reportDoc(title, orientation, body) {
+    const css = document.querySelector('link[href*="/efficiency/startup-shutdown.css"]')?.href || '/efficiency/startup-shutdown.css';
+    const margin = orientation === 'portrait' ? '10mm' : '8mm';
+    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(title)}</title>
+        <link rel="stylesheet" href="${escape(css)}">
+        <style>@page { size: A4 ${orientation}; margin: ${margin}; } html, body { margin: 0; background: #fff; }
+          * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
+        <body>${body}</body></html>`;
+  }
+  /* 커브 보고서 아래칸: 개요(줄마다 번호) | 참고 사항(빈 줄로 나눈 노란 상자). 둘 다 비면 없음 */
+  function reportBottom(plan) {
+    const notes = String(plan.notes || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
+    const overview = String(plan.overview || '').split('\n').map(line => line.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
+    if (!notes.length && !overview.length) return '';
+    return `<section class="ssp-report-bottom${notes.length && overview.length ? '' : ' is-single'}">
+          ${overview.length ? `<div class="ssp-report-box"><h2>※ 개요</h2><ol>${overview.map(line => `<li>${escape(line)}</li>`).join('')}</ol></div>` : ''}
+          ${notes.length ? `<div class="ssp-report-box"><h2>※ 참고 사항</h2><div class="ssp-report-notes" style="grid-template-columns: repeat(${Math.min(notes.length, 3)}, minmax(0, 1fr))">${notes.map(text => `<div class="ssp-report-note">${escape(text).replace(/\n/g, '<br>')}</div>`).join('')}</div></div>` : ''}
+        </section>`;
+  }
+  /* 커브(가로)는 A4 한 장: 참고 사항이 길거나 PC 글꼴이 커서 넘치면 전체를 조금 줄인다(최소 80%, 그보다 길면 다음 장으로). */
+  const ONE_PAGE_H = 730; // A4 가로 210mm − 위아래 여백 8mm = 194mm ≈ 733px
+  function fitOnePage(doc) {
+    const report = doc?.querySelector('.ssp-report:not(.ssp-report-portrait)');
+    if (!report) return;
+    report.style.zoom = '';
+    const height = report.getBoundingClientRect().height;
+    if (height > ONE_PAGE_H) report.style.zoom = String(Math.max(0.8, Math.floor(ONE_PAGE_H / height * 1000) / 1000));
+  }
+  function printDoc(html) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    frame.onload = () => {
+      const win = frame.contentWindow;
+      try { fitOnePage(frame.contentDocument); } catch (_) { /* 못 재면 그대로 */ }
+      const done = () => root.setTimeout(() => frame.remove(), 1000);
+      win.addEventListener('afterprint', done, { once: true });
+      root.setTimeout(() => { win.focus(); win.print(); }, 300); // 스타일이 적용될 시간을 준다
+    };
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+  }
+  /* 출력 미리보기: 인쇄하지 않고 A4 모양을 화면 위에 띄운다(가로 한 장 / 세로 — 길면 아래로 이어짐). [인쇄] [PDF 저장] [닫기] */
+  function previewDoc(html, { portrait = false, filename = '출력.pdf', returnFocus = null, onError = null } = {}) {
+    document.getElementById('sspPreview')?.remove();
+    const PAGE_W = portrait ? 794 : 1123, PAGE_H = portrait ? 1123 : 794; // A4(96dpi)
+    const layer = document.createElement('div');
+    layer.id = 'sspPreview'; layer.className = 'ssp-preview';
+    layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-label', '출력 미리보기');
+    layer.innerHTML = `<div class="ssp-preview-bar"><strong>출력 미리보기</strong><span>${portrait ? 'A4 세로 · 길면 여러 장' : 'A4 가로 한 장'} · 인쇄·PDF와 같은 모양</span>
+          <button type="button" class="ssp-primary" data-preview-print>인쇄</button><button type="button" data-preview-pdf>PDF 저장</button><button type="button" data-preview-close>닫기</button></div>
+        <div class="ssp-preview-stage"><div class="ssp-preview-paper"><iframe title="출력 미리보기" tabindex="-1"></iframe></div></div>`;
+    const frame = layer.querySelector('iframe'), paper = layer.querySelector('.ssp-preview-paper'), stage = layer.querySelector('.ssp-preview-stage');
+    frame.style.width = `${PAGE_W}px`; frame.style.height = `${PAGE_H}px`;
+    let contentH = PAGE_H;
+    // 미리보기에서는 용지 여백도 화면에 그린다.
+    frame.srcdoc = html.replace('</style>', ` body { padding: ${portrait ? '38px' : '30px'}; box-sizing: border-box; }</style>`);
+    const fit = () => {
+      const scale = Math.min(1, (stage.clientWidth - 32) / PAGE_W, (stage.clientHeight - 32) / PAGE_H);
+      frame.style.transform = `scale(${scale})`;
+      paper.style.width = `${Math.round(PAGE_W * scale)}px`; paper.style.height = `${Math.round(contentH * scale)}px`;
+    };
+    frame.addEventListener('load', () => {
+      try {
+        fitOnePage(frame.contentDocument);
+        contentH = Math.max(PAGE_H, frame.contentDocument.documentElement.scrollHeight); frame.style.height = `${contentH}px`;
+      } catch (_) { /* 높이를 못 재면 한 장 크기 */ }
+      fit();
+    });
+    const close = () => { root.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey, true); layer.remove(); returnFocus?.focus(); };
+    const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    layer.addEventListener('click', event => {
+      if (event.target === layer || event.target.closest('[data-preview-close]')) close();
+      else if (event.target.closest('[data-preview-print]')) printDoc(html);
+      else if (event.target.closest('[data-preview-pdf]')) void savePdf(html, { portrait, filename, button: event.target.closest('[data-preview-pdf]'), onError });
+    });
+    root.addEventListener('resize', fit); document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(layer); fit();
+    layer.querySelector('[data-preview-close]').focus();
+  }
+
+  /* PDF 저장(SSP_PDF_V1): 인쇄와 같은 보고서를 보이지 않는 칸에 그린 뒤 그림(JPEG)으로 바꿔 A4 PDF 파일로 바로 내려받는다.
+     인쇄 창을 거치지 않는다. 그림 도구(html2canvas 1.4.1)·PDF 도구(jsPDF 4.2.1)는 처음 누를 때만 이 사이트에서 불러온다(MIT). */
+  const PDF_TOOLS = { canvas: '/efficiency/vendor/html2canvas.min.js', pdf: '/efficiency/vendor/jspdf.umd.min.js' };
+  const PDF_PAGE = { landscape: { w: 297, h: 210, margin: 8 }, portrait: { w: 210, h: 297, margin: 10 } }; // mm, 인쇄(@page)와 같은 여백
+  const PX_MM = 25.4 / 96, PDF_SCALE = 3; // 화면 1px = 0.2646mm, 3배로 그려 작은 글씨도 선명하게
+  const toolLoads = new Map();
+  let pdfBusy = false;
+  function loadTool(src, doc = document) {
+    if (doc === document && toolLoads.has(src)) return toolLoads.get(src);
+    const promise = new Promise((resolve, reject) => {
+      const script = doc.createElement('script');
+      script.src = src;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("PDF 도구를 불러오지 못했습니다. 잠시 뒤 다시 누르거나 [인쇄]에서 'PDF로 저장'을 골라 주세요."));
+      doc.head.appendChild(script);
+    });
+    if (doc === document) { toolLoads.set(src, promise); promise.catch(() => toolLoads.delete(src)); }
+    return promise;
+  }
+  /* 파일 이름: 계획 제목 그대로(Windows에서 못 쓰는 글자만 뺌) */
+  function pdfName(name) {
+    const clean = String(name || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120).trim();
+    return `${clean || '출력'}.pdf`;
+  }
+  /* 그래프(SVG)는 색·글씨를 화면 CSS로 정하므로, 그림으로 바꾸기 전에 계산된 값을 직접 적고 고해상도 그림으로 바꿔 끼운다. */
+  const SVG_PROPS = ['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-opacity', 'stroke-linejoin', 'stroke-linecap',
+    'opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'paint-order', 'visibility'];
+  async function flattenSvgs(scope, scale) {
+    const doc = scope.ownerDocument, win = doc.defaultView;
+    for (const svg of [...scope.querySelectorAll('svg')]) {
+      const box = svg.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const copy = svg.cloneNode(true);
+      const from = [svg, ...svg.querySelectorAll('*')], to = [copy, ...copy.querySelectorAll('*')];
+      from.forEach((element, index) => {
+        const style = win.getComputedStyle(element);
+        to[index].setAttribute('style', SVG_PROPS.map(name => `${name}:${style.getPropertyValue(name)}`).join(';'));
+      });
+      copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      copy.setAttribute('width', String(Math.round(box.width * scale)));
+      copy.setAttribute('height', String(Math.round(box.height * scale)));
+      const image = new win.Image();
+      await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = () => reject(new Error('그래프를 그림으로 바꾸지 못했습니다.')); image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new win.XMLSerializer().serializeToString(copy)); });
+      const canvas = doc.createElement('canvas');
+      canvas.width = Math.round(box.width * scale); canvas.height = Math.round(box.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const flat = doc.createElement('img');
+      flat.alt = svg.getAttribute('aria-label') || '';
+      flat.style.cssText = `display:block;width:${box.width}px;height:${box.height}px;`;
+      await new Promise(resolve => { flat.onload = resolve; flat.onerror = resolve; flat.src = canvas.toDataURL('image/png'); });
+      svg.replaceWith(flat);
+    }
+  }
+  /* 쪽 나누기: 표의 줄·큰 덩어리·나란한 메모 상자 줄이 끝나는 곳에서만 끊는다(제목만 남기지 않음).
+     표 중간에서 넘어가면 다음 쪽 맨 위에 표 머리글을 다시 그린다(인쇄와 같게). */
+  function pdfPages(report, pageH) {
+    const base = report.getBoundingClientRect().top, total = report.getBoundingClientRect().height;
+    const bottom = element => element.getBoundingClientRect().bottom - base;
+    const points = new Set([total]);
+    report.querySelectorAll('tbody tr, tfoot tr').forEach(row => points.add(bottom(row)));
+    [...report.children].forEach(element => { if (!element.matches('.ssp-report-title')) points.add(bottom(element)); });
+    report.querySelectorAll(':scope > .ssp-report-memos').forEach(grid => {
+      const rows = new Map();
+      [...grid.children].forEach(box => { const top = Math.round(box.getBoundingClientRect().top); rows.set(top, Math.max(rows.get(top) || 0, bottom(box))); });
+      rows.forEach(value => points.add(value));
+    });
+    const sorted = [...points].filter(value => value > 0).sort((a, b) => a - b);
+    const tables = [...report.querySelectorAll('table')].filter(table => table.tHead).map(table => {
+      const head = table.tHead.getBoundingClientRect();
+      return { headTop: head.top - base, headBottom: head.bottom - base, bottom: bottom(table) };
+    });
+    const pages = [];
+    let top = 0, head = null;
+    while (top < total - 0.5 && pages.length < 60) {
+      const room = pageH - (head ? head[1] - head[0] : 0);
+      if (top + room >= total - 0.5) { pages.push({ top, bottom: total, head }); break; }
+      const fits = sorted.filter(value => value > top + 8 && value <= top + room);
+      const end = fits.length ? fits[fits.length - 1] : top + room;
+      pages.push({ top, bottom: end, head });
+      const table = tables.find(item => end > item.headBottom + 0.5 && end < item.bottom - 0.5);
+      head = table ? [table.headTop, table.headBottom] : null;
+      top = end;
+    }
+    return pages;
+  }
+  async function savePdf(html, { portrait = false, filename = '출력.pdf', button = null, onError = null } = {}) {
+    if (pdfBusy) return;
+    pdfBusy = true;
+    const label = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = 'PDF 만드는 중…'; }
+    const page = portrait ? PDF_PAGE.portrait : PDF_PAGE.landscape, orientation = portrait ? 'portrait' : 'landscape';
+    const boxW = (page.w - page.margin * 2) / PX_MM, boxH = (page.h - page.margin * 2) / PX_MM; // 내용이 들어갈 칸(px)
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true'); frame.tabIndex = -1;
+    frame.style.cssText = `position:fixed;left:-${Math.ceil(boxW) + 400}px;top:0;width:${Math.ceil(boxW) + 40}px;height:${Math.ceil(boxH)}px;border:0;opacity:0;pointer-events:none;`;
+    try {
+      await loadTool(PDF_TOOLS.pdf);
+      const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+      frame.srcdoc = html;
+      document.body.appendChild(frame);
+      await loaded;
+      const doc = frame.contentDocument, win = frame.contentWindow;
+      if (doc.fonts?.ready) await doc.fonts.ready;
+      const report = doc.querySelector('.ssp-report');
+      if (!report) throw new Error('출력할 내용이 없습니다.');
+      await flattenSvgs(report, PDF_SCALE);
+      frame.style.height = `${Math.ceil(doc.documentElement.scrollHeight) + 20}px`;
+      await loadTool(PDF_TOOLS.canvas, doc);
+      const rect = report.getBoundingClientRect();
+      // 커브(가로)는 한 장: 넘치면 인쇄처럼 줄인다(최소 80%, 그보다 길면 다음 장으로). 세로 표는 여러 장.
+      const fit = portrait ? 1 : Math.min(1, Math.max(0.8, boxH / rect.height));
+      const canvas = await win.html2canvas(report, { scale: PDF_SCALE, backgroundColor: '#ffffff', logging: false, useCORS: true,
+        windowWidth: doc.documentElement.scrollWidth, windowHeight: doc.documentElement.scrollHeight });
+      const pages = pdfPages(report, boxH / fit);
+      const pdf = new root.jspdf.jsPDF({ orientation, unit: 'mm', format: 'a4', compress: true });
+      pdf.setProperties({ title: doc.title || filename.replace(/\.pdf$/, ''), creator: 'GS Shift Log' });
+      const S = canvas.width / rect.width; // 실제 배율
+      pages.forEach((part, index) => {
+        const headH = part.head ? part.head[1] - part.head[0] : 0, bodyH = part.bottom - part.top;
+        const sheet = document.createElement('canvas');
+        sheet.width = canvas.width; sheet.height = Math.max(1, Math.round((headH + bodyH) * S));
+        const ctx = sheet.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, sheet.width, sheet.height);
+        if (part.head) ctx.drawImage(canvas, 0, Math.round(part.head[0] * S), canvas.width, Math.round(headH * S), 0, 0, canvas.width, Math.round(headH * S));
+        const sy = Math.round(part.top * S), sh = Math.min(canvas.height - sy, Math.round(bodyH * S));
+        if (sh > 0) ctx.drawImage(canvas, 0, sy, canvas.width, sh, 0, Math.round(headH * S), canvas.width, sh);
+        if (index) pdf.addPage('a4', orientation);
+        const wMm = rect.width * PX_MM * fit, hMm = (headH + bodyH) * PX_MM * fit;
+        pdf.addImage(sheet.toDataURL('image/jpeg', 0.92), 'JPEG', (page.w - wMm) / 2, page.margin, wMm, hMm);
+        if (pages.length > 1) { pdf.setFontSize(8); pdf.setTextColor(123, 135, 153); pdf.text(`${index + 1} / ${pages.length}`, page.w - page.margin, page.h - 4, { align: 'right' }); }
+      });
+      pdf.save(filename);
+    } catch (error) {
+      const message = error?.message || 'PDF를 만들지 못했습니다.';
+      if (onError) onError(message); else root.alert(message);
+    } finally {
+      frame.remove();
+      if (button) { button.disabled = false; button.textContent = label; }
+      pdfBusy = false;
+    }
+  }
+
   let controller = null;
   root.GSStartupShutdown = {
     selectView: view => controller?.selectView(view),
@@ -228,7 +461,8 @@
               <label class="ssp-check ssp-rate-toggle" title="끄면 승온율을 넘는 칸과 그래프 점을 빨간색으로 표시하지 않습니다. PC는 계획과 함께 저장되고 인쇄에도 적용됩니다. 휴대폰은 그 휴대폰에만 적용됩니다."><input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시</label>
               <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
               <button type="button" data-ssp-preview title="인쇄하지 않고 A4 출력 모양(노란 참고 사항 상자·개요 포함)을 화면에서 봅니다">출력 미리보기</button>
-              <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
+              <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄합니다">인쇄</button>
+              <button type="button" data-ssp-pdf title="A4 가로 한 장 PDF 파일로 바로 저장합니다(인쇄 창 없이)">PDF 저장</button></div>
           </div>
           ${colTools('ssp')}
           <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
@@ -242,7 +476,7 @@
           </div>
         </section>
         <section data-ssp-subpane="sand" hidden>
-          <div class="ssp-sand-print"><button type="button" data-ssp-sand-preview title="인쇄하지 않고 A4 세로 출력 모양을 화면에서 봅니다">출력 미리보기</button><button type="button" class="ssp-primary" data-ssp-sand-print title="유동사 입고 계획을 A4 세로로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
+          <div class="ssp-sand-print"><button type="button" data-ssp-sand-preview title="인쇄하지 않고 A4 세로 출력 모양을 화면에서 봅니다">출력 미리보기</button><button type="button" class="ssp-primary" data-ssp-sand-print title="유동사 입고 계획을 A4 세로로 인쇄합니다">인쇄</button><button type="button" data-ssp-sand-pdf title="유동사 입고 계획을 A4 세로 PDF 파일로 바로 저장합니다(인쇄 창 없이)">PDF 저장</button></div>
           <div class="ssp-sand-layout">
             <div class="ssp-sand-main">
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span></h4>
@@ -765,51 +999,31 @@
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
       $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, plotBottom());
     }
-    /* ---------------- 출력(인쇄·PDF·미리보기): 보고용으로 정리한 A4 ----------------
+    /* ---------------- 출력(인쇄·PDF 저장·미리보기): 보고용으로 정리한 A4 ----------------
        기동 커브: A4 가로 한 장 — 제목·주요 시점 표, 범례, 그래프, 개요·참고 사항, 작성/출력 정보.
-       유동사 입고 계획: A4 세로(길면 여러 장) — 요약, 재고 Balance 표, 물량 계산, 메모. */
-    const kstText = iso => { const time = Date.parse(iso); return Number.isFinite(time) ? new Date(time + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''; };
-    const dayOfWeek = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? '일월화수목금토'[new Date(date + 'T00:00:00Z').getUTCDay()] : '';
-    const shortDate = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} (${dayOfWeek(date)})` : '';
+       유동사 입고 계획: A4 세로(길면 여러 장) — 요약, 재고 Balance 표, 물량 계산, 메모.
+       보고서 틀·인쇄·미리보기·PDF 저장 도구는 정지 탭과 함께 쓰도록 맨 위(모듈)에 있다. */
     const REPORT_MARKS = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']];
     function markTime(plan, hour) {
       const c = M.columnClocks(plan).find(item => item.hour === hour) || M.clock(plan.baseTime, hour);
       return [c.day, c.time].filter(Boolean).join(' ');
     }
-    function reportFoot() {
-      const who = state.current ? `작성 ${escape(state.current.updatedByName || state.current.createdByName || '')} · 최종 수정 ${escape(kstText(state.current.updatedAt))}` : '저장 전 계획';
-      return `<footer class="ssp-report-foot"><span>${who}</span><span>GS Shift Log · 출력 ${escape(kstText(new Date().toISOString()))}</span></footer>`;
-    }
-    function reportDoc(title, orientation, body) {
-      const css = document.querySelector('link[href*="/efficiency/startup-shutdown.css"]')?.href || '/efficiency/startup-shutdown.css';
-      const margin = orientation === 'portrait' ? '10mm' : '8mm';
-      return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(title)}</title>
-        <link rel="stylesheet" href="${escape(css)}">
-        <style>@page { size: A4 ${orientation}; margin: ${margin}; } html, body { margin: 0; background: #fff; }
-          * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
-        <body>${body}</body></html>`;
-    }
     function printHtml() {
       const plan = state.plan, title = plan.title.trim() || '기동 커브';
-      const notes = String(plan.notes || '').split(/\n\s*\n/).map(text => text.trim()).filter(Boolean);
-      const overview = String(plan.overview || '').split('\n').map(line => line.replace(/^\s*\d+[.)]\s*/, '').trim()).filter(Boolean);
       const sub = [unitLabel(plan.unit), plan.documentDate && `작성일 ${plan.documentDate}`, plan.baseTime && `0시 기준 ${plan.baseTime.replace('T', ' ')}`].filter(Boolean).join(' · ');
       const marks = REPORT_MARKS.filter(([key]) => finite(plan[key]));
       const markTable = marks.length ? `<table class="ssp-report-marks"><tr>${marks.map(([, name, kind]) => `<th class="is-${kind}"><i></i>${name}</th>`).join('')}</tr>
           <tr>${marks.map(([key]) => `<td><b>${escape(String(plan[key]))}hr</b> ${escape(markTime(plan, plan[key]))}</td>`).join('')}</tr></table>` : '';
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:9px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
       const rule = `승온 기준 ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h`;
-      const bottom = notes.length || overview.length;
+      const bottom = reportBottom(plan);
       const svg = chartMarkup(1060, bottom ? 296 : 370, true); // A4 가로 한 장에 들어가게
       const body = `<div class="ssp ssp-report">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
         <div class="ssp-report-legend">${legend}<span class="ssp-report-rule">${rule}</span></div>
         <figure class="ssp-chart ssp-report-chart">${svg}</figure>
-        ${bottom ? `<section class="ssp-report-bottom${notes.length && overview.length ? '' : ' is-single'}">
-          ${overview.length ? `<div class="ssp-report-box"><h2>※ 개요</h2><ol>${overview.map(line => `<li>${escape(line)}</li>`).join('')}</ol></div>` : ''}
-          ${notes.length ? `<div class="ssp-report-box"><h2>※ 참고 사항</h2><div class="ssp-report-notes" style="grid-template-columns: repeat(${Math.min(notes.length, 3)}, minmax(0, 1fr))">${notes.map(text => `<div class="ssp-report-note">${escape(text).replace(/\n/g, '<br>')}</div>`).join('')}</div></div>` : ''}
-        </section>` : ''}
-        ${reportFoot()}
+        ${bottom}
+        ${reportFoot(state.current)}
       </div>`;
       return reportDoc(title, 'landscape', body);
     }
@@ -844,73 +1058,21 @@
           <tbody>${reuseRows.map(row => `<tr><td>${escape(row.label || '')}</td><td class="n">${num(row.count, 2)}</td><td class="n">${num(row.unitTon, 3)}</td><td class="n b">${num(row.ton)}</td></tr>`).join('')}</tbody>
           <tfoot><tr><th colspan="3">합계</th><td class="n b">${num(reuse.total)}</td></tr></tfoot></table>` : ''}
         ${memos.length ? `<h2 class="ssp-report-title">메모</h2><div class="ssp-report-memos">${memos.map(([label, text]) => `<div class="ssp-report-box"><h3>${escape(label)}</h3><p>${escape(String(text).trim()).replace(/\n/g, '<br>')}</p></div>`).join('')}</div>` : ''}
-        ${reportFoot()}
+        ${reportFoot(state.current)}
       </div>`;
       return reportDoc(`#${unitNo(plan.unit)}호기 유동사 입고 계획`, 'portrait', body);
     }
-    /* 기동 커브는 A4 가로 한 장: 참고 사항이 길거나 PC 글꼴이 커서 넘치면 전체를 조금 줄인다(최소 80%, 그보다 길면 다음 장으로). */
-    const ONE_PAGE_H = 730; // A4 가로 210mm − 위아래 여백 8mm = 194mm ≈ 733px
-    function fitOnePage(doc) {
-      const report = doc?.querySelector('.ssp-report:not(.ssp-report-portrait)');
-      if (!report) return;
-      report.style.zoom = '';
-      const height = report.getBoundingClientRect().height;
-      if (height > ONE_PAGE_H) report.style.zoom = String(Math.max(0.8, Math.floor(ONE_PAGE_H / height * 1000) / 1000));
-    }
-    function printDoc(html) {
-      const frame = document.createElement('iframe');
-      frame.setAttribute('aria-hidden', 'true');
-      frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-      frame.onload = () => {
-        const win = frame.contentWindow;
-        try { fitOnePage(frame.contentDocument); } catch (_) { /* 못 재면 그대로 */ }
-        const done = () => root.setTimeout(() => frame.remove(), 1000);
-        win.addEventListener('afterprint', done, { once: true });
-        root.setTimeout(() => { win.focus(); win.print(); }, 300); // 스타일이 적용될 시간을 준다
-      };
-      frame.srcdoc = html;
-      document.body.appendChild(frame);
-    }
     function printChart() { printDoc(printHtml()); }
+    const curvePdfName = () => pdfName(state.plan.title.trim() || '기동 커브');
+    const sandPdfName = () => pdfName(`${state.plan.title.trim() ? state.plan.title.trim() + ' - ' : `#${unitNo(state.plan.unit)}호기 `}유동사 입고 계획`);
+    const pdfError = message => setMessage(message, 'error');
 
     /* 출력 미리보기: 인쇄하지 않고 A4 모양을 화면 위에 띄운다(기동 커브 가로 한 장, 유동사 입고 계획 세로 — 길면 아래로 이어짐). */
     function openPreview(kind = 'curve') {
-      document.getElementById('sspPreview')?.remove();
       const portrait = kind === 'sand';
-      const PAGE_W = portrait ? 794 : 1123, PAGE_H = portrait ? 1123 : 794; // A4(96dpi)
       const html = portrait ? sandPrintHtml() : printHtml();
-      const layer = document.createElement('div');
-      layer.id = 'sspPreview'; layer.className = 'ssp-preview';
-      layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-label', '출력 미리보기');
-      layer.innerHTML = `<div class="ssp-preview-bar"><strong>출력 미리보기</strong><span>${portrait ? 'A4 세로 · 길면 여러 장 · 인쇄 / PDF와 같은 모양' : 'A4 가로 한 장 · 인쇄 / PDF와 같은 모양'}</span>
-          <button type="button" class="ssp-primary" data-preview-print>인쇄 / PDF</button><button type="button" data-preview-close>닫기</button></div>
-        <div class="ssp-preview-stage"><div class="ssp-preview-paper"><iframe title="출력 미리보기" tabindex="-1"></iframe></div></div>`;
-      const frame = layer.querySelector('iframe'), paper = layer.querySelector('.ssp-preview-paper'), stage = layer.querySelector('.ssp-preview-stage');
-      frame.style.width = `${PAGE_W}px`; frame.style.height = `${PAGE_H}px`;
-      let contentH = PAGE_H;
-      // 미리보기에서는 용지 여백도 화면에 그린다.
-      frame.srcdoc = html.replace('</style>', ` body { padding: ${portrait ? '38px' : '30px'}; box-sizing: border-box; }</style>`);
-      const fit = () => {
-        const scale = Math.min(1, (stage.clientWidth - 32) / PAGE_W, (stage.clientHeight - 32) / PAGE_H);
-        frame.style.transform = `scale(${scale})`;
-        paper.style.width = `${Math.round(PAGE_W * scale)}px`; paper.style.height = `${Math.round(contentH * scale)}px`;
-      };
-      frame.addEventListener('load', () => {
-        try {
-          fitOnePage(frame.contentDocument);
-          contentH = Math.max(PAGE_H, frame.contentDocument.documentElement.scrollHeight); frame.style.height = `${contentH}px`;
-        } catch (_) { /* 높이를 못 재면 한 장 크기 */ }
-        fit();
-      });
-      const close = () => { root.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey, true); layer.remove(); panel.querySelector(portrait ? '[data-ssp-sand-preview]' : '[data-ssp-preview]')?.focus(); };
-      const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
-      layer.addEventListener('click', event => {
-        if (event.target === layer || event.target.closest('[data-preview-close]')) close();
-        else if (event.target.closest('[data-preview-print]')) printDoc(html);
-      });
-      root.addEventListener('resize', fit); document.addEventListener('keydown', onKey, true);
-      document.body.appendChild(layer); fit();
-      layer.querySelector('[data-preview-close]').focus();
+      previewDoc(html, { portrait, filename: portrait ? sandPdfName() : curvePdfName(), onError: pdfError,
+        returnFocus: panel.querySelector(portrait ? '[data-ssp-sand-preview]' : '[data-ssp-preview]') });
     }
 
     /* ---------------- 표 칸 지우기·더하기 ---------------- */
@@ -1183,10 +1345,14 @@
         renderGrid(); renderChart(); setMessage(`온도 빈칸 ${filled}개를 승온율로 채웠습니다. 저장 전에 확인해 주세요.`, 'dirty');
       } else if (button.hasAttribute('data-ssp-print')) {
         printChart();
+      } else if (button.hasAttribute('data-ssp-pdf')) {
+        void savePdf(printHtml(), { filename: curvePdfName(), button, onError: pdfError });
       } else if (button.hasAttribute('data-ssp-preview')) {
         openPreview('curve');
       } else if (button.hasAttribute('data-ssp-sand-print')) {
         printDoc(sandPrintHtml());
+      } else if (button.hasAttribute('data-ssp-sand-pdf')) {
+        void savePdf(sandPrintHtml(), { portrait: true, filename: sandPdfName(), button, onError: pdfError });
       } else if (button.hasAttribute('data-ssp-sand-preview')) {
         openPreview('sand');
       } else if (button.hasAttribute('data-ssp-sand-add')) {
@@ -1248,6 +1414,7 @@
     });
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId, planPicker, planOption,
+      reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.

@@ -24,7 +24,7 @@
 
   function build(shared, pane) {
     const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom, colTools, hourHead, colCount,
-      clockCells, syncClockCells, readClockCell, clockError } = shared;
+      clockCells, syncClockCells, readClockCell, clockError, reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, shortDate } = shared;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -54,7 +54,10 @@
         <figure class="ssp-chart" data-ssd-chart></figure>
         <div class="ssp-grid-tools">
           <p class="ssp-hint">0시는 보통 Boiler 정지 시각입니다. 엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 2시간 간격처럼 띄엄띄엄 적어도 그래프 선은 이어집니다.</p>
-          <div><label class="ssp-check"><input type="checkbox" data-ssd-labels checked>그래프 값 표시</label></div>
+          <div><label class="ssp-check"><input type="checkbox" data-ssd-labels checked>그래프 값 표시</label>
+            <button type="button" data-ssd-preview title="인쇄하지 않고 A4 출력 모양(개요·참고 사항 포함)을 화면에서 봅니다">출력 미리보기</button>
+            <button type="button" class="ssp-primary" data-ssd-print title="정지 커브를 A4 가로 한 장으로 인쇄합니다">인쇄</button>
+            <button type="button" data-ssd-pdf title="정지 커브를 A4 가로 한 장 PDF 파일로 바로 저장합니다(인쇄 창 없이)">PDF 저장</button></div>
         </div>
         ${colTools('ssd')}
         <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssd-grid></table></div>
@@ -67,6 +70,7 @@
         </div>
       </section>
       <section data-ssd-subpane="bedash" hidden>
+        <div class="ssp-sand-print"><button type="button" data-ssd-ash-preview title="인쇄하지 않고 A4 세로 출력 모양을 화면에서 봅니다">출력 미리보기</button><button type="button" class="ssp-primary" data-ssd-ash-print title="Bed Ash 배출 기록을 A4 세로로 인쇄합니다">인쇄</button><button type="button" data-ssd-ash-pdf title="Bed Ash 배출 기록을 A4 세로 PDF 파일로 바로 저장합니다(인쇄 창 없이)">PDF 저장</button></div>
         <div class="ssp-sand-layout">
           <div class="ssp-sand-main">
             <div class="ssp-section-heading"><h4>Bed Ash 배출 기록 <span data-ssd-unit-label></span></h4></div>
@@ -302,10 +306,10 @@
     }
 
     /* ---------------- 정지 커브 그래프 ---------------- */
-    function renderChart() {
+    /* forPrint: 출력(인쇄·PDF·미리보기)용 — 제목·범례는 보고서 틀이 그리고, 같은 값이 이어지면 숫자를 한 번만 쓴다. */
+    function chartMarkup(width, bottom, forPrint = false) {
       const plan = state.plan, list = M.hours(plan), axes = M.shutdownAxes(plan), showLabels = $('labels').checked;
-      const measured = Math.floor(($('chart').clientWidth || 0) - 24);
-      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = plotBottom(); // 휴대폰은 낮게
+      const W = width, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = bottom;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
@@ -345,11 +349,11 @@
         const points = list.map((hour, index) => [hour, index, plan.series[item.key][String(hour)]]).filter(([, , value]) => finite(value))
           .map(([hour, index, value]) => [x(index), y(value), value, hour]);
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
-        const dots = points.map(([px, py, value, hour]) => `<g>${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
-          ${showLabels && value !== 0 ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
+        const dots = points.map(([px, py, value, hour], pointIndex) => `<g>${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
+          ${showLabels && value !== 0 && (!forPrint || pointIndex === 0 || value !== points[pointIndex - 1][2]) ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
         return `<g class="ssd-series-${item.key}">${path}${dots}</g>`;
       }).join('');
-      const levels = [];
+      const levels = [], rowGap = forPrint ? 23 : 26; // 출력은 작업 상자 줄 간격을 조금 좁게(A4 한 장)
       const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
       const fit = text => { if (textWidth(text) <= 230) return text; let short = text; while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1); return short + '…'; };
       const events = list.map((hour, index) => [hour, index, String(plan.events[String(hour)] || '').trim()]).filter(([, , text]) => text).map(([hour, index, text]) => {
@@ -358,7 +362,7 @@
         let level = levels.findIndex(right => right < cx - width / 2 - 4);
         if (level < 0) { level = levels.length; levels.push(0); }
         levels[level] = cx + width / 2;
-        const ty = Y1 + 62 + level * 26;
+        const ty = Y1 + 62 + level * rowGap;
         return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
           <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
           <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([clocks[index].day, clocks[index].time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
@@ -366,18 +370,83 @@
       // 그래프 화살표(직접 입력): 시작 hr ~ 끝 hr 사이 <--- 내용 --->
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
       const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow' });
-      const H = Y1 + 56 + levels.length * 26 + 10;
+      const H = Y1 + 56 + levels.length * rowGap + 10;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
-      $('chart').innerHTML = `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
-        <div class="ssp-legend">${legend}</div>
-        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 정지 커브">
+      const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 정지 커브">
           ${arrowMarkers('ssd-arrow')}
           <text x="4" y="14" class="ssp-axis-title-left" style="text-anchor:start">Temp(℃) / ton</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
           ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}
         </svg>`;
+      if (forPrint) return svg;
+      return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
+        <div class="ssp-legend">${legend}</div>
+        ${svg}`;
+    }
+    function renderChart() {
+      const measured = Math.floor(($('chart').clientWidth || 0) - 24);
+      $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, plotBottom()); // 휴대폰은 낮게
+    }
+
+    /* ---------------- 출력(인쇄·PDF 저장·미리보기): 기동과 같은 보고서 모양 ----------------
+       정지 커브: A4 가로 한 장 — 제목, 범례, 그래프, 개요·참고 사항, 작성/출력 정보.
+       Bed Ash 배출: A4 세로(길면 여러 장) — 요약, 배출 기록 표, 최종 잔량, 메모. */
+    function curvePrintHtml() {
+      const plan = state.plan, title = plan.title.trim() || '정지 커브';
+      const sub = [unitLabel(plan.unit), plan.documentDate && `작성일 ${plan.documentDate}`, plan.baseTime && `0시 기준(Boiler 정지) ${plan.baseTime.replace('T', ' ')}`].filter(Boolean).join(' · ');
+      const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
+      const bottom = reportBottom(plan);
+      const svg = chartMarkup(1060, bottom ? 296 : 370, true); // A4 가로 한 장에 들어가게
+      const body = `<div class="ssp ssp-report">
+        <header class="ssp-report-head"><div><p class="ssp-report-kicker is-shutdown">정지 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div></header>
+        <div class="ssp-report-legend">${legend}</div>
+        <figure class="ssp-chart ssp-report-chart">${svg}</figure>
+        ${bottom}
+        ${reportFoot(state.current)}
+      </div>`;
+      return reportDoc(title, 'landscape', body);
+    }
+    function ashPrintHtml() {
+      const plan = state.plan, ash = plan.bedAsh, surge = ash.surgeBin, unit = unitLabel(plan.unit);
+      const totals = M.bedAshTotals(ash.rows), final = M.finalRemaining(ash);
+      const num = (value, digits = 2) => finite(value) ? escape(M.format(value, digits)) : '';
+      const at = (date, clock) => [shortDate(date) || date || '', clock || ''].filter(Boolean).join(' ');
+      const cards = [['배출 합계', num(totals.total), 'ton'], ['배출 기록', totals.rows.length ? String(totals.rows.length) : '', '건'],
+        ['Surge Bin 잔량', num(surge.remaining), 'ton'], ['Material Bin 잔량', final.materialBin ? num(final.materialBin.value) : '', 'ton'],
+        ['Ash Silo 잔량', final.ashSilo ? num(final.ashSilo.value) : '', 'ton'], ['Total 잔량', num(final.total), 'ton']];
+      const sub = [plan.title.trim(), plan.documentDate && `작성일 ${plan.documentDate}`].filter(Boolean).join(' · ');
+      const sub2 = plan.baseTime ? `0시 기준(Boiler 정지) ${plan.baseTime.replace('T', ' ')}` : '';
+      const rows = totals.rows.length ? totals.rows.map(row => `<tr><td>${escape(shortDate(row.date) || row.date || '')}</td><td class="c">${escape(row.clock || '')}</td><td class="n">${num(row.materialBin)}</td><td class="n">${num(row.ashSilo)}</td><td class="n">${num(row.discharged)}</td><td class="n b">${row.cumulative === null ? '' : num(row.cumulative)}</td><td>${escape(row.note || '')}</td></tr>`).join('')
+        : '<tr><td colspan="7" class="c muted">배출 기록이 없습니다.</td></tr>';
+      const finals = [['Bed Ash Surge Bin', surge.remaining, surge.date || surge.clock ? `수기 입력 · 확인 ${at(surge.date, surge.clock)}` : '수기 입력'],
+        ['Bed Material Bin', final.materialBin?.value, final.materialBin ? `배출 기록 마지막 값 · ${at(final.materialBin.date, final.materialBin.clock)}` : '배출 기록에 값 없음'],
+        ['Bed Ash Silo', final.ashSilo?.value, final.ashSilo ? `배출 기록 마지막 값 · ${at(final.ashSilo.date, final.ashSilo.clock)}` : '배출 기록에 값 없음']];
+      const note = String(surge.note || '').trim();
+      const body = `<div class="ssp ssp-report ssp-report-portrait">
+        <header class="ssp-report-head"><div><p class="ssp-report-kicker is-shutdown">Bed Ash 배출</p><h1>#${unitNo(plan.unit)}호기 Bed Ash 배출 기록</h1>${sub ? `<p>${escape(sub)}</p>` : ''}${sub2 ? `<p>${escape(sub2)}</p>` : ''}</div></header>
+        <div class="ssp-report-cards">${cards.map(([label, value, unitText]) => `<div><span>${escape(label)}</span><strong>${value || '—'}${value && unitText ? `<small>${unitText}</small>` : ''}</strong></div>`).join('')}</div>
+        <h2 class="ssp-report-title">Bed Ash 배출 기록 <small>${escape(unit)} · 누적 배출 = 위에서부터 배출량 합계</small></h2>
+        <table class="ssp-report-table ssp-report-ash"><thead><tr><th>날짜</th><th class="c">시간</th><th class="n">Bed Material Bin <small>ton</small></th><th class="n">Bed Ash Silo <small>ton</small></th><th class="n">배출량 <small>ton</small></th><th class="n">누적 배출 <small>ton</small></th><th>비고</th></tr></thead>
+          <tbody>${rows}</tbody>
+          <tfoot><tr><th colspan="4">합계</th><td class="n b">${num(totals.total)}</td><td></td><td></td></tr></tfoot></table>
+        <h2 class="ssp-report-title">최종 잔량 <small>배출 완료 후 · Total = Surge Bin + Bed Material Bin + Bed Ash Silo</small></h2>
+        <table class="ssp-report-table ssp-report-final"><thead><tr><th>구분</th><th class="n">잔량 <small>ton</small></th><th>기준</th></tr></thead>
+          <tbody>${finals.map(([label, value, basis]) => `<tr><td>${escape(label)}</td><td class="n b">${num(value) || '—'}</td><td class="muted">${escape(basis)}</td></tr>`).join('')}</tbody>
+          <tfoot><tr><th>Total 잔량</th><td class="n b">${num(final.total) || '—'}</td><td></td></tr></tfoot></table>
+        ${note ? `<h2 class="ssp-report-title">메모</h2><div class="ssp-report-memos is-single"><div class="ssp-report-box"><p>${escape(note).replace(/\n/g, '<br>')}</p></div></div>` : ''}
+        ${reportFoot(state.current)}
+      </div>`;
+      return reportDoc(`#${unitNo(plan.unit)}호기 Bed Ash 배출 기록`, 'portrait', body);
+    }
+    const curvePdfName = () => pdfName(state.plan.title.trim() || '정지 커브');
+    const ashPdfName = () => pdfName(`${state.plan.title.trim() ? state.plan.title.trim() + ' - ' : `#${unitNo(state.plan.unit)}호기 `}Bed Ash 배출`);
+    const pdfError = message => setMessage(message, 'error');
+    function openPreview(kind = 'curve') {
+      const portrait = kind === 'bedash';
+      previewDoc(portrait ? ashPrintHtml() : curvePrintHtml(), { portrait, filename: portrait ? ashPdfName() : curvePdfName(), onError: pdfError,
+        returnFocus: pane.querySelector(portrait ? '[data-ssd-ash-preview]' : '[data-ssd-preview]') });
     }
 
     /* ---------------- Bed Ash 배출 ---------------- */
@@ -547,6 +616,12 @@
       const button = event.target.closest('button');
       if (!button || !pane.contains(button) || button.disabled) return;
       if (button.dataset.ssdSub) selectSub(button.dataset.ssdSub);
+      else if (button.hasAttribute('data-ssd-print')) printDoc(curvePrintHtml());
+      else if (button.hasAttribute('data-ssd-preview')) openPreview('curve');
+      else if (button.hasAttribute('data-ssd-pdf')) void savePdf(curvePrintHtml(), { filename: curvePdfName(), button, onError: pdfError });
+      else if (button.hasAttribute('data-ssd-ash-print')) printDoc(ashPrintHtml());
+      else if (button.hasAttribute('data-ssd-ash-preview')) openPreview('bedash');
+      else if (button.hasAttribute('data-ssd-ash-pdf')) void savePdf(ashPrintHtml(), { portrait: true, filename: ashPdfName(), button, onError: pdfError });
       else if (button.hasAttribute('data-ssd-save')) void save();
       else if (button.hasAttribute('data-ssd-delete')) void remove();
       else if (button.hasAttribute('data-ssd-new')) {

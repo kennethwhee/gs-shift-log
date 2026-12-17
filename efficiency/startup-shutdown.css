@@ -308,6 +308,7 @@
 .ssp-report h1, .ssp-report h2, .ssp-report h3, .ssp-report p { margin: 0; }
 .ssp-report-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 7px; border-bottom: 2px solid #1e293b; margin-bottom: 7px; }
 .ssp-report-kicker { color: #c2410c; font-size: 10.5px; font-weight: 750; letter-spacing: .06em; }
+.ssp-report-kicker.is-shutdown { color: #b91c1c; } /* 정지 보고서 */
 .ssp-report-head h1 { margin-top: 1px; font-size: 18px; font-weight: 750; letter-spacing: -.02em; line-height: 1.3; }
 .ssp-report-head p:not(.ssp-report-kicker) { margin-top: 2px; color: #53627b; font-size: 11px; }
 .ssp-report-marks { flex: none; border-collapse: collapse; font-size: 10.5px; font-variant-numeric: tabular-nums; }
@@ -359,6 +360,15 @@
 .ssp-report-balance :is(th, td):nth-child(2) { width: 13%; }
 .ssp-report-balance :is(th, td):last-child { width: 30%; }
 .ssp-report-memos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.ssp-report-memos.is-single { grid-template-columns: minmax(0, 1fr); }
+/* Bed Ash 배출 기록·최종 잔량 */
+.ssp-report-ash :is(th, td):nth-child(1) { width: 13%; }
+.ssp-report-ash :is(th, td):nth-child(2) { width: 8%; }
+.ssp-report-ash :is(th, td):nth-child(3), .ssp-report-ash :is(th, td):nth-child(4) { width: 15%; }
+.ssp-report-ash :is(th, td):nth-child(5), .ssp-report-ash :is(th, td):nth-child(6) { width: 12%; }
+.ssp-report-final { width: 78%; }
+.ssp-report-final :is(th, td):nth-child(1) { width: 30%; }
+.ssp-report-final :is(th, td):nth-child(2) { width: 18%; }
 /* 유동사 입고 계획 탭의 출력 버튼(PC) */
 .ssp-sand-print { display: flex; justify-content: flex-end; gap: 8px; margin: -2px 0 6px; }
 /* 휴대폰(STARTUP_MOBILE_V3): 아주 촘촘하게 — 한 줄에 여러 칸, 작은 글씨, 빈 칸·입력 안내는 숨김. PC 화면은 그대로.
@@ -523,6 +533,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-meta, .ssp-curve-settings, .ssp-extra-inputs, .ssp-memo, .ssp-sand-side, .ssd-surge, .ssp-section-heading) :is(input, textarea, select) { background: #f8fafc !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-print { display: none !important; } /* 출력은 PC에서 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-pdf], [data-ssd-preview], [data-ssd-print], [data-ssd-pdf]) { display: none !important; } /* PDF 저장·정지 출력도 PC에서 */
   /* 표 칸 지우기·더하기는 PC에서만. '승온율 초과 표시'는 휴대폰에도 있음(그 휴대폰 화면에만 적용, 저장은 PC) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-col-tools, .ssp-col-remove) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-row-action { width: 0 !important; padding: 0 !important; }

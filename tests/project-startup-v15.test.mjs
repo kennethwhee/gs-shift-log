@@ -509,7 +509,8 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.match(view, /class="ssp-zone"/);
   assert.match(view, /class="ssp-sand-arrow"/);
   assert.match(view, /class="ssp-sand-edge"/, 'dotted vertical lines mark where the sand arrows start and end');
-  assert.match(view, /function printHtml\(\)[\s\S]*?class="ssp ssp-report"[\s\S]*?<h2>※ 개요<\/h2>[\s\S]*?<h2>※ 참고 사항<\/h2>[\s\S]*?class="ssp-report-note"/, 'yellow notes and the overview appear only on the printout');
+  assert.match(view, /function reportBottom\(plan\) \{[\s\S]*?<h2>※ 개요<\/h2>[\s\S]*?<h2>※ 참고 사항<\/h2>[\s\S]*?class="ssp-report-note"/, 'yellow notes and the overview appear only on the printout');
+  assert.match(view, /function printHtml\(\)[\s\S]*?const bottom = reportBottom\(plan\);[\s\S]*?class="ssp ssp-report"[\s\S]*?\$\{bottom\}/);
   assert.match(view, /@page \{ size: A4 \$\{orientation\};/);
   assert.match(view, /return reportDoc\(title, 'landscape', body\);/, 'the curve prints on A4 landscape');
   assert.match(view, /data-ssp-print/);
@@ -612,7 +613,7 @@ test('phones get a very compact, read-only startup/shutdown view', () => {
   assert.match(phone, /::placeholder \{ color: transparent !important; \}/);
   const view = read('efficiency/startup-shutdown.js');
   assert.match(view, /area\.readOnly = isPhone\(\)/, 'memo boxes are read-only on phones but can be scrolled');
-  assert.match(read('efficiency/shutdown-plan.js'), /Y1 = plotBottom\(\)/);
+  assert.match(read('efficiency/shutdown-plan.js'), /chartMarkup\(measured >= 700 \? measured : 1100, plotBottom\(\)\)/);
 });
 
 test('bed ash table headers read Material / Silo on phones and stay full on PC', () => {
@@ -880,7 +881,7 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(view, /class="ssp-report-head"[\s\S]*?\$\{markTable\}/);
   assert.match(view, /const REPORT_MARKS = \[\['ignitionHour', '보일러 점화', 'ignition'\], \['fuelSwitchHour', '연료 전환', 'fuel'\], \['tieInHour', 'Tie-in', 'tiein'\]\];/);
   assert.match(view, /class="ssp-report-legend"/);
-  assert.match(view, /function reportFoot\(\)[\s\S]*?GS Shift Log · 출력/);
+  assert.match(view, /function reportFoot\(current\)[\s\S]*?GS Shift Log · 출력/);
   assert.match(view, /if \(forPrint\) return svg;/, 'the printout draws its own title and legend above the chart');
   // 출력에서는 같은 값이 이어지면 숫자를 한 번만(#1 Load 100 100 100 … 반복 없음)
   assert.match(view, /const changed = !forPrint \|\| value !== previous; previous = value;/);
@@ -901,8 +902,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v26/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v24/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v27/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v25/);
   }
 });
 
@@ -930,5 +931,53 @@ test('phones pick a plan from a compact list; plan labels have no author name', 
   assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
   assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
   assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261217-v10/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261217-v11/);
+});
+
+test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, sand plan, shutdown curve and Bed Ash', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const shutdown = read('efficiency/shutdown-plan.js');
+  const css = read('efficiency/startup-shutdown.css');
+  // 같은 사이트에 둔 도구(MIT): 처음 누를 때만 불러온다
+  const jspdf = read('efficiency/vendor/jspdf.umd.min.js'), h2c = read('efficiency/vendor/html2canvas.min.js');
+  assert.match(jspdf.slice(0, 300), /jsPDF - PDF Document creation from JavaScript\s*\*\s*Version 4\.2\.1/);
+  assert.match(h2c.slice(0, 200), /html2canvas 1\.4\.1[\s\S]*Released under MIT License/);
+  assert.doesNotMatch(jspdf.slice(-300) + h2c.slice(-300), /sourceMappingURL/, 'no missing .map requests');
+  assert.match(view, /const PDF_TOOLS = \{ canvas: '\/efficiency\/vendor\/html2canvas\.min\.js', pdf: '\/efficiency\/vendor\/jspdf\.umd\.min\.js' \};/);
+  assert.match(view, /const PDF_PAGE = \{ landscape: \{ w: 297, h: 210, margin: 8 \}, portrait: \{ w: 210, h: 297, margin: 10 \} \};/, 'same paper and margins as printing');
+  // 인쇄와 같은 보고서 → 그래프(SVG) 색·글씨를 적어 넣고 그림으로 → 쪽 나누기(표 머리글 반복) → jsPDF로 바로 내려받기
+  assert.match(view, /async function savePdf\(html, \{ portrait = false, filename = '출력\.pdf', button = null, onError = null \} = \{\}\)/);
+  assert.match(view, /await flattenSvgs\(report, PDF_SCALE\);[\s\S]*?await loadTool\(PDF_TOOLS\.canvas, doc\);[\s\S]*?win\.html2canvas\(report, \{ scale: PDF_SCALE/);
+  assert.match(view, /const SVG_PROPS = \['fill', 'fill-opacity', 'stroke', 'stroke-width', 'stroke-dasharray'/);
+  assert.match(view, /const fit = portrait \? 1 : Math\.min\(1, Math\.max\(0\.8, boxH \/ rect\.height\)\);/, 'curves stay on one landscape page like printing');
+  assert.match(view, /const table = tables\.find\(item => end > item\.headBottom \+ 0\.5 && end < item\.bottom - 0\.5\);\s*head = table \? \[table\.headTop, table\.headBottom\] : null;/, 'table header repeats on the next page');
+  assert.match(view, /new root\.jspdf\.jsPDF\(\{ orientation, unit: 'mm', format: 'a4', compress: true \}\)/);
+  assert.match(view, /pdf\.text\(`\$\{index \+ 1\} \/ \$\{pages\.length\}`/, 'page numbers when more than one page');
+  assert.match(view, /pdf\.save\(filename\);/);
+  assert.match(view, /button\.textContent = 'PDF 만드는 중…';/);
+  // 파일 이름 = 계획 제목(Windows에서 못 쓰는 글자만 뺌)
+  const pdfName = new Function(`${view.match(/function pdfName\(name\) \{[\s\S]*?\n  \}/)[0]}; return pdfName;`)();
+  assert.equal(pdfName('[2026년 12월] #2호기 BLR FBHE SH 2-2 Start-Up Curve'), '[2026년 12월] #2호기 BLR FBHE SH 2-2 Start-Up Curve.pdf');
+  assert.equal(pdfName('A/B: "C" <D>|'), 'A B C D.pdf');
+  assert.equal(pdfName('   '), '출력.pdf');
+  // 버튼: [출력 미리보기] [인쇄] [PDF 저장] — 기동 커브, 유동사 입고 계획, 정지 커브, Bed Ash 배출, 미리보기 창
+  assert.match(view, /data-ssp-print title="A4 가로 한 장으로 인쇄합니다">인쇄<\/button>\s*<button type="button" data-ssp-pdf[^>]*>PDF 저장<\/button>/);
+  assert.match(view, /data-ssp-sand-print[^>]*>인쇄<\/button><button type="button" data-ssp-sand-pdf[^>]*>PDF 저장<\/button>/);
+  assert.match(view, /<button type="button" class="ssp-primary" data-preview-print>인쇄<\/button><button type="button" data-preview-pdf>PDF 저장<\/button>/);
+  assert.match(view, /button\.hasAttribute\('data-ssp-pdf'\)\) \{\s*void savePdf\(printHtml\(\), \{ filename: curvePdfName\(\)/);
+  assert.match(view, /button\.hasAttribute\('data-ssp-sand-pdf'\)\) \{\s*void savePdf\(sandPrintHtml\(\), \{ portrait: true, filename: sandPdfName\(\)/);
+  assert.doesNotMatch(view + shutdown, />인쇄 \/ PDF</, 'printing and PDF are separate buttons now');
+  assert.match(shutdown, /data-ssd-preview[^>]*>출력 미리보기<\/button>\s*<button type="button" class="ssp-primary" data-ssd-print[^>]*>인쇄<\/button>\s*<button type="button" data-ssd-pdf[^>]*>PDF 저장<\/button>/);
+  assert.match(shutdown, /<section data-ssd-subpane="bedash" hidden>\s*<div class="ssp-sand-print"><button type="button" data-ssd-ash-preview[^>]*>출력 미리보기<\/button><button type="button" class="ssp-primary" data-ssd-ash-print[^>]*>인쇄<\/button><button type="button" data-ssd-ash-pdf[^>]*>PDF 저장<\/button><\/div>/);
+  for (const [attr, call] of [['data-ssd-print', 'printDoc\\(curvePrintHtml\\(\\)\\)'], ['data-ssd-preview', "openPreview\\('curve'\\)"], ['data-ssd-pdf', 'void savePdf\\(curvePrintHtml\\(\\), \\{ filename: curvePdfName\\(\\)'],
+    ['data-ssd-ash-print', 'printDoc\\(ashPrintHtml\\(\\)\\)'], ['data-ssd-ash-preview', "openPreview\\('bedash'\\)"], ['data-ssd-ash-pdf', 'void savePdf\\(ashPrintHtml\\(\\), \\{ portrait: true, filename: ashPdfName\\(\\)']]) {
+    assert.match(shutdown, new RegExp(`button\\.hasAttribute\\('${attr}'\\)\\) ${call}`), attr);
+  }
+  // 정지 보고서: 커브 A4 가로 한 장, Bed Ash A4 세로(요약·배출 기록·최종 잔량·메모)
+  assert.match(view, /shared = Object\.freeze\(\{[^}]*reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,/);
+  assert.match(shutdown, /function curvePrintHtml\(\)[\s\S]*?chartMarkup\(1060, bottom \? 296 : 370, true\)[\s\S]*?class="ssp-report-kicker is-shutdown">정지 커브<[\s\S]*?return reportDoc\(title, 'landscape', body\);/);
+  assert.match(shutdown, /function ashPrintHtml\(\)[\s\S]*?Bed Ash 배출 기록<\/h1>[\s\S]*?class="ssp-report-cards"[\s\S]*?class="ssp-report-table ssp-report-ash"[\s\S]*?최종 잔량 <small>[\s\S]*?class="ssp-report-table ssp-report-final"[\s\S]*?return reportDoc\(`#\$\{unitNo\(plan\.unit\)\}호기 Bed Ash 배출 기록`, 'portrait', body\);/);
+  assert.match(shutdown, /function chartMarkup\(width, bottom, forPrint = false\)[\s\S]*?\(!forPrint \|\| pointIndex === 0 \|\| value !== points\[pointIndex - 1\]\[2\]\)[\s\S]*?if \(forPrint\) return svg;/, 'printed shutdown chart writes a repeated value once');
+  assert.match(css, /\.ssp-report-kicker\.is-shutdown \{ color: #b91c1c; \}/);
+  assert.match(css, /#efficiencyStartupShutdownView \.ssp :is\(\[data-ssp-pdf\], \[data-ssd-preview\], \[data-ssd-print\], \[data-ssd-pdf\]\) \{ display: none !important; \}/, 'printing and PDF are on the PC');
 });
