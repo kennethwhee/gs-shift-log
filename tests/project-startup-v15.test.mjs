@@ -238,3 +238,13 @@ test('efficiency menu shows the PC-only startup/shutdown view and loads its file
   assert.match(view_, /data-ssp-sub="curve"[\s\S]*data-ssp-sub="sand"/);
   assert.match(view_, /data-ssp-top="startup"[\s\S]*data-ssp-top="shutdown"/);
 });
+
+test('the efficiency window widens only while the startup/shutdown view is open', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /if \(view === VIEW\) modal\.dataset\.sspWide = 'true'; else delete modal\.dataset\.sspWide;/);
+  assert.ok(view.indexOf('modal.dataset.sspWide') < view.indexOf("if (view !== VIEW || !visible()) return;"), 'size is reset even while the window is closed');
+  assert.match(css, /min-width: 769px\)[\s\S]*\[data-ssp-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
+  assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v2/);
+});

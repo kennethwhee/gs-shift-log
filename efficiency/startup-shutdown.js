@@ -37,7 +37,7 @@
           <button type="button" role="tab" data-ssp-top="shutdown" aria-selected="false">정지</button>
         </div></header>
       <section data-ssp-pane="startup">
-        <div class="ssp-planbar">
+        <div class="ssp-toprow"><div class="ssp-planbar">
           <label class="ssp-plan-select">기동 계획<select data-ssp-list aria-label="저장된 기동 계획"></select></label>
           <div class="ssp-plan-buttons">
             <button type="button" data-ssp-new>새 계획</button>
@@ -46,12 +46,12 @@
             <button type="button" class="ssp-primary" data-ssp-save>저장</button>
           </div>
         </div>
-        <p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
         <div class="ssp-meta">
           <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssp-meta="title" placeholder="예: #2 BLR FBHE S/H 2-2 Start-Up Curve (Tube Rupture)"></label>
-          <label>호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
-          <label>작성일<input type="date" data-ssp-meta="documentDate"></label>
-        </div>
+          <label class="ssp-unit-field">호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
+          <label class="ssp-date-field">작성일<input type="date" data-ssp-meta="documentDate"></label>
+        </div></div>
+        <p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
         <div class="ssp-sub-tabs" role="tablist" aria-label="기동 계획 항목">
           <button type="button" role="tab" data-ssp-sub="curve" aria-selected="true">기동 커브</button>
           <button type="button" role="tab" data-ssp-sub="sand" aria-selected="false">유동사 입고 계획</button>
@@ -381,7 +381,9 @@
     /* ---------------- 그래프 ---------------- */
     function renderChart() {
       const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
-      const W = 1100, X0 = 64, X1 = 1012, Y0 = 26, Y1 = 300;
+      // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
+      const measured = Math.floor(($('chart').clientWidth || 0) - 24);
+      const W = measured >= 700 ? measured : 1100, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = 300;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
@@ -667,12 +669,20 @@
     controller = {
       isDirty,
       selectView(view) {
+        // 기동/정지 화면에서만 효율팀 창을 브라우저 크기에 맞게 넓힌다. 다른 메뉴로 가면 원래 크기.
+        if (view === VIEW) modal.dataset.sspWide = 'true'; else delete modal.dataset.sspWide;
         if (view !== VIEW || !visible()) return;
         renderStatus();
         void loadList();
       }
     };
     renderAll();
+    // 창 크기가 바뀌거나 숨겨져 있던 화면이 보이게 되면 그래프를 새 폭으로 다시 그린다.
+    let chartWidth = 0;
+    if (root.ResizeObserver) new root.ResizeObserver(() => {
+      const width = $('chart').clientWidth;
+      if (width && Math.abs(width - chartWidth) > 4) { chartWidth = width; renderChart(); }
+    }).observe($('chart'));
     if (visible()) controller.selectView(VIEW);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
