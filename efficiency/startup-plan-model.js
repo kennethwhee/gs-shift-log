@@ -239,21 +239,22 @@
     return copy;
   }
 
-  /* ---------------- 정지 계획(SHUTDOWN_PLANS_V1) ----------------
-     정지 커브는 시간 간격이 일정하지 않다(07:00, 11:00, 15:00, 17:00 … 2시간 간격 …).
-     그래서 열마다 날짜·시간을 따로 적는 "시점 목록"으로 저장하고, 그래프는 열을 같은 간격으로 놓는다(엑셀 꺾은선과 같음). */
+  /* ---------------- 정지 계획(SHUTDOWN_PLANS_V2) ----------------
+     기동과 같은 방식: 0시 기준 시각 + hour 칸. 0시는 보통 Boiler 정지 시각.
+     값이 2시간 간격처럼 띄엄띄엄 있어도 그래프 선은 빈칸을 건너 잇는다. */
   const SHUTDOWN_SERIES = Object.freeze([
-    Object.freeze({ key: 'output', label: '발전량', unit: 'MW', axis: 'right', color: '#9db7e0', bar: true }),
+    Object.freeze({ key: 'output', label: '발전량', unit: 'MW', axis: 'right', color: '#d92d20' }),
     Object.freeze({ key: 'temp', label: 'Cyclone Out Temp', unit: '℃', axis: 'left', color: '#ed7d31', unitPrefix: true }),
     Object.freeze({ key: 'silo', label: 'Day Silo Weight', unit: 'ton', axis: 'left', color: '#7030a0', unitPrefix: true }),
-    Object.freeze({ key: 'load2', label: '#2 Boiler Load', unit: '%', axis: 'right', color: '#00a651' }),
-    Object.freeze({ key: 'load1', label: '#1 Boiler Load', unit: '%', axis: 'right', color: '#e6007e' })
+    Object.freeze({ key: 'load1', label: '#1 Boiler Load', unit: '%', axis: 'right', color: '#e6007e' }),
+    Object.freeze({ key: 'load2', label: '#2 Boiler Load', unit: '%', axis: 'right', color: '#00a651' })
   ]);
-  const SHUTDOWN_LIMITS = Object.freeze({ points: 120, bedAshRows: 240 });
-  const emptyPoint = () => ({ date: '', clock: '', output: null, temp: null, silo: null, load1: null, load2: null, event: '' });
+  const SHUTDOWN_LIMITS = Object.freeze({ bedAshRows: 240 });
+  const emptyShutdownSeries = () => Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, {}]));
   function newShutdownPlan(unit = 'unit1', today = '') {
     return {
-      title: '', unit, documentDate: today, points: [], notes: '',
+      title: '', unit, documentDate: today, baseTime: '', hourFrom: -16, hourTo: 48,
+      series: emptyShutdownSeries(), events: {}, notes: '',
       bedAsh: { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } }
     };
   }
@@ -261,13 +262,15 @@
     const copy = clone(plan || {});
     const base = newShutdownPlan(copy.unit || 'unit1', copy.documentDate || '');
     const merged = { ...base, ...copy };
-    merged.points = Array.isArray(copy.points) ? copy.points.map(point => ({ ...emptyPoint(), ...point })) : [];
+    merged.series = { ...emptyShutdownSeries(), ...(copy.series || {}) };
+    merged.events = { ...(copy.events || {}) };
     merged.bedAsh = { ...base.bedAsh, ...(copy.bedAsh || {}) };
     merged.bedAsh.rows = Array.isArray(merged.bedAsh.rows) ? merged.bedAsh.rows : [];
     merged.bedAsh.surgeBin = { ...base.bedAsh.surgeBin, ...(merged.bedAsh.surgeBin || {}) };
+    delete merged.points;
     return merged;
   }
-  /* 새 열의 날짜·시간: 마지막으로 날짜·시간이 있는 열 + step시간. 없으면 빈칸. */
+  /* 새 행의 날짜·시간: 마지막으로 날짜·시간이 있는 행 + step시간. 없으면 빈칸. (Bed Ash 기록에 사용) */
   function nextPointTime(points, step = 1) {
     for (let index = points.length - 1; index >= 0; index--) {
       const { date, clock } = points[index];
@@ -277,9 +280,11 @@
     return { date: '', clock: '' };
   }
   function shutdownAxes(plan) {
-    const left = plan.points.flatMap(point => [point.temp, point.silo]);
-    const right = plan.points.flatMap(point => [point.output, point.load1, point.load2]);
-    return { left: scale(left, 1100, [100, 200, 500, 1000, 5000, 20000]), right: scale(right, 200, [20, 50, 100, 200, 500, 1000, 5000, 20000]) };
+    const values = keys => keys.flatMap(key => Object.values(plan.series[key] || {}));
+    return {
+      left: scale(values(['temp', 'silo']), 1100, [100, 200, 500, 1000, 5000, 20000]),
+      right: scale(values(['output', 'load1', 'load2']), 200, [20, 50, 100, 200, 500, 1000, 5000, 20000])
+    };
   }
   /* Bed Ash 배출: 배출량 누적(빈칸은 0으로 보지 않고 건너뜀) */
   function bedAshTotals(rows) {
@@ -294,9 +299,14 @@
     const p = shutdownWithDefaults(plan);
     const num = value => isFiniteNumber(value) ? value : null;
     const text = value => String(value || '').trim();
+    const inRange = object => Object.fromEntries(Object.entries(object || {})
+      .filter(([key, value]) => Number(key) >= p.hourFrom && Number(key) <= p.hourTo && value !== null && value !== '' && value !== undefined)
+      .sort((a, b) => Number(a[0]) - Number(b[0])));
     return {
-      title: text(p.title), unit: p.unit, documentDate: p.documentDate || '', notes: text(p.notes),
-      points: p.points.map(point => ({ date: point.date || '', clock: point.clock || '', output: num(point.output), temp: num(point.temp), silo: num(point.silo), load1: num(point.load1), load2: num(point.load2), event: text(point.event) })),
+      title: text(p.title), unit: p.unit, documentDate: p.documentDate || '', baseTime: p.baseTime || '', hourFrom: p.hourFrom, hourTo: p.hourTo,
+      series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(p.series[item.key])])),
+      events: Object.fromEntries(Object.entries(inRange(p.events)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value)),
+      notes: text(p.notes),
       bedAsh: {
         rows: p.bedAsh.rows.map(row => ({ date: row.date || '', clock: row.clock || '', materialBin: num(row.materialBin), ashSilo: num(row.ashSilo), discharged: num(row.discharged), note: text(row.note) })),
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
@@ -306,7 +316,7 @@
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
 
   root.GSStartupPlanModel = Object.freeze({
-    SHUTDOWN_SERIES, SHUTDOWN_LIMITS, emptyPoint, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
+    SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same

@@ -175,42 +175,66 @@ export function normalizePlan(input) {
   };
 }
 
-/* 정지 계획(SHUTDOWN_PLANS_V1): 시점(열)마다 날짜·시간과 값, Bed Ash 배출 기록, Surge Bin 최종 잔량. */
-const MAX_POINTS = 120;
+/* 정지 계획(SHUTDOWN_PLANS_V2): 기동과 같은 0시 기준 시각 + hour 칸, Bed Ash 배출 기록, Surge Bin 최종 잔량.
+   잠깐 쓰였던 시점 목록(points, V1)으로 저장된 계획은 첫 날짜·시간을 0시로 삼아 hour 칸으로 옮긴다. */
 const MAX_BED_ASH_ROWS = 240;
-const POINT_NUMBERS = ['output', 'temp', 'silo', 'load1', 'load2'];
-export function normalizeShutdownPlan(input) {
-  if (!isObject(input)) return null;
-  if (Object.keys(input).some(key => !['title', 'unit', 'documentDate', 'points', 'notes', 'bedAsh'].includes(key))) return null;
+const SHUTDOWN_SERIES = ['output', 'temp', 'silo', 'load1', 'load2'];
+function pointsToHours(points) {
+  if (!Array.isArray(points)) return null;
+  const timed = points.filter(point => isObject(point) && validDate(point.date) && validClock(point.clock));
+  const base = timed[0] ? `${timed[0].date}T${timed[0].clock}` : '';
+  const series = Object.fromEntries(SHUTDOWN_SERIES.map(key => [key, {}]));
+  const events = {};
+  let last = 0;
+  for (const point of timed) {
+    const hour = Math.round((Date.parse(`${point.date}T${point.clock}:00Z`) - Date.parse(`${base}:00Z`)) / 3600000);
+    if (!Number.isFinite(hour) || hour < 0 || hour > HOUR_MAX) continue;
+    last = Math.max(last, hour);
+    for (const key of SHUTDOWN_SERIES) if (typeof point[key] === 'number' && Number.isFinite(point[key])) series[key][String(hour)] = point[key];
+    if (typeof point.event === 'string' && point.event.trim()) events[String(hour)] = point.event;
+  }
+  return { baseTime: base, hourFrom: 0, hourTo: Math.min(Math.max(last, 1), MAX_HOURS - 1), series, events };
+}
+export function normalizeShutdownPlan(source) {
+  if (!isObject(source)) return null;
+  let input = source;
+  if (source.points !== undefined) {
+    if (source.series !== undefined || source.events !== undefined) return null;
+    const converted = pointsToHours(source.points);
+    if (!converted) return null;
+    const { points, ...rest } = source;
+    input = { ...rest, ...converted };
+  }
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'series', 'events', 'notes', 'bedAsh'];
+  if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title || !UNITS.includes(input.unit)) return null;
   const documentDate = input.documentDate ?? '';
   if (documentDate !== '' && !validDate(documentDate)) return null;
+  const baseTime = input.baseTime ?? '';
+  if (baseTime !== '' && !validDateTime(baseTime)) return null;
+  const hourFrom = input.hourFrom ?? -16, hourTo = input.hourTo ?? 48;
+  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX) || hourTo - hourFrom + 1 > MAX_HOURS) return null;
+  const seriesInput = input.series ?? {};
+  if (!isObject(seriesInput) || Object.keys(seriesInput).some(key => !SHUTDOWN_SERIES.includes(key))) return null;
+  const series = {};
+  for (const key of SHUTDOWN_SERIES) {
+    const values = hourMap(seriesInput[key], hourFrom, hourTo, value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null);
+    if (!values) return null;
+    series[key] = values;
+  }
+  const events = hourMap(input.events, hourFrom, hourTo, value => {
+    if (value === null) return '';
+    const text = cleanText(value, 60);
+    return text === null ? null : text;
+  });
+  if (!events) return null;
   const notes = input.notes === undefined ? '' : cleanText(input.notes, 4000);
   if (notes === null) return null;
+
   const number = value => value === null || value === undefined ? null : finiteIn(value, -100000, 100000) ? value : undefined;
   const dateOk = value => value === '' || validDate(value);
   const clockOk = value => value === '' || validClock(value);
-
-  const pointsInput = input.points ?? [];
-  if (!Array.isArray(pointsInput) || pointsInput.length > MAX_POINTS) return null;
-  const points = [];
-  for (const point of pointsInput) {
-    if (!isObject(point) || Object.keys(point).some(key => !['date', 'clock', 'event', ...POINT_NUMBERS].includes(key))) return null;
-    const date = point.date ?? '', clock = point.clock ?? '';
-    if (!dateOk(date) || !clockOk(clock)) return null;
-    const event = point.event === undefined ? '' : cleanText(point.event, 60);
-    if (event === null) return null;
-    const output = { date, clock };
-    for (const key of POINT_NUMBERS) {
-      const value = number(point[key]);
-      if (value === undefined) return null;
-      output[key] = value;
-    }
-    output.event = event;
-    points.push(output);
-  }
-
   const bedAshInput = input.bedAsh ?? {};
   if (!isObject(bedAshInput) || Object.keys(bedAshInput).some(key => !['rows', 'surgeBin'].includes(key))) return null;
   const rowsInput = bedAshInput.rows ?? [];
@@ -232,7 +256,7 @@ export function normalizeShutdownPlan(input) {
   const surgeNote = surgeInput.note === undefined ? '' : cleanText(surgeInput.note, 200);
   if (remaining === undefined || !dateOk(surgeDate) || !clockOk(surgeClock) || surgeNote === null) return null;
   return {
-    title, unit: input.unit, documentDate, points, notes,
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, series, events, notes,
     bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }
   };
 }

@@ -292,7 +292,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v8/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v10/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -347,12 +347,10 @@ test('bed sand rows can be ticked as received, shown in green with a done count'
 });
 
 const shutdownSample = () => ({
-  title: '[2025년 5월 계획예방정비] #1·2호기 Boiler Shut-down Curve', unit: 'unit1', documentDate: '2025-05-01', notes: 'Interval 1~2hr',
-  points: [
-    { date: '2025-05-01', clock: '07:00', output: 169, temp: 880, silo: 410, load1: 100, load2: 100, event: 'Day silo 410t' },
-    { date: '2025-05-01', clock: '22:00', output: 40, temp: 680, silo: 0, load1: 0, load2: 45, event: '#1 Boiler 정지' },
-    { date: '2025-05-02', clock: '00:00', output: 0, temp: 660, silo: null, load1: 0, load2: 0, event: '' }
-  ],
+  title: '[2025년 5월 계획예방정비] #1·2호기 Boiler Shut-down Curve', unit: 'unit1', documentDate: '2025-05-01',
+  baseTime: '2025-05-01T22:00', hourFrom: -16, hourTo: 48,
+  series: { output: { '-15': 169, '0': 40, '2': 0 }, temp: { '-15': 880, '0': 680, '2': 660, '48': 70 }, silo: { '-15': 410, '0': 0 }, load1: { '-15': 100, '0': 0 }, load2: { '-15': 100, '0': 45 } },
+  events: { '-15': 'Day silo 410t', '0': '#1 Boiler 정지' }, notes: 'Interval 1~2hr',
   bedAsh: { rows: [{ date: '2025-05-02', clock: '08:00', materialBin: 65, ashSilo: 20, discharged: null, note: '' }, { date: '2025-05-02', clock: '10:00', materialBin: 58, ashSilo: 35, discharged: 14.5, note: '1차' }],
     surgeBin: { remaining: 3.5, date: '2025-05-02', clock: '16:00', note: '배출 완료' } }
 });
@@ -375,26 +373,34 @@ test('shutdown plans are saved, listed and updated separately from startup plans
   assert.equal((await call(db, { method: 'POST', body: { kind: 'shutdown', plan: samplePlan(), requestId: rid() } })).status, 400);
 });
 
-test('shutdown plan values are checked', () => {
+test('shutdown plan values are checked, and the short-lived time-point format is converted to hours', () => {
   const plan = shutdownSample();
   assert.ok(normalizeShutdownPlan(plan));
   const bad = change => normalizeShutdownPlan({ ...plan, ...change });
   assert.equal(bad({ title: '' }), null);
-  assert.equal(bad({ points: [{ ...plan.points[0], clock: '1900' }] }), null);
-  assert.equal(bad({ points: [{ ...plan.points[0], temp: '880' }] }), null);
-  assert.equal(bad({ points: [{ ...plan.points[0], extra: 1 }] }), null);
-  assert.equal(bad({ points: Array.from({ length: 121 }, () => ({ ...plan.points[0] })) }), null);
+  assert.equal(bad({ series: { ...plan.series, temp: { '0': '680' } } }), null);
+  assert.equal(bad({ series: { ...plan.series, other: {} } }), null);
+  assert.equal(bad({ hourFrom: -48, hourTo: 100 }), null, 'more than 120 columns');
   assert.equal(bad({ bedAsh: { ...plan.bedAsh, surgeBin: { remaining: 'x' } } }), null);
   assert.equal(bad({ bedAsh: { ...plan.bedAsh, rows: [{ date: '2025-02-30' }] } }), null);
+  assert.deepEqual(normalizeShutdownPlan({ ...plan, hourFrom: -1, hourTo: 1 }).series.temp, { '0': 680 }, 'values outside the range are dropped');
   const minimal = normalizeShutdownPlan({ title: '정지', unit: 'unit2' });
-  assert.deepEqual(minimal.points, []);
+  assert.equal(minimal.hourFrom, -16); assert.equal(minimal.hourTo, 48);
   assert.deepEqual(minimal.bedAsh, { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } });
+  const legacy = normalizeShutdownPlan({ title: '정지', unit: 'unit1', points: [
+    { date: '2025-05-01', clock: '22:00', output: 40, temp: 680, silo: 0, load1: 0, load2: 45, event: '#1 정지' },
+    { date: '2025-05-02', clock: '02:00', output: 0, temp: 620, silo: null, load1: 0, load2: 0, event: '' },
+    { date: '', clock: '', temp: 1 }] });
+  assert.equal(legacy.baseTime, '2025-05-01T22:00');
+  assert.deepEqual(legacy.series.temp, { '0': 680, '4': 620 });
+  assert.deepEqual(legacy.events, { '0': '#1 정지' });
+  assert.equal(legacy.hourFrom, 0); assert.equal(legacy.hourTo, 4);
+  assert.equal(normalizeShutdownPlan({ title: '정지', unit: 'unit1', points: [], series: {} }), null);
 });
 
-test('shutdown model: next column time, axes, discharge totals and change detection', () => {
+test('shutdown model: axes, discharge totals, next row time and change detection', () => {
   const M = loadModel();
   assert.deepEqual({ ...M.nextPointTime([{ date: '2025-05-01', clock: '23:00' }], 1) }, { date: '2025-05-02', clock: '00:00' });
-  assert.deepEqual({ ...M.nextPointTime([{ date: '2025-05-02', clock: '00:00' }], 2) }, { date: '2025-05-02', clock: '02:00' });
   assert.deepEqual({ ...M.nextPointTime([], 1) }, { date: '', clock: '' });
   const plan = M.shutdownWithDefaults(shutdownSample());
   assert.deepEqual({ ...M.shutdownAxes(plan).left }, { min: 0, max: 1100, step: 100 });
@@ -402,20 +408,27 @@ test('shutdown model: next column time, axes, discharge totals and change detect
   const totals = M.bedAshTotals([{ discharged: null }, { discharged: 14.5 }, { discharged: 16 }]);
   assert.deepEqual(Array.from(totals.rows, row => row.cumulative), [null, 14.5, 30.5]);
   assert.equal(totals.total, 30.5);
-  const changed = M.clone(plan); changed.bedAsh.surgeBin.remaining = 1;
   assert.equal(M.sameShutdown(plan, M.shutdownWithDefaults(shutdownSample())), true);
+  const changed = M.clone(plan); changed.series.temp['4'] = 620;
   assert.equal(M.sameShutdown(plan, changed), false);
+  const outside = M.clone(plan); outside.series.temp['60'] = 1;
+  assert.equal(M.sameShutdown(plan, outside), true, 'values outside the hour range do not count');
 });
 
-test('the shutdown tab has a curve and a bed ash tab, and the startup editor leaves it alone', () => {
+test('the shutdown tab works like startup: base time, hour range, hour grid and a bed ash tab', () => {
   const html = read('index.html');
   const view = read('efficiency/shutdown-plan.js');
   const startup = read('efficiency/startup-shutdown.js');
-  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v1'), 'shutdown loads after the startup screen');
+  assert.ok(html.indexOf('/efficiency/startup-shutdown.js') < html.indexOf('/efficiency/shutdown-plan.js?v=20261217-v3'), 'shutdown loads after the startup screen');
   assert.match(startup, /<section data-ssp-pane="shutdown" data-ssd-root hidden><\/section>/);
   assert.match(startup, /input\.closest\('\[data-ssd-root\]'\)/, 'startup keyboard/paste handlers skip the shutdown tab');
+  assert.match(view, /data-ssd-meta="baseTime"[\s\S]*data-ssd-meta="hourFrom"[\s\S]*data-ssd-meta="hourTo"/);
+  assert.match(view, /head\('일', dayCells, 'ssp-head-day'\)/);
   assert.match(view, /data-ssd-sub="curve"[\s\S]*data-ssd-sub="bedash"/);
   assert.match(view, /Bed Ash Surge Bin/);
   assert.match(view, /const KIND = 'shutdown';/);
-  assert.doesNotMatch(view, /유동사 입고/, 'no bed sand tab in shutdown');
+  assert.doesNotMatch(view, /유동사 입고|data-ssd-add-point/, 'no bed sand tab and no time-point columns');
+  assert.doesNotMatch(view, /bars|barWidth/, '발전량 is a line like the startup curve, not bars');
+  const M = loadModel();
+  assert.equal(M.SHUTDOWN_SERIES[0].color, M.SERIES[0].color, 'same red as the startup 발전량 line');
 });
