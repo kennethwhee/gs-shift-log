@@ -23,7 +23,8 @@
   if (!start()) root.addEventListener('gs-startup-shutdown-ready', start, { once: true });
 
   function build(shared, pane) {
-    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom } = shared;
+    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom, colTools, hourHead, colCount,
+      clockCells, syncClockCells, readClockCell, clockError } = shared;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -55,6 +56,7 @@
           <p class="ssp-hint">0시는 보통 Boiler 정지 시각입니다. 엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 2시간 간격처럼 띄엄띄엄 적어도 그래프 선은 이어집니다.</p>
           <div><label class="ssp-check"><input type="checkbox" data-ssd-labels checked>그래프 값 표시</label></div>
         </div>
+        ${colTools('ssd')}
         <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssd-grid></table></div>
         <div class="ssp-bottom">
           ${arrowSection('ssd')}
@@ -136,10 +138,18 @@
           const payload = await shared.request(API + '?kind=' + KIND, { method: 'GET' });
           if (!Array.isArray(payload.items)) throw new Error('계획 목록 응답을 확인하지 못했습니다.');
           state.list = payload.items; state.loadedOnce = true; renderList();
+          openLatestIfIdle();
         } catch (error) { setMessage(error.message || '계획 목록을 불러오지 못했습니다.', 'error'); }
         finally { state.listRequest = null; }
       })();
       return state.listRequest;
+    }
+    /* 정지 탭을 열면 가장 최근에 저장한 정지 계획을 바로 보여 준다(기동과 같은 방식). */
+    function openLatestIfIdle() {
+      if (!state.autoOpen) return;
+      state.autoOpen = false;
+      if (state.current || state.planRequest || isDirty() || !state.list.length) return;
+      void openPlan(state.list[0].id);
     }
     function applyPlan(item, plan) {
       state.current = item ? { id: item.id, revision: item.revision, title: item.title, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
@@ -256,13 +266,9 @@
     /* ---------------- 정지 커브 표 (기동과 같은 hour 칸) ---------------- */
     function renderGrid() {
       const plan = state.plan, list = M.hours(plan);
-      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
+      const clocks = M.columnClocks(plan, list);
       const head = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells.join('')}</tr>`;
-      let previousDay = '';
-      const dayCells = clocks.map((value, index) => {
-        const show = value.day && value.day !== previousDay; previousDay = value.day || previousDay;
-        return `<td class="ssp-day${list[index] === 0 ? ' is-zero' : ''}">${show ? escape(value.day) : ''}</td>`;
-      });
+      [...state.pending].filter(key => key.startsWith('clock:')).forEach(key => state.pending.delete(key));
       const rows = M.SHUTDOWN_SERIES.map((item, rowIndex) => head(
         `${escape(seriesLabel(item, plan))} <small>${item.unit}</small>`,
         list.map((hour, columnIndex) => {
@@ -272,10 +278,11 @@
       const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) =>
         `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssd-cell="event" data-hour="${hour}" data-r="${M.SHUTDOWN_SERIES.length}" data-c="${columnIndex}" value="${escape(plan.events[String(hour)] || '')}" title="${escape(plan.events[String(hour)] || '')}" aria-label="${hour}hr 주요 작업"></td>`), 'ssp-row-events');
       $('grid').innerHTML = `<caption class="ssp-sr-only">시간별 정지 커브 입력</caption><thead>
-        ${head('일', dayCells, 'ssp-head-day')}
-        ${head('시간', clocks.map((value, index) => `<td${list[index] === 0 ? ' class="is-zero"' : ''}>${escape(value.time)}</td>`), 'ssp-head-time')}
-        ${head('hour', list.map(hour => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}>${hour}</th>`), 'ssp-head-hour')}
+        ${head('일', clockCells('date', clocks, 'ssd'), 'ssp-head-day')}
+        ${head('시간', clockCells('time', clocks, 'ssd'), 'ssp-head-time')}
+        ${head('hour', list.map(hour => hourHead(hour, 'ssd')), 'ssp-head-hour')}
         </thead><tbody>${rows.join('')}${events}</tbody>`;
+      $('col-count').textContent = colCount(list);
       clearInvalid(key => key.startsWith('curve:'));
     }
     function updateCurveCell(input) {
@@ -309,16 +316,17 @@
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
       // 칸이 좁으면 hour·시각 글자를 2·3·6칸마다 하나씩만 쓴다(겹치지 않게). 0시는 항상 표시.
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
-      let previousDay = '';
-      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
-      const dayStarts = new Set(clocks.map((c, index) => { const start = c.day && c.day !== previousDay; if (c.day) previousDay = c.day; return start ? index : -1; }).filter(index => index >= 0));
+      const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
+      const dayStarts = new Set(clocks.map((c, index) => c.showDay ? index : -1).filter(index => index >= 0));
       let lastX = -Infinity;
       const xLabels = list.map((hour, index) => {
         const c = clocks[index];
         const dayLabel = dayStarts.has(index) ? c.day : '';
         // 날짜가 바뀌는 칸은 항상 쓰고, 나머지는 간격(every)마다 쓰되 이웃 글자와 30px 안쪽이면 건너뛴다(기동과 같은 방식).
+        // 칸을 지운 자리 양옆도 쓰되, 0시 글자 30px 안쪽은 비운다.
         const nearDay = [...dayStarts].some(other => other !== index && Math.abs(x(other) - x(index)) < 30);
-        if (!dayLabel && (hour % every !== 0 || nearDay || x(index) - lastX < 30)) return '';
+        const nearZero = zeroIndex >= 0 && index !== zeroIndex && Math.abs(x(zeroIndex) - x(index)) < 30;
+        if (!dayLabel && ((hour % every !== 0 && !M.hourGap(list, index)) || nearDay || nearZero || x(index) - lastX < 30)) return '';
         lastX = x(index);
         return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssd-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
@@ -351,10 +359,10 @@
         const ty = Y1 + 62 + level * 26;
         return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
           <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
-          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${hour}hr ${escape(text)}</title></text>`;
+          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([clocks[index].day, clocks[index].time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
       }).join('');
       // 그래프 화살표(직접 입력): 시작 hr ~ 끝 hr 사이 <--- 내용 --->
-      const xHour = hour => X0 + step * (hour - plan.hourFrom + 0.5);
+      const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
       const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow' });
       const H = Y1 + 56 + levels.length * 26 + 10;
       const title = plan.title.trim() || '제목 없음';
@@ -454,10 +462,45 @@
     }
 
     function renderArrows() { $('arrows').innerHTML = arrowTable(state.plan.arrows, 'ssd'); }
+    /* 표 칸 지우기·더하기(기동과 같은 방식) */
+    function afterColumns(message) {
+      clearInvalid(key => key.startsWith('curve:'));
+      renderMeta(); renderGrid(); renderChart(); renderStatus();
+      setMessage(message, 'dirty');
+    }
+    function removeColumn(hour) {
+      if (M.hasHourData(state.plan, hour) && !root.confirm(`${hour}hr 칸에 적은 값과 작업 메모도 함께 지워집니다. 지울까요?`)) return;
+      const result = M.removeHour(state.plan, hour);
+      if (!result.ok) { setMessage(result.message, 'error'); return; }
+      afterColumns(`${hour}hr 칸을 지웠습니다. 저장해야 반영됩니다.`);
+    }
+    function addColumn() {
+      const input = $('col-hour');
+      const hour = input.value.trim() === '' ? Number.NaN : Number(input.value);
+      const result = M.addHour(state.plan, hour);
+      if (!result.ok) { setMessage(result.message, 'error'); input.focus(); return; }
+      input.value = '';
+      afterColumns(`${hour}hr 칸을 더했습니다. 저장해야 반영됩니다.`);
+    }
+    function removeEmptyColumns() {
+      const removed = M.removeEmptyHours(state.plan);
+      if (!removed) { setMessage('지울 빈 칸이 없습니다.'); return; }
+      afterColumns(`빈 칸 ${removed}개를 지웠습니다. 저장해야 반영됩니다.`);
+    }
     function updateArrowCell(input) {
       const key = input.dataset.ssdArrowField, ok = readArrowCell(state.plan, input, key);
       markInvalid(`arrow:${key}:${input.dataset.index}`, input, !ok);
       if (!ok) { setMessage(`화살표 hour는 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 숫자로 적어 주세요.`, 'error'); return; }
+      state.message = ''; renderChart(); renderStatus();
+    }
+    /* 표 '일'·'시간' 칸: 칸을 벗어날 때 읽는다(기동과 같은 방식) */
+    function commitClockCell(input) {
+      const kind = input.dataset.ssdClock, hour = input.dataset.hour;
+      state.pending.delete(`clock:${kind}:${hour}`);
+      const ok = readClockCell(state.plan, input, 'ssd');
+      markInvalid(`curve:clock:${kind}:${hour}`, input, !ok);
+      if (!ok) { setMessage(clockError(kind), 'error'); return; }
+      syncClockCells($('grid'), state.plan, 'ssd');
       state.message = ''; renderChart(); renderStatus();
     }
     function renderAll() { renderList(); renderMeta(); renderGrid(); renderArrows(); renderChart(); renderBedAsh(); renderSurge(); renderStatus(); }
@@ -469,22 +512,26 @@
       else if (input.matches('[data-ssd-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssd-meta="overview"]')) { state.plan.overview = input.value.slice(0, 2000); state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssd-cell]')) updateCurveCell(input);
+      else if (input.matches('[data-ssd-clock]')) { state.pending.add(`clock:${input.dataset.ssdClock}:${input.dataset.hour}`); state.message = ''; renderStatus(); }
       else if (input.matches('[data-ssd-ash]')) updateAshCell(input, false);
       else if (input.matches('[data-ssd-surge]')) updateSurge(input, false);
       else if (input.matches('[data-ssd-arrow-field]')) updateArrowCell(input);
     });
     pane.addEventListener('change', event => {
       const input = event.target;
+      if (input.matches('[data-ssd-clock]')) { commitClockCell(input); return; }
       if (input.matches('[data-ssd-meta="hourFrom"], [data-ssd-meta="hourTo"]')) {
         const from = Math.trunc(Number($('meta="hourFrom"').value)), to = Math.trunc(Number($('meta="hourTo"').value));
-        if (!Number.isFinite(from) || !Number.isFinite(to) || from < M.LIMITS.hourMin || from > 0 || to < 1 || to > M.LIMITS.hourMax || to - from + 1 > M.LIMITS.maxHours) {
+        const next = Number.isFinite(from) && Number.isFinite(to) ? M.rangeHours(state.plan, from, to) : [];
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from < M.LIMITS.hourMin || from > 0 || to < 1 || to > M.LIMITS.hourMax || next.length > M.LIMITS.maxHours) {
           setMessage(`표시 시간은 ${M.LIMITS.hourMin}~0 시작, 1~${M.LIMITS.hourMax} 끝, 최대 ${M.LIMITS.maxHours}칸입니다.`, 'error');
           renderMeta(); return;
         }
-        const outside = M.SHUTDOWN_SERIES.some(item => Object.keys(state.plan.series[item.key]).some(key => Number(key) < from || Number(key) > to)) ||
-          Object.keys(state.plan.events).some(key => Number(key) < from || Number(key) > to);
+        const shown = new Set(next);
+        const outside = M.SHUTDOWN_SERIES.some(item => Object.keys(state.plan.series[item.key]).some(key => !shown.has(Number(key)))) ||
+          Object.keys(state.plan.events).some(key => !shown.has(Number(key)));
         if (outside && !root.confirm('범위 밖으로 나가는 칸의 값은 저장할 때 지워집니다. 계속할까요?')) { renderMeta(); return; }
-        state.plan.hourFrom = from; state.plan.hourTo = to;
+        M.setHours(state.plan, next); // 범위 안에서 지운 칸은 그대로, 넓힌 쪽은 한 시간씩 칸을 더함
         setMessage(''); renderGrid(); renderChart(); renderStatus();
       }
       else if (input.matches('[data-ssd-meta="baseTime"]')) { state.plan.baseTime = input.value || ''; renderGrid(); renderChart(); renderStatus(); }
@@ -511,6 +558,12 @@
         renderBedAsh(); renderStatus();
         const last = state.plan.bedAsh.rows.length - 1;
         pane.querySelector(`[data-ssd-ash="${state.plan.bedAsh.rows[last].date ? 'materialBin' : 'date'}"][data-index="${last}"]`)?.focus();
+      } else if (button.dataset.ssdColRemove !== undefined) {
+        removeColumn(Number(button.dataset.ssdColRemove));
+      } else if (button.hasAttribute('data-ssd-col-add')) {
+        addColumn();
+      } else if (button.hasAttribute('data-ssd-col-empty')) {
+        removeEmptyColumns();
       } else if (button.hasAttribute('data-ssd-arrow-add')) {
         if (state.plan.arrows.length >= M.LIMITS.arrows) { setMessage(`그래프 화살표는 최대 ${M.LIMITS.arrows}개입니다.`, 'error'); return; }
         state.plan.arrows.push({ from: null, to: null, text: '' }); renderArrows(); renderStatus();
@@ -544,6 +597,7 @@
     }
     pane.addEventListener('keydown', event => {
       const input = event.target;
+      if (event.key === 'Enter' && input.matches?.('[data-ssd-col-hour]')) { event.preventDefault(); addColumn(); return; }
       if (!input.matches?.('table input[data-r]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const all = input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
       const atStart = all || (input.selectionStart === 0 && input.selectionEnd === 0);
@@ -566,15 +620,19 @@
       const matrix = text.replace(/\r/g, '').replace(/\n$/, '').split('\n').map(line => line.split('\t'));
       const r0 = Number(input.dataset.r), c0 = Number(input.dataset.c);
       let rejected = 0;
-      if (input.matches('[data-ssd-cell]')) {
-        let skipped = 0;
+      if (input.matches('[data-ssd-cell], [data-ssd-clock]')) {
+        let skipped = 0, clockTouched = false;
         const table = input.closest('table');
         matrix.forEach((cells, dr) => cells.forEach((value, dc) => {
           const target = cellAt(table, r0 + dr, c0 + dc);
           if (!target) { if (value.trim()) skipped++; return; }
           target.value = value.trim();
-          updateCurveCell(target);
+          if (target.matches('[data-ssd-clock]')) { // 일·시간 칸
+            clockTouched = true;
+            markInvalid(`curve:clock:${target.dataset.ssdClock}:${target.dataset.hour}`, target, !readClockCell(state.plan, target, 'ssd'));
+          } else updateCurveCell(target);
         }));
+        if (clockTouched) { syncClockCells(table, state.plan, 'ssd', true); renderChart(); renderStatus(); }
         rejected = state.invalid.size;
         if (skipped) { setMessage(`붙여 넣었습니다. 표 범위를 벗어난 ${skipped}칸은 넣지 않았습니다. 표시 시간을 늘려 주세요.`, 'dirty'); return; }
       } else if (input.matches('[data-ssd-ash]')) {
@@ -611,7 +669,7 @@
     root.addEventListener('gs-startup-shutdown-top', event => {
       if (event.detail !== 'shutdown') return;
       renderStatus();
-      if (visible()) void loadList();
+      if (visible()) { state.autoOpen = true; void loadList(); }
     });
     root.addEventListener('beforeunload', event => { if (isDirty()) { event.preventDefault(); event.returnValue = ''; } });
     root.GSShutdownPlan = Object.freeze({ isDirty });

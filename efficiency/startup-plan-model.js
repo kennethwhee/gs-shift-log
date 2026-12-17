@@ -55,10 +55,77 @@
     return rounded.toLocaleString('ko-KR', { maximumFractionDigits: digits, useGrouping: false });
   }
 
+  /* 표의 hour 칸 목록. 칸을 지우거나 더한 계획은 plan.hours(오름차순 정수, 0 포함)를 쓰고, 아니면 hourFrom~hourTo 전부. */
   function hours(plan) {
+    if (Array.isArray(plan.hours) && plan.hours.length) return plan.hours.slice();
     const list = [];
     for (let hour = plan.hourFrom; hour <= plan.hourTo; hour++) list.push(hour);
     return list;
+  }
+  /* 칸 목록을 정한다: 정렬·중복 제거, hourFrom·hourTo = 처음·끝 칸. 빠진 칸이 없으면 plan.hours는 지운다(예전 형식). */
+  function setHours(plan, list) {
+    const sorted = [...new Set(list.map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
+    plan.hourFrom = sorted[0]; plan.hourTo = sorted[sorted.length - 1];
+    if (sorted.length === plan.hourTo - plan.hourFrom + 1) delete plan.hours; else plan.hours = sorted;
+    return plan;
+  }
+  /* hour → 칸 위치(0부터, 소수 가능). 칸 사이 hour는 이웃 두 칸 사이를 나누고, 처음·끝 칸 밖은 1시간 = 1칸.
+     그래프는 칸마다 같은 간격으로 그린다(출력물처럼 -12, -5, -1, 0 … 칸이 띄엄띄엄이어도 나란히). */
+  function hourIndex(list, hour) {
+    if (!list.length) return 0;
+    const last = list.length - 1;
+    if (hour <= list[0]) return hour - list[0];
+    if (hour >= list[last]) return last + (hour - list[last]);
+    let index = 0;
+    while (list[index + 1] < hour) index++;
+    return index + (hour - list[index]) / (list[index + 1] - list[index]);
+  }
+  /* 칸 index 양옆 어느 쪽이든 칸을 지운 자리(1시간보다 벌어짐)가 있으면 true — 그래프 hour 글자를 남길 칸 */
+  const hourGap = (list, index) => (index > 0 && list[index] - list[index - 1] > 1) || (index < list.length - 1 && list[index + 1] - list[index] > 1);
+  /* ---------- 표 칸(hour) 지우기·더하기 (기동·정지 공통) ---------- */
+  const hasHourData = (plan, hour) => Object.values(plan.series || {}).some(values => isFiniteNumber(values?.[String(hour)]))
+    || String(plan.events?.[String(hour)] || '').trim() !== '' || Boolean(plan.clockEdits?.[String(hour)]);
+  function dropHourData(plan, hour) {
+    for (const values of Object.values(plan.series || {})) if (values) delete values[String(hour)];
+    if (plan.events) delete plan.events[String(hour)];
+    if (plan.clockEdits) { delete plan.clockEdits[String(hour)]; if (!Object.keys(plan.clockEdits).length) delete plan.clockEdits; }
+  }
+  /* 칸 하나 지우기. 0시 칸은 지우지 않고, 1hr 이후 칸은 하나 이상 남긴다. 그 칸의 값·작업 메모도 지운다. */
+  function removeHour(plan, hour) {
+    const list = hours(plan);
+    if (!list.includes(hour)) return { ok: false, message: `${hour}hr 칸이 없습니다.` };
+    if (hour === 0) return { ok: false, message: '0시 칸은 지울 수 없습니다.' };
+    const next = list.filter(item => item !== hour);
+    if (!next.some(item => item >= 1)) return { ok: false, message: '1hr 이후 칸이 하나는 있어야 합니다.' };
+    dropHourData(plan, hour);
+    setHours(plan, next);
+    return { ok: true };
+  }
+  /* 칸 하나 더하기(범위 밖이면 그 hour 칸만 더하고 사이는 비워 둔다). */
+  function addHour(plan, hour) {
+    const list = hours(plan);
+    if (!Number.isInteger(hour) || hour < LIMITS.hourMin || hour > LIMITS.hourMax) return { ok: false, message: `칸은 ${LIMITS.hourMin}~${LIMITS.hourMax} 사이 정수 hour로 더할 수 있습니다.` };
+    if (list.includes(hour)) return { ok: false, message: `${hour}hr 칸은 이미 있습니다.` };
+    if (list.length >= LIMITS.maxHours) return { ok: false, message: `칸은 최대 ${LIMITS.maxHours}개입니다.` };
+    setHours(plan, [...list, hour]);
+    return { ok: true };
+  }
+  /* 값·작업 메모가 하나도 없는 칸을 모두 지운다(0시 칸과 1hr 이후 첫 칸 하나는 남김). 지운 칸 수를 돌려준다. */
+  function removeEmptyHours(plan) {
+    const list = hours(plan);
+    let next = list.filter(hour => hour === 0 || hasHourData(plan, hour));
+    if (!next.some(hour => hour >= 1)) next = [...next, list.find(hour => hour >= 1)];
+    const removed = list.length - next.length;
+    if (removed) setHours(plan, next);
+    return removed;
+  }
+  /* 표시 시간(처음~끝)을 바꿀 때의 칸 목록: 범위 안에서 지운 칸은 그대로 두고, 넓힌 쪽은 한 시간씩 칸을 더한다. */
+  function rangeHours(plan, from, to) {
+    const list = hours(plan);
+    const next = list.filter(hour => hour >= from && hour <= to);
+    for (let hour = from; hour < list[0]; hour++) next.push(hour);
+    for (let hour = list[list.length - 1] + 1; hour <= to; hour++) next.push(hour);
+    return [...new Set(next)].sort((a, b) => a - b);
   }
   /* 시각은 입력한 그대로(벽시계 시간)로 계산한다. 시간대 변환을 하지 않는다. */
   function addHours(dateTime, offset) {
@@ -72,6 +139,47 @@
     if (!value) return { day: '', time: '', value: '' };
     return { day: Number(value.slice(5, 7)) + '/' + Number(value.slice(8, 10)), time: value.slice(11, 16), value };
   }
+
+  /* ---------- 표 '일'·'시간' 칸 (기동·정지 공통) ----------
+     0시 기준 시각 + hour로 자동 계산하고, 칸에서 직접 고친 값(plan.clockEdits["hour"] = { date: 'YYYY-MM-DD', time: 'HH:MM' })이
+     있으면 그 값을 쓴다. 날짜는 날이 바뀌는 칸과 직접 적은 칸에만 보인다(출력물처럼). */
+  const dayText = date => Number(date.slice(5, 7)) + '/' + Number(date.slice(8, 10));
+  function columnClocks(plan, list = hours(plan)) {
+    let previousDate = '';
+    return list.map(hour => {
+      const auto = clock(plan.baseTime, hour);
+      const edit = plan.clockEdits?.[String(hour)] || {};
+      const date = edit.date || auto.value.slice(0, 10);
+      const showDay = Boolean(date) && (Boolean(edit.date) || date !== previousDate);
+      if (date) previousDate = date;
+      return { hour, date, day: date ? dayText(date) : '', time: edit.time || auto.time, showDay,
+        dayEdited: Boolean(edit.date), timeEdited: Boolean(edit.time), autoDay: auto.day, autoTime: auto.time, autoDate: auto.value.slice(0, 10) };
+    });
+  }
+  /* 칸 날짜(field 'date', 'YYYY-MM-DD')·시각(field 'time', 'HH:MM') 고치기. 빈 값이면 자동으로 되돌린다.
+     시각이 자동 값과 같으면 따로 두지 않는다(0시 기준 시각을 바꾸면 같이 움직이게). */
+  function setClockEdit(plan, hour, field, value) {
+    const key = String(hour);
+    const edits = { ...(plan.clockEdits || {}) };
+    const entry = { ...(edits[key] || {}) };
+    if (value) entry[field] = value; else delete entry[field];
+    if (field === 'time' && value === clock(plan.baseTime, hour).time) delete entry.time;
+    if (entry.date || entry.time) edits[key] = entry; else delete edits[key];
+    if (Object.keys(edits).length) plan.clockEdits = edits; else delete plan.clockEdits;
+  }
+  /* 저장 모양: 표에 있는 칸만, hour 순서, 날짜·시각 형식이 맞는 값만 */
+  function canonicalClockEdits(plan, shown) {
+    const output = {};
+    Object.keys(plan.clockEdits || {}).filter(key => shown.has(String(Number(key)))).sort((a, b) => Number(a) - Number(b)).forEach(key => {
+      const edit = plan.clockEdits[key] || {};
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(edit.date || '')) ? edit.date : '';
+      const time = /^\d{2}:\d{2}$/.test(String(edit.time || '')) ? edit.time : '';
+      if (date || time) output[String(Number(key))] = { ...(date ? { date } : {}), ...(time ? { time } : {}) };
+    });
+    return Object.keys(output).length ? { clockEdits: output } : {};
+  }
+  /* 승온율 초과 칸·점 빨간 표시(기본 켬). 끄면 계획에 rateMarks: false로 저장한다. */
+  const rateMarksOn = plan => plan.rateMarks !== false;
 
   /* 시간: 키보드로 "1900" → "19:00", "900" → "09:00", "9" → "09:00", "19:30", "오후 7:00", "7:00 PM".
      빈칸은 null, 알아볼 수 없으면 false. */
@@ -174,12 +282,13 @@
     for (let index = 0; index < list.length; index++) {
       const key = String(list[index]);
       if (isFiniteNumber(temp[key])) continue;
-      const previous = temp[String(list[index] - 1)];
-      if (index === 0 || !isFiniteNumber(previous)) continue;
+      if (index === 0) continue;
+      const previous = temp[String(list[index - 1])]; // 바로 앞 칸(칸을 지웠으면 몇 시간 앞일 수 있음)
+      if (!isFiniteNumber(previous)) continue;
       const nextIndex = list.findIndex((hour, position) => position > index && isFiniteNumber(temp[String(hour)]));
       if (nextIndex < 0) break;
       const target = temp[String(list[nextIndex])];
-      const step = limitAt(plan, list[index], previous);
+      const step = limitAt(plan, list[index], previous) * (list[index] - list[index - 1]); // 시간당 승온율 × 벌어진 시간
       temp[key] = target >= previous ? Math.min(previous + step, target) : Math.max(previous - step, target);
       filled++;
     }
@@ -264,12 +373,13 @@
 
   /* 저장할 때와 같은 모양으로 정리해 변경 여부를 비교한다. */
   function canonical(plan) {
+    const shown = new Set(hours(plan).map(String));
     const sortHours = object => Object.fromEntries(Object.entries(object || {})
-      .filter(([key, value]) => Number(key) >= plan.hourFrom && Number(key) <= plan.hourTo && value !== null && value !== '' && value !== undefined)
+      .filter(([key, value]) => shown.has(String(Number(key))) && value !== null && value !== '' && value !== undefined)
       .sort((a, b) => Number(a[0]) - Number(b[0])));
     return {
       title: String(plan.title || '').trim(), unit: plan.unit, documentDate: plan.documentDate || '', baseTime: plan.baseTime || '',
-      hourFrom: plan.hourFrom, hourTo: plan.hourTo, heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
+      hourFrom: plan.hourFrom, hourTo: plan.hourTo, ...(Array.isArray(plan.hours) && plan.hours.length ? { hours: plan.hours.slice() } : {}), heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
       overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
       arrows: (plan.arrows || []).map(row => ({ from: isFiniteNumber(row.from) ? row.from : null, to: isFiniteNumber(row.to) ? row.to : null, text: String(row.text || '').trim() })),
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
@@ -280,7 +390,8 @@
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true })),
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
-      }
+      },
+      ...canonicalClockEdits(plan, shown), ...(plan.rateMarks === false ? { rateMarks: false } : {})
     };
   }
   const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
@@ -376,11 +487,13 @@
     const p = shutdownWithDefaults(plan);
     const num = value => isFiniteNumber(value) ? value : null;
     const text = value => String(value || '').trim();
+    const shown = new Set(hours(p).map(String));
     const inRange = object => Object.fromEntries(Object.entries(object || {})
-      .filter(([key, value]) => Number(key) >= p.hourFrom && Number(key) <= p.hourTo && value !== null && value !== '' && value !== undefined)
+      .filter(([key, value]) => shown.has(String(Number(key))) && value !== null && value !== '' && value !== undefined)
       .sort((a, b) => Number(a[0]) - Number(b[0])));
     return {
       title: text(p.title), unit: p.unit, documentDate: p.documentDate || '', baseTime: p.baseTime || '', hourFrom: p.hourFrom, hourTo: p.hourTo,
+      ...(Array.isArray(p.hours) && p.hours.length ? { hours: p.hours.slice() } : {}),
       series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(p.series[item.key])])),
       events: Object.fromEntries(Object.entries(inRange(p.events)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value)),
       notes: text(p.notes), overview: text(p.overview),
@@ -388,7 +501,8 @@
       bedAsh: {
         rows: p.bedAsh.rows.map(row => ({ date: row.date || '', clock: row.clock || '', materialBin: num(row.materialBin), ashSilo: num(row.ashSilo), discharged: num(row.discharged), note: text(row.note) })),
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
-      }
+      },
+      ...canonicalClockEdits(p, shown)
     };
   }
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
@@ -396,7 +510,8 @@
   root.GSStartupPlanModel = Object.freeze({
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
-    SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, addHours, clock,
+    SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
+    columnClocks, setClockEdit, rateMarksOn,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

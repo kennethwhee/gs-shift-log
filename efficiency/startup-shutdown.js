@@ -36,6 +36,57 @@
           </section>`;
   const arrowMarkers = id => `<defs><marker id="${id}-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475467"/></marker>
             <marker id="${id}-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#475467"/></marker></defs>`;
+  /* 표 칸(hour) 지우기·더하기 도구(기동·정지 공통). 칸은 hour 머리글의 × 로 지우고, hour를 적어 더한다. */
+  const colTools = prefix => `<div class="ssp-col-tools">
+            <span class="ssp-col-count" data-${prefix}-col-count></span>
+            <label class="ssp-col-add">칸 추가<input type="number" data-${prefix}-col-hour min="-48" max="168" step="1" placeholder="hr" aria-label="더할 칸 hour"><span>hr</span></label>
+            <button type="button" data-${prefix}-col-add>추가</button>
+            <button type="button" data-${prefix}-col-empty title="값과 작업 메모가 없는 칸을 모두 지웁니다(0시 칸은 남김)">빈 칸 지우기</button>
+            <span class="ssp-hint">hour 머리글의 × 로 칸 지우기 · 일·시간 칸은 눌러서 고칠 수 있습니다(고친 값은 파란 글씨, 지우면 자동).</span>
+          </div>`;
+  const hourHead = (hour, prefix) => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}><span class="ssp-col-hour">${hour}</span>${hour === 0 ? ''
+    : `<button type="button" class="ssp-col-remove" data-${prefix}-col-remove="${hour}" title="${hour}hr 칸 지우기" aria-label="${hour}hr 칸 지우기">×</button>`}</th>`;
+  const colCount = list => `${list.length}칸 · ${list[0]} ~ ${list[list.length - 1]}hr`;
+
+  /* 표 '일'·'시간' 칸(기동·정지 공통): 0시 기준 시각으로 자동 입력되고, 칸을 눌러 직접 고칠 수 있다.
+     고친 칸은 파란 글씨, 지우면 자동 값으로 돌아간다. 날짜는 날이 바뀌는 칸과 직접 적은 칸에만 보인다. */
+  const clockValue = (kind, c) => kind === 'date' ? (c.showDay ? c.day : '') : c.time;
+  const clockEdited = (kind, c) => kind === 'date' ? c.dayEdited : c.timeEdited;
+  const clockTitle = (kind, c) => clockEdited(kind, c)
+    ? `직접 고친 ${kind === 'date' ? '날짜' : '시각'} · 자동: ${(kind === 'date' ? c.autoDay : c.autoTime) || '없음'} (지우면 자동으로 돌아갑니다)`
+    : kind === 'date' ? '날짜를 적으면 이 칸에 표시합니다. 예: 12/21' : '시각을 고칠 수 있습니다. 예: 0830 → 08:30';
+  const clockCells = (kind, clocks, prefix) => clocks.map((c, index) => `<td class="ssp-clock-cell${c.hour === 0 ? ' is-zero' : ''}"><input type="text" autocomplete="off" maxlength="12" data-${prefix}-clock="${kind}" data-hour="${c.hour}" data-r="${kind === 'date' ? -2 : -1}" data-c="${index}"${clockEdited(kind, c) ? ' class="is-edited"' : ''} value="${escape(clockValue(kind, c))}" title="${escape(clockTitle(kind, c))}" aria-label="${c.hour}hr ${kind === 'date' ? '날짜' : '시각'}"></td>`);
+  /* 고친 뒤에는 표를 다시 그리지 않고(입력 위치 유지) 일·시간 칸의 값·색만 맞춘다. 알아볼 수 없는 칸은 적은 글자 그대로 둔다. */
+  function syncClockCells(table, plan, prefix, force = false) {
+    const clocks = M.columnClocks(plan);
+    table.querySelectorAll(`input[data-${prefix}-clock]`).forEach(input => {
+      const c = clocks[Number(input.dataset.c)], kind = input.getAttribute(`data-${prefix}-clock`);
+      if (!c) return;
+      if ((force || document.activeElement !== input) && !input.classList.contains('is-invalid')) input.value = clockValue(kind, c);
+      input.classList.toggle('is-edited', clockEdited(kind, c));
+      input.title = clockTitle(kind, c);
+    });
+  }
+  /* 일·시간 칸 한 칸 읽기: 맞으면 plan을 고치고 true, 알아볼 수 없으면 false. 빈칸은 자동 값으로. */
+  function readClockCell(plan, input, prefix) {
+    const kind = input.getAttribute(`data-${prefix}-clock`), hour = Number(input.dataset.hour), text = input.value.trim();
+    if (kind === 'time') {
+      const value = M.parseClock(text);
+      if (value === false) return false;
+      M.setClockEdit(plan, hour, 'time', value || '');
+      return true;
+    }
+    if (text === '') { M.setClockEdit(plan, hour, 'date', ''); return true; }
+    const c = M.columnClocks(plan).find(item => item.hour === hour);
+    const year = Number(String(c?.autoDate || plan.baseTime || plan.documentDate || todayKst()).slice(0, 4));
+    const value = M.parseDateText(text, year);
+    if (!value) return false;
+    M.setClockEdit(plan, hour, 'date', value);
+    return true;
+  }
+  const clockError = kind => kind === 'date' ? '날짜는 12/21, 2026-12-21처럼 적어 주세요. 지우면 자동 날짜로 돌아갑니다.'
+    : '시각은 08:30, 0830처럼 적어 주세요. 지우면 자동 시각으로 돌아갑니다.';
+
   /* 화살표들을 위에서부터 한 줄씩 쌓아 그린다. 양 끝에는 위아래 수직 점선(같은 자리는 한 번만). */
   function arrowSvg(marks, { plan, xHour, Y0, Y1, id }) {
     const edges = new Set();
@@ -119,10 +170,12 @@
             <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 1:00·8:00·12:00처럼 띄엄띄엄 적어도 선은 이어집니다.</p>
             <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
               <label class="ssp-check" title="유동사 입고 계획의 '사용' 합계를 화살표로 표시합니다"><input type="checkbox" data-ssp-sand-marks checked>유동사 투입량</label>
+              <label class="ssp-check ssp-rate-toggle" title="끄면 승온율을 넘는 칸과 그래프 점을 빨간색으로 표시하지 않습니다. 계획과 함께 저장되고 인쇄에도 적용됩니다."><input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시</label>
               <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
               <button type="button" data-ssp-preview title="인쇄하지 않고 A4 출력 모양(노란 참고 사항 상자·개요 포함)을 화면에서 봅니다">출력 미리보기</button>
               <button type="button" class="ssp-primary" data-ssp-print title="A4 가로 한 장으로 인쇄하거나 PDF로 저장합니다">인쇄 / PDF</button></div>
           </div>
+          ${colTools('ssp')}
           <div class="ssp-grid-scroll"><table class="ssp-grid" data-ssp-grid></table></div>
           <p class="ssp-rate-note" data-ssp-rate-note></p>
           <div class="ssp-bottom">
@@ -195,7 +248,7 @@
       let kind = state.messageKind;
       if (!text) {
         if (!signedIn()) { text = '로그인 후 사용할 수 있습니다.'; kind = 'error'; }
-        else if (state.invalid.size) { text = `숫자가 아닌 칸이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`; kind = 'error'; }
+        else if (state.invalid.size) { text = `알아볼 수 없는 칸(빨간 칸)이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`; kind = 'error'; }
         else if (dirty) { text = state.current ? '변경사항 있음 · 저장 전' : '새 계획 · 저장 전'; kind = 'dirty'; }
         else if (state.current) { text = `저장됨 · ${state.current.updatedByName} ${timeLabel(state.current.updatedAt)}`; kind = 'saved'; }
         else text = '새 계획을 입력하거나 저장된 계획을 선택하세요.';
@@ -233,11 +286,21 @@
           if (!Array.isArray(payload.items)) throw new Error('계획 목록 응답을 확인하지 못했습니다.');
           state.list = payload.items; state.listLoaded = true;
           renderList();
+          openLatestIfIdle();
         } catch (error) {
           setMessage(error.message || '계획 목록을 불러오지 못했습니다.', 'error');
         } finally { state.listRequest = null; }
       })();
       return state.listRequest;
+    }
+
+    /* 화면을 열면 가장 최근에 저장한 계획을 바로 보여 준다(목록은 최근 수정 순).
+       이미 열어 둔 계획이 있거나 입력 중인 내용이 있으면 그대로 둔다. '새 계획'을 누른 뒤에는 화면을 다시 열 때까지 열지 않는다. */
+    function openLatestIfIdle() {
+      if (!state.autoOpen) return;
+      state.autoOpen = false;
+      if (state.current || state.planRequest || isDirty() || !state.list.length) return;
+      void openPlan(state.list[0].id);
     }
 
     /* ---------------- 계획 열기 ---------------- */
@@ -279,7 +342,7 @@
       // 입력 중인 날짜·시간 칸이 있으면 먼저 정리한다(blur 때 change가 먼저 실행됨).
       if (panel.contains(document.activeElement) && document.activeElement.matches('input')) document.activeElement.blur();
       state.pending.clear();
-      if (state.invalid.size) { setMessage(`숫자가 아닌 칸이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`, 'error'); return; }
+      if (state.invalid.size) { setMessage(`알아볼 수 없는 칸(빨간 칸)이 ${state.invalid.size}개 있습니다. 고친 뒤 저장해 주세요.`, 'error'); return; }
       const plan = M.canonical(state.plan);
       if (!plan.title) { setMessage('제목을 입력해 주세요.', 'error'); panel.querySelector('[data-ssp-meta="title"]').focus(); return; }
       state.saving = true; setMessage('저장 중…');
@@ -330,10 +393,12 @@
         if (input.value !== String(value)) input.value = String(value);
       });
       panel.querySelectorAll('[data-ssp-heating]').forEach(input => { input.value = String(plan.heating[input.dataset.sspHeating]); });
+      $('rate-marks').checked = M.rateMarksOn(plan);
       $('sand-unit').textContent = `(#${unitNo(plan.unit)}호기)`;
     }
     panel.addEventListener('change', event => {
       const input = event.target;
+      if (input.matches('[data-ssp-clock]')) { commitClockCell(input); return; }
       if (input.matches('[data-ssp-sand-done]')) {
         const row = state.plan.sand.rows[Number(input.dataset.index)];
         if (row) { row.done = input.checked; input.closest('tr').classList.toggle('is-done', row.done); renderDoneCount(); state.message = ''; renderStatus(); }
@@ -346,14 +411,16 @@
       if (input.matches('[data-ssp-meta="hourFrom"], [data-ssp-meta="hourTo"]')) {
         const from = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourFrom"]').value));
         const to = Math.trunc(Number(panel.querySelector('[data-ssp-meta="hourTo"]').value));
-        if (!Number.isFinite(from) || !Number.isFinite(to) || from < M.LIMITS.hourMin || from > 0 || to < 1 || to > M.LIMITS.hourMax || to - from + 1 > M.LIMITS.maxHours) {
+        const next = Number.isFinite(from) && Number.isFinite(to) ? M.rangeHours(state.plan, from, to) : [];
+        if (!Number.isFinite(from) || !Number.isFinite(to) || from < M.LIMITS.hourMin || from > 0 || to < 1 || to > M.LIMITS.hourMax || next.length > M.LIMITS.maxHours) {
           setMessage(`표시 시간은 ${M.LIMITS.hourMin}~0 시작, 1~${M.LIMITS.hourMax} 끝, 최대 ${M.LIMITS.maxHours}칸입니다.`, 'error');
           renderMeta(); return;
         }
-        const outside = M.SERIES.some(item => Object.keys(state.plan.series[item.key]).some(key => Number(key) < from || Number(key) > to)) ||
-          Object.keys(state.plan.events).some(key => Number(key) < from || Number(key) > to);
+        const shown = new Set(next);
+        const outside = M.SERIES.some(item => Object.keys(state.plan.series[item.key]).some(key => !shown.has(Number(key)))) ||
+          Object.keys(state.plan.events).some(key => !shown.has(Number(key)));
         if (outside && !root.confirm('범위 밖으로 나가는 칸의 값은 저장할 때 지워집니다. 계속할까요?')) { renderMeta(); return; }
-        state.plan.hourFrom = from; state.plan.hourTo = to;
+        M.setHours(state.plan, next); // 범위 안에서 지운 칸은 그대로, 넓힌 쪽은 한 시간씩 칸을 더함
         clearInvalid(key => key.startsWith('curve:'));
         setMessage(''); renderCurve();
       } else if (input.matches('[data-ssp-meta="unit"]')) {
@@ -372,6 +439,9 @@
           input.value = String(state.plan.heating[key]); return;
         }
         state.plan.heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
+      } else if (input.matches('[data-ssp-rate-marks]')) {
+        if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // 기본은 켬: 끈 계획만 false로 저장
+        state.message = ''; renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
       else if (input.matches('[data-ssp-meta="fuelSwitchHour"]')) {
         const value = input.value.trim() === '' ? null : Number(input.value);
@@ -387,6 +457,10 @@
       else if (input.matches('[data-ssp-meta="notes"]')) { state.plan.notes = input.value; state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssp-meta="overview"]')) { state.plan.overview = input.value.slice(0, 2000); state.message = ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssp-cell]')) updateCurveCell(input);
+      else if (input.matches('[data-ssp-clock]')) {
+        // 일·시간은 칸을 벗어날 때 읽는다. 그 전까지는 '변경사항 있음'으로만 표시.
+        state.pending.add(`clock:${input.dataset.sspClock}:${input.dataset.hour}`); state.message = ''; renderStatus();
+      }
       else if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
         // 날짜·시간은 칸을 벗어날 때 정리한다. 그 전까지는 '변경사항 있음'으로만 표시.
         state.pending.add(`${input.dataset.sspSandField}:${input.dataset.index}`); state.message = ''; renderStatus();
@@ -409,17 +483,23 @@
       input.setAttribute('aria-invalid', String(invalid));
     }
     function clearInvalid(test) { [...state.invalid].filter(test).forEach(key => state.invalid.delete(key)); }
+    function commitClockCell(input) {
+      const kind = input.dataset.sspClock, hour = input.dataset.hour;
+      state.pending.delete(`clock:${kind}:${hour}`);
+      const ok = readClockCell(state.plan, input, 'ssp');
+      markInvalid(`curve:clock:${kind}:${hour}`, input, !ok);
+      if (!ok) { setMessage(clockError(kind), 'error'); return; }
+      syncClockCells($('grid'), state.plan, 'ssp');
+      state.message = ''; renderChart(); renderStatus();
+    }
 
     /* ---------------- 기동 커브 표 ---------------- */
     function renderGrid() {
       const plan = state.plan, list = M.hours(plan);
-      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
+      const clocks = M.columnClocks(plan, list);
       const head = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells.join('')}</tr>`;
-      let previousDay = '';
-      const dayCells = clocks.map((value, index) => {
-        const show = value.day && value.day !== previousDay; previousDay = value.day || previousDay;
-        return `<td class="ssp-day${list[index] === 0 ? ' is-zero' : ''}">${show ? escape(value.day) : ''}</td>`;
-      });
+      clearInvalid(key => key.startsWith('curve:')); // 표를 계획 값으로 다시 그리므로 알아볼 수 없던 칸 표시도 지운다
+      [...state.pending].filter(key => key.startsWith('clock:')).forEach(key => state.pending.delete(key));
       const rows = M.SERIES.map((item, rowIndex) => head(
         `${escape(seriesLabel(item, plan))} <small>${item.unit}</small>`,
         list.map((hour, columnIndex) => {
@@ -429,10 +509,11 @@
       const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) =>
         `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(plan.events[String(hour)] || '')}" title="${escape(plan.events[String(hour)] || '')}" aria-label="${hour}hr 주요 작업"></td>`), 'ssp-row-events');
       $('grid').innerHTML = `<caption class="ssp-sr-only">시간별 발전량·온도·부하 입력</caption><thead>
-        ${head('일', dayCells, 'ssp-head-day')}
-        ${head('시간', clocks.map((value, index) => `<td${list[index] === 0 ? ' class="is-zero"' : ''}>${escape(value.time)}</td>`), 'ssp-head-time')}
-        ${head('hour', list.map(hour => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}>${hour}</th>`), 'ssp-head-hour')}
+        ${head('일', clockCells('date', clocks, 'ssp'), 'ssp-head-day')}
+        ${head('시간', clockCells('time', clocks, 'ssp'), 'ssp-head-time')}
+        ${head('hour', list.map(hour => hourHead(hour, 'ssp')), 'ssp-head-hour')}
         </thead><tbody>${rows.join('')}${events}</tbody>`;
+      $('col-count').textContent = colCount(list);
       renderRates();
     }
     function updateCurveCell(input) {
@@ -452,20 +533,22 @@
       renderChart(); renderStatus();
     }
     function renderRates() {
-      const checks = M.rateChecks(state.plan);
+      const checks = M.rateChecks(state.plan), marks = M.rateMarksOn(state.plan);
       let over = 0;
       panel.querySelectorAll('[data-ssp-cell="temp"]').forEach(input => {
         const check = checks[input.dataset.hour];
         const isOver = Boolean(check?.over);
         if (isOver) over++;
-        input.classList.toggle('is-over', isOver);
+        input.classList.toggle('is-over', isOver && marks);
         input.title = check ? `앞 값 대비 시간당 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃${check.gap > 1 ? ` (${check.gap}시간 평균)` : ''} (기준 ${M.format(check.limit)}℃/h)` : '';
       });
       const h = state.plan.heating;
-      $('rate-note').innerHTML = over
+      $('rate-note').innerHTML = !marks
+        ? `승온율 초과 빨간 표시를 껐습니다${over ? `(초과 ${over}곳)` : ''} · 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h. 다시 보려면 '승온율 초과 표시'를 켜세요.`
+        : over
         ? `<strong>승온율 초과 ${over}곳</strong> · 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h (앞 시간 온도 기준). 빨간 칸에 마우스를 올리면 상승폭이 보입니다.`
         : `승온율 기준: ${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h. 초과하는 칸은 빨간색으로 표시합니다.`;
-      $('rate-note').dataset.over = String(over > 0);
+      $('rate-note').dataset.over = String(marks && over > 0);
     }
 
     /* ---------------- 그래프 ----------------
@@ -475,10 +558,10 @@
       const W = width, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = plotBottom;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
-      const xHour = hour => X0 + step * (hour - plan.hourFrom + 0.5);
+      const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
-      const checks = M.rateChecks(plan);
+      const checks = M.rateMarksOn(plan) ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
       const grid = M.ticks(axes.left).map(tick => {
         const y = yLeft(tick).toFixed(1);
         return `<line x1="${X0}" x2="${X1}" y1="${y}" y2="${y}" class="ssp-gridline"/><text x="${X0 - 8}" y="${y}" class="ssp-axis-left">${escape(M.format(tick, 0))}</text>`;
@@ -488,16 +571,17 @@
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
-      let previousDay = '';
-      const clocks = list.map(hour => M.clock(plan.baseTime, hour));
-      const dayStarts = new Set(clocks.map((c, index) => { const start = c.day && c.day !== previousDay; if (c.day) previousDay = c.day; return start ? index : -1; }).filter(index => index >= 0));
+      const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
+      const dayStarts = new Set(clocks.map((c, index) => c.showDay ? index : -1).filter(index => index >= 0));
       let lastX = -Infinity;
       const xLabels = list.map((hour, index) => {
         const c = clocks[index];
         const dayLabel = dayStarts.has(index) ? c.day : '';
         // 날짜가 바뀌는 칸은 항상 쓰고, 나머지는 간격(every)마다 쓰되 이웃 글자와 30px 안쪽이면 건너뛴다.
+        // 칸을 지운 자리 양옆(-12 · -5 · -1처럼 띄엄띄엄)도 쓰되, 0시 글자 30px 안쪽은 비운다.
         const nearDay = [...dayStarts].some(other => other !== index && Math.abs(x(other) - x(index)) < 30);
-        if (!dayLabel && (hour % every !== 0 || nearDay || x(index) - lastX < 30)) return '';
+        const nearZero = zeroIndex >= 0 && index !== zeroIndex && Math.abs(x(zeroIndex) - x(index)) < 30;
+        if (!dayLabel && ((hour % every !== 0 && !M.hourGap(list, index)) || nearDay || nearZero || x(index) - lastX < 30)) return '';
         lastX = x(index);
         return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssp-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
@@ -559,7 +643,7 @@
       };
       const eventTop = Y1 + 62;
       const eventMarks = list.map((hour, index) => [hour, index, String(plan.events[String(hour)] || '').trim()]).filter(([, , text]) => text).map(([hour, index, text]) => {
-        const c = M.clock(plan.baseTime, hour);
+        const c = clocks[index];
         const label = fit(text), px = x(index), width = textWidth(label) + 14;
         const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
         let level = levels.findIndex(right => right < cx - width / 2 - 4);
@@ -652,6 +736,32 @@
       root.addEventListener('resize', fit); document.addEventListener('keydown', onKey, true);
       document.body.appendChild(layer); fit();
       layer.querySelector('[data-preview-close]').focus();
+    }
+
+    /* ---------------- 표 칸 지우기·더하기 ---------------- */
+    function afterColumns(message) {
+      clearInvalid(key => key.startsWith('curve:'));
+      renderCurve();
+      setMessage(message, 'dirty');
+    }
+    function removeColumn(hour) {
+      if (M.hasHourData(state.plan, hour) && !root.confirm(`${hour}hr 칸에 적은 값과 작업 메모도 함께 지워집니다. 지울까요?`)) return;
+      const result = M.removeHour(state.plan, hour);
+      if (!result.ok) { setMessage(result.message, 'error'); return; }
+      afterColumns(`${hour}hr 칸을 지웠습니다. 저장해야 반영됩니다.`);
+    }
+    function addColumn() {
+      const input = $('col-hour');
+      const hour = input.value.trim() === '' ? Number.NaN : Number(input.value);
+      const result = M.addHour(state.plan, hour);
+      if (!result.ok) { setMessage(result.message, 'error'); input.focus(); return; }
+      input.value = '';
+      afterColumns(`${hour}hr 칸을 더했습니다. 저장해야 반영됩니다.`);
+    }
+    function removeEmptyColumns() {
+      const removed = M.removeEmptyHours(state.plan);
+      if (!removed) { setMessage('지울 빈 칸이 없습니다.'); return; }
+      afterColumns(`빈 칸 ${removed}개를 지웠습니다. 저장해야 반영됩니다.`);
     }
 
     function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderChart(); renderStatus(); }
@@ -801,6 +911,7 @@
     }
     panel.addEventListener('keydown', event => {
       const input = event.target;
+      if (event.key === 'Enter' && input.matches?.('[data-ssp-col-hour]')) { event.preventDefault(); addColumn(); return; }
       if (!input.matches?.('table input[data-r]') || input.closest('[data-ssd-root]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const dateTime = input.type === 'datetime-local';
       const allSelected = !dateTime && input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
@@ -813,6 +924,11 @@
       else if (event.key === 'ArrowRight' && atEnd) handled = move(input, 0, 1);
       else if (event.key === 'ArrowLeft' && atStart) handled = move(input, 0, -1);
       if (handled) event.preventDefault();
+    });
+    // 일·시간 칸은 누르면 글자 전체를 골라 둔다(엑셀처럼 바로 덮어쓰기). 기동·정지 두 탭 모두.
+    panel.addEventListener('focusin', event => {
+      const input = event.target;
+      if (input.matches?.('[data-ssp-clock], [data-ssd-clock]')) root.requestAnimationFrame(() => { if (document.activeElement === input) input.select(); });
     });
     panel.addEventListener('paste', event => {
       const input = event.target;
@@ -855,14 +971,20 @@
         setMessage(`${matrix.length}행을 붙여 넣었습니다. 재고 열은 자동 계산값을 사용합니다.${rejected ? ` 알아볼 수 없는 값 ${rejected}칸은 넣지 않았습니다.` : ''}`, rejected ? 'dirty' : '');
         return;
       }
-      let skipped = 0, written = 0;
+      let skipped = 0, written = 0, clockRejected = 0, clockTouched = false;
       matrix.forEach((cells, dr) => cells.forEach((value, dc) => {
         const target = cellAt(table, r0 + dr, c0 + dc);
         if (!target) { if (value.trim()) skipped++; return; }
         target.value = value.trim(); written++;
-        target.dispatchEvent(new Event('input', { bubbles: true }));
+        if (target.matches('[data-ssp-clock]')) { // 일·시간 칸
+          clockTouched = true;
+          const ok = readClockCell(state.plan, target, 'ssp');
+          markInvalid(`curve:clock:${target.dataset.sspClock}:${target.dataset.hour}`, target, !ok);
+          if (!ok) clockRejected++;
+        } else target.dispatchEvent(new Event('input', { bubbles: true }));
       }));
-      setMessage(`${written}칸을 붙여 넣었습니다.${skipped ? ` 표 범위를 벗어난 ${skipped}칸은 넣지 않았습니다. 표시 시간을 늘려 주세요.` : ''}`, skipped ? 'dirty' : '');
+      if (clockTouched) { syncClockCells(table, state.plan, 'ssp', true); renderChart(); renderStatus(); }
+      setMessage(`${written}칸을 붙여 넣었습니다.${skipped ? ` 표 범위를 벗어난 ${skipped}칸은 넣지 않았습니다. 표시 시간을 늘려 주세요.` : ''}${clockRejected ? ` 알아볼 수 없는 날짜·시각 ${clockRejected}칸은 빨간색으로 남겼습니다.` : ''}`, skipped || clockRejected ? 'dirty' : '');
     });
 
     /* ---------------- 버튼 ---------------- */
@@ -898,6 +1020,12 @@
         const index = Number(button.dataset.sspSandRemove);
         state.plan.sand.rows.splice(index, 1); clearInvalid(key => key.startsWith('sand:')); state.pending.clear();
         renderSand(); renderStatus();
+      } else if (button.dataset.sspColRemove !== undefined) {
+        removeColumn(Number(button.dataset.sspColRemove));
+      } else if (button.hasAttribute('data-ssp-col-add')) {
+        addColumn();
+      } else if (button.hasAttribute('data-ssp-col-empty')) {
+        removeEmptyColumns();
       } else if (button.hasAttribute('data-ssp-arrow-add')) {
         const rows = state.plan.arrows || (state.plan.arrows = []);
         if (rows.length >= M.LIMITS.arrows) { setMessage(`그래프 화살표는 최대 ${M.LIMITS.arrows}개입니다.`, 'error'); return; }
@@ -941,7 +1069,8 @@
     });
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId,
-      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom });
+      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
+      clockCells, syncClockCells, readClockCell, clockError });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });
@@ -955,7 +1084,10 @@
         if (view === VIEW) syncPhoneReadOnly();
         if (view !== VIEW || !visible()) return;
         renderStatus();
+        state.autoOpen = true;
         void loadList();
+        // 정지 탭을 보던 채로 다시 열었으면 정지 목록도 새로 받아 최근 계획을 연다.
+        if (state.top === 'shutdown') root.dispatchEvent(new CustomEvent('gs-startup-shutdown-top', { detail: 'shutdown' }));
       }
     };
     renderAll();

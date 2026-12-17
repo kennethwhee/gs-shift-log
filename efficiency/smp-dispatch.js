@@ -7,6 +7,8 @@
   const format = (value, digits = 2) => typeof value === 'number' && Number.isFinite(value) ?
     value.toLocaleString('ko-KR', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—';
   const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  // 휴대폰 날짜 칸에 보이는 작은 글자: 2026-12-17 (목)
+  const dateText = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? `${date} (${'일월화수목금토'[new Date(date + 'T00:00:00Z').getUTCDay()]})` : '날짜 선택';
   const source = date => 'https://kpx.or.kr/smpInland.es?mid=a10404080100&device=pc&issue_date=' + encodeURIComponent(date);
   const SETTINGS_KEY = 'gs:smp-dispatch:settings:v3';
   let controller = null;
@@ -19,9 +21,10 @@
     panel.innerHTML = `<div class="smp-dispatch">
       <header class="smp-heading"><div><h3>SMP 감발 검토</h3></div>
         <a data-smp-source href="${source(today())}" target="_blank" rel="noopener noreferrer">단가 출처</a></header>
-      <div class="smp-controls"><div class="smp-toolbar"><label class="smp-date-label">분석 날짜<input data-smp-date type="date" value="${today()}" min="2000-01-01" max="${M.shiftDate(today(),31)}"></label>
+      <div class="smp-controls"><div class="smp-toolbar"><label class="smp-date-label">분석 날짜<input data-smp-date type="date" value="${today()}" min="2000-01-01" max="${M.shiftDate(today(),31)}"><span class="smp-date-text" data-smp-date-text aria-hidden="true">${dateText(today())}</span></label>
         <div class="smp-day-buttons">${[[0,'오늘'],[1,'내일'],[2,'모레']].map(([n,label]) => `<button type="button" data-smp-offset="${n}" aria-pressed="${n===0}">${label}<small>${M.shiftDate(today(),n).slice(5).replace('-','/')}</small></button>`).join('')}</div>
         <button type="button" class="smp-primary" data-smp-refresh>다시 조회</button>
+        <a class="smp-source-mini" data-smp-source-mini href="${source(today())}" target="_blank" rel="noopener noreferrer" aria-label="단가 출처">출처</a>
       </div>
       <details class="smp-settings"><summary>운전조건 <span data-smp-conditions></span><span class="smp-settings-action">조건 변경</span></summary>
         <div class="smp-section-heading"><h4>감발 계산 조건</h4><button type="button" data-smp-reset>기본값</button></div>
@@ -36,7 +39,7 @@
       </div>
       <div data-smp-result></div>
       <section class="smp-hourly-section" aria-labelledby="smp-hourly-title"><div class="smp-section-heading"><h4 id="smp-hourly-title">24시간 SMP <small>원/kWh</small></h4><div class="smp-summary" data-smp-summary></div></div>
-        <div class="smp-hourly-grid">${[0,12].map(start => `<div class="smp-hourly-scroll"><table class="smp-hourly"><caption class="smp-sr-only">${start===0?'00:00~12:00':'12:00~24:00'} SMP와 생산원가 비교</caption><thead><tr><th scope="col">적용 시간</th><th scope="col">SMP</th><th scope="col">원가 차이</th></tr></thead><tbody data-smp-hours="${start}"></tbody></table></div>`).join('')}</div>
+        <div class="smp-hourly-grid">${[0,12].map(start => `<div class="smp-hourly-scroll"><table class="smp-hourly"><caption class="smp-sr-only">${start===0?'00:00~12:00':'12:00~24:00'} SMP와 생산원가 비교</caption><thead><tr><th scope="col"><span class="smp-long">적용 </span>시간</th><th scope="col">SMP</th><th scope="col"><span class="smp-long">원가 </span>차이</th></tr></thead><tbody data-smp-hours="${start}"></tbody></table></div>`).join('')}</div>
         <p class="smp-note">원가 차이 = SMP − 생산원가. 원가 미만 시간대는 주황색으로 표시합니다.</p>
       </section>
       <details class="smp-chart-details" open><summary>SMP 그래프</summary><div data-smp-chart></div></details>
@@ -65,7 +68,7 @@
     }
     function resetData() {
       state.data = null; state.loadedDate = '';
-      $('source').href = source($('date').value);
+      $('source').href = $('source-mini').href = source($('date').value);
       $('summary').innerHTML = '';
       $('chart').innerHTML = '';
       $('result').innerHTML = '';
@@ -81,7 +84,7 @@
           const valid = typeof price === 'number' && Number.isFinite(price);
           const difference = valid && p ? price - p.cost : null;
           const low = difference !== null && difference < 0;
-          return `<tr${low ? ' class="smp-low"' : ''}><th scope="row">${M.clock(index * 60)}~${M.clock((index + 1) * 60)}</th><td class="smp-price">${valid ? format(price) : '—'}</td><td${low ? ' class="smp-difference-low"' : ''}>${difference === null ? '—' : (difference > 0 ? '+' : '') + format(difference)}</td></tr>`;
+          return `<tr${low ? ' class="smp-low"' : ''}><th scope="row">${M.clock(index * 60)}<span class="smp-hour-end">~${M.clock((index + 1) * 60)}</span></th><td class="smp-price">${valid ? format(price) : '—'}</td><td${low ? ' class="smp-difference-low"' : ''}>${difference === null ? '—' : (difference > 0 ? '+' : '') + format(difference)}</td></tr>`;
         }).join('');
       });
     }
@@ -95,6 +98,7 @@
       $('chart').innerHTML = `<figure class="smp-chart"><figcaption><strong>단가 흐름</strong>${cost !== undefined ? `<span>점선 원가 ${format(cost)}원/kWh</span>` : ''}</figcaption><svg viewBox="0 0 940 165" preserveAspectRatio="none" role="img" aria-label="${escape($('date').value)} 24시간 SMP와 생산원가 비교"><line x1="42" x2="918" y1="${y(0)}" y2="${y(0)}" stroke="#cbd5e1" vector-effect="non-scaling-stroke"/>${bars}${cost === undefined ? '' : `<line x1="42" x2="918" y1="${y(cost)}" y2="${y(cost)}" stroke="#b45309" stroke-width="1.5" stroke-dasharray="5 4" vector-effect="non-scaling-stroke"/>`}</svg><div class="smp-chart-labels" aria-hidden="true">${[0,6,12,18,24].map(hour=>`<span>${String(hour).padStart(2,'0')}시</span>`).join('')}</div></figure>`;
     }
     function render() {
+      $('date-text').textContent = dateText($('date').value);
       const item = state.data?.item;
       let p, calculation;
       try { p = M.parameters(state.applied); } catch (error) {
@@ -112,7 +116,7 @@
       }
       if (calculation) {
         const c = calculation, selected = c.blocks.filter(b => b.selected);
-        $('result').innerHTML = `<section class="smp-verdict${selected.length ? ' smp-verdict-positive' : ''}" aria-label="감발 판단과 예상 이익"><div><span>감발 판단</span><strong>${selected.length ? '계산상 감발 유리' : '정상운전 유지'}</strong><p>${selected.length ? '부하변동 손실을 반영한 결과입니다.' : c.belowCostHours ? '부하변동 손실을 반영하면 감발 이익이 없습니다. 감발 운전시간 없음.' : '생산원가보다 낮은 시간대가 없습니다. 감발 운전시간 없음.'}</p></div><div class="smp-savings"><span>정상운전 대비 예상 이익</span><strong>${format(c.savings,0)}<small>원</small></strong><p>${selected.length > 1 ? selected.length+'개 구간 합계' : '부하변동 손실 차감 후'}</p></div></section>
+        $('result').innerHTML = `<section class="smp-verdict${selected.length ? ' smp-verdict-positive' : ''}" aria-label="감발 판단과 예상 이익"><div><span>감발 판단</span><strong>${selected.length ? '계산상 감발 유리' : '정상운전 유지'}</strong><p>${selected.length ? '부하변동 손실을 반영한 결과입니다.' : c.belowCostHours ? '부하변동 손실을 반영하면 감발 이익이 없습니다. 감발 운전시간 없음.' : '생산원가보다 낮은 시간대가 없습니다. 감발 운전시간 없음.'}</p></div><div class="smp-savings"><span><span class="smp-long">정상운전 대비 </span>예상 이익</span><strong>${format(c.savings,0)}<small>원</small></strong><p>${selected.length > 1 ? selected.length+'개 구간 합계' : '부하변동 손실 차감 후'}</p></div></section>
           ${selected.length ? `<section class="smp-plans"><div class="smp-section-heading"><h4>${escape(state.loadedDate)} 감발 운전 시간</h4><span>정상 ${format(p.fullOutput)}MW, 감발 ${format(c.reducedOutput)}MW</span></div>
             <div class="smp-schedule-scroll"><table class="smp-schedule"><caption class="smp-sr-only">감발 진행, 감발 부하 유지, 증발과 정상출력 복귀, 구간별 예상 이익</caption><thead><tr><th scope="col" class="smp-phase-down">감발 진행</th><th scope="col">감발 부하 유지</th><th scope="col" class="smp-phase-up">증발 진행</th><th scope="col" class="smp-phase-up">정상출력 복귀</th><th scope="col">예상 이익</th></tr></thead><tbody>${selected.map(block=>{
               const plan=block.selected;
@@ -167,7 +171,7 @@
         if (request.signal.aborted) throw new DOMException('Search cancelled','AbortError');
         if (state.sequence !== sequence || $('date').value !== date || !visible()) return;
         state.data = payload; state.loadedDate = date; state.loadedAt = Date.now(); state.request = null; render();
-        $('source').href = payload.sourceKind === 'epsis' ? 'https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpShdChart.do?menuId=040202' : source(date);
+        $('source').href = $('source-mini').href = payload.sourceKind === 'epsis' ? 'https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpShdChart.do?menuId=040202' : source(date);
         const time = new Date(payload.collectedAt);
         const timeLabel = Number.isFinite(time.getTime()) ? time.toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false}) : '';
         $('status').textContent = `${date} ${payload.item.state === 'available' ? '공식 단가 24시간, 자동 분석 완료' : payload.item.state === 'unpublished' ? '공식 단가 미공개, 분석 대기' : '일부 단가 누락, 분석 대기'}${timeLabel ? ' / 조회 '+timeLabel : ''}`;
@@ -193,7 +197,7 @@
         panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = state.applied[input.dataset.smpParam]; }); updateConditions();
       }
     });
-    $('date').addEventListener('change',() => { void load(); });
+    $('date').addEventListener('change',() => { $('date-text').textContent = dateText($('date').value); void load(); });
     function settingsFeedback(label, note, kind) {
       $('save-state').textContent = label; $('save-state').dataset.state = kind;
       $('settings-note').textContent = note;

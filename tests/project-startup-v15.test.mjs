@@ -435,7 +435,7 @@ test('the shutdown tab works like startup: base time, hour range, hour grid and 
   assert.match(startup, /<section data-ssp-pane="shutdown" data-ssd-root hidden><\/section>/);
   assert.match(startup, /input\.closest\('\[data-ssd-root\]'\)/, 'startup keyboard/paste handlers skip the shutdown tab');
   assert.match(view, /data-ssd-meta="baseTime"[\s\S]*data-ssd-meta="hourFrom"[\s\S]*data-ssd-meta="hourTo"/);
-  assert.match(view, /head\('일', dayCells, 'ssp-head-day'\)/);
+  assert.match(view, /head\('일', clockCells\('date', clocks, 'ssd'\), 'ssp-head-day'\)/);
   assert.match(view, /data-ssd-sub="curve"[\s\S]*data-ssd-sub="bedash"/);
   assert.match(view, /Bed Ash Surge Bin/);
   assert.match(view, /const KIND = 'shutdown';/);
@@ -621,4 +621,198 @@ test('bed ash table headers read Material / Silo on phones and stay full on PC',
   const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
   assert.match(phone, /\.ssd-bedash \.ssd-head-long \{ display: none; \}/);
   assert.doesNotMatch(css.slice(0, css.indexOf('STARTUP_MOBILE_V3')), /ssd-head-long/, 'PC keeps Bed Material Bin / Bed Ash Silo');
+});
+
+test('opening startup/shutdown shows the most recently saved plan without choosing it', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /function openLatestIfIdle\(\) \{[\s\S]*?if \(state\.current \|\| state\.planRequest \|\| isDirty\(\) \|\| !state\.list\.length\) return;\s*void openPlan\(state\.list\[0\]\.id\);/);
+  assert.match(view, /renderList\(\);\s*openLatestIfIdle\(\);/, 'after the list arrives');
+  assert.match(view, /state\.autoOpen = true;\s*void loadList\(\);/, 'each time the view is opened');
+  const shutdown = read('efficiency/shutdown-plan.js');
+  assert.match(shutdown, /renderList\(\);\s*openLatestIfIdle\(\);/);
+  assert.match(shutdown, /if \(visible\(\)\) \{ state\.autoOpen = true; void loadList\(\); \}/);
+  assert.match(read('functions/api/startup-plans.js'), /ORDER BY updated_at DESC, id DESC/, 'the list is newest first');
+});
+
+test('hour columns can be removed and added like the printed sheet (-12, -5, -1, 0 …)', () => {
+  const M = loadModel();
+  const plan = JSON.parse(JSON.stringify({ ...M.createPlan?.('unit2') ?? {}, ...samplePlan(), hourFrom: -12, hourTo: 3,
+    series: { output: { '-12': 85, '-5': 85, '-1': 85, '0': 85, '1': 85 }, temp: { '-12': 30, '-5': 30, '-1': 30, '0': 30, '1': 110, '3': 270 }, load1: {}, load2: {} },
+    events: { '-12': '점화 준비' } }));
+  assert.deepEqual([...M.hours(plan)], Array.from({ length: 16 }, (_, index) => index - 12), 'old plans: every hour from hourFrom to hourTo');
+  // 빈 칸 지우기: 값·작업 메모가 없는 칸만, 0시 칸은 남긴다
+  assert.equal(M.removeEmptyHours(plan), 10);
+  assert.deepEqual([...M.hours(plan)], [-12, -5, -1, 0, 1, 3]);
+  assert.deepEqual([...plan.hours], [-12, -5, -1, 0, 1, 3]);
+  assert.equal(M.hourGap(plan.hours, 1), true, '-5 sits next to removed columns');
+  assert.equal(M.hourGap(plan.hours, 3), false, '0 has neighbours -1 and 1');
+  // 칸 위치: 지운 칸 사이는 이웃 두 칸 사이를 나눈다
+  assert.equal(M.hourIndex(plan.hours, -8.5), 0.5);
+  assert.equal(M.hourIndex(plan.hours, 0), 3);
+  assert.equal(M.hourIndex(plan.hours, 2), 4.5);
+  assert.equal(M.hourIndex(plan.hours, 3.5), 5.5, 'outside the last column 1 hour = 1 column');
+  // 0시 칸은 지울 수 없고, 1hr 이후 칸은 하나 이상 남긴다
+  assert.equal(M.removeHour(plan, 0).ok, false);
+  assert.equal(M.removeHour(plan, 1).ok, true);
+  assert.equal(plan.series.output['1'], undefined, 'the values of a removed column go with it');
+  assert.equal(M.removeHour(plan, 3).ok, false);
+  assert.equal(M.addHour(plan, 2).ok, true);
+  assert.equal(M.addHour(plan, 2).ok, false, 'no duplicate column');
+  assert.equal(M.addHour(plan, 1.5).ok, false, 'whole hours only');
+  assert.deepEqual([...M.hours(plan)], [-12, -5, -1, 0, 2, 3]);
+  // 처음·끝 칸 밖 칸을 더하면 표시 시간도 넓어진다
+  assert.equal(M.addHour(plan, 22).ok, true);
+  assert.equal(plan.hourTo, 22);
+  assert.deepEqual([...M.hours(plan)], [-12, -5, -1, 0, 2, 3, 22]);
+  // 표시 시간을 바꾸면 범위 안에서 지운 칸은 그대로, 넓힌 쪽만 한 시간씩
+  assert.deepEqual([...M.rangeHours(plan, -14, 22)], [-14, -13, -12, -5, -1, 0, 2, 3, 22]);
+  // 빠진 칸이 없게 되면 예전 형식(hours 없음)으로 돌아간다
+  M.setHours(plan, [-2, -1, 0, 1, 2]);
+  assert.equal(plan.hours, undefined);
+  assert.equal(plan.hourFrom, -2); assert.equal(plan.hourTo, 2);
+});
+
+test('rate fill measures from the previous column when columns were removed', () => {
+  const M = loadModel();
+  const plan = { ...samplePlan(), hourFrom: -5, hourTo: 3, hours: [-5, -1, 0, 1, 2, 3], heating: { pivot: 550, below: 40, above: 100 },
+    series: { output: {}, temp: { '-5': 30, '3': 400 }, load1: {}, load2: {} }, events: {} };
+  const { temp, filled } = M.fillByRate(plan);
+  assert.equal(filled, 4);
+  assert.equal(temp['-1'], 30 + 40 * 4, '4 hours after -5');
+  assert.equal(temp['0'], 230);
+  assert.equal(temp['2'], 310);
+  const checks = M.rateChecks({ ...plan, series: { ...plan.series, temp } });
+  assert.equal(checks['-1'].gap, 4, 'the rate check divides by the real hours between columns');
+});
+
+test('the API keeps an explicit column list and drops values of removed columns', () => {
+  const plan = { ...samplePlan(), hourFrom: -4, hourTo: 19, hours: [-4, -1, 0, 1, 13, 19] };
+  const saved = normalizePlan(plan);
+  assert.deepEqual(saved.hours, [-4, -1, 0, 1, 13, 19]);
+  assert.equal(saved.series.output['-4'], 75);
+  assert.equal(saved.series.temp['0'], 50);
+  assert.equal(saved.series.output['13'], 170);
+  assert.equal(normalizePlan(samplePlan()).hours, undefined, 'plans without removed columns stay as before');
+  assert.equal(normalizePlan({ ...plan, hours: [-4, -1, 1, 19] }), null, 'the 0 column stays');
+  assert.equal(normalizePlan({ ...plan, hours: [-4, 0, -1, 19] }), null, 'ascending');
+  assert.equal(normalizePlan({ ...plan, hours: [-3, -1, 0, 19] }), null, 'first column = hourFrom');
+  assert.equal(normalizePlan({ ...plan, hours: [-4, 0, 0, 19] }), null, 'no duplicates');
+  const dropped = normalizePlan({ ...plan, hours: [-4, 0, 1, 19] });
+  assert.equal(dropped.series.temp['-1'], undefined, 'values in a removed column are not saved');
+  assert.equal(dropped.events['-1'], undefined);
+  // 띄엄띄엄이면 hourFrom~hourTo가 넓어도 칸 수만 센다
+  const wide = Array.from({ length: 60 }, (_, index) => index - 20).filter(hour => hour <= 0 || hour % 3 === 0);
+  wide.push(160);
+  const longPlan = { ...samplePlan(), hourFrom: -20, hourTo: 160, hours: wide, series: {}, events: {} };
+  assert.deepEqual(normalizePlan(longPlan).hours, wide);
+  const shutdown = normalizeShutdownPlan({ ...shutdownSample(), hours: [-16, -15, 0, 2, 48] });
+  assert.deepEqual(shutdown.hours, [-16, -15, 0, 2, 48]);
+  assert.equal(shutdown.series.temp['48'], 70);
+  assert.equal(normalizeShutdownPlan({ ...shutdownSample(), hours: [-16, -15, 2, 48] }), null);
+});
+
+test('both screens show × on hour headers and column tools on PC only', () => {
+  for (const [file, prefix] of [['efficiency/startup-shutdown.js', 'ssp'], ['efficiency/shutdown-plan.js', 'ssd']]) {
+    const view = read(file);
+    assert.match(view, new RegExp(`head\\('hour', list\\.map\\(hour => hourHead\\(hour, '${prefix}'\\)\\)`), `${file}: × on hour headers`);
+    assert.match(view, new RegExp(`\\$\\{colTools\\('${prefix}'\\)\\}`), `${file}: column tools above the table`);
+    assert.match(view, /M\.hasHourData\(state\.plan, hour\) && !root\.confirm\(/, `${file}: asks before removing a column with values`);
+    assert.match(view, /const xHour = hour => X0 \+ step \* \(M\.hourIndex\(list, hour\) \+ 0\.5\)/, `${file}: arrows and zones follow the columns`);
+    assert.match(view, /M\.setHours\(state\.plan, next\)/, `${file}: the range keeps removed columns`);
+    assert.match(view, /M\.hourGap\(list, index\)/, `${file}: hour labels next to removed columns`);
+  }
+  assert.match(read('efficiency/startup-shutdown.js'), /data-\$\{prefix\}-col-remove="\$\{hour\}"/);
+  assert.match(read('efficiency/startup-shutdown.js'), /hour === 0 \? ''/, 'no × on the 0 column');
+  const css = read('efficiency/startup-shutdown.css');
+  const phone = css.slice(css.indexOf('STARTUP_MOBILE_V3'));
+  assert.match(phone, /\.ssp :is\(\.ssp-col-tools, \.ssp-col-remove, \.ssp-rate-toggle\) \{ display: none !important; \}/, 'phones are read-only');
+});
+
+test('the 일 and 시간 rows fill in from the 0시 time and can be edited per column', () => {
+  const M = loadModel();
+  const plan = { ...samplePlan(), baseTime: '2026-12-20T13:00', hourFrom: -12, hourTo: 12, series: { output: {}, temp: { '1': 110 }, load1: {}, load2: {} }, events: {} };
+  let clocks = M.columnClocks(plan);
+  const days = list => JSON.parse(JSON.stringify(list.filter(c => c.showDay).map(c => [c.hour, c.day])));
+  assert.deepEqual(days(clocks), [[-12, '12/20'], [11, '12/21']], 'dates only where the day changes');
+  assert.equal(clocks[0].time, '01:00');
+  M.setClockEdit(plan, -12, 'time', '01:30');
+  M.setClockEdit(plan, 10, 'date', '2026-12-21');
+  M.setClockEdit(plan, 0, 'time', '13:00');
+  assert.deepEqual(JSON.parse(JSON.stringify(plan.clockEdits)), { '-12': { time: '01:30' }, '10': { date: '2026-12-21' } }, 'a time equal to the automatic one is not kept');
+  clocks = M.columnClocks(plan);
+  assert.equal(clocks[0].time, '01:30'); assert.equal(clocks[0].timeEdited, true); assert.equal(clocks[0].autoTime, '01:00');
+  assert.deepEqual(days(clocks), [[-12, '12/20'], [10, '12/21']], 'an edited date moves the day change');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.canonical(plan).clockEdits)), { '10': { date: '2026-12-21' }, '-12': { time: '01:30' } });
+  assert.equal(M.same(plan, { ...plan, clockEdits: undefined }), false, 'editing a date or time is a change to save');
+  M.removeHour(plan, 10);
+  assert.equal(plan.clockEdits['10'], undefined, 'removing a column drops its edited date and time');
+  M.setClockEdit(plan, -12, 'time', '');
+  assert.equal(plan.clockEdits, undefined, 'clearing the cell goes back to the automatic value');
+  assert.equal('clockEdits' in M.canonical(plan), false, 'plans without edits keep their old shape');
+});
+
+test('the API keeps edited dates and times and the rate mark setting', () => {
+  const plan = { ...samplePlan(), clockEdits: { '-4': { time: '06:30' }, '13': { date: '2025-10-19', time: '04:00' }, '40': { time: '01:00' } }, rateMarks: false };
+  const saved = normalizePlan(plan);
+  assert.deepEqual(saved.clockEdits, { '13': { date: '2025-10-19', time: '04:00' }, '-4': { time: '06:30' } }, 'columns outside the table are dropped');
+  assert.equal(saved.rateMarks, false);
+  assert.equal('rateMarks' in normalizePlan({ ...samplePlan(), rateMarks: true }), false, 'marks on is the default and is not stored');
+  assert.equal('clockEdits' in normalizePlan(samplePlan()), false);
+  assert.equal(normalizePlan({ ...samplePlan(), clockEdits: { '1': { time: '25:00' } } }), null);
+  assert.equal(normalizePlan({ ...samplePlan(), clockEdits: { '1': { date: '2025-02-30' } } }), null);
+  assert.equal(normalizePlan({ ...samplePlan(), clockEdits: { '1': { day: '12/21' } } }), null);
+  assert.equal(normalizePlan({ ...samplePlan(), rateMarks: 'off' }), null);
+  const shutdown = normalizeShutdownPlan({ ...shutdownSample(), clockEdits: { '0': { date: '2025-05-02', time: '22:30' } } });
+  assert.deepEqual(shutdown.clockEdits, { '0': { date: '2025-05-02', time: '22:30' } });
+  assert.equal(normalizeShutdownPlan({ ...shutdownSample(), rateMarks: false }), null, 'shutdown plans have no heating rate check');
+});
+
+test('both screens draw editable 일·시간 cells and use them in the chart; the rate marks can be turned off', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const shutdown = read('efficiency/shutdown-plan.js');
+  for (const [source, prefix] of [[view, 'ssp'], [shutdown, 'ssd']]) {
+    assert.match(source, new RegExp(`head\\('일', clockCells\\('date', clocks, '${prefix}'\\), 'ssp-head-day'\\)`));
+    assert.match(source, new RegExp(`head\\('시간', clockCells\\('time', clocks, '${prefix}'\\), 'ssp-head-time'\\)`));
+    assert.match(source, /const clocks = M\.columnClocks\(plan, list\); \/\/ 표에서 고친 날짜·시각 그대로/, 'chart labels follow edited dates and times');
+    assert.match(source, new RegExp(`readClockCell\\(state\\.plan, input, '${prefix}'\\)`));
+  }
+  assert.match(view, /data-\$\{prefix\}-clock="\$\{kind\}" data-hour="\$\{c\.hour\}" data-r="\$\{kind === 'date' \? -2 : -1\}"/, 'arrow keys reach the 일·시간 rows');
+  assert.match(view, /<input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시/);
+  assert.match(view, /if \(input\.checked\) delete state\.plan\.rateMarks; else state\.plan\.rateMarks = false;/);
+  assert.match(view, /input\.classList\.toggle\('is-over', isOver && marks\)/);
+  assert.match(view, /const checks = M\.rateMarksOn\(plan\) \? M\.rateChecks\(plan\) : \{\};/, 'no red rings in the chart or print when off');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(css, /\.ssp \.ssp-grid thead \.ssp-clock-cell input\.is-edited \{ color: #1d4ed8; font-weight: 700; \}/);
+});
+
+test('phones can scroll the 기동/정지 and SMP views up and down', () => {
+  const startup = read('efficiency/startup-shutdown.css');
+  const phone = startup.slice(startup.indexOf('STARTUP_MOBILE_V3'));
+  assert.match(phone, /#efficiencyStartupShutdownView\.is-active \{ display: block !important; padding: 0 6px 14px !important; overflow-x: hidden !important; overflow-y: auto !important;/);
+  const smp = read('efficiency/smp-dispatch.css');
+  const smpPhone = smp.slice(smp.indexOf('SMP_DISPATCH_MOBILE_V2'));
+  assert.ok(smpPhone.length > 0);
+  assert.match(smpPhone, /html body #efficiencyTeamModal #efficiencySmpDispatchView\.is-active \{ display: block !important;[^}]*overflow-y: auto !important;/);
+  // 효율팀 휴대폰 공통 규칙이 overflow:hidden을 건다: 위 규칙이 이기려면 id가 둘인 선택자여야 한다
+  assert.match(read('mobile-app/mobile-style-v13.css'), /#efficiencyTeamModal \.efficiency-team-view\.is-active\{display:flex!important;[^}]*overflow:hidden!important\}/);
+});
+
+test('the SMP view is compact on phones', () => {
+  const view = read('efficiency/smp-dispatch.js');
+  assert.match(view, /<a class="smp-source-mini" data-smp-source-mini /, 'a small source link next to the date');
+  assert.match(view, /\$\('source'\)\.href = \$\('source-mini'\)\.href = /);
+  assert.match(view, /<span class="smp-hour-end">~\$\{M\.clock\(\(index \+ 1\) \* 60\)\}<\/span>/, 'phones show only the start time');
+  const css = read('efficiency/smp-dispatch.css');
+  const phone = css.slice(css.indexOf('SMP_DISPATCH_MOBILE_V2'));
+  assert.match(phone, /#efficiencySmpDispatchView \.smp-heading \{ display: none; \}/);
+  assert.match(phone, /#efficiencySmpDispatchView \.smp-hourly-grid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); gap: 5px; \}/, 'the two half-day tables sit side by side');
+  assert.match(phone, /#efficiencySmpDispatchView :is\(\.smp-long, \.smp-hour-end\) \{ display: none; \}/);
+  assert.match(phone, /\.smp-date-label input \{[^}]*font-size: 16px;/, 'no iPhone zoom on the date box');
+  assert.match(css.slice(0, css.indexOf('SMP_DISPATCH_MOBILE_V2')), /\.smp-source-mini, \.smp-date-text \{ display: none; \}/, 'PC keeps the 단가 출처 heading link and the normal date box');
+  assert.match(view, /<span class="smp-date-text" data-smp-date-text aria-hidden="true">/, 'phones show a small date text over the real date box');
+  assert.match(phone, /\.smp-date-label input \{ position: absolute; inset: 0; z-index: 1;[^}]*opacity: 0; font-size: 16px;/, 'the real date box stays 16px and opens the picker');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    assert.match(read(page), /smp-dispatch\.css\?v=20261217-v9/);
+    assert.match(read(page), /smp-dispatch\.js\?v=20261217-v9/);
+  }
 });

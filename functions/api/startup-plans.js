@@ -53,19 +53,45 @@ const finiteIn = (value, min, max) => typeof value === 'number' && Number.isFini
 const integerIn = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const hourKey = key => /^-?\d{1,3}$/.test(key) && integerIn(Number(key), HOUR_MIN, HOUR_MAX);
 
-function hourMap(input, hourFrom, hourTo, check) {
+/* 칸 목록(hours): 칸을 지우거나 더한 계획만 보낸다. 오름차순 정수, 중복 없음, 처음·끝 = hourFrom·hourTo, 0시 칸 포함.
+   없으면(undefined) 예전처럼 hourFrom~hourTo 전부. 형식이 틀리면 null. */
+function normalizeHours(value, hourFrom, hourTo) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_HOURS) return null;
+  for (let index = 0; index < value.length; index++) {
+    if (!integerIn(value[index], HOUR_MIN, HOUR_MAX)) return null;
+    if (index && value[index] <= value[index - 1]) return null;
+  }
+  if (value[0] !== hourFrom || value[value.length - 1] !== hourTo || !value.includes(0)) return null;
+  return value.slice();
+}
+
+function hourMap(input, hourFrom, hourTo, check, hours) {
   if (input === undefined) return {};
   if (!isObject(input)) return null;
   const output = {};
+  const shown = hours ? new Set(hours) : null;
   for (const [key, value] of Object.entries(input)) {
     if (!hourKey(key)) return null;
     const hour = Number(key);
-    if (hour < hourFrom || hour > hourTo) continue; // 표시 범위 밖 값은 저장하지 않는다.
+    if (shown ? !shown.has(hour) : (hour < hourFrom || hour > hourTo)) continue; // 표에 없는 칸의 값은 저장하지 않는다.
     const normalized = check(value);
     if (normalized === null) return null;
     if (normalized !== '') output[String(hour)] = normalized;
   }
   return output;
+}
+
+/* 표 '일'·'시간' 칸에서 직접 고친 값(기동·정지 공통): { "hour": { date: 'YYYY-MM-DD', time: 'HH:MM' } }, 둘 중 하나만 있어도 된다.
+   표에 없는 칸은 버린다. 예전 계획에는 없어서 빈 값. 형식이 틀리면 null. */
+function normalizeClockEdits(input, hourFrom, hourTo, hours) {
+  return hourMap(input, hourFrom, hourTo, entry => {
+    if (entry === null) return '';
+    if (!isObject(entry) || Object.keys(entry).some(key => !['date', 'time'].includes(key))) return null;
+    const date = entry.date ?? '', time = entry.time ?? '';
+    if ((date !== '' && !validDate(date)) || (time !== '' && !validClock(time))) return null;
+    return date || time ? { ...(date ? { date } : {}), ...(time ? { time } : {}) } : '';
+  }, hours);
 }
 
 /* 그래프 화살표(직접 입력, 기동·정지 공통): 시작 hr ~ 끝 hr 사이에 <--- 내용 ---> 를 그린다.
@@ -89,7 +115,7 @@ function normalizeArrows(value) {
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'arrows'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'sand', 'overview', 'fuelSwitchHour', 'arrows', 'clockEdits', 'rateMarks'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -99,7 +125,9 @@ export function normalizePlan(input) {
   const baseTime = input.baseTime ?? '';
   if (baseTime !== '' && !validDateTime(baseTime)) return null;
   const { hourFrom, hourTo } = input;
-  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX) || hourTo - hourFrom + 1 > MAX_HOURS) return null;
+  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX)) return null;
+  const hours = normalizeHours(input.hours, hourFrom, hourTo);
+  if (hours === null || (!hours && hourTo - hourFrom + 1 > MAX_HOURS)) return null;
 
   const heatingInput = input.heating ?? {};
   if (!isObject(heatingInput) || Object.keys(heatingInput).some(key => !['pivot', 'below', 'above'].includes(key))) return null;
@@ -114,7 +142,7 @@ export function normalizePlan(input) {
   const series = {};
   for (const key of SERIES) {
     const values = hourMap(seriesInput[key], hourFrom, hourTo,
-      value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null);
+      value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null, hours);
     if (!values) return null;
     series[key] = values;
   }
@@ -122,7 +150,7 @@ export function normalizePlan(input) {
     if (value === null) return '';
     const text = cleanText(value, 60);
     return text === null ? null : text;
-  });
+  }, hours);
   if (!events) return null;
   const notes = input.notes === undefined ? '' : cleanText(input.notes, 4000);
   if (notes === null) return null;
@@ -195,9 +223,14 @@ export function normalizePlan(input) {
   if (fuelSwitchHour !== null && !integerIn(fuelSwitchHour, HOUR_MIN, HOUR_MAX)) return null;
   const arrows = normalizeArrows(input.arrows);
   if (!arrows) return null;
+  const clockEdits = normalizeClockEdits(input.clockEdits, hourFrom, hourTo, hours);
+  if (!clockEdits) return null;
+  // 승온율 초과 빨간 표시: 끈 계획만 false로 저장(기본 켬)
+  if (input.rateMarks !== undefined && typeof input.rateMarks !== 'boolean') return null;
   return {
-    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, heating, series, events, notes,
-    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, arrows
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes,
+    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, arrows,
+    ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {})
   };
 }
 
@@ -231,7 +264,7 @@ export function normalizeShutdownPlan(source) {
     const { points, ...rest } = source;
     input = { ...rest, ...converted };
   }
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview', 'clockEdits'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title || !UNITS.includes(input.unit)) return null;
@@ -240,12 +273,14 @@ export function normalizeShutdownPlan(source) {
   const baseTime = input.baseTime ?? '';
   if (baseTime !== '' && !validDateTime(baseTime)) return null;
   const hourFrom = input.hourFrom ?? -16, hourTo = input.hourTo ?? 48;
-  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX) || hourTo - hourFrom + 1 > MAX_HOURS) return null;
+  if (!integerIn(hourFrom, HOUR_MIN, 0) || !integerIn(hourTo, 1, HOUR_MAX)) return null;
+  const hours = normalizeHours(input.hours, hourFrom, hourTo);
+  if (hours === null || (!hours && hourTo - hourFrom + 1 > MAX_HOURS)) return null;
   const seriesInput = input.series ?? {};
   if (!isObject(seriesInput) || Object.keys(seriesInput).some(key => !SHUTDOWN_SERIES.includes(key))) return null;
   const series = {};
   for (const key of SHUTDOWN_SERIES) {
-    const values = hourMap(seriesInput[key], hourFrom, hourTo, value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null);
+    const values = hourMap(seriesInput[key], hourFrom, hourTo, value => value === null ? '' : finiteIn(value, -100000, 100000) ? value : null, hours);
     if (!values) return null;
     series[key] = values;
   }
@@ -253,7 +288,7 @@ export function normalizeShutdownPlan(source) {
     if (value === null) return '';
     const text = cleanText(value, 60);
     return text === null ? null : text;
-  });
+  }, hours);
   if (!events) return null;
   const notes = input.notes === undefined ? '' : cleanText(input.notes, 4000);
   if (notes === null) return null;
@@ -287,9 +322,12 @@ export function normalizeShutdownPlan(source) {
   // 개요(정지): 예전 계획은 빈 값.
   const overview = input.overview === undefined ? '' : cleanText(input.overview, 2000);
   if (overview === null) return null;
+  const clockEdits = normalizeClockEdits(input.clockEdits, hourFrom, hourTo, hours);
+  if (!clockEdits) return null;
   return {
-    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, series, events, notes, overview,
-    bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }, arrows
+    title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), series, events, notes, overview,
+    bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }, arrows,
+    ...(Object.keys(clockEdits).length ? { clockEdits } : {})
   };
 }
 const normalizeFor = (kind, plan) => kind === 'shutdown' ? normalizeShutdownPlan(plan) : normalizePlan(plan);
