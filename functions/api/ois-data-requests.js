@@ -11221,6 +11221,22 @@ const MORNING_OIS_PARALLEL_REQUEST_TYPES = Object.freeze([
   "water_environment", "limestone_stock", "turbine_gear_pinion", "silo_level"
 ]);
 const MORNING_OIS_PARALLEL_LIMIT = 4;
+// MORNING_OIS_PARALLEL_V2: an Agent that sends morningOisConcurrency=5 also
+// runs steam_status inside the same-date batch. Version 1 ("4") is unchanged.
+const MORNING_OIS_PARALLEL_V2_REQUEST_TYPES = Object.freeze([
+  ...MORNING_OIS_PARALLEL_REQUEST_TYPES, "steam_status"
+]);
+const MORNING_OIS_PARALLEL_SPECS = Object.freeze({
+  "4": Object.freeze({ version: 1, types: MORNING_OIS_PARALLEL_REQUEST_TYPES,
+    limit: MORNING_OIS_PARALLEL_LIMIT }),
+  "5": Object.freeze({ version: 2, types: MORNING_OIS_PARALLEL_V2_REQUEST_TYPES, limit: 5 })
+});
+function getMorningOisParallelSpec(value) {
+  return typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(MORNING_OIS_PARALLEL_SPECS, value)
+    ? MORNING_OIS_PARALLEL_SPECS[value]
+    : null;
+}
 
 
 const OIS_AGENT_EXCEL_LANE_REQUEST_TYPES = [
@@ -11838,7 +11854,8 @@ async function claimOisAgentLaneCandidate(
   // clients keep their original protocol. The installer separately requires
   // one active Agent; this is not a lock against unrelated legacy processes.
   const morningLaneOrder = `,${OIS_AGENT_OIS_LANE_REQUEST_TYPES.join(",")},`;
-  const morningEligibleOrder = `,${MORNING_OIS_PARALLEL_REQUEST_TYPES.join(",")},`;
+  const morningSpec = morningParallel?.spec || MORNING_OIS_PARALLEL_SPECS["4"];
+  const morningEligibleOrder = `,${morningSpec.types.join(",")},`;
   const morningParallelGuard = morningParallel ? `
     AND NOT EXISTS (
       SELECT 1 FROM ois_data_requests AS morning_active
@@ -11868,7 +11885,7 @@ async function claimOisAgentLaneCandidate(
   const morningParallelBindings = morningParallel ? [
     agentId, processingStartedAtText, morningLaneOrder,
     morningPrimaryId, morningEligibleOrder, pendingRow.target_date,
-    agentId, processingStartedAtText, morningLaneOrder, MORNING_OIS_PARALLEL_LIMIT,
+    agentId, processingStartedAtText, morningLaneOrder, morningSpec.limit,
     agentId, processingStartedAtText, requestType,
     morningPrimaryId, morningPrimaryId, agentId, processingStartedAtText,
     pendingRow.target_date, morningEligibleOrder
@@ -12035,14 +12052,15 @@ function getOisAgentLaneErrorMessage(
   );
 }
 
-async function claimMorningOisParallelExtras(database, primary, requestTypes, agentId, items, laneErrors) {
-  if (!primary || !MORNING_OIS_PARALLEL_REQUEST_TYPES.includes(primary.requestType)) return;
-  const eligibleTypes = requestTypes.filter(type => MORNING_OIS_PARALLEL_REQUEST_TYPES.includes(type));
+async function claimMorningOisParallelExtras(database, primary, requestTypes, agentId, items, laneErrors,
+    spec = MORNING_OIS_PARALLEL_SPECS["4"]) {
+  if (!primary || !spec.types.includes(primary.requestType)) return;
+  const eligibleTypes = requestTypes.filter(type => spec.types.includes(type));
   const typeOrder = `,${eligibleTypes.join(",")},`;
   // Retry bounded CAS races, preserving every item already claimed if a later
   // SELECT or UPDATE fails. Never return a claimed row only via a follow-up read.
-  for (let attempt = 0; attempt < MORNING_OIS_PARALLEL_LIMIT * 2 &&
-      items.morningOis.length < MORNING_OIS_PARALLEL_LIMIT; attempt += 1) {
+  for (let attempt = 0; attempt < spec.limit * 2 &&
+      items.morningOis.length < spec.limit; attempt += 1) {
     const now = new Date().toISOString();
     try {
       const candidate = await database.prepare(`
@@ -12059,7 +12077,8 @@ async function claimMorningOisParallelExtras(database, primary, requestTypes, ag
         LIMIT 1
       `).bind(now, primary.targetDate, typeOrder, agentId, now, typeOrder).first();
       if (!candidate) break;
-      const claimed = await claimOisAgentLaneCandidate(database, candidate, agentId, { primaryId: primary.id });
+      const claimed = await claimOisAgentLaneCandidate(database, candidate, agentId,
+        { primaryId: primary.id, spec });
       if (claimed) items.morningOis.push(claimed);
     } catch (error) {
       laneErrors.ois = getOisAgentLaneErrorMessage(error, "오전회의 추가 조회 요청을 가져오지 못했습니다.");
@@ -12076,15 +12095,23 @@ async function handleMorningOisParallelFill(context, requestUrl) {
     return jsonResponse({ ok: false, code: "MORNING_OIS_PRIMARY_INVALID",
       message: "진행 중인 오전회의 조회 요청 ID를 확인해 주세요." }, 400);
   }
+  const fillConcurrencyValue = requestUrl.searchParams.get("morningOisConcurrency");
+  const fillSpec = fillConcurrencyValue === null
+    ? MORNING_OIS_PARALLEL_SPECS["4"]
+    : getMorningOisParallelSpec(fillConcurrencyValue);
+  if (!fillSpec) {
+    return jsonResponse({ ok: false, code: "MORNING_OIS_FILL_CONCURRENCY_INVALID",
+      message: "morningOisConcurrency는 4 또는 5만 지원합니다." }, 400);
+  }
   const requestTypeResult = normalizeAgentLaneRequestTypes(
-    requestUrl.searchParams.get("requestTypes"), MORNING_OIS_PARALLEL_REQUEST_TYPES, "requestTypes"
+    requestUrl.searchParams.get("requestTypes"), fillSpec.types, "requestTypes"
   );
   if (!requestTypeResult.ok) {
     return jsonResponse({ ok: false, code: "MORNING_OIS_FILL_TYPES_INVALID",
       message: requestTypeResult.message }, 400);
   }
   const now = new Date().toISOString();
-  const eligibleOrder = `,${MORNING_OIS_PARALLEL_REQUEST_TYPES.join(",")},`;
+  const eligibleOrder = `,${fillSpec.types.join(",")},`;
   const primaryRow = await context.env.DB.prepare(`
     SELECT * FROM ois_data_requests
     WHERE id = ? AND agent_id = ? AND status = 'processing' AND expires_at >= ?
@@ -12103,10 +12130,10 @@ async function handleMorningOisParallelFill(context, requestUrl) {
   // The Agent can omit Water while its existing Excel job is still running.
   // This subset constrains new claims only, never the anchor's request type.
   await claimMorningOisParallelExtras(context.env.DB, primary,
-    requestTypeResult.requestTypes, authentication.agentId, items, laneErrors);
+    requestTypeResult.requestTypes, authentication.agentId, items, laneErrors, fillSpec);
   items.ois = items.morningOis[0] || null;
   return jsonResponse({ ok: true, items, laneErrors,
-    morningOisParallelVersion: 1, morningOisConcurrency: MORNING_OIS_PARALLEL_LIMIT });
+    morningOisParallelVersion: fillSpec.version, morningOisConcurrency: fillSpec.limit });
 }
 
 
@@ -12127,10 +12154,13 @@ async function handleAgentNextLaneRequests(
   }
 
   const morningConcurrencyValue = requestUrl.searchParams.get("morningOisConcurrency");
-  if (morningConcurrencyValue !== null && morningConcurrencyValue !== "4") {
-    return jsonResponse({ ok: false, message: "morningOisConcurrency는 4만 지원합니다." }, 400);
+  const morningSpec = morningConcurrencyValue === null
+    ? null
+    : getMorningOisParallelSpec(morningConcurrencyValue);
+  if (morningConcurrencyValue !== null && !morningSpec) {
+    return jsonResponse({ ok: false, message: "morningOisConcurrency는 4 또는 5만 지원합니다." }, 400);
   }
-  const morningParallelEnabled = morningConcurrencyValue === "4";
+  const morningParallelEnabled = Boolean(morningSpec);
 
 
   const oisRequestTypeResult =
@@ -12350,7 +12380,7 @@ async function handleAgentNextLaneRequests(
               context.env.DB,
               candidate,
               authentication.agentId,
-              morningParallelEnabled && laneName === "ois" ? {} : null
+              morningParallelEnabled && laneName === "ois" ? { spec: morningSpec } : null
             )
           );
         }
@@ -12435,7 +12465,7 @@ async function handleAgentNextLaneRequests(
   if (morningParallelEnabled) {
     items.morningOis = items.ois ? [items.ois] : [];
     await claimMorningOisParallelExtras(
-      context.env.DB, items.ois, oisRequestTypes, authentication.agentId, items, laneErrors
+      context.env.DB, items.ois, oisRequestTypes, authentication.agentId, items, laneErrors, morningSpec
     );
   }
 
@@ -12446,8 +12476,8 @@ async function handleAgentNextLaneRequests(
     items,
 
     ...(morningParallelEnabled ? {
-      morningOisParallelVersion: 1,
-      morningOisConcurrency: MORNING_OIS_PARALLEL_LIMIT
+      morningOisParallelVersion: morningSpec.version,
+      morningOisConcurrency: morningSpec.limit
     } : {}),
 
     checkedRequestTypes: {

@@ -245,7 +245,7 @@ test('expired pending requests are not claimed and the empty poll still performs
 
 test('invalid concurrency parameters and unauthenticated claims never mutate the queue', async t => {
   const f = fixture(); t.after(f.close); f.add('water', TYPES[0]);
-  for (const value of ['', '1', '2', '5', '04', '-4', '4.0', 'four']) {
+  for (const value of ['', '1', '2', '6', '04', '05', '-4', '4.0', 'four']) {
     const { status } = await f.claim({ parallel: false, extra: `&morningOisConcurrency=${value}` });
     assert.equal(status, 400, value);
   }
