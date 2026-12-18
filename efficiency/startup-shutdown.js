@@ -916,7 +916,9 @@
           <div class="ssp-sand-layout">
             <div class="ssp-sand-main">
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span></h4>
-                <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
+                <div class="ssp-sand-tools"><span class="ssp-sand-shift" title="입고·사용 시간을 한꺼번에 옮깁니다(앞당기면 -). 0시 기준 시각을 바꾸면 자동으로 옮겨집니다. 기초 재고 줄·완료한 줄은 그대로.">
+                  <label>시간 옮기기<input type="text" inputmode="decimal" data-ssp-sand-shift placeholder="예: +15" maxlength="7" aria-label="유동사 입고 계획을 옮길 시간(앞당기면 -)"></label><span>시간</span><button type="button" data-ssp-sand-shift-apply>옮기기</button></span>
+                <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div></div>
               <p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden></p>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
               <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">완료 체크는 누르면 바로 저장됩니다. 날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
@@ -947,14 +949,15 @@
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
       current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: '',
       saveAgain: null, // 입고 완료 바로 저장 중에 또 눌렀으면 끝난 뒤 한 번 더(DONE_AUTOSAVE_V1)
-      savedNote: '' // 방금 저장한 내용(저장 막대에 4초)
+      savedNote: '', // 방금 저장한 내용(저장 막대에 4초)
+      baseBefore: '' // 0시 기준 시각 칸을 고치다 잠깐 비었을 때 바로 앞 값(다시 채우면 그 차이만큼 유동사 시간을 옮김)
     };
     state.saved = M.clone(state.plan);
     /* 되돌리기·다시 하기(EDIT_TOOLS_V1): 계획 전체를 단계별로 기억한다. 입력 묶음 이름(editGroup)은 아래 이벤트에서 정한다. */
     let editGroup = '', editSeq = 0;
     const history = M.createHistory({
       read: () => JSON.stringify(state.plan),
-      write: json => { state.plan = JSON.parse(json); state.invalid.clear(); state.pending.clear(); renderCurve(); renderSand(); },
+      write: json => { state.plan = JSON.parse(json); state.baseBefore = ''; state.invalid.clear(); state.pending.clear(); renderCurve(); renderSand(); },
       onChange: () => syncEditButtons()
     });
     const visible = () => modal.classList.contains('is-open') && !panel.hidden;
@@ -1073,6 +1076,7 @@
     function applyPlan(item, plan, { keepHistory = false } = {}) {
       state.current = currentOf(item);
       state.plan = M.withDefaults(plan);
+      state.baseBefore = '';
       state.saved = M.withDefaults(plan);
       state.invalid.clear();
       state.pending.clear();
@@ -1194,6 +1198,7 @@
       (copy.sand?.rows || []).forEach(row => { row.done = false; }); // 입고 완료 표시는 새 계획에서 다시
       state.current = null;
       state.plan = M.withDefaults(copy);
+      state.baseBefore = '';
       state.saved = M.withDefaults(M.newPlan(copy.unit, todayKst())); // 저장 전 새 계획
       state.invalid.clear(); state.pending.clear();
       history.reset();
@@ -1262,7 +1267,16 @@
         state.plan.unit = input.value === 'unit1' ? 'unit1' : 'unit2';
         renderMeta(); renderCurve(); renderStatus();
       } else if (input.matches('[data-ssp-meta="baseTime"]')) {
-        state.plan.baseTime = input.value || '';
+        /* SAND_FOLLOW_BASE_V1: 0시 기준 시각을 바꾸면 유동사 입고 계획 시간도 같은 만큼 옮긴다(되돌리기 한 번에 같이).
+           기초 재고 줄·완료한 줄은 그대로(M.shiftSandRows). 날짜 칸을 고치다 잠깐 비면 바로 앞 값을 기억했다가 다시 채울 때 그 차이만큼. */
+        const before = state.plan.baseTime || state.baseBefore || '', next = input.value || '';
+        state.plan.baseTime = next;
+        state.baseBefore = next ? '' : before;
+        const minutes = next && before ? M.minutesBetween(before, next) : 0;
+        const moved = minutes ? M.shiftSandRows(state.plan.sand, minutes) : 0;
+        state.message = moved ? `유동사 입고 계획 시간도 ${spanLabel(minutes)} ${minutes > 0 ? '늦췄습니다' : '앞당겼습니다'}(${moved}줄 · 기초 재고·완료 줄은 그대로) · 저장 전` : '';
+        state.messageKind = moved ? 'dirty' : '';
+        if (moved) renderSand();
         renderGrid(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-meta="documentDate"]')) {
         state.plan.documentDate = input.value || ''; renderChart(); renderStatus();
@@ -1874,6 +1888,21 @@
         if (document.activeElement !== area) area.value = state.plan.sand.memo[area.dataset.sspMemo] || '';
       });
     }
+    /* 유동사 탭 '시간 옮기기 [±N]시간'(SAND_FOLLOW_BASE_V1): 0시 기준 시각과 따로 입고·사용 시간을 옮길 때(예전에 0시만 바꾼 계획 맞추기 등) */
+    function shiftSandByInput() {
+      const input = $('sand-shift'), text = input.value.trim().replace(/\s*(시간|h|hr)$/i, ''), hours = Number(text);
+      if (!/^[+-]?\d+(\.\d+)?$/.test(text) || !hours || Math.abs(hours) > 240) { setMessage('옮길 시간을 숫자로 적어 주세요(예: +15, -2, 1.5 · 최대 240시간).', 'error'); input.focus(); return; }
+      const minutes = Math.round(hours * 60), moved = M.shiftSandRows(state.plan.sand, minutes);
+      if (!moved) { setMessage('옮길 줄이 없습니다(기초 재고 줄·완료한 줄은 그대로 둡니다).', 'error'); return; }
+      input.value = '';
+      renderSand();
+      setMessage(`유동사 입고 계획 시간을 ${spanLabel(minutes)} ${minutes > 0 ? '늦췄습니다' : '앞당겼습니다'}(${moved}줄 · 기초 재고·완료 줄은 그대로) · 저장 전`, 'dirty');
+    }
+    /* 분 → '15시간' · '1시간 30분' · '30분' */
+    function spanLabel(minutes) {
+      const total = Math.abs(Math.round(minutes)), hours = Math.floor(total / 60), mins = total % 60;
+      return hours ? `${hours}시간${mins ? ` ${mins}분` : ''}` : `${mins}분`;
+    }
     /* 읽기 쉽게(SAND_READABLE_V1): 날짜가 바뀌는 줄은 날짜 진하게 + 위에 굵은 줄, 같은 날 줄은 날짜 흐리게,
        입고가 있는 줄은 입고 칸 파랑(비고가 재이용이면 주황) */
     function paintSandRows() {
@@ -1997,6 +2026,7 @@
     panel.addEventListener('keydown', event => {
       const input = event.target;
       if (event.key === 'Enter' && input.matches?.('[data-ssp-col-hour]')) { event.preventDefault(); addColumn(); return; }
+      if (event.key === 'Enter' && !event.isComposing && input.matches?.('[data-ssp-sand-shift]')) { event.preventDefault(); shiftSandByInput(); return; }
       if (!input.matches?.('table input[data-r]') || input.closest('[data-ssd-root]') || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       const dateTime = input.type === 'datetime-local';
       const allSelected = !dateTime && input.value.length > 0 && input.selectionStart === 0 && input.selectionEnd === input.value.length;
@@ -2084,6 +2114,7 @@
       else if (button.hasAttribute('data-ssp-history')) void openHistory();
       else if (button.hasAttribute('data-ssp-shift')) shiftSchedule();
       else if (button.hasAttribute('data-ssp-save') || button.hasAttribute('data-ssp-savebar-save')) void save();
+      else if (button.hasAttribute('data-ssp-sand-shift-apply')) shiftSandByInput();
       else if (button.hasAttribute('data-ssp-delete')) void remove();
       else if (button.hasAttribute('data-ssp-new')) {
         if (!confirmDiscard('새 계획을 열면')) return;
@@ -2272,6 +2303,7 @@
         closeHistory();
         editGroup = 'restore:' + (++editSeq);
         state.plan = M.withDefaults(payload.item.plan);
+        state.baseBefore = '';
         state.invalid.clear(); state.pending.clear();
         renderCurve(); renderSand();
         setMessage(`v${revision}(${timeLabel(payload.item.savedAt)} ${payload.item.savedByName || ''} 저장)을 불러왔습니다 · 저장하면 이 내용으로 되돌아갑니다 · Ctrl+Z로 취소`, 'dirty');

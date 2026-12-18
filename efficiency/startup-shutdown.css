@@ -229,6 +229,12 @@
 .ssp-sand-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 18px; align-items: start; }
 .ssp-section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .ssp-opening { display: flex; align-items: center; gap: 8px; color: #40516b; font-size: 13px; font-weight: 650; }
+/* 유동사 탭 '시간 옮기기 [±N]시간 [옮기기]'(SAND_FOLLOW_BASE_V1) — 기초 재고 칸 왼쪽 */
+.ssp-sand-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 20px; }
+.ssp-sand-shift { display: flex; align-items: center; gap: 6px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssp-sand-shift label { display: flex; align-items: center; gap: 8px; }
+.ssp-sand-shift input { width: 84px; text-align: right; }
+.ssp-sand-shift > span { color: #60718b; font-size: 12px; font-weight: 500; }
 .ssp-unit-input { position: relative; display: inline-block; }
 .ssp-unit-input input { width: 130px; padding-right: 38px; text-align: right; }
 .ssp-unit-input > span { position: absolute; top: 8px; right: 8px; color: #60718b; font-size: 12px; pointer-events: none; }
@@ -618,6 +624,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-meta, .ssp-curve-settings, .ssp-extra-inputs, .ssp-memo, .ssp-sand-side, .ssd-surge, .ssp-section-heading) :is(input, textarea, select) { background: #f8fafc !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-print { display: none !important; } /* 출력은 PC에서 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-shift { display: none !important; } /* 시간 옮기기는 PC에서 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-pdf], [data-ssd-preview], [data-ssd-print], [data-ssd-pdf]) { display: none !important; } /* PDF 저장·정지 출력도 PC에서 */
   /* 참고 사항 노란 상자: 휴대폰은 보기만(추가·삭제 숨김, 빈 상자 숨김, 작게) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-ref-add], [data-ssp-ref-remove], .ssp-ref-empty) { display: none !important; }

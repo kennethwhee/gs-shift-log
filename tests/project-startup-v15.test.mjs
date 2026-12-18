@@ -607,6 +607,31 @@ test('sand plan (SAND_READABLE_V1 · SAND_NOW_LINE_V1 · DONE_AUTOSAVE_V1 · SAV
   assert.match(css, /\.ssp \.ssp-sand tbody :is\(input\[data-ssp-sand-field="in"\], input\[data-ssp-sand-field="use"\]\), \.ssp-sand tbody td\.ssp-stock, \.ssp-sand tfoot td\[data-ssp-total\] \{ font-size: 15\.5px; \}/, 'ton numbers a bit bigger');
 });
 
+test('sand plan follows the 0시 base time (SAND_FOLLOW_BASE_V1): same shift, opening-stock and done rows stay, manual 시간 옮기기', () => {
+  const M = loadModel();
+  assert.equal(M.minutesBetween('2026-12-19T21:00', '2026-12-20T12:00'), 900);
+  assert.equal(M.minutesBetween('2026-12-19T21:00', '2026-12-19T20:30'), -30);
+  assert.deepEqual([M.minutesBetween('', '2026-12-20T12:00'), M.minutesBetween('2026-12-19T21:00', '')], [0, 0]);
+  const rows = [['2026-12-14', '00:00', null, null, false], ['2026-12-19', '21:00', null, 25, false], ['2026-12-19', '22:00', 30, 15, true], ['2026-12-20', '16:00', null, null, false], ['', '', null, null, false], ['2026-12-31', '23:30', null, 5, false]]
+    .map(([date, clock, inc, use, done]) => ({ date, clock, in: inc, use, note: '', done }));
+  const sand = { openingStock: 155, rows, reuse: [], memo: {} };
+  const times = () => rows.map(row => `${row.date} ${row.clock}`.trim());
+  assert.equal(M.shiftSandRows(sand, 900), 3, 'moves 21:00, 16:00 and 12/31 23:30');
+  assert.deepEqual(times(), ['2026-12-14 00:00', '2026-12-20 12:00', '2026-12-19 22:00', '2026-12-21 07:00', '', '2027-01-01 14:30'], 'opening-stock row (above the first 입고·사용), done row and empty row stay');
+  assert.equal(M.shiftSandRows(sand, -900), 3);
+  assert.deepEqual(times(), ['2026-12-14 00:00', '2026-12-19 21:00', '2026-12-19 22:00', '2026-12-20 16:00', '', '2026-12-31 23:30'], 'and back');
+  assert.equal(M.shiftSandRows(sand, 0), 0);
+  assert.equal(M.shiftSandRows({ rows: [{ date: '2026-12-20', clock: '01:00', in: null, use: null }] }, 60), 1, 'no 입고·사용 anywhere: every row with a time moves');
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /const before = state\.plan\.baseTime \|\| state\.baseBefore \|\| '', next = input\.value \|\| '';[\s\S]*?const moved = minutes \? M\.shiftSandRows\(state\.plan\.sand, minutes\) : 0;/, 'base time change moves the sand rows in the same edit (one undo step)');
+  assert.match(view, /state\.baseBefore = next \? '' : before;/, 'a briefly empty date field still shifts by the whole change');
+  assert.equal((view.match(/state\.baseBefore = '';/g) || []).length, 4, 'forgotten whenever the plan is replaced (undo, open, copy, history)');
+  assert.match(view, /<input type="text" inputmode="decimal" data-ssp-sand-shift placeholder="예: \+15"/);
+  assert.match(view, /button\.hasAttribute\('data-ssp-sand-shift-apply'\)\) shiftSandByInput\(\);/);
+  assert.match(view, /input\.matches\?\.\('\[data-ssp-sand-shift\]'\)\) \{ event\.preventDefault\(\); shiftSandByInput\(\); return; \}/, 'Enter applies');
+  assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-shift \{ display: none !important; \}/, 'phones are view-only');
+});
+
 test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
   const M = loadModel();
   const plan = M.newPlan('unit2');
@@ -1033,9 +1058,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v39/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v38/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v24/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v40/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v39/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v25/);
   }
 });
 

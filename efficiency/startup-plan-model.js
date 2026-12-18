@@ -203,6 +203,25 @@
     if (next) return { state: 'wait', next: pick(next), delivery: pick(delivery) };
     return { state: 'after', last: pick(rows[rows.length - 1]) };
   }
+  /* 유동사 입고 계획 시간 옮기기(SAND_FOLLOW_BASE_V1): 0시 기준 시각을 바꾸면 같은 만큼(분) 옮긴다. 유동사 탭 '시간 옮기기'도 같은 규칙.
+     그대로 두는 줄: 맨 위 기초 재고 줄(입고·사용이 처음 나오는 줄보다 위), 입고 완료 체크한 줄, 날짜·시간이 없는 줄. 옮긴 줄 수를 돌려준다. */
+  const minutesBetween = (before, after) => {
+    const a = Date.parse(`${before}:00Z`), b = Date.parse(`${after}:00Z`);
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(before || '')) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(after || '')) && Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / 60000) : 0;
+  };
+  function shiftSandRows(sand, minutes) {
+    const rows = sand?.rows || [];
+    if (!Number.isFinite(minutes) || minutes === 0) return 0;
+    const first = rows.findIndex(row => isFiniteNumber(row.in) || isFiniteNumber(row.use));
+    let moved = 0;
+    rows.forEach((row, index) => {
+      const at = wallMs(row.date, row.clock);
+      if (row.done || (first > 0 && index < first) || !Number.isFinite(at)) return;
+      const next = new Date(at + minutes * 60000).toISOString();
+      row.date = next.slice(0, 10); row.clock = next.slice(11, 16); moved += 1;
+    });
+    return moved;
+  }
   /* 칸 날짜(field 'date', 'YYYY-MM-DD')·시각(field 'time', 'HH:MM') 고치기. 빈 값이면 자동으로 되돌린다.
      시각이 자동 값과 같으면 따로 두지 않는다(0시 기준 시각을 바꾸면 같이 움직이게). */
   function setClockEdit(plan, hour, field, value) {
@@ -754,7 +773,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);
