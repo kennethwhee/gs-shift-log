@@ -2,10 +2,12 @@
    - 탭: Cold Start · Hot Start · Shut Down. 내용은 startup-procedure-data.js(원본 엑셀 그대로)
    - 기준 시각(0분)을 넣으면 단계마다 예상 시점을 보여 준다(엑셀 '예상시점' 열과 같은 계산: 기준 시각 + 시간(분)).
    - 찾기: 글자가 든 단계만 보이고 그 글자에 표시한다.
-   - 서버에 저장하지 않는다. 기준 시각·마지막 탭·단계 목록 숨김은 이 브라우저에만 기억(localStorage). PC·휴대폰 모두 보기.
+   - 기준 시각·마지막 탭·단계 목록 펼침은 이 브라우저에만 기억(localStorage). PC·휴대폰 모두 보기.
    12-18 추가: 왼쪽 단계 목록 숨기기(TOC_TOGGLE_V1), 운전 데이터 작은 표(DATA_COMPACT_V1),
    출력 미리보기·인쇄·PDF 저장(PROC_PRINT_V1 — A4 가로 여러 장, 원본 엑셀 인쇄와 같은 방향, PC만).
-   12-18 '비정상 운전' 탭(UPSETS_V1): 운전 매뉴얼 6장 운전 이상(Operation Upsets) 번역 — startup-upsets-data.js. 구분 | 증상 | 조치 사항. */
+   12-18 '비정상 운전' 탭(UPSETS_V1): 운전 매뉴얼 6장 운전 이상(Operation Upsets) 번역 — startup-upsets-data.js. 구분 | 증상 | 조치 사항.
+   12-18 내용 수정(PROCEDURE_EDIT_V1): 로그인 직원이 PC에서 탭 내용을 고쳐 저장(/api/startup-procedures — 버전마다 누가·언제·사유, 이전 버전·원본으로 되돌리기).
+   서버 저장본(최신 버전)이 있으면 화면·찾기·출력 모두 그 내용, 없으면 원본 데이터 파일 그대로. 수정·이력 화면은 startup-procedure-edit.js(host로 연결). */
 (function (root) {
   'use strict';
   const DATA = root.GSStartupProcedureData;
@@ -18,6 +20,19 @@
   const KEYS = UPSET ? [...PROC_KEYS, 'upset'] : PROC_KEYS;
   const UPSET_TAB = '비정상 운전';
   const tabName = key => key === 'upset' ? UPSET_TAB : DATA.procedures[key].tab;
+  /* 내용(PROCEDURE_EDIT_V1): 서버 저장본(최신 버전)이 있으면 그것, 없으면 원본 데이터 파일. 저장본은 수정 모듈이 불러와 넣는다(host.setSaved). */
+  const savedDocs = {}; // key → { revision, savedByName, savedAt, reason, content }
+  const zeroName = steps => steps.find(step => step.min === 0 && !step.pre)?.name || '';
+  function procOf(key) {
+    const proc = DATA.procedures[key];
+    const content = savedDocs[key]?.content;
+    return content ? { ...proc, note: content.note, steps: content.steps, baseLabel: zeroName(content.steps) || proc.baseLabel } : proc;
+  }
+  const upsetOf = () => savedDocs.upset?.content ? { ...UPSET, sections: savedDocs.upset.content.sections, notes: savedDocs.upset.content.notes } : UPSET;
+  const savedOf = key => savedDocs[key] || null;
+  /* 저장 시각(ISO) → 한국 시각 'YYYY-MM-DD HH:MM' */
+  const kstText = iso => { const ms = Date.parse(iso || ''); return Number.isFinite(ms) ? new Date(ms + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''; };
+  const savedLabel = info => `수정본 v${info.revision} · ${kstText(info.savedAt)} ${info.savedByName}`;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -230,7 +245,7 @@
   function upsetRow(section, index, hl, { report = false } = {}) {
     const name = `<th scope="row" class="spr-up-name"><span class="spr-up-no">${escape(section.no)}</span><span class="spr-up-title">${hl(section.title)}${section.en ? `<small>${hl(section.en)}</small>` : ''}</span></th>`;
     const attrs = `${report ? '' : ` id="spr-upset-${index}"`} class="spr-step spr-up-row${section.group ? ' is-group' : ''}"`;
-    if (!section.symptoms) return `<tr${attrs}>${name}<td class="spr-up-body" colspan="2">${upsetBody(section.body, hl)}</td></tr>`;
+    if (!section.symptoms) return `<tr${attrs}>${name}<td class="spr-up-body" colspan="2">${upsetBody(section.body || [], hl)}</td></tr>`;
     return `<tr${attrs}>${name}
           <td class="spr-up-sym" data-label="증상">${section.symptoms.head ? `<p class="spr-up-lead">${hl(section.symptoms.head)}</p>` : ''}${upsetList(section.symptoms.items, hl)}</td>
           <td class="spr-up-act" data-label="조치 사항">${upsetList(section.actions, hl)}</td>
@@ -280,26 +295,29 @@
   function reportHtml(key, baseValue) {
     const hl = marker('');
     const meta = note => `<p class="spr-report-meta"><span>${escape(note)}</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p>`;
+    const info = savedOf(key);
+    const edited = info ? `<br>${escape(savedLabel(info))}` : ''; // 고친 내용을 원본처럼 보이지 않게
     if (key === 'upset') {
+      const upset = upsetOf();
       return reportShell(key, {
         title: `기동/정지 절차서 - ${UPSET_TAB}`,
         kicker: `기동/정지 절차서 · ${UPSET_TAB}`,
         h1: `${escape(UPSET.source.title)} <small>${escape(UPSET.source.en)}</small>`,
         sub: escape(upsetSourceText()),
-        source: `원본 ${escape(UPSET.source.file)}`,
+        source: `원본 ${escape(UPSET.source.file)}${edited}`,
         head: UPSET_HEAD,
-        rows: UPSET.sections.map((section, index) => upsetRow(section, index, hl, { report: true })).join(''),
-        foot: `<p class="spr-report-notes-title">번역 메모</p>${UPSET.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}${meta('운전 매뉴얼 6장 운전 이상(Operation Upsets) 한국어 번역 — 참고용')}`
+        rows: upset.sections.map((section, index) => upsetRow(section, index, hl, { report: true })).join(''),
+        foot: `${upset.notes.length ? `<p class="spr-report-notes-title">번역 메모</p>${upset.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}` : ''}${meta('운전 매뉴얼 6장 운전 이상(Operation Upsets) 한국어 번역 — 참고용')}`
       });
     }
-    const proc = DATA.procedures[key];
+    const proc = procOf(key);
     const base = parseBase(baseValue);
     return reportShell(key, {
       title: `기동/정지 절차서 - ${proc.tab}`,
       kicker: `기동/정지 절차서 · ${escape(proc.tab)}`,
       h1: escape(proc.title),
       sub: `0분 = ${escape(proc.baseLabel)}${base === null ? '' : ` · 기준 시각 <b>${escape(baseLongText(baseValue))}</b> · 시간 아래 날짜·시각은 예상 시점`}`,
-      source: `원본 ${escape(DATA.source.file)}<br>${escape(DATA.source.date)} · ${escape(DATA.source.version)}`,
+      source: `원본 ${escape(DATA.source.file)}<br>${escape(DATA.source.date)} · ${escape(DATA.source.version)}${edited}`,
       head: procHead(base),
       rows: proc.steps.map((step, index) => stepRow(step, index, base, hl, { report: true })).join(''),
       foot: `${proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('')}${meta('운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.')}`
@@ -469,6 +487,7 @@
   let controller = null;
   root.GSStartupProcedure = {
     selectView: view => controller?.selectView(view),
+    host: null, // 화면이 준비되면 수정 모듈이 쓰는 연결(PROCEDURE_EDIT_V1)
     calc: Object.freeze({ parseBase, clockAt, hourText, stepText, marker, splitLabel, splitValue, dataHtml, fitDataRows, reportHtml, pdfName }) // 계산 확인용(테스트)
   };
 
@@ -481,11 +500,23 @@
     const state = {
       key: KEYS.includes(saved.tab) ? saved.tab : 'cold',
       base: Object.fromEntries(KEYS.map(key => [key, typeof saved.base?.[key] === 'string' && parseBase(saved.base[key]) !== null ? saved.base[key] : ''])),
-      toc: saved.toc !== false, // 단계 목록 보이기(처음엔 보임)
+      // 단계 목록: 처음엔 숨김(TOC_DEFAULT_HIDDEN_V1, 12-18 사용자 요청). 사용자가 펼치면 이 브라우저에 기억(tocOpen).
+      // 예전 'toc' 값은 보지 않는다 — 그때는 기본이 '보임'이라 대부분 true로 저장돼 있다.
+      toc: saved.tocOpen === true,
       query: ''
     };
-    const remember = () => writeStore({ tab: state.key, base: state.base, toc: state.toc });
-    const texts = Object.fromEntries(KEYS.map(key => [key, key === 'upset' ? UPSET.sections.map(upsetText) : DATA.procedures[key].steps.map(stepText)]));
+    const remember = () => writeStore({ tab: state.key, base: state.base, tocOpen: state.toc });
+    // 찾기용 글자(소문자): 내용이 바뀌면(저장본을 불러오거나 저장하면) 다시 만든다
+    const textCache = new Map();
+    function textsOf(key) {
+      const list = key === 'upset' ? upsetOf().sections : procOf(key).steps;
+      const hit = textCache.get(key);
+      if (hit?.list === list) return hit.texts;
+      const texts = list.map(key === 'upset' ? upsetText : stepText);
+      textCache.set(key, { list, texts });
+      return texts;
+    }
+    let editor = null; // 수정 모듈(startup-procedure-edit.js)이 연결되면 채워진다
     const chevron = dir => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${dir === 'left' ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
     panel.innerHTML = `<div class="spr">
@@ -493,12 +524,14 @@
         <div class="spr-tabs" role="tablist" aria-label="절차 구분">
           ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${escape(tabName(key))}</button>`).join('')}
         </div>
-        <div class="spr-print" role="group" aria-label="출력">
+        <div class="spr-actions">
+          <div class="spr-edit-slot" data-spr-edit-slot></div>
+          <div class="spr-print" role="group" aria-label="출력">
           <button type="button" data-spr-preview>출력 미리보기</button>
           <button type="button" class="spr-primary" data-spr-print>인쇄</button>
           <button type="button" data-spr-pdf>PDF 저장</button>
+          </div>
         </div>
-        <span class="spr-source" data-spr-source></span>
       </header>
       <div class="spr-toolbar">
         <div class="spr-base">
@@ -510,6 +543,7 @@
         </div>
         <label class="spr-find"><span class="spr-sr-only">절차에서 찾기</span><input type="search" data-spr-find placeholder="찾기 (예: Spiess)" autocomplete="off"></label>
         <span class="spr-find-count" data-spr-find-count role="status" aria-live="polite"></span>
+        <span class="spr-source" data-spr-source></span>
       </div>
       <div class="spr-body" data-spr-body>
         <button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 보이기">${chevron('right')}<span data-spr-toc-label>단계 목록</span></button>
@@ -537,8 +571,11 @@
       panel.querySelector('.spr').dataset.sprKind = state.key;
       const upset = state.key === 'upset';
       const source = $('[data-spr-source]');
-      source.textContent = upset ? `매뉴얼 6장 번역 ${UPSET.source.translated}` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version}`;
-      source.title = `원본 파일: ${upset ? UPSET.source.file : DATA.source.file}`;
+      const info = savedOf(state.key);
+      const file = upset ? UPSET.source.file : DATA.source.file;
+      source.textContent = info ? savedLabel(info) : upset ? `매뉴얼 6장 번역 ${UPSET.source.translated}` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version}`;
+      source.title = info ? `수정 사유: ${info.reason}\n원본 파일: ${file}` : `원본 파일: ${file}`;
+      source.classList.toggle('is-edited', Boolean(info));
       // 목록 이름: 절차 탭은 '단계 목록', 비정상 운전은 '항목 목록'(펼친 목록 머리·접힌 세로 막대·버튼 설명 모두)
       const listName = upset ? '항목 목록' : '단계 목록';
       panel.querySelectorAll('[data-spr-toc-label]').forEach(label => { label.textContent = listName; });
@@ -555,7 +592,7 @@
       // 비정상 운전은 시간 순서가 없는 내용이라 기준 시각 칸을 숨긴다
       $('.spr-base').hidden = state.key === 'upset';
       if (state.key === 'upset') return;
-      const proc = DATA.procedures[state.key];
+      const proc = procOf(state.key);
       $('[data-spr-base-label]').textContent = `기준 시각 (0분 = ${proc.baseLabel})`;
       if (document.activeElement !== baseInput) baseInput.value = state.base[state.key];
       const base = parseBase(state.base[state.key]);
@@ -564,10 +601,29 @@
       $('[data-spr-base-text]').classList.toggle('is-empty', !c);
       $('[data-spr-clear]').disabled = base === null;
     }
+    /* 왼쪽 목록(화면·수정 중 같이 씀): 찾는 글자가 없는 줄은 흐리게 */
+    function tocHtml(key, list, { query = '', texts = null } = {}) {
+      const dim = index => Boolean(query && texts && !texts[index].includes(query));
+      if (key === 'upset') {
+        return `<ol>${list.map((section, index) => `<li${dim(index) ? ' class="is-dim"' : ''}><a href="#spr-upset-${index}" data-spr-jump="${index}"${section.group ? ' class="is-group"' : ''}>
+          <span class="spr-toc-min">${escape(section.no)}</span><span class="spr-toc-name" title="${escape(`${section.no} ${section.title}`)}">${escape(section.title || '(제목 없음)')}</span></a></li>`).join('')}</ol>`;
+      }
+      const base = parseBase(state.base[key]);
+      const zero = clockAt(base, 0);
+      return `<ol>${list.map((step, index) => {
+        const c = clockAt(base, step.min);
+        // 기준 시각과 날짜가 다르면(정지 절차는 58시간까지) 날짜도 함께 보인다
+        const clock = c ? `${c.date !== zero.date ? `<small>${c.date}</small>` : ''}${c.time}` : '';
+        return `<li${dim(index) ? ' class="is-dim"' : ''}><a href="#spr-${key}-${index}" data-spr-jump="${index}"${step.min === 0 ? ' class="is-zero"' : ''}>
+          <span class="spr-toc-min">${step.pre ? '—' : escape(step.min ?? '')}</span><span class="spr-toc-name" title="${escape(step.no ? `${step.no}. ${step.name}` : step.name)}">${step.no ? `${escape(step.no)}. ` : ''}${escape(step.name || '(이름 없음)')}</span>${clock ? `<span class="spr-toc-clock">${clock}</span>` : ''}</a></li>`;
+      }).join('')}</ol>`;
+    }
     function renderUpsets(query, hl) {
       let shown = 0;
-      const rows = UPSET.sections.map((section, index) => {
-        if (query && !texts.upset[index].includes(query)) return '';
+      const upset = upsetOf();
+      const texts = textsOf('upset');
+      const rows = upset.sections.map((section, index) => {
+        if (query && !texts[index].includes(query)) return '';
         shown += 1;
         return upsetRow(section, index, hl);
       }).join('');
@@ -577,23 +633,21 @@
       $('[data-spr-empty]').textContent = '찾는 글자가 든 항목이 없습니다.';
       $('[data-spr-empty]').hidden = shown > 0;
       $('[data-spr-find-count]').textContent = query ? `${shown}개 항목` : '';
-      $('[data-spr-toc]').innerHTML = `<ol>${UPSET.sections.map((section, index) => {
-        const hide = query && !texts.upset[index].includes(query);
-        return `<li${hide ? ' class="is-dim"' : ''}><a href="#spr-upset-${index}" data-spr-jump="${index}"${section.group ? ' class="is-group"' : ''}>
-          <span class="spr-toc-min">${escape(section.no)}</span><span class="spr-toc-name" title="${escape(`${section.no} ${section.title}`)}">${escape(section.title)}</span></a></li>`;
-      }).join('')}</ol>`;
+      $('[data-spr-toc]').innerHTML = tocHtml('upset', upset.sections, { query, texts });
       $('[data-spr-foot]').innerHTML = `<p>원본: ${escape(UPSET.source.file)} · ${escape(upsetSourceText())}</p>
-        <details class="spr-notes"><summary>번역 메모 ${UPSET.notes.length}개</summary>${UPSET.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}</details>`;
+        ${upset.notes.length ? `<details class="spr-notes"><summary>번역 메모 ${upset.notes.length}개</summary>${upset.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}</details>` : ''}`;
     }
     function renderSteps() {
       const query = state.query.trim().toLowerCase();
       const hl = marker(state.query);
+      if (editor?.editing === state.key) { editor.renderTable(); refit(); return; } // 수정 중인 탭은 수정 화면이 그린다
       if (state.key === 'upset') { renderUpsets(query, hl); refit(); return; }
-      const proc = DATA.procedures[state.key];
+      const proc = procOf(state.key);
+      const texts = textsOf(state.key);
       const base = parseBase(state.base[state.key]);
       let shown = 0;
       const rows = proc.steps.map((step, index) => {
-        if (query && !texts[state.key][index].includes(query)) return '';
+        if (query && !texts[index].includes(query)) return '';
         shown += 1;
         return stepRow(step, index, base, hl, { key: state.key });
       }).join('');
@@ -605,15 +659,7 @@
       if (query) panel.querySelectorAll('.spr-data-fold').forEach(fold => { fold.open = true; });
       $('[data-spr-empty]').hidden = shown > 0;
       $('[data-spr-find-count]').textContent = query ? `${shown}개 단계` : '';
-      const zero = clockAt(base, 0);
-      $('[data-spr-toc]').innerHTML = `<ol>${proc.steps.map((step, index) => {
-        const hide = query && !texts[state.key][index].includes(query);
-        const c = clockAt(base, step.min);
-        // 기준 시각과 날짜가 다르면(정지 절차는 58시간까지) 날짜도 함께 보인다
-        const clock = c ? `${c.date !== zero.date ? `<small>${c.date}</small>` : ''}${c.time}` : '';
-        return `<li${hide ? ' class="is-dim"' : ''}><a href="#spr-${state.key}-${index}" data-spr-jump="${index}"${step.min === 0 ? ' class="is-zero"' : ''}>
-          <span class="spr-toc-min">${step.pre ? '—' : step.min}</span><span class="spr-toc-name" title="${escape(step.no ? `${step.no}. ${step.name}` : step.name)}">${step.no ? `${escape(step.no)}. ` : ''}${escape(step.name)}</span>${clock ? `<span class="spr-toc-clock">${clock}</span>` : ''}</a></li>`;
-      }).join('')}</ol>`;
+      $('[data-spr-toc]').innerHTML = tocHtml(state.key, proc.steps, { query, texts });
       $('[data-spr-foot]').innerHTML = `${proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('')}
         <p>원본: ${escape(DATA.source.file)} · ${escape(proc.title)} 시트. 운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.</p>`;
       refit();
@@ -638,6 +684,7 @@
     panel.addEventListener('click', event => {
       const tab = event.target.closest('[data-spr-tab]');
       if (tab) {
+        if (tab.dataset.sprTab !== state.key && editor && !editor.canLeave()) return; // 저장하지 않은 수정이 있으면 묻는다
         state.key = tab.dataset.sprTab;
         remember(); render();
         panel.scrollTop = 0;
@@ -691,6 +738,7 @@
       event.preventDefault();
       const index = KEYS.indexOf(tab.dataset.sprTab);
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? KEYS.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + KEYS.length) % KEYS.length;
+      if (KEYS[next] !== state.key && editor && !editor.canLeave()) return;
       state.key = KEYS[next];
       remember(); render();
       panel.querySelector(`[data-spr-tab="${state.key}"]`)?.focus();
@@ -710,11 +758,25 @@
       selectView(view) {
         // 절차 화면에서도 효율팀 창을 브라우저 크기에 맞게 넓힌다(기동/정지 CURVE와 같은 방식). 다른 메뉴로 가면 원래 크기.
         if (view === VIEW) modal.dataset.sprWide = 'true'; else delete modal.dataset.sprWide;
-        if (view === VIEW) render();
+        if (view === VIEW) { render(); editor?.onShow(); } // 수정 모듈: 서버 저장본(최신 버전)을 다시 불러온다
       }
     };
+    /* 수정 모듈(PROCEDURE_EDIT_V1)과의 연결: 화면 그리기 도구와 내용 저장소를 넘긴다.
+       수정 모듈 파일이 없거나 늦게 실행돼도 보기 화면은 원본·저장본 그대로 동작한다. */
+    const host = Object.freeze({
+      panel, modal, $, state, KEYS, PROC_KEYS, VIEW, UPSET_TAB, tabName, escape, marker, parseBase, clockAt, hourText,
+      stepRow, upsetRow, upsetBody, upsetList, procHead, UPSET_HEAD, dataHtml, blocksHtml, upsetSourceText, tocHtml, kstText,
+      original: key => key === 'upset' ? UPSET : DATA.procedures[key], // 원본 데이터 파일(버전 0)
+      sourceLabel: key => key === 'upset' ? `원본: 매뉴얼 6장 번역 ${UPSET.source.translated} (${UPSET.source.file})` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version} (${DATA.source.file})`,
+      procOf, upsetOf, savedOf,
+      setSaved(key, item) { if (item) savedDocs[key] = item; else delete savedDocs[key]; textCache.delete(key); },
+      render, renderTabs, renderSteps, refit,
+      setEditor(value) { editor = value; }
+    });
+    root.GSStartupProcedure.host = host;
     render();
     if (!panel.hidden) controller.selectView(VIEW);
+    root.GSStartupProcedureEdit?.attach(host); // 수정 모듈이 먼저 실행됐으면 지금 연결(아니면 수정 모듈이 실행될 때 host를 찾아 연결)
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();

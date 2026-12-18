@@ -130,9 +130,9 @@ test('phones show the procedure menu (4 x 2 menu + 기동/정지 sub-menu row) a
   assert.match(urls[0], /&procedure=20261218-v1$/);
 });
 
-test('the procedure screen saves nothing to the server and widens the window like the curve screen', () => {
+test('the procedure view itself makes no server requests (editing lives in startup-procedure-edit.js) and widens the window like the curve screen', () => {
   const view = read('efficiency/startup-procedure.js');
-  assert.doesNotMatch(view, /fetch\(|\/api\//, 'view only: no server requests');
+  assert.doesNotMatch(view, /fetch\(/, 'the viewer only renders; loading and saving edits is the edit module (PROCEDURE_EDIT_V1)');
   assert.match(view, /if \(view === VIEW\) modal\.dataset\.sprWide = 'true'; else delete modal\.dataset\.sprWide;/);
   assert.match(read('efficiency/startup-procedure.css'), /\[data-spr-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /try \{ root\.localStorage\?\.setItem\(STORE/, 'storage failures are ignored');
@@ -180,12 +180,12 @@ test('operating data is a two-column table: name on the left, value on the right
   assert.doesNotMatch(css, /\.spr-dt[^{]*\{[^}]*text-align: right/, 'nothing in the data table is right-aligned');
 });
 
-test('the step list on the left can be hidden and comes back from a slim rail, remembered in this browser', () => {
+test('the step list on the left starts hidden (12-18), opens from a slim rail and is remembered in this browser', () => {
   const view = read('efficiency/startup-procedure.js');
   assert.match(view, /<div class="spr-toc-head"><span data-spr-toc-label>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
-  assert.match(view, /toc: saved\.toc !== false/, 'shown unless the user hid it');
-  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, toc: state\.toc \}\)/);
+  assert.match(view, /toc: saved\.tocOpen === true,/, 'hidden unless the user opened it; the old toc value (true by the old default) is ignored');
+  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc \}\)/);
   assert.match(view, /\$\('\[data-spr-body\]'\)\.classList\.toggle\('is-toc-hidden', !state\.toc\)/);
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr-body\.is-toc-hidden \{ grid-template-columns: 30px minmax\(0, 1fr\); \}/);
@@ -220,8 +220,8 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v3"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v3"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v4"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v4"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
