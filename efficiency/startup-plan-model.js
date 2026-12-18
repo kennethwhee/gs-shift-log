@@ -222,6 +222,26 @@
     });
     return moved;
   }
+  /* 유동사 표를 0시 기준 시각에 묶기(SAND_ANCHOR_V1): sand.anchorTime = 유동사 줄 시간이 맞춰진 0시 기준 시각.
+     0시(plan.baseTime)와 다르면 그 차이만큼 옮기고 anchorTime을 0시로 — 계획을 열 때·0시를 바꿀 때 부른다(옮긴 줄 수를 돌려줌).
+     anchorTime이 없는 예전 계획(guess): 비고가 '점화'인 줄 = 커브 보일러 점화(0시 + 보일러 점화 hr, 없으면 0hr)로 보고 맞춘다.
+     '점화' 줄이 없으면 지금 0시에 맞춰진 것으로 본다. 0시가 비어 있으면 아무것도 안 함(다시 채우면 anchorTime과의 차이만큼). */
+  const isBaseTime = value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(value || '')) && Number.isFinite(Date.parse(`${value}:00Z`));
+  function sandAnchorGuess(plan) {
+    const row = (plan?.sand?.rows || []).find(item => /^(#\d+\s*)?(보일러\s*)?점화/.test(String(item.note || '').trim()) && Number.isFinite(wallMs(item.date, item.clock)));
+    if (!row) return '';
+    const hours = isFiniteNumber(plan.ignitionHour) ? plan.ignitionHour : 0;
+    return new Date(wallMs(row.date, row.clock) - hours * 3600000).toISOString().slice(0, 16);
+  }
+  function alignSand(plan, { guess = false } = {}) {
+    const sand = plan?.sand;
+    if (!sand || !isBaseTime(plan.baseTime)) return { minutes: 0, moved: 0 };
+    const anchor = isBaseTime(sand.anchorTime) ? sand.anchorTime : (guess && sandAnchorGuess(plan)) || plan.baseTime;
+    const minutes = minutesBetween(anchor, plan.baseTime);
+    const moved = minutes ? shiftSandRows(sand, minutes) : 0;
+    sand.anchorTime = plan.baseTime;
+    return { minutes, moved };
+  }
   /* 칸 날짜(field 'date', 'YYYY-MM-DD')·시각(field 'time', 'HH:MM') 고치기. 빈 값이면 자동으로 되돌린다.
      시각이 자동 값과 같으면 따로 두지 않는다(0시 기준 시각을 바꾸면 같이 움직이게). */
   function setClockEdit(plan, hour, field, value) {
@@ -511,6 +531,7 @@
       notes: String(plan.notes || '').trim(),
       noteBoxes: (plan.noteBoxes || []).map(box => ({ hour: isFiniteNumber(box.hour) ? box.hour : null, text: String(box.text || '').trim() })),
       sand: {
+        ...(isBaseTime(plan.sand.anchorTime) ? { anchorTime: plan.sand.anchorTime } : {}),
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true })),
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
@@ -773,7 +794,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, alignSand, sandAnchorGuess, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

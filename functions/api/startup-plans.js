@@ -184,7 +184,10 @@ export function normalizePlan(input) {
   if (notes === null) return null;
 
   const sandInput = input.sand ?? {};
-  if (!isObject(sandInput) || Object.keys(sandInput).some(key => !['openingStock', 'rows', 'reuse', 'memo', 'contacts'].includes(key))) return null;
+  if (!isObject(sandInput) || Object.keys(sandInput).some(key => !['anchorTime', 'openingStock', 'rows', 'reuse', 'memo', 'contacts'].includes(key))) return null;
+  // 유동사 줄 시간이 맞춰진 0시 기준 시각(SAND_ANCHOR_V1, 없어도 됨)
+  const anchorTime = sandInput.anchorTime ?? '';
+  if (anchorTime !== '' && !validDateTime(anchorTime)) return null;
   const openingStock = sandInput.openingStock ?? null;
   if (openingStock !== null && !finiteIn(openingStock, -100000, 100000)) return null;
   const rowsInput = sandInput.rows ?? [];
@@ -262,7 +265,7 @@ export function normalizePlan(input) {
   if (input.rateMarks !== undefined && typeof input.rateMarks !== 'boolean') return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes, noteBoxes,
-    sand: { openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
+    sand: { ...(anchorTime ? { anchorTime } : {}), openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
     ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {})
   };
 }
