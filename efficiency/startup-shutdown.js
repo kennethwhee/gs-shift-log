@@ -19,6 +19,9 @@
     const time = new Date(iso);
     return Number.isFinite(time.getTime()) ? time.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   };
+  /* 그래프 '유동사 투입량' 화살표(유동사 입고 계획의 '사용' 합계 — 연료 전환 전·총 투입량): 12-18 사용자 요청으로 뺌(SAND_MARKS_OFF).
+     계산(M.sandMarks)과 유동사 입고 계획 출력의 '연료 전환 전 투입' 요약은 그대로. 다시 쓰려면 true로 바꾸고 체크 칸을 되살린다. */
+  const SHOW_SAND_MARKS = false;
   const MEMO_PLACEHOLDERS = { special: '예: Bio 하역 지연 가능', issue: '예: #2 Sand Silo 레벨계 이상', handover: '예: 야간조 신사 차량 2대 추가 입고 예정', drivers: '예: 김기사 (신사 운송, 12가3456) 010-1234-5678 / 오전만 가능' };
   /* 그래프 화살표(직접 입력, 기동·정지 공통). prefix: 'ssp'(기동) / 'ssd'(정지) */
   const arrowTable = (rows, prefix) => `<caption class="ssp-sr-only">그래프 화살표</caption>
@@ -97,13 +100,23 @@
 
   /* 화살표들을 위에서부터 한 줄씩 쌓아 그린다. 양 끝에는 위아래 수직 점선(같은 자리는 한 번만).
      goto(화면만): 화살표 → 그 화살표를 적은 줄('arrow:번호'). 누르기 쉽게 굵은 투명 선을 겹친다. */
-  function arrowSvg(marks, { plan, xHour, Y0, Y1, id, goto = null }) {
+  /* avoid(ARROW_LEVELS_V1): 그래프 점 [[x, y]] — 화살표 글자가 점을 덮는 줄은 건너뛰고 다음 줄에 놓는다(차례는 그대로 위→아래).
+     boxes: 넘기면 놓은 글자 자리 { l, r, t, b }를 채워 준다(값 숫자가 비켜 가게). */
+  const arrowTextWidth = text => [...String(text)].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(char) ? 12.5 : /\s/.test(char) ? 3.6 : /[A-Z0-9#()]/.test(char) ? 8.3 : 7), 0);
+  function arrowSvg(marks, { plan, xHour, Y0, Y1, id, goto = null, avoid = [], boxes = null }) {
     const edges = new Set();
-    let level = 0;
+    let level = -1;
     const arrows = marks.map(mark => {
       const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
       if (to <= from) return '';
-      const left = xHour(from), right = xHour(to), y = Y0 + 46 + (level++) * 30;
+      const left = xHour(from), right = xHour(to), cx = (left + right) / 2, half = mark.text ? arrowTextWidth(mark.text) / 2 + 3 : 0;
+      const covers = y => Boolean(half) && avoid.some(([px, py]) => px > cx - half - 5 && px < cx + half + 5 && py > y - 23 && py < y + 4);
+      let next = level + 1;
+      while (Y0 + 46 + next * 30 <= Y1 - 20 && covers(Y0 + 46 + next * 30)) next++;
+      if (Y0 + 46 + next * 30 > Y1 - 20) next = level + 1; // 빈 줄이 없으면 예전처럼 바로 다음 줄
+      level = next;
+      const y = Y0 + 46 + level * 30;
+      if (boxes && half) boxes.push({ l: cx - half, r: cx + half, t: y - 19, b: y - 1 });
       edges.add(left.toFixed(1)); edges.add(right.toFixed(1));
       const spec = goto ? goto(mark) : '';
       const svg = `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#${id}-start)" marker-end="url(#${id}-end)"/>
@@ -130,8 +143,8 @@
      - 앞 점과 같은 값이 이어지는 글자(repeat)는 원래 자리나 바로 반대쪽이 비어 있을 때만 보인다(옆 점에 같은 숫자가 있으므로).
      labels [{ x, ay(점 또는 막대 위 y), text, cls, fill, up?(위쪽 기본 거리, 음수), bar?, below?, rank, repeat }], markers [[x, y]]
      → 놓은 글자만 { …, y(글자 기준선) }. 글자 상자는 11px 숫자 기준(폭 = 글자 수 × 6.4, 높이 10.5). */
-  function placeValueLabels(labels, { top, bottom, markers = [] }) {
-    const taken = markers.map(([mx, my]) => ({ l: mx - 4.5, r: mx + 4.5, t: my - 4.5, b: my + 4.5 }));
+  function placeValueLabels(labels, { top, bottom, markers = [], obstacles = [] }) {
+    const taken = [...markers.map(([mx, my]) => ({ l: mx - 4.5, r: mx + 4.5, t: my - 4.5, b: my + 4.5 })), ...obstacles];
     const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
     const order = labels.map((label, index) => ({ label, index }))
       .sort((a, b) => (Number(a.label.repeat) - Number(b.label.repeat)) || (a.label.rank - b.label.rank) || (a.index - b.index));
@@ -846,7 +859,7 @@
             </fieldset>
             <div class="ssp-milestones" title="적은 hour의 '주요 작업 메모'에 자동으로 들어갑니다(따로 적지 않아도 됨)">
               <label>보일러 점화<span class="ssp-range"><input type="number" data-ssp-meta="ignitionHour" min="-48" max="168" step="1" placeholder="예: 0" aria-label="보일러 점화 hour"><span>hr</span></span></label>
-              <label title="이 hour에 그래프 세로 점선 '연료 전환'도 그립니다. 유동사 입고 계획을 채우면 '연료 전환 전 유동사 투입량' 화살표도 여기서 나눕니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
+              <label title="이 hour에 그래프 세로 점선 '연료 전환'도 그립니다. 유동사 입고 계획 출력의 '연료 전환 전 투입' 합계도 이 hour까지 더합니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
               <label>Tie-in<span class="ssp-range"><input type="number" data-ssp-meta="tieInHour" min="-48" max="168" step="1" placeholder="예: 16" aria-label="Tie-in hour"><span>hr</span></span></label>
             </div>
           </div>
@@ -854,7 +867,6 @@
           <div class="ssp-grid-tools">
             <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 1:00·8:00·12:00처럼 띄엄띄엄 적어도 선은 이어집니다.</p>
             <div><label class="ssp-check"><input type="checkbox" data-ssp-labels checked>그래프 값 표시</label>
-              <label class="ssp-check" title="유동사 입고 계획의 '사용' 합계를 화살표로 표시합니다"><input type="checkbox" data-ssp-sand-marks checked>유동사 투입량</label>
               <label class="ssp-check ssp-rate-toggle" title="끄면 승온율을 넘는 칸과 그래프 점을 빨간색으로 표시하지 않습니다. PC는 계획과 함께 저장되고 인쇄에도 적용됩니다. 휴대폰은 그 휴대폰에만 적용됩니다."><input type="checkbox" data-ssp-rate-marks checked>승온율 초과 표시</label>
               <button type="button" data-ssp-fill title="입력한 두 온도 사이 빈칸을 승온율 기준으로 채웁니다">승온율로 빈칸 채우기</button>
               <button type="button" data-ssp-preview title="인쇄하지 않고 A4 출력 모양(노란 참고 사항 상자·개요 포함)을 화면에서 봅니다">출력 미리보기</button>
@@ -1194,7 +1206,7 @@
         if (isPhone()) { setPhoneRateMarks(input.checked); renderRates(); renderChart(); return; } // 휴대폰: 이 휴대폰 화면에만
         if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // PC: 기본은 켬, 끈 계획만 false로 저장
         state.message = ''; renderRates(); renderChart(); renderStatus();
-      } else if (input.matches('[data-ssp-labels], [data-ssp-sand-marks]')) renderChart();
+      } else if (input.matches('[data-ssp-labels]')) renderChart();
       else if (input.matches('[data-ssp-ref-hour]')) {
         const box = state.plan.noteBoxes[Number(input.dataset.index)];
         if (!box) return;
@@ -1423,14 +1435,18 @@
         return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-zone"/>
           <text x="${((left + right) / 2).toFixed(1)}" y="${Y0 + 16}" class="ssp-zone-label">승온: ${escape(M.format(heat.rate))}℃/h 구간</text>`;
       })() : '';
-      // 유동사 투입량 화살표(유동사 입고 계획의 '사용' 합계)
+      // 유동사 투입량 화살표(유동사 입고 계획의 '사용' 합계) — 지금은 그리지 않음(SHOW_SAND_MARKS = false, 12-18)
       // 화살표 양 끝에는 위에서 아래까지 수직 점선을 그어 어디서 어디까지인지 보이게 한다(같은 자리는 한 번만).
       // 그 아래에는 '그래프 화살표'에 직접 적은 내용(시작 hr ~ 끝 hr)을 같은 모양으로 이어서 그린다.
       const arrowMarks = [
-        ...($('sand-marks').checked ? M.sandMarks(plan).map(mark => ({ ...mark, text: `${mark.label}: ${M.format(mark.tons, 1)}톤` })) : []),
+        ...(SHOW_SAND_MARKS ? M.sandMarks(plan).map(mark => ({ ...mark, text: `${mark.label}: ${M.format(mark.tons, 1)}톤` })) : []),
         ...M.customArrows(plan)
       ];
-      const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow', goto: forPrint ? null : arrowLookup(plan) });
+      // 화살표 글자가 선 그래프 점을 덮지 않게(ARROW_LEVELS_V1): 점 자리를 먼저 구해 넘기고, 놓은 글자 자리는 값 숫자가 비켜 간다
+      const linePoints = M.SERIES.filter(item => !item.bar).flatMap(item => list.map((hour, index) => [index, plan.series[item.key][String(hour)]])
+        .filter(([, value]) => finite(value)).map(([index, value]) => [x(index), (item.axis === 'left' ? yLeft : yRight)(value)]));
+      const arrowBoxes = [];
+      const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow', goto: forPrint ? null : arrowLookup(plan), avoid: linePoints, boxes: arrowBoxes });
       const marker = (shape, cx, cy, color) => {
         if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
         if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
@@ -1517,7 +1533,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers }))}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
@@ -2101,7 +2117,7 @@
       state.sub = sub === 'sand' ? 'sand' : 'curve';
       panel.querySelectorAll('[data-ssp-sub]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspSub === state.sub)));
       panel.querySelectorAll('[data-ssp-subpane]').forEach(pane => { pane.hidden = pane.dataset.sspSubpane !== state.sub; });
-      if (state.sub === 'curve') renderChart(); // 유동사 계획을 고쳤으면 투입량 화살표가 바뀐다
+      if (state.sub === 'curve') renderChart(); // 숨어 있던 동안 폭을 몰라 다시 그린다(유동사 투입량 화살표를 다시 켜면 그 값도)
     }
     function renderAll() { renderList(); renderCurve(); renderSand(); }
 

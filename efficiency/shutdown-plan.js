@@ -29,8 +29,8 @@
     const edit = shared.editTools && M.createHistory ? shared : null;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     // 값 글자 겹치지 않게 놓기(기동 파일의 공통 도구). 예전 기동 파일이면 원래 자리 그대로.
-    const valueText = (labels, markers, Y0, Y1) => shared.placeValueLabels
-      ? shared.valueLabelSvg(shared.placeValueLabels(labels, { top: Y0 + 1, bottom: Y1 - 1, markers }))
+    const valueText = (labels, markers, Y0, Y1, obstacles = []) => shared.placeValueLabels
+      ? shared.valueLabelSvg(shared.placeValueLabels(labels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles }))
       : labels.map(label => `<text x="${label.x.toFixed(1)}" y="${(label.ay + (label.below ? 16 : label.up)).toFixed(1)}" class="${label.cls}" fill="${label.fill}">${escape(label.text)}</text>`).join('');
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -500,7 +500,11 @@
       }).join('');
       // 그래프 화살표(직접 입력): 시작 hr ~ 끝 hr 사이 <--- 내용 --->
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
-      const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow', goto: forPrint || !edit ? null : edit.arrowLookup(plan) });
+      // 화살표 글자가 그래프 점을 덮지 않게(기동과 같은 방식): 점 자리를 넘기고, 놓은 글자 자리는 값 숫자가 비켜 간다
+      const linePoints = M.SHUTDOWN_SERIES.flatMap(item => list.map((hour, index) => [index, plan.series[item.key][String(hour)]])
+        .filter(([, value]) => finite(value)).map(([index, value]) => [x(index), (item.axis === 'left' ? yLeft : yRight)(value)]));
+      const arrowBoxes = [];
+      const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow', goto: forPrint || !edit ? null : edit.arrowLookup(plan), avoid: linePoints, boxes: arrowBoxes });
       const H = Y1 + 56 + levels.length * rowGap + 10;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
@@ -509,7 +513,7 @@
           <text x="4" y="14" class="ssp-axis-title-left" style="text-anchor:start">Temp(℃) / ton</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}${valueText(valueLabels, markers, Y0, Y1)}
+          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}${valueText(valueLabels, markers, Y0, Y1, arrowBoxes)}
         </svg>`;
       if (forPrint) return svg;
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>

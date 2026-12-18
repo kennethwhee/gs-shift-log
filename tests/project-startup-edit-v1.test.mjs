@@ -410,8 +410,8 @@ test('a repeated value (same as the point before) is dropped only when there is 
 test('both charts collect value labels and draw them last, on top of lines and bars', () => {
   const view = read('efficiency/startup-shutdown.js');
   const stop = read('efficiency/shutdown-plan.js');
-  assert.match(view, /\$\{lines\}\$\{valueLabelSvg\(placeValueLabels\(valueLabels, \{ top: Y0 \+ 1, bottom: Y1 - 1, markers \}\)\)\}/);
-  assert.match(stop, /\$\{lines\}\$\{valueText\(valueLabels, markers, Y0, Y1\)\}/);
+  assert.match(view, /\$\{lines\}\$\{valueLabelSvg\(placeValueLabels\(valueLabels, \{ top: Y0 \+ 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes \}\)\)\}/);
+  assert.match(stop, /\$\{lines\}\$\{valueText\(valueLabels, markers, Y0, Y1, arrowBoxes\)\}/);
   assert.match(view, /rank = \{ temp: 0, output: 1, load2: 2, load1: 3 \}/, 'temperature keeps its place first');
 });
 
@@ -424,4 +424,32 @@ test('the plan list shows the chosen plan by title only, in smaller letters, so 
   assert.match(view, /const label = option\.selected \? option\.dataset\.title : \[option\.dataset\.title, option\.dataset\.meta\]\.filter\(Boolean\)\.join\(' · '\);/);
   assert.match(view, /fitPlanSelect\(select\); \/\/ 고른 계획은 제목만/);
   assert.match(stop, /shared\.fitPlanSelect\?\.\(\$\('list'\)\);/);
+});
+
+test('the 유동사 투입량 arrows are off: no checkbox, nothing drawn on the curve (screen, print, PDF); the sand plan keeps its own totals', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /const SHOW_SAND_MARKS = false;/);
+  assert.doesNotMatch(view, /data-ssp-sand-marks/, 'no checkbox');
+  assert.match(view, /\.\.\.\(SHOW_SAND_MARKS \? M\.sandMarks\(plan\)/, 'the curve draws only typed arrows');
+  assert.match(view, /const before = M\.sandMarks\(plan\)\.find\(mark => mark\.key === 'beforeSwitch'\);/, 'the sand plan printout still sums the use before the fuel switch');
+});
+
+test('typed graph arrows skip a row whose words would cover a chart point, keep their top-to-bottom order, and value numbers avoid the words', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const start = view.indexOf('const arrowTextWidth');
+  const end = view.indexOf('/* 그래프 화살표 → 표의 몇 번째 줄인지');
+  const context = { escape: value => String(value) };
+  vm.createContext(context);
+  vm.runInContext(view.slice(start, end) + '; this.arrowSvg = arrowSvg;', context);
+  const plan = { hourFrom: 0, hourTo: 20 };
+  const xHour = hour => 100 + hour * 50;
+  const rows = svg => [...svg.matchAll(/class="ssp-sand-arrow"[^>]*|y1="([\d.]+)" y2="\1" class="ssp-sand-arrow"/g)].map(match => match[1]).filter(Boolean).map(Number);
+  // 14~15hr 화살표 글자 자리(첫 줄 y 72, 글자 54~70)에 830℃ 점(y 58)이 있으면 그다음 줄로
+  const boxes = [];
+  const moved = context.arrowSvg([{ from: 14, to: 15, text: '#2 BLR Steam Blowing (1hr)' }], { plan, xHour, Y0: 26, Y1: 440, id: 't', avoid: [[800, 58], [850, 58]], boxes });
+  assert.deepEqual(rows(moved), [102], 'moved one row down');
+  assert.equal(boxes.length, 1, 'the words are handed to the value numbers');
+  const free = context.arrowSvg([{ from: 2, to: 4, text: 'A' }, { from: 14, to: 15, text: 'B' }], { plan, xHour, Y0: 26, Y1: 440, id: 't', avoid: [] });
+  assert.deepEqual(rows(free), [72, 102], 'order and spacing as before when nothing is in the way');
+  assert.match(view, /obstacles: arrowBoxes/, 'value numbers step aside from the arrow words');
 });
