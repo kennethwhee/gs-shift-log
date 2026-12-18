@@ -453,3 +453,50 @@ test('typed graph arrows skip a row whose words would cover a chart point, keep 
   assert.deepEqual(rows(free), [72, 102], 'order and spacing as before when nothing is in the way');
   assert.match(view, /obstacles: arrowBoxes/, 'value numbers step aside from the arrow words');
 });
+
+test('menu 기동/정지 opens the last sub-menu it showed (CURVE first), and clicks on CURVE · 절차서 still go to their own screens', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const start = view.indexOf('const STARTUP_MENU_SUBS'), end = view.indexOf('\n  }\n', view.indexOf('function bindStartupMenu')) + 4;
+  assert.ok(start > 0 && end > start);
+  const opened = [];
+  const make = id => {
+    const handlers = [];
+    return { id, dataset: {}, addEventListener: (type, fn) => { if (type === 'click') handlers.push(fn); }, click() { if (id !== 'efficiencyStartupMenuButton') opened.push(id); handlers.forEach(fn => fn()); } };
+  };
+  const elements = Object.fromEntries(['efficiencyStartupMenuButton', 'efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab'].map(id => [id, make(id)]));
+  const context = { document: { getElementById: id => elements[id] ?? null } };
+  vm.createContext(context);
+  vm.runInContext(view.slice(start, end) + '; bindStartupMenu(); bindStartupMenu();', context);
+  const parent = elements.efficiencyStartupMenuButton;
+  assert.equal(parent.dataset.startupMenuBound, 'true', 'bound once');
+  parent.click();
+  assert.deepEqual(opened, ['efficiencyStartupShutdownTab'], 'first time: CURVE');
+  elements.efficiencyStartupProcedureTab.click();
+  parent.click();
+  assert.deepEqual(opened.slice(-2), ['efficiencyStartupProcedureTab', 'efficiencyStartupProcedureTab'], 'then the last one used: 절차서');
+  elements.efficiencyStartupShutdownTab.click();
+  parent.click();
+  assert.equal(opened.at(-1), 'efficiencyStartupShutdownTab');
+  assert.equal(opened.length, 5, 'each click opens exactly one screen (bound once)');
+  assert.match(view, /document\.addEventListener\('DOMContentLoaded', \(\) => \{ bindStartupMenu\(\); init\(\); \}, \{ once: true \}\);\s+else \{ bindStartupMenu\(\); init\(\); \}/);
+});
+
+test('menu 기동/정지 looks selected while CURVE or 절차서 is open; on phones the sub-menu row shows only then', () => {
+  const css = read('efficiency/startup-shutdown.css');
+  const group = css.slice(css.indexOf('STARTUP_MENU_GROUP_V1'));
+  assert.match(group, /#efficiencyTeamModal #efficiencyStartupMenuButton \{ color: #9a3412; background: #fff4ec; border: 1px solid #f6c9a8;/, 'same orange as before');
+  assert.match(group, /@media screen and \(min-width: 769px\)/, 'PC tree only on PC');
+  assert.match(group, /:is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{\s+position: relative; overflow: visible; box-sizing: border-box;\s+width: calc\(100% - 35px\); min-height: 34px; height: 34px; margin: -4px 0 0 35px;/, 'PC: indented, lower sub-menus');
+  assert.match(group, /\.efficiency-team-tabs:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\) > #efficiencyStartupMenuButton \{/);
+  const phone = read('efficiency/mobile-menu-compact.css');
+  assert.match(phone, /MOBILE_MENU_COMPACT_V4/);
+  assert.match(phone, /:not\(:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\)\) > :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{ display: none !important; \}/);
+  assert.match(phone, /> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{\s+grid-column: span 2 !important;\s+min-height: 30px !important;/, 'phone: the sub-menu row is two wide buttons');
+  assert.match(phone, /:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\) > #efficiencyStartupMenuButton \{ box-shadow: inset 0 -2px 0 #2f68ad !important; \}/);
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const html = read(page);
+    assert.match(html, /\/efficiency\/mobile-menu-compact\.css\?v=20261218-v4/, page);
+    assert.match(html, /efficiency-mobile-menu-v1\.js\?[^"]*&amp;menuGroup=20261218-v1/, page);
+    assert.doesNotMatch(html, /menuName=20261218-v1/, `${page}: the startup-shutdown.js address is a plain new number`);
+  }
+});

@@ -1,24 +1,24 @@
-/* MOBILE_MENU_COMPACT_V3: 휴대폰 효율팀 상단 메뉴를 3칸 × 3줄로 정리한다(9개).
-   1줄: 석회석/소석회 · 부재료 · SMP 감발 검토
-   2줄: 혼소율 · 고형연료 · Bed Ash 반출
-   3줄: Arm Roll · 기동/정지 CURVE · 기동/정지 절차
+/* MOBILE_MENU_COMPACT_V4: 휴대폰 효율팀 상단 메뉴를 4칸 × 2줄(8개)로 정리하고, '기동/정지'를 연 동안만 그 아래에 소메뉴 줄을 보인다.
+   1줄: 석회석/소석회 · 부재료 · SMP 감발 검토 · 혼소율
+   2줄: 고형연료 · Bed Ash 반출 · Arm Roll · 기동/정지
+   3줄(기동/정지 화면일 때만): CURVE · 절차서 (STARTUP_MENU_GROUP_V1)
    아이콘과 이름은 한 줄로, 글자 크기는 모두 같게 맞춘다. PC 화면은 바꾸지 않는다. */
 @media screen and (max-width: 768px) {
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
     gap: 4px !important;
   }
 
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupMenuButton, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: center !important;
     min-width: 0 !important;
-    min-height: 36px !important;
-    height: 36px !important;
+    min-height: 40px !important;
+    height: 40px !important;
     padding: 0 2px !important;
-    gap: 3px !important;
+    gap: 2px !important;
     overflow: hidden !important;
   }
 
@@ -29,11 +29,25 @@
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencySolidFuelTab { order: 5 !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyBedAshDischargeTab { order: 6 !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyArmRollTab { order: 7 !important; }
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupShutdownTab { order: 8 !important; }
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupProcedureTab { order: 9 !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupMenuButton { order: 8 !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupShutdownTab { order: 9 !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupProcedureTab { order: 10 !important; }
+
+  /* 소메뉴 줄: 두 칸씩, 조금 낮게. 기동/정지(CURVE·절차서)를 보고 있을 때만 보인다. */
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
+    grid-column: span 2 !important;
+    min-height: 30px !important;
+    height: 30px !important;
+    gap: 4px !important;
+    background: #fffaf6 !important;
+  }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"] { background: #fff1e6 !important; border-color: #efb68c !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs:not(:has(> :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"])) > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) { display: none !important; }
+  /* 소메뉴를 보는 동안 '기동/정지'도 선택 표시(다른 메뉴의 선택 표시와 같은 아래 파란 줄) */
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs:has(> :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"]) > #efficiencyStartupMenuButton { box-shadow: inset 0 -2px 0 #2f68ad !important; }
 
   /* 글자 크기: 버튼마다 id로 지정해 다른 규칙(SMP 14px, 휴대폰 앱 레이아웃 등)보다 우선 */
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) :is(.efficiency-team-tab__label, .efficiency-team-tab__label *) {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupMenuButton, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) :is(.efficiency-team-tab__label, .efficiency-team-tab__label *) {
     font-size: var(--gs-menu-font, 11px) !important;
     font-weight: 700 !important;
     line-height: 1 !important;
@@ -43,7 +57,7 @@
   }
 
   /* 아이콘과 이름의 세로 위치를 맞춘다(이름 칸만, 안쪽 숨김 글자는 건드리지 않음). */
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) > .efficiency-team-tab__label {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupMenuButton, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) > .efficiency-team-tab__label {
     display: block !important;
     margin: 0 !important;
     padding: 0 !important;

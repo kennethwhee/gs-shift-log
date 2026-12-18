@@ -634,3 +634,27 @@
 @media screen and (min-width: 1500px) {
   #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { flex: 1 1 360px; max-width: 440px; }
 }
+
+/* STARTUP_MENU_GROUP_V1 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서.
+   '기동/정지' 버튼은 화면이 없고 마지막에 본 소메뉴를 연다(startup-shutdown.js). 소메뉴를 보는 동안 '기동/정지'도 선택 상태로 보인다.
+   PC: 소메뉴는 한 단 들여 쓰고 낮게, 왼쪽에 가지 선. 휴대폰 배치는 mobile-menu-compact.css(4칸 × 2줄 + 소메뉴 줄). */
+#efficiencyTeamModal #efficiencyStartupMenuButton { color: #9a3412; background: #fff4ec; border: 1px solid #f6c9a8; cursor: pointer; }
+@media screen and (min-width: 769px) {
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
+    position: relative; overflow: visible; box-sizing: border-box;
+    width: calc(100% - 35px); min-height: 34px; height: 34px; margin: -4px 0 0 35px; padding: 0 10px; gap: 7px;
+    border-radius: 8px; background: #fffaf6; border-color: #f3d6c1; font-size: 12.5px; }
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) .efficiency-team-tab__icon,
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) .efficiency-team-tab__icon svg {
+    width: 16px; min-width: 16px; height: 16px; flex: 0 0 16px; }
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab):hover { background: #fff1e6; border-color: #efbf9b; }
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"] { background: #fff1e6; border-color: #efb68c; }
+  /* 가지 선: '기동/정지' 아이콘 아래에서 내려와 소메뉴로 */
+  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)::before {
+    content: ''; position: absolute; left: -9px; top: -5px; width: 8px; height: calc(50% + 5px);
+    border-left: 1.5px solid #eec3a3; border-bottom: 1.5px solid #eec3a3; border-bottom-left-radius: 5px; pointer-events: none; }
+  #efficiencyTeamModal .efficiency-team-tabs > #efficiencyStartupShutdownTab::after {
+    content: ''; position: absolute; left: -9px; top: 50%; bottom: -5px; border-left: 1.5px solid #eec3a3; pointer-events: none; }
+  #efficiencyTeamModal .efficiency-team-tabs:has(> :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"]) > #efficiencyStartupMenuButton {
+    background: #ffead9; border-color: #eea56f; box-shadow: 0 3px 10px rgba(194, 65, 12, .12); }
+}

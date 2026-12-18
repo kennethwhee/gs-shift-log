@@ -522,7 +522,7 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.doesNotMatch(view, /data-ssp-zone/, 'no separate zone table');
 });
 
-test('mobile app shows the startup/shutdown menu in the 3 x 3 efficiency menu', () => {
+test('mobile app shows 기동/정지 in the 4 x 2 efficiency menu, with CURVE · 절차서 under it', () => {
   const html = read('mobile-app/index.html');
   const runtime = read('mobile-app/mobile-runtime-v14.js');
   assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?data-efficiency-tab="startup-shutdown"/);
@@ -533,9 +533,10 @@ test('mobile app shows the startup/shutdown menu in the 3 x 3 efficiency menu', 
   assert.match(runtime, /window\.GSStartupShutdown\?\.selectView\(selectedView\);window\.GSStartupProcedure\?\.selectView\(selectedView\)\}/);
   assert.match(read('maintenance/efficiency-mobile-menu-v1.css'), /:not\(#efficiencyStartupShutdownTab\)/);
   const menu = read('efficiency/mobile-menu-compact.css');
-  assert.match(menu, /grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(menu, /#efficiencyStartupShutdownTab \{ order: 8 !important; \}/);
-  assert.match(menu, /#efficiencyStartupProcedureTab \{ order: 9 !important; \}/);
+  assert.match(menu, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(menu, /#efficiencyStartupMenuButton \{ order: 8 !important; \}/);
+  assert.match(menu, /#efficiencyStartupShutdownTab \{ order: 9 !important; \}/);
+  assert.match(menu, /#efficiencyStartupProcedureTab \{ order: 10 !important; \}/);
 });
 
 test('graph arrows typed on the PC are saved and drawn between their hours', () => {
@@ -912,8 +913,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v33/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v32/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v34/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v33/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v21/);
   }
 });

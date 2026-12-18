@@ -7,10 +7,10 @@
     settings: '/api/cofiring-calculation-settings'
   });
   const FUELS = [['coal', 'Coal'], ['bio', 'Bio'], ['organic', '유기성'], ['manure', '축분']];
-  // 휴대폰 메뉴 보이는 순서(3칸 × 3줄, MOBILE_MENU_COMPACT_V3)
+  // 휴대폰 메뉴 보이는 순서(4칸 × 2줄, MOBILE_MENU_COMPACT_V4). '기동/정지'는 소메뉴(CURVE · 절차서) 묶음 버튼 — 소메뉴 줄은 기동/정지를 연 동안만 보인다.
   const MENU_IDS = ['efficiencyLimestoneTab', 'efficiencyAuxiliaryMaterialsTab', 'efficiencySmpDispatchTab', 'efficiencyCofiringMonitorTab',
-    'efficiencySolidFuelTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab', 'efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab'];
-  const MENU_COLUMNS = 3;
+    'efficiencySolidFuelTab', 'efficiencyBedAshDischargeTab', 'efficiencyArmRollTab', 'efficiencyStartupMenuButton'];
+  const MENU_COLUMNS = 4;
   const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g,
     char => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[char]));
   const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;

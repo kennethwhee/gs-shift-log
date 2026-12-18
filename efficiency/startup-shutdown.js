@@ -1,4 +1,4 @@
-/* STARTUP_PLANS_V1: 효율팀 > 기동/정지 CURVE (메뉴 이름 12-18 '기동/정지' → '기동/정지 CURVE', 절차서는 startup-procedure.js)
+/* STARTUP_PLANS_V1: 효율팀 > 기동/정지 > CURVE (12-18: 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서, 절차서는 startup-procedure.js)
    - 기동: 계획 선택·저장, [기동 커브](엑셀식 입력 → 그래프) / [유동사 입고 계획](재고 Balance)
    - 정지: 준비 중
    저장은 PC 화면에서만(/api/startup-plans). 모바일 메뉴에는 표시하지 않는다. */
@@ -815,6 +815,19 @@
     selectView: view => controller?.selectView(view),
     isDirty: () => Boolean(controller?.isDirty())
   };
+
+  /* STARTUP_MENU_GROUP_V1 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서.
+     '기동/정지' 버튼은 자기 화면이 없다 — 누르면 마지막에 본 소메뉴(처음엔 CURVE)의 버튼을 누른 것과 같다.
+     선택 표시는 CSS(:has)가 맡는다: 소메뉴를 보는 동안 '기동/정지'도 선택 상태, 휴대폰은 그때만 소메뉴 줄이 보인다. */
+  const STARTUP_MENU_SUBS = Object.freeze(['efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab']);
+  function bindStartupMenu() {
+    const parent = document.getElementById('efficiencyStartupMenuButton');
+    if (!parent || parent.dataset.startupMenuBound === 'true') return;
+    parent.dataset.startupMenuBound = 'true';
+    let last = STARTUP_MENU_SUBS[0];
+    STARTUP_MENU_SUBS.forEach(id => document.getElementById(id)?.addEventListener('click', () => { last = id; }));
+    parent.addEventListener('click', () => document.getElementById(last)?.click());
+  }
 
   function init() {
     const panel = document.getElementById('efficiencyStartupShutdownView');
@@ -2160,6 +2173,6 @@
     }).observe($('chart'));
     if (visible()) controller.selectView(VIEW);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
-  else init();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { bindStartupMenu(); init(); }, { once: true });
+  else { bindStartupMenu(); init(); }
 })(typeof globalThis === 'object' ? globalThis : this);

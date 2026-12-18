@@ -90,13 +90,15 @@ test('search marks the found text without letting the text inject HTML', () => {
   assert.ok(hits.length >= 5, 'Spiess appears in several Cold Start steps');
 });
 
-test('menus: 기동/정지 is renamed 기동/정지 CURVE and 기동/정지 절차 sits right below it', () => {
+test('menus: 기동/정지 has two sub-menus, CURVE and 절차서 (12-18)', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?<span class="efficiency-team-tab__label">기동\/정지 CURVE<\/span>/, page);
-    assert.doesNotMatch(html, /efficiency-team-tab__label">기동\/정지<\/span>/, `${page}: old label is gone`);
-    assert.ok(html.indexOf('id="efficiencyStartupProcedureTab"') > html.indexOf('id="efficiencyStartupShutdownTab"'), `${page}: procedure menu after the curve menu`);
-    assert.match(html, /id="efficiencyStartupProcedureTab"\s+data-efficiency-tab="startup-procedure"[\s\S]*?기동\/정지 절차/, page);
+    const parent = html.indexOf('id="efficiencyStartupMenuButton"'), curve = html.indexOf('id="efficiencyStartupShutdownTab"'), procedure = html.indexOf('id="efficiencyStartupProcedureTab"');
+    assert.ok(parent > 0 && curve > parent && procedure > curve, `${page}: 기동/정지, then CURVE, then 절차서`);
+    assert.match(html, /id="efficiencyStartupMenuButton"[\s\S]*?<span class="efficiency-team-tab__label">기동\/정지<\/span>/, page);
+    assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?aria-label="기동\/정지 CURVE"[\s\S]*?<span class="efficiency-team-tab__label">CURVE<\/span>/, page);
+    assert.match(html, /id="efficiencyStartupProcedureTab"\s+data-efficiency-tab="startup-procedure"[\s\S]*?aria-label="기동\/정지 절차서"[\s\S]*?<span class="efficiency-team-tab__label">절차서<\/span>/, page);
+    assert.doesNotMatch(html, /efficiency-team-tab__label">기동\/정지 (CURVE|절차)<\/span>/, `${page}: old long labels are gone`);
     assert.match(html, /id="efficiencyStartupProcedureView"\s+data-efficiency-view="startup-procedure"/, page);
     const data = html.indexOf('/efficiency/startup-procedure-data.js'), viewFile = html.indexOf('/efficiency/startup-procedure.js');
     assert.ok(data > 0 && viewFile > data, `${page}: data loads before the view`);
@@ -108,12 +110,12 @@ test('menus: 기동/정지 is renamed 기동/정지 CURVE and 기동/정지 절�
   assert.match(script, /window\.GSStartupShutdown\?\.selectView\(selectedView\);\s+window\.GSStartupProcedure\?\.selectView\(selectedView\);/);
 });
 
-test('phones show the procedure menu (3 x 3 menu) and can scroll the procedure', () => {
-  assert.match(read('maintenance/efficiency-mobile-menu-v1.css'), /:not\(#efficiencyStartupProcedureTab\) \{ display: none !important; \}/);
+test('phones show the procedure menu (4 x 2 menu + 기동/정지 sub-menu row) and can scroll the procedure', () => {
+  assert.match(read('maintenance/efficiency-mobile-menu-v1.css'), /:not\(#efficiencyStartupMenuButton\):not\(#efficiencyStartupShutdownTab\):not\(#efficiencyStartupProcedureTab\) \{ display: none !important; \}/);
   const menuJs = read('maintenance/efficiency-mobile-menu-v1.js');
-  assert.match(menuJs, /'efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab'\];/);
+  assert.match(menuJs, /'efficiencyArmRollTab', 'efficiencyStartupMenuButton'\];/, 'arrow keys move over the 8 tiles; the sub-menu row is reached with Tab');
   assert.match(menuJs, /ArrowDown:MENU_COLUMNS, ArrowUp:-MENU_COLUMNS/);
-  assert.match(menuJs, /const MENU_COLUMNS = 3;/);
+  assert.match(menuJs, /const MENU_COLUMNS = 4;/);
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /#efficiencyStartupProcedureView\.is-active \{ display: block !important;[^}]*overflow-y: auto !important;/);
   assert.match(css, /\.spr-base-box input \{ position: absolute; inset: 0;[^}]*opacity: 0; font-size: 16px;/, 'iPhone: the real date box is 16px so the page does not zoom');
