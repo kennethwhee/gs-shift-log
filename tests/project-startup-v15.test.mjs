@@ -540,7 +540,36 @@ test('milestone columns (MILESTONE_COLUMNS_V1): 보일러 점화 · 연료 전�
   assert.match(css, /\.ssp-grid \.is-ignition:not\(\.is-sel\) \{ background: #fff4ec !important; \}/, '보일러 점화 keeps the 0시 colour');
   assert.match(css, /\.ssp-grid \.is-fuel:not\(\.is-sel\) \{ background: #fdf3d3 !important; \}/);
   assert.match(css, /\.ssp-grid \.is-tiein:not\(\.is-sel\) \{ background: #e8f0ff !important; \}/);
-  assert.match(css, /\.ssp-head-hour th\.is-fuel \{ box-shadow: inset 0 3px 0 #b45309; \}/, 'strip in the chart line colour');
+  assert.doesNotMatch(css, /\.ssp-head-hour th\.is-(?:ignition|fuel|tiein) \{ box-shadow/, 'no dark strips above the hour cells (12-18 사용자 요청) — only the light column colours');
+});
+
+test('now marker (NOW_MARKER_V1): the curve chart, the table time cell and the sand row follow the Korean wall clock', () => {
+  const M = loadModel();
+  const plan = M.newPlan('unit2', '2026-12-18');
+  plan.baseTime = '2026-12-19T21:00'; plan.hours = [-13, -5, -1, ...Array.from({ length: 23 }, (_, i) => i)]; plan.hourFrom = -13; plan.hourTo = 22;
+  const wall = text => Date.parse(text + ':00Z');
+  assert.equal(M.nowWall(Date.parse('2026-12-19T13:20:00Z')), wall('2026-12-19T22:20'), 'Korean time = UTC + 9 hours');
+  assert.equal(M.wallText(wall('2026-12-19T22:20')), '12/19 22:20');
+  assert.deepEqual({ ...M.nowColumn(plan, wall('2026-12-19T22:20')) }, { index: 3 + 1 + 1 / 3, column: 4, hour: 1 + 1 / 3, text: '12/19 22:20' }, '22:20 is a third of the way from 22:00 (1hr) to 23:00 (2hr)');
+  assert.deepEqual([M.nowColumn(plan, wall('2026-12-19T15:00')).column, M.nowColumn(plan, wall('2026-12-19T15:00')).hour], [0, -6], 'between the -13 (08:00) and -5 (16:00) columns');
+  assert.equal(M.nowColumn(plan, wall('2026-12-19T07:59')), null, 'before the first column: no line');
+  assert.equal(M.nowColumn(plan, wall('2026-12-20T19:01')), null, 'after the last column: no line');
+  assert.equal(M.nowColumn(plan, wall('2026-12-20T19:00')).column, 25, 'the last column itself');
+  plan.clockEdits = { '2': { time: '23:30' } };
+  assert.equal(M.nowColumn(plan, wall('2026-12-19T23:15')).column, 4, 'edited column times are used (23:30 column starts later)');
+  delete plan.clockEdits;
+  const sand = { rows: [['2026-12-14', '00:00'], ['2026-12-19', '21:00'], ['2026-12-19', '22:00'], ['2026-12-19', '23:00'], ['', ''], ['2026-12-20', '01:00']].map(([date, clock]) => ({ date, clock })) };
+  const at = text => M.sandNowIndex(sand, wall(text));
+  assert.deepEqual([at('2026-12-18T15:50'), at('2026-12-19T21:59'), at('2026-12-19T22:20'), at('2026-12-20T00:30'), at('2026-12-20T01:59'), at('2026-12-20T02:00'), at('2026-12-14T00:30')],
+    [-1, 1, 2, 3, 5, -1, 0], 'the row whose hour holds now; a long gap or the last row counts one hour; blank rows are skipped');
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);/, 'screen only — never on the printout or PDF');
+  assert.match(view, /\$\{nowMark\}\n        <\/svg>`;/, 'drawn last, on top');
+  assert.match(view, /function paintNowGrid\(\)[\s\S]*?input\[data-ssp-clock="time"\]\[data-c="\$\{now\.column\}"\]/);
+  assert.match(view, /function paintNowSand\(\)[\s\S]*?M\.sandNowIndex\(state\.plan\.sand, M\.nowWall\(\)\)/);
+  assert.match(view, /function startNowClock\(\)[\s\S]*?if \(document\.hidden \|\| !visible\(\)\) return;[\s\S]*?if \(!dragAxes && state\.top === 'startup' && state\.sub === 'curve'\) renderChart\(\);[\s\S]*?root\.setInterval\(tick, 15000\);/, 'every minute while shown, not while a point is dragged');
+  assert.match(css, /\.ssp-chart \.ssp-now-line \{ stroke: #7c3aed;/);
+  assert.match(css, /\.ssp-sand tbody tr\.is-now > td:nth-child\(3\)::after \{ content: '지금';/);
 });
 
 test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
@@ -969,9 +998,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v37/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v36/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v22/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v38/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v37/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v23/);
   }
 });
 

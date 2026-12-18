@@ -138,13 +138,20 @@
 .ssp-grid .ssp-head-day td { color: #1e293b; font-weight: 650; }
 .ssp-grid .is-zero { background: #fff4ec !important; }
 /* 주요 시점 칸 색(MILESTONE_COLUMNS_V1): 보일러 점화 = 0시 칸과 같은 살구색, 연료 전환 = 연한 노랑, Tie-in = 연한 파랑.
-   hour 머리글 위 3px 띠는 그래프 세로 점선 색(빨강·갈색·파랑). 여러 칸을 고르면(is-sel) 고른 색이 보이게 비켜 준다. */
+   hour 머리글 위 진한 띠(빨강·갈색·파랑)는 12-18 사용자 요청으로 모두 뺌 — 연한 칸 색만. 여러 칸을 고르면(is-sel) 고른 색이 보이게 비켜 준다. */
 .ssp-grid .is-ignition:not(.is-sel) { background: #fff4ec !important; }
 .ssp-grid .is-fuel:not(.is-sel) { background: #fdf3d3 !important; }
 .ssp-grid .is-tiein:not(.is-sel) { background: #e8f0ff !important; }
-.ssp-grid .ssp-head-hour th.is-ignition { box-shadow: inset 0 3px 0 #dc2626; }
-.ssp-grid .ssp-head-hour th.is-fuel { box-shadow: inset 0 3px 0 #b45309; }
-.ssp-grid .ssp-head-hour th.is-tiein { box-shadow: inset 0 3px 0 #2563eb; }
+/* 지금 시각(NOW_MARKER_V1): 보라 — 입고 완료(초록)·승온율 초과(빨강)·주요 시점 색과 겹치지 않게. 화면만(출력·PDF에는 그리지 않음).
+   그래프 = 세로선 + '지금 12/19 22:20', 표 = 지금이 든 칸의 시간 글자, 유동사 표 = 지금 줄 + '지금' 표. 1분마다 옮겨 간다. */
+.ssp-chart .ssp-now-line { stroke: #7c3aed; stroke-width: 2; }
+.ssp-chart .ssp-now-pill { fill: #7c3aed; }
+.ssp-chart .ssp-now-text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; }
+.ssp .ssp-grid thead .ssp-clock-cell.is-now input:not(:focus) { border-radius: 10px; background: #7c3aed; color: #fff; font-weight: 700; }
+.ssp-sand tbody tr.is-now > td { background: #f5f3ff; }
+.ssp-sand tbody tr.is-now > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
+.ssp-sand tbody tr.is-now > td:nth-child(3) { position: relative; }
+.ssp-sand tbody tr.is-now > td:nth-child(3)::after { content: '지금'; position: absolute; top: 50%; right: 6px; padding: 1px 7px; border-radius: 9px; background: #7c3aed; color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; transform: translateY(-50%); pointer-events: none; }
 /* 표 '일'·'시간' 칸: 0시 기준 시각으로 자동 입력, 눌러서 고칠 수 있음. 직접 고친 값은 파란 글씨 */
 .ssp-grid thead .ssp-clock-cell { padding: 0; }
 .ssp .ssp-grid thead .ssp-clock-cell input { height: 24px; min-height: 24px; padding: 1px 2px; color: #53627b; font-size: 12px; cursor: text; }

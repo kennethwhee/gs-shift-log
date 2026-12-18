@@ -157,6 +157,39 @@
         dayEdited: Boolean(edit.date), timeEdited: Boolean(edit.time), autoDay: auto.day, autoTime: auto.time, autoDate: auto.value.slice(0, 10) };
     });
   }
+  /* ---------- 지금 시각 표시(NOW_MARKER_V1, 12-18) ----------
+     시각은 모두 한국 벽시계 시각 글자 그대로 계산한다(표·0시 기준 시각과 같은 방식). wall = 한국 시각을 UTC처럼 읽은 ms. */
+  const wallMs = (date, time) => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && /^\d{2}:\d{2}$/.test(String(time || '')) ? Date.parse(`${date}T${time}:00Z`) : Number.NaN;
+  const nowWall = (now = Date.now()) => now + 9 * 3600000;
+  function wallText(wall) {
+    const d = new Date(wall), pad = n => String(n).padStart(2, '0');
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
+  /* 그래프 '지금' 세로선 자리: 표 칸의 날짜·시각(고친 값 그대로) 사이를 시간 비례로 나눈 칸 위치(index, 0부터 소수)와 hour.
+     표 처음 칸보다 앞이거나 마지막 칸보다 뒤면 null. column = 지금이 든 칸(그 칸 시각 ≤ 지금 < 다음 칸 시각). */
+  function nowColumn(plan, wall, list = hours(plan)) {
+    const stamps = columnClocks(plan, list).map(c => wallMs(c.date, c.time));
+    if (!Number.isFinite(wall) || stamps.length < 2 || stamps.some(value => !Number.isFinite(value))) return null;
+    if (wall < stamps[0] || wall > stamps[stamps.length - 1]) return null;
+    for (let index = 0; index < stamps.length - 1; index++) {
+      const from = stamps[index], to = stamps[index + 1];
+      if (wall < from || wall > to) continue;
+      const part = to > from ? (wall - from) / (to - from) : 0;
+      const column = wall === to && index + 1 === stamps.length - 1 ? index + 1 : index;
+      return { index: index + part, column, hour: list[index] + (list[index + 1] - list[index]) * part, text: wallText(wall) };
+    }
+    return null;
+  }
+  /* 유동사 표 '지금' 줄: 날짜·시간이 지금 이하인 마지막 줄. 그 줄부터 다음 줄 시각까지(6시간 넘게 벌어지거나 마지막 줄이면 1시간)만 '지금'. 없으면 -1 */
+  function sandNowIndex(sand, wall) {
+    const rows = (sand?.rows || []).map((row, index) => ({ index, at: wallMs(row.date, row.clock) })).filter(item => Number.isFinite(item.at));
+    let current = null;
+    for (const item of rows) if (item.at <= wall && (!current || item.at >= current.at)) current = item;
+    if (!current) return -1;
+    const next = rows.reduce((min, item) => item.at > current.at ? Math.min(min, item.at) : min, Infinity);
+    const end = next - current.at <= 6 * 3600000 ? next : current.at + 3600000;
+    return wall < end ? current.index : -1;
+  }
   /* 칸 날짜(field 'date', 'YYYY-MM-DD')·시각(field 'time', 'HH:MM') 고치기. 빈 값이면 자동으로 되돌린다.
      시각이 자동 값과 같으면 따로 두지 않는다(0시 기준 시각을 바꾸면 같이 움직이게). */
   function setClockEdit(plan, hour, field, value) {
@@ -708,7 +741,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

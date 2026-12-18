@@ -185,7 +185,7 @@ test('the step list on the left starts hidden (12-18), opens from a slim rail an
   assert.match(view, /<div class="spr-toc-head"><span data-spr-toc-label>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /toc: saved\.tocOpen === true,/, 'hidden unless the user opened it; the old toc value (true by the old default) is ignored');
-  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc \}\)/);
+  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc(?:, follow: state\.follow)? \}\)/);
   assert.match(view, /\$\('\[data-spr-body\]'\)\.classList\.toggle\('is-toc-hidden', !state\.toc\)/);
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr-body\.is-toc-hidden \{ grid-template-columns: 30px minmax\(0, 1fr\); \}/);
@@ -220,8 +220,8 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v5"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v4"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v6"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v5"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
@@ -284,3 +284,31 @@ test("'비정상 운전' tab: manual chapter 6 Operation Upsets (Korean translat
   assert.match(css, /\.spr\[data-spr-kind="upset"\] \{ --spr-tone: #6d28d9;/);
   assert.match(css, /\.spr-up-row > \[data-label\]::before \{ content: attr\(data-label\);/, 'phone cards label 증상 · 조치 사항');
 });
+
+test('now step (NOW_MARKER_V1): the step whose expected time has come, with the wait to the next step', () => {
+  const { data, view } = load();
+  const { nowStep, waitText, parseBase, reportHtml } = view.calc;
+  const base = parseBase('2026-12-19T20:00'), wall = text => Date.parse(text + ':00Z'), steps = data.procedures.cold.steps;
+  const at = text => plain(nowStep(steps, base, wall(text)));
+  const before = at('2026-12-19T12:00');
+  assert.equal(before.state, 'before');
+  assert.equal(waitText(before.wait), '1시간', '12:00 → first step at -420분 (13:00)');
+  const draft = at('2026-12-19T19:12');
+  assert.deepEqual([draft.state, draft.index, steps[draft.index].min, waitText(draft.wait)], ['now', 2, -50, '8분'], '19:12 = -48분: -50분 단계 진행 중, 다음(-40분 = 19:20)까지 8분');
+  assert.match(steps[draft.index].name, /사전점검/);
+  assert.deepEqual(at('2026-12-19T20:00').index, 8, '0분 = the base step');
+  assert.deepEqual(at('2026-12-19T22:20').index, steps.findIndex(step => step.min === 140), '22:20 = +140분');
+  assert.equal(at('2026-12-20T13:31').state, 'done', 'two hours after the last step (930분 = 12/20 11:30)');
+  assert.equal(nowStep(steps, null, wall('2026-12-19T22:20')), null, 'no base time, no marker');
+  assert.deepEqual(['25', '100', '1500', '0.2'].map(Number).map(waitText), ['25분', '1시간 40분', '1일 1시간', '1분']);
+  assert.doesNotMatch(reportHtml('cold', '2026-12-19T20:00'), /spr-now/, 'the printout never shows the now marker');
+  const js = read('efficiency/startup-procedure.js'), css = read('efficiency/startup-procedure.css');
+  assert.match(js, /function renderSteps\(\) \{ drawSteps\(\); paintNow\(\); \}/);
+  assert.match(js, /follow: saved\.follow !== false/, 'follow is on unless turned off in this browser');
+  assert.match(js, /if \(follow && moved && state\.follow && row\) row\.scrollIntoView\(\{ block: 'start', behavior: 'smooth' \}\);/, 'scrolls only when the step changes by the clock');
+  assert.match(js, /root\.setInterval\(nowTick, 15000\);/);
+  assert.match(js, /editor\?\.editing === state\.key \? null/, 'hidden while editing');
+  assert.match(css, /\.spr-step\.is-now > :first-child \{ box-shadow: inset 4px 0 0 #7c3aed; \}/);
+  assert.match(css, /\.spr-now\[hidden\], \.spr-now \[hidden\], \.spr-hint\[hidden\] \{ display: none !important; \}/);
+});
+

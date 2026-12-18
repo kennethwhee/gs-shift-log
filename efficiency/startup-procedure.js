@@ -54,6 +54,29 @@
     const d = new Date(Date.now() + 9 * 3600000);
     return d.toISOString().slice(0, 16);
   }
+  /* 지금 단계(NOW_MARKER_V1, 12-18): 기준 시각이 있으면 예상 시점이 지금 이하인 마지막 단계(시작 전 단계는 시간이 없어 뺌).
+     첫 단계 전이면 before(남은 분), 마지막 단계 뒤 2시간이 지나면 done. wall = 지금 한국 시각을 UTC처럼 읽은 ms(기준 시각과 같은 방식). */
+  const nowWall = (now = Date.now()) => now + 9 * 3600000;
+  function nowStep(steps, base, wall) {
+    if (base === null || !Number.isFinite(wall)) return null;
+    const minutes = (wall - base) / 60000;
+    const timed = steps.map((step, index) => ({ step, index })).filter(item => !item.step.pre && typeof item.step.min === 'number');
+    if (!timed.length) return null;
+    let at = -1;
+    timed.forEach((item, position) => { if (item.step.min <= minutes) at = position; });
+    if (at < 0) return { state: 'before', minutes, next: timed[0], wait: timed[0].step.min - minutes };
+    const current = timed[at], next = timed[at + 1] || null;
+    if (!next && minutes - current.step.min > 120) return { state: 'done', minutes };
+    return { state: 'now', minutes, index: current.index, step: current.step, next, wait: next ? next.step.min - minutes : null, past: timed.slice(0, at).map(item => item.index) };
+  }
+  /* 남은 시간 글: 25분 · 1시간 40분 · 2일 3시간(분은 올림) */
+  function waitText(minutes) {
+    const total = Math.max(0, Math.ceil(minutes - 1e-9));
+    const days = Math.floor(total / 1440), hours = Math.floor((total % 1440) / 60), mins = total % 60;
+    if (days) return `${days}일${hours ? ` ${hours}시간` : ''}`;
+    if (hours) return `${hours}시간${mins ? ` ${mins}분` : ''}`;
+    return `${mins}분`;
+  }
   const hourText = minutes => {
     if (typeof minutes !== 'number' || Math.abs(minutes) < 60) return '';
     const value = Math.round(minutes / 6) / 10;
@@ -488,7 +511,7 @@
   root.GSStartupProcedure = {
     selectView: view => controller?.selectView(view),
     host: null, // 화면이 준비되면 수정 모듈이 쓰는 연결(PROCEDURE_EDIT_V1)
-    calc: Object.freeze({ parseBase, clockAt, hourText, stepText, marker, splitLabel, splitValue, dataHtml, fitDataRows, reportHtml, pdfName }) // 계산 확인용(테스트)
+    calc: Object.freeze({ parseBase, clockAt, hourText, stepText, marker, splitLabel, splitValue, dataHtml, fitDataRows, reportHtml, pdfName, nowStep, waitText }) // 계산 확인용(테스트)
   };
 
   function init() {
@@ -503,9 +526,10 @@
       // 단계 목록: 처음엔 숨김(TOC_DEFAULT_HIDDEN_V1, 12-18 사용자 요청). 사용자가 펼치면 이 브라우저에 기억(tocOpen).
       // 예전 'toc' 값은 보지 않는다 — 그때는 기본이 '보임'이라 대부분 true로 저장돼 있다.
       toc: saved.tocOpen === true,
+      follow: saved.follow !== false, // 지금 단계 자동 따라가기(NOW_MARKER_V1): 기본 켬, 끄면 이 브라우저에 기억
       query: ''
     };
-    const remember = () => writeStore({ tab: state.key, base: state.base, tocOpen: state.toc });
+    const remember = () => writeStore({ tab: state.key, base: state.base, tocOpen: state.toc, follow: state.follow });
     // 찾기용 글자(소문자): 내용이 바뀌면(저장본을 불러오거나 저장하면) 다시 만든다
     const textCache = new Map();
     function textsOf(key) {
@@ -539,6 +563,11 @@
             <span class="spr-base-box"><span class="spr-base-text" data-spr-base-text aria-hidden="true"></span><input type="datetime-local" step="60" data-spr-base aria-describedby="sprBaseHint"></span></label>
           <button type="button" data-spr-now title="지금 시각을 기준 시각으로">지금</button>
           <button type="button" data-spr-clear title="기준 시각 지우기">지우기</button>
+          <span class="spr-now" data-spr-now-box hidden>
+            <span class="spr-now-text" data-spr-now-text role="status" aria-live="polite"></span>
+            <button type="button" data-spr-goto-now title="지금 진행 중인 단계로 이동">지금 단계로</button>
+            <label class="spr-follow" title="예상 시점이 되어 단계가 바뀌면 그 단계로 화면을 옮깁니다"><input type="checkbox" data-spr-follow> 자동 따라가기</label>
+          </span>
           <span class="spr-hint" id="sprBaseHint">기준 시각을 넣으면 단계마다 예상 시점이 나옵니다(엑셀 '예상시점'과 같은 계산). 이 브라우저에만 기억합니다.</span>
         </div>
         <label class="spr-find"><span class="spr-sr-only">절차에서 찾기</span><input type="search" data-spr-find placeholder="찾기 (예: Spiess)" autocomplete="off"></label>
@@ -637,7 +666,40 @@
       $('[data-spr-foot]').innerHTML = `<p>원본: ${escape(UPSET.source.file)} · ${escape(upsetSourceText())}</p>
         ${upset.notes.length ? `<details class="spr-notes"><summary>번역 메모 ${upset.notes.length}개</summary>${upset.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}</details>` : ''}`;
     }
-    function renderSteps() {
+    function renderSteps() { drawSteps(); paintNow(); }
+    /* 지금 단계(NOW_MARKER_V1): 표의 그 단계 줄(보라 띠 + '지금'), 지난 단계 시각은 흐리게, 단계 목록에도 표시, 도구줄에 '지금 22:20 · 2. Draft System 기동 진행 중 · 다음 단계까지 25분'.
+       수정 중·비정상 운전·기준 시각 없음이면 숨긴다. follow: 1분 시계가 부를 때 — 단계가 바뀌었고 '자동 따라가기'면 그 줄로 화면을 옮긴다. */
+    let lastNow = null;
+    function paintNow({ follow = false } = {}) {
+      const table = $('[data-spr-table]'), toc = $('[data-spr-toc]');
+      table.querySelectorAll('.spr-step.is-now, .spr-step.is-past').forEach(row => row.classList.remove('is-now', 'is-past'));
+      table.querySelectorAll('.spr-now-chip, .spr-now-next').forEach(chip => chip.remove());
+      toc.querySelectorAll('a.is-now').forEach(link => link.classList.remove('is-now'));
+      const base = state.key === 'upset' ? null : parseBase(state.base[state.key]);
+      const wall = nowWall(), info = base === null || editor?.editing === state.key ? null : nowStep(procOf(state.key).steps, base, wall);
+      $('[data-spr-now-box]').hidden = !info;
+      $('#sprBaseHint').hidden = Boolean(info);
+      $('[data-spr-follow]').checked = state.follow;
+      if (!info) { lastNow = null; return; }
+      const clock = clockAt(wall, 0), label = step => step.no ? `${step.no}. ${step.name}` : step.name;
+      const head = `지금 ${clock.date}(${clock.day}) ${clock.time}`;
+      $('[data-spr-now-text]').textContent = info.state === 'before' ? `${head} · 시작 전 — 첫 단계까지 ${waitText(info.wait)}`
+        : info.state === 'done' ? `${head} · 모든 단계의 예상 시점이 지났습니다`
+        : `${head} · ${label(info.step)} 진행 중${info.next ? ` · 다음 단계까지 ${waitText(info.wait)}` : ''}`;
+      $('[data-spr-goto-now]').hidden = info.state !== 'now';
+      if (info.state !== 'now') { lastNow = null; return; }
+      const row = panel.querySelector(`#spr-${state.key}-${info.index}`);
+      if (row) {
+        row.classList.add('is-now');
+        row.querySelector('.spr-time')?.insertAdjacentHTML('beforeend', `<span class="spr-now-chip">지금</span>${info.next ? `<span class="spr-now-next">다음 ${escape(waitText(info.wait))} 후</span>` : ''}`);
+      }
+      info.past.forEach(index => panel.querySelector(`#spr-${state.key}-${index}`)?.classList.add('is-past'));
+      toc.querySelector(`a[data-spr-jump="${info.index}"]`)?.classList.add('is-now');
+      const moved = lastNow && lastNow.key === state.key && lastNow.index !== info.index;
+      lastNow = { key: state.key, index: info.index };
+      if (follow && moved && state.follow && row) row.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    function drawSteps() {
       const query = state.query.trim().toLowerCase();
       const hl = marker(state.query);
       if (editor?.editing === state.key) { editor.renderTable(); refit(); return; } // 수정 중인 탭은 수정 화면이 그린다
@@ -712,6 +774,14 @@
         void savePdf(reportHtml(state.key, state.base[state.key]), { filename: pdfName(state.key, state.base[state.key]), button: pdfButton });
         return;
       }
+      if (event.target.closest('[data-spr-goto-now]')) {
+        const row = panel.querySelector(`#spr-${state.key}-${lastNow?.key === state.key ? lastNow.index : -1}`);
+        if (row) {
+          row.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          row.classList.remove('is-flash'); void row.offsetWidth; row.classList.add('is-flash');
+        }
+        return;
+      }
       if (event.target.closest('[data-spr-now]')) {
         state.base[state.key] = nowText();
         remember(); renderBase(); renderSteps();
@@ -743,6 +813,18 @@
       remember(); render();
       panel.querySelector(`[data-spr-tab="${state.key}"]`)?.focus();
     });
+    $('[data-spr-follow]').addEventListener('change', event => { state.follow = event.target.checked; remember(); });
+    /* 1분마다(화면이 보일 때만) 지금 단계를 다시 — 단계가 바뀌면 '자동 따라가기'로 그 줄로 */
+    let nowMinute = '';
+    const nowTick = () => {
+      if (document.hidden || panel.hidden || !modal.classList.contains('is-open')) return;
+      const minute = String(Math.floor(nowWall() / 60000));
+      if (minute === nowMinute) return;
+      nowMinute = minute;
+      paintNow({ follow: true });
+    };
+    root.setInterval(nowTick, 15000);
+    document.addEventListener('visibilitychange', nowTick);
     baseInput.addEventListener('change', () => {
       const value = baseInput.value;
       state.base[state.key] = parseBase(value) === null ? '' : value;

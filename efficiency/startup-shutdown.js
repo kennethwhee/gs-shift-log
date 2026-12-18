@@ -1344,6 +1344,34 @@
       $('col-count').textContent = colCount(list);
       renderRates();
       range.paint(); // 여러 칸 고른 표시를 새 표에 다시
+      paintNowGrid();
+    }
+    /* 지금 시각(NOW_MARKER_V1): 표는 지금이 든 칸의 '시간' 글자를 보라 동그라미로, 유동사 표는 지금 줄을 연한 보라 + '지금'. */
+    function paintNowGrid() {
+      const grid = $('grid'), now = M.nowColumn(state.plan, M.nowWall());
+      grid.querySelectorAll('.is-now').forEach(cell => { cell.classList.remove('is-now'); cell.removeAttribute('data-now'); });
+      const cell = now ? grid.querySelector(`input[data-ssp-clock="time"][data-c="${now.column}"]`)?.closest('td') : null;
+      if (cell) { cell.classList.add('is-now'); cell.dataset.now = `지금 ${now.text}`; }
+    }
+    function paintNowSand() {
+      const table = $('sand'), index = M.sandNowIndex(state.plan.sand, M.nowWall());
+      table.querySelectorAll('tr.is-now').forEach(row => { row.classList.remove('is-now'); row.removeAttribute('title'); });
+      const row = index >= 0 ? table.querySelector(`tbody tr[data-index="${index}"]`) : null;
+      if (row) { row.classList.add('is-now'); row.title = `지금 ${M.wallText(M.nowWall())}`; }
+    }
+    /* 1분마다(창이 보일 때만): 그래프 지금 선을 옮기고 표·유동사 표의 지금 칸·줄을 다시. 점을 끄는 중에는 그래프를 다시 그리지 않는다. */
+    function startNowClock() {
+      let minute = '';
+      const tick = () => {
+        if (document.hidden || !visible()) return;
+        const text = M.wallText(M.nowWall());
+        if (text === minute) return;
+        minute = text;
+        if (!dragAxes && state.top === 'startup' && state.sub === 'curve') renderChart();
+        paintNowGrid(); paintNowSand();
+      };
+      root.setInterval(tick, 15000);
+      document.addEventListener('visibilitychange', tick);
     }
     // 주요 작업 칸 설명: 자동(위쪽 칸) 글자와 직접 적은 메모
     function eventTitle(auto, typed) { return [auto && `자동(위쪽 칸): ${auto}`, typed].filter(Boolean).join(' / '); }
@@ -1442,16 +1470,28 @@
       // 주요 시점 세로 점선 + 글자(그래프 위 여백): 위쪽 칸에 적은 hour — 보일러 점화 빨강, 연료 전환 주황, Tie-in 파랑.
       // 이웃 글자와 가까우면 글자를 그래프 안쪽 한 줄 아래로 내린다.
       let lastMarkX = -Infinity, lastMarkY = 0;
+      const markXs = []; // 위쪽 시점 글자 자리(지금 표시가 피해 감)
       const milestoneLines = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
         .map(([key, label, kind]) => ({ key, hour: plan[key], label, kind }))
         .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
         .sort((a, b) => a.hour - b.hour)
         .map(mark => {
           const fx = xHour(mark.hour), ly = fx - lastMarkX < 66 && lastMarkY === Y0 - 8 ? Y0 + 10 : Y0 - 8;
-          lastMarkX = fx; lastMarkY = ly;
+          lastMarkX = fx; lastMarkY = ly; markXs.push(fx);
           const line = `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/><text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
           return forPrint ? line : `<g class="ssp-goto" data-goto="meta:${mark.key}">${line}</g>`; // 화면: 누르면 위쪽 주요 시점 칸으로
         }).join('');
+      // 지금 시각(NOW_MARKER_V1, 화면만 — 출력·PDF에는 없음): 표 칸 날짜·시각 사이를 시간 비례로 나눈 자리에 보라 세로선 + '지금 12/19 22:20'.
+      // 글자는 그래프 위 여백에, 위쪽 시점 글자(보일러 점화 등)와 가까우면 그래프 안 맨 위로. 1분마다 다시 그린다(startNowClock).
+      const now = forPrint ? null : M.nowColumn(plan, M.nowWall(), list);
+      const nowMark = now ? (() => {
+        const nx = x(now.index), label = `지금 ${now.text}`, width = textWidth(label) + 10;
+        const inside = markXs.some(mx => Math.abs(mx - nx) < width / 2 + 34);
+        const top = inside ? Y0 + 3 : Y0 - 22, cx = Math.min(Math.max(nx, X0 + width / 2), X1 - width / 2);
+        return `<g class="ssp-now"><line x1="${nx.toFixed(1)}" x2="${nx.toFixed(1)}" y1="${top + 17}" y2="${Y1}" class="ssp-now-line"/>
+          <rect x="${(cx - width / 2).toFixed(1)}" y="${top}" width="${width.toFixed(1)}" height="17" rx="8.5" class="ssp-now-pill"/>
+          <text x="${cx.toFixed(1)}" y="${top + 12.5}" class="ssp-now-text">${escape(label)}</text><title>지금 ${escape(now.text)} (${escape(M.format(now.hour, 1))}hr)</title></g>`;
+      })() : '';
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
       const dayStarts = new Set(clocks.map((c, index) => c.showDay ? index : -1).filter(index => index >= 0));
@@ -1572,7 +1612,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowMark}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
@@ -1741,6 +1781,7 @@
       renderDoneCount();
       renderReuse();
       renderMemo();
+      paintNowSand();
     }
     /* 입고 완료 체크한 행 수: 제목 옆에 "완료 2/5" */
     function renderDoneCount() {
@@ -2191,6 +2232,7 @@
       }
     };
     renderAll();
+    startNowClock();
     // 창 크기가 바뀌거나 숨겨져 있던 화면이 보이게 되면 그래프를 새 폭으로 다시 그린다.
     let chartWidth = 0;
     if (root.ResizeObserver) new root.ResizeObserver(() => {

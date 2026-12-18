@@ -102,6 +102,22 @@
 .spr-step.is-zero > :first-child { box-shadow: inset 4px 0 0 #f4c34b; }
 .spr-step.is-pre > * { background: #f8fafc; }
 .spr-step.is-flash > * { animation: spr-flash 1.4s ease-out; }
+/* 지금 단계(NOW_MARKER_V1, 12-18): 보라 — 기준(노랑)·예상 시점(파랑)과 구분. 화면만(출력·PDF는 표를 따로 그려 없음).
+   도구줄 '지금 12/19(토) 22:20 · 2. Draft System 기동 진행 중 · 다음 단계까지 25분' + [지금 단계로] + 자동 따라가기, 표 줄 보라 띠·'지금' 표, 지난 단계 시각은 흐리게 */
+.spr-now { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; align-self: center; }
+.spr-now[hidden], .spr-now [hidden], .spr-hint[hidden] { display: none !important; }
+.spr-now-text { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: #f5f3ff; color: #5b21b6; font-size: 13px; font-weight: 650; }
+.spr-now-text::before { content: ''; flex: none; width: 8px; height: 8px; border-radius: 50%; background: #7c3aed; animation: spr-now-pulse 2s ease-in-out infinite; }
+@keyframes spr-now-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .spr-now-text::before { animation: none; } }
+.spr-follow { display: inline-flex; align-items: center; gap: 4px; color: #475467; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.spr-follow input { width: 15px; height: 15px; min-height: 0; margin: 0; }
+.spr-step.is-now > * { background: #faf7ff; }
+.spr-step.is-now > :first-child { box-shadow: inset 4px 0 0 #7c3aed; }
+.spr-now-chip { display: block; width: max-content; margin-top: 6px; padding: 2px 8px; border-radius: 999px; background: #7c3aed; color: #fff; font-size: 11.5px; font-weight: 700; }
+.spr-now-next { display: block; margin-top: 3px; color: #6d28d9; font-size: 11px; font-weight: 650; white-space: normal; }
+.spr-step.is-past .spr-clock { opacity: .5; }
+.spr-toc a.is-now { background: #f5f3ff; color: #5b21b6; font-weight: 700; box-shadow: inset 3px 0 0 #7c3aed; }
 @keyframes spr-flash { 0%, 30% { background: var(--spr-tone-bg); } 100% { background: transparent; } }
 
 .spr-time { white-space: nowrap; }
@@ -213,6 +229,11 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-toc,
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-body .spr-toc-rail { display: none; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs { flex: 1 1 auto; padding: 2px; gap: 2px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-now { flex: 1 1 100%; gap: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-now-text { padding: 2px 8px; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-follow { font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-now-chip { margin-top: 3px; padding: 1px 6px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-now-next { font-size: 9.5px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 1px 4px; font-size: 12.5px; }
 
   /* 기준 시각 한 줄: [작은 날짜 글자(투명한 실제 칸을 겹침)] [지금] [지우기] / 찾기 */
