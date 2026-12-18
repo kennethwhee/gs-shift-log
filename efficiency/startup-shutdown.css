@@ -98,6 +98,9 @@
 .ssp-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .ssp-legend i { width: 18px; height: 3px; border-radius: 2px; }
 .ssp-legend .ssp-legend-rate { padding: 1px 8px; border: 1px solid #f4c66b; border-radius: 4px; background: #fffbea; color: #7a5200; }
+/* 그래프 범위 밖일 때 범례 줄 끝의 '● 지금 …'(CHART_HEAD_V2) */
+.ssp-legend .ssp-legend-now { padding: 1px 8px; border: 1px solid #ddd6fe; border-radius: 4px; background: #f5f3ff; color: #4c1d95; font-weight: 600; }
+.ssp-legend .ssp-legend-now .ssp-now-dot { width: 8px; height: 8px; margin-right: 0; }
 .ssp-chart svg { display: block; width: 100%; height: auto; font-family: inherit; }
 .ssp-chart .ssp-gridline { stroke: #edf0f5; }
 .ssp-chart .ssp-baseline { stroke: #94a3b8; }
@@ -159,7 +162,6 @@
 .ssp-now-dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: #7c3aed; vertical-align: 0; animation: ssp-now-pulse 2s ease-in-out infinite; }
 @keyframes ssp-now-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .ssp-now-dot { animation: none; } }
-.ssp-chart .ssp-now-status { width: fit-content; margin: 4px auto 6px; }
 /* 읽기 쉽게(SAND_READABLE_V1): 날짜가 바뀌는 줄은 날짜 진하게 + 위 굵은 줄, 같은 날 줄은 날짜 흐리게, 시간은 진하게, 입고가 있는 줄은 입고 칸 파랑 */
 .ssp-sand tbody tr.is-day-start > td { border-top: 2px solid #b8c4d4; }
 .ssp-sand tbody tr.is-day-start:first-child > td { border-top: 0; }

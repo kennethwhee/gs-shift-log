@@ -1704,15 +1704,14 @@
           ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowMark}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
-      // 지금 한 줄(SAND_NOW_LINE_V1과 같은 모양): 그래프 범위 밖이어도 '지금'과 0시(보일러 점화)까지 남은 시간이 보이게
+      /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
+         범위 밖일 때만 범례 줄 끝에 작게 '● 지금 12/18(금) 17:46 · 0시까지 1일 18시간'(끝난 뒤면 '그래프 끝 지남') */
       const wall = M.nowWall(), first = clocks[0], last = clocks[clocks.length - 1];
       const firstAt = Date.parse(`${first.date}T${first.time}:00Z`), lastAt = Date.parse(`${last.date}T${last.time}:00Z`), zeroAt = plan.baseTime ? Date.parse(plan.baseTime + ':00Z') : Number.NaN;
-      const nowLine = !plan.baseTime ? '' : `<p class="ssp-now-status"><span class="ssp-now-dot"></span><b>지금 ${escape(wallLabel(wall))}</b>${now ? ` · 그래프 ${escape(M.format(now.hour, 1))}hr 자리(보라 선)`
-        : wall < firstAt ? ` · 그래프 시작(${escape(wallLabel(firstAt))}) 전${Number.isFinite(zeroAt) ? ` · 0시(${escape(wallLabel(zeroAt))})까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : ''}`
-        : wall > lastAt ? ` · 그래프 끝(${escape(wallLabel(lastAt))})이 지났습니다` : ''}</p>`;
+      const nowTag = !plan.baseTime || now ? '' : `<span class="ssp-legend-now"><span class="ssp-now-dot"></span>지금 ${escape(wallLabel(wall))}${wall < firstAt && wall < zeroAt ? ` · 0시까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : wall > lastAt ? ' · 그래프 끝 지남' : ''}</span>`;
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
-        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span></div>
-        ${nowLine}${svg}`;
+        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span>${nowTag}</div>
+        ${svg}`;
     }
     function renderChart() {
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
