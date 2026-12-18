@@ -1101,6 +1101,7 @@
   <link rel="stylesheet" href="/maintenance/mobile-limestone-actions-v11.css?v=20260928-v11">
 <!-- GS_MOBILE_MENU_COMPACT_V1_CSS -->
 <link rel="stylesheet" href="/assets/mobile-menu-compact-v1.css?v=20261021-v1">
+<link rel="stylesheet" href="/assets/header-tag-menu-v1.css?v=20261218-v1">
 <!-- GS_EFFICIENCY_MOBILE_ENTRY_FIX_V2: actual authenticated mobile entry -->
 <link rel="stylesheet" href="/maintenance/efficiency-mobile-menu-v1.css?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;menuGroup=20261218-v1">
 <script src="/maintenance/efficiency-mobile-menu-v1.js?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;menuGroup=20261218-v1" defer></script>
@@ -1822,32 +1823,58 @@
               맨홀개폐관리
             </button>
 
-            <!-- TAG_MANAGEMENT_V1: Yellow Tag 관리 · Red Tag 관리 (엑셀 'Red, Yellow Tag 추적 관리 List'와 같은 칸) -->
-            <a
-              class="header-more-subitem"
-              id="yellowTagHeaderButton"
-              href="/maintenance/tag-management?type=yellow"
-              data-shift-log-target="/maintenance/tag-management?type=yellow"
-              rel="noopener"
+            <!-- TAG_MANAGEMENT_V1 · TAG_MENU_GROUP_V1: 태그 관리 > Yellow Tag · Red Tag (엑셀 'Red, Yellow Tag 추적 관리 List'와 같은 칸).
+                 처음엔 접힘, 태그 관리를 누르면 펼침/접힘 — /assets/header-tag-menu-v1.js -->
+            <button
+              type="button"
+              class="header-more-subitem header-more-subitem--toggle"
+              id="tagManagementHeaderButton"
               role="menuitem"
-              aria-label="Yellow Tag 관리 열기"
-              title="Yellow Tag 관리"
+              aria-haspopup="true"
+              aria-expanded="false"
+              aria-controls="tagManagementHeaderSubmenuPanel"
+              title="태그 관리"
             >
-              Yellow Tag 관리
-            </a>
+              <span class="header-more-subitem__label">태그 관리</span>
+              <span
+                class="header-more-subitem__chevron"
+                aria-hidden="true"
+              >⌄</span>
+            </button>
 
-            <a
-              class="header-more-subitem"
-              id="redTagHeaderButton"
-              href="/maintenance/tag-management?type=red"
-              data-shift-log-target="/maintenance/tag-management?type=red"
-              rel="noopener"
-              role="menuitem"
-              aria-label="Red Tag 관리 열기"
-              title="Red Tag 관리"
+            <div
+              class="header-more-subgroup"
+              id="tagManagementHeaderSubmenuPanel"
+              role="group"
+              aria-label="태그 관리 소메뉴"
+              hidden
             >
-              Red Tag 관리
-            </a>
+              <a
+                class="header-more-subitem"
+                id="yellowTagHeaderButton"
+                href="/maintenance/tag-management?type=yellow"
+                data-shift-log-target="/maintenance/tag-management?type=yellow"
+                rel="noopener"
+                role="menuitem"
+                aria-label="Yellow Tag 관리 열기"
+                title="Yellow Tag"
+              >
+                Yellow Tag
+              </a>
+
+              <a
+                class="header-more-subitem"
+                id="redTagHeaderButton"
+                href="/maintenance/tag-management?type=red"
+                data-shift-log-target="/maintenance/tag-management?type=red"
+                rel="noopener"
+                role="menuitem"
+                aria-label="Red Tag 관리 열기"
+                title="Red Tag"
+              >
+                Red Tag
+              </a>
+            </div>
           </div>
 
           <a
@@ -17216,5 +17243,6 @@
   <script src="/maintenance/mobile-lime-top-tabs-v1.js?v=20260928-v1"></script>
 <!-- GS_MOBILE_MENU_COMPACT_V1_JS -->
 <script src="/assets/mobile-menu-compact-v1.js?v=20261021-v1" defer></script>
+<script src="/assets/header-tag-menu-v1.js?v=20261218-v1" defer></script>
 </body>
 </html>

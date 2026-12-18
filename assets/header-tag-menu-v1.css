@@ -1,0 +1,43 @@
+/* GS_HEADER_TAG_MENU_V1 / 20261218
+ * 계획정비대비 > 태그 관리 > Yellow Tag · Red Tag.
+ * 글씨·색·높이는 계획정비대비 소메뉴 규칙(header-menu-design-v1 · mobile-menu-compact-v1)을 그대로 받고,
+ * 여기서는 '태그 관리' 버튼의 꺾쇠와 한 칸 들여 쓴 묶음만 정한다. PC · 휴대폰 공통.
+ */
+#headerMoreDropdown #plannedMaintenanceHeaderSubmenuPanel #tagManagementHeaderButton {
+  justify-content: space-between;
+  gap: 8px;
+}
+#headerMoreDropdown #plannedMaintenanceHeaderSubmenuPanel #tagManagementHeaderButton[aria-expanded="true"] {
+  font-weight: 700;
+}
+#tagManagementHeaderButton .header-more-subitem__chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: #aa671a;
+  font-size: 12px;
+  line-height: 1;
+  transition: transform 0.16s ease;
+}
+#tagManagementHeaderButton[aria-expanded="true"] .header-more-subitem__chevron {
+  transform: rotate(180deg);
+}
+#headerMoreDropdown #tagManagementHeaderSubmenuPanel {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 2px 12px;
+  padding-left: 6px;
+  border-left: 1px solid #efd3a8;
+}
+#headerMoreDropdown #tagManagementHeaderSubmenuPanel[hidden] {
+  display: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  #tagManagementHeaderButton .header-more-subitem__chevron { transition: none; }
+}
+@media (forced-colors: active) {
+  #headerMoreDropdown #tagManagementHeaderSubmenuPanel { border-left-color: CanvasText; }
+}

@@ -234,16 +234,63 @@ test('API: rows are checked and cleaned; other sites and bad bodies are refused'
 });
 
 /* ---------------- 메뉴 · 화면 연결 ---------------- */
-test('menu: 계획정비대비 has Yellow Tag 관리 and Red Tag 관리 right after 맨홀개폐관리 (PC and phone)', () => {
+test('menu: 계획정비대비 > 태그 관리 (folded) > Yellow Tag · Red Tag, right after 맨홀개폐관리 (PC and phone)', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     const panel = html.slice(html.indexOf('id="plannedMaintenanceHeaderSubmenuPanel"'));
-    const manhole = panel.indexOf('id="manholeManagementHeaderButton"'), yellow = panel.indexOf('id="yellowTagHeaderButton"'), red = panel.indexOf('id="redTagHeaderButton"');
-    assert.ok(manhole > 0 && yellow > manhole && red > yellow && red < panel.indexOf('</div>'), `${page}: order inside the 계획정비대비 panel`);
+    const manhole = panel.indexOf('id="manholeManagementHeaderButton"'), toggle = panel.indexOf('id="tagManagementHeaderButton"');
+    const group = panel.indexOf('id="tagManagementHeaderSubmenuPanel"'), yellow = panel.indexOf('id="yellowTagHeaderButton"'), red = panel.indexOf('id="redTagHeaderButton"');
+    const groupEnd = panel.indexOf('</div>', group), panelEnd = panel.indexOf('</div>', groupEnd + 6);
+    assert.ok(manhole > 0 && toggle > manhole && group > toggle && yellow > group && red > yellow && red < groupEnd && groupEnd < panelEnd,
+      `${page}: 맨홀개폐관리 → 태그 관리 → (Yellow Tag, Red Tag) inside the 계획정비대비 panel`);
+    assert.match(panel, /<button\s+type="button"\s+class="header-more-subitem header-more-subitem--toggle"\s+id="tagManagementHeaderButton"\s+role="menuitem"\s+aria-haspopup="true"\s+aria-expanded="false"\s+aria-controls="tagManagementHeaderSubmenuPanel"/);
+    assert.match(panel.slice(toggle, group), />태그 관리</);
+    assert.match(panel, /id="tagManagementHeaderSubmenuPanel"\s+role="group"\s+aria-label="태그 관리 소메뉴"\s+hidden\s*>/, 'folded at first');
     assert.match(panel, /id="yellowTagHeaderButton"\s+href="\/maintenance\/tag-management\?type=yellow"\s+data-shift-log-target="\/maintenance\/tag-management\?type=yellow"/);
     assert.match(panel, /id="redTagHeaderButton"\s+href="\/maintenance\/tag-management\?type=red"\s+data-shift-log-target="\/maintenance\/tag-management\?type=red"/);
+    assert.match(panel.slice(yellow, red), />\s*Yellow Tag\s*<\/a>/);
+    assert.match(panel.slice(red, groupEnd), />\s*Red Tag\s*<\/a>/);
     assert.match(html, /\/maintenance\/shift-log-navigation\.js/, `${page}: the shared navigation handles data-shift-log-target`);
+    assert.match(html, /<link rel="stylesheet" href="\/assets\/header-tag-menu-v1\.css\?v=20261218-v1">/);
+    assert.match(html, /<script src="\/assets\/header-tag-menu-v1\.js\?v=20261218-v1" defer><\/script>/);
   }
+});
+
+test('menu script: 태그 관리 opens and closes its group, and folds again when 계획정비대비 closes', () => {
+  const make = () => ({
+    hidden: false, dataset: {}, attrs: {}, listeners: {},
+    setAttribute(key, value) { this.attrs[key] = String(value); },
+    getAttribute(key) { return this.attrs[key] ?? null; },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  });
+  const toggle = make(), group = make(), parent = make();
+  const observers = [];
+  const byId = { tagManagementHeaderButton: toggle, tagManagementHeaderSubmenuPanel: group, plannedMaintenanceHeaderSubmenuPanel: parent };
+  const context = {
+    document: { readyState: 'complete', getElementById: id => byId[id] || null },
+    MutationObserver: class { constructor(callback) { this.callback = callback; observers.push(this); } observe(target, options) { this.target = target; this.options = options; } }
+  };
+  vm.createContext(context);
+  vm.runInContext(read('assets/header-tag-menu-v1.js'), context);
+  let stopped = 0;
+  const click = () => toggle.listeners.click.forEach(fn => fn({ preventDefault() {}, stopPropagation() { stopped++; } }));
+  assert.equal(group.hidden, true, 'folded at first');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  click();
+  assert.equal(group.hidden, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(stopped, 1, 'the click stays inside the menu');
+  click();
+  assert.equal(group.hidden, true);
+  click();
+  parent.hidden = true;
+  observers[0].callback([]);
+  assert.equal(group.hidden, true, 'closing 계획정비대비 (or the whole menu) folds 태그 관리 again');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(observers[0].target, parent);
+  assert.deepEqual(plain(observers[0].options), { attributes: true, attributeFilter: ['hidden'] });
+  vm.runInContext(read('assets/header-tag-menu-v1.js'), context);
+  assert.equal(toggle.listeners.click.length, 1, 'binds once');
 });
 
 test('page: model loads before the page script; the table follows the Excel columns; phones only view', () => {
