@@ -635,18 +635,24 @@
   #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { flex: 1 1 360px; max-width: 440px; }
 }
 
-/* STARTUP_MENU_GROUP_V1 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서.
-   '기동/정지' 버튼은 화면이 없고 마지막에 본 소메뉴를 연다(startup-shutdown.js). 소메뉴를 보는 동안 '기동/정지'도 선택 상태로 보인다.
-   PC: 소메뉴는 한 단 들여 쓰고 낮게, 왼쪽에 가지 선. 휴대폰 배치는 mobile-menu-compact.css(4칸 × 2줄 + 소메뉴 줄). */
+/* STARTUP_MENU_GROUP_V1·V2 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서(소메뉴는 아이콘 없이 글자만).
+   V2(10:53): '기동/정지'는 접었다 폈다 하는 버튼 — 처음엔 접힘, 누를 때마다 펼침/접힘(startup-shutdown.js가 aria-expanded를 바꿈).
+   소메뉴를 보는 동안 '기동/정지'도 선택 상태로 보인다(접어도). PC: 소메뉴는 한 단 들여 쓰고 낮게, 왼쪽에 가지 선.
+   휴대폰 배치는 mobile-menu-compact.css(4칸 × 2줄 + 펼치면 소메뉴 줄). */
 #efficiencyTeamModal #efficiencyStartupMenuButton { color: #9a3412; background: #fff4ec; border: 1px solid #f6c9a8; cursor: pointer; }
+/* 접혀 있으면 소메뉴를 숨긴다(PC·휴대폰 공통) */
+html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupMenuButton[aria-expanded="false"] ~ :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) { display: none !important; }
+/* 오른쪽 끝 작은 꺾쇠: 접힘 ∨ · 펼침 ∧ */
+#efficiencyTeamModal #efficiencyStartupMenuButton .efficiency-startup-menu__chevron {
+  flex: 0 0 auto; box-sizing: border-box; width: 7px; height: 7px; margin: 0 3px 0 auto;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; opacity: .75;
+  transform: translateY(-2px) rotate(45deg); transition: transform .16s ease; pointer-events: none; }
+#efficiencyTeamModal #efficiencyStartupMenuButton[aria-expanded="true"] .efficiency-startup-menu__chevron { transform: translateY(2px) rotate(225deg); }
 @media screen and (min-width: 769px) {
   #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
     position: relative; overflow: visible; box-sizing: border-box;
-    width: calc(100% - 35px); min-height: 34px; height: 34px; margin: -4px 0 0 35px; padding: 0 10px; gap: 7px;
+    width: calc(100% - 35px); min-height: 34px; height: 34px; margin: -4px 0 0 35px; padding: 0 12px;
     border-radius: 8px; background: #fffaf6; border-color: #f3d6c1; font-size: 12.5px; }
-  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) .efficiency-team-tab__icon,
-  #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) .efficiency-team-tab__icon svg {
-    width: 16px; min-width: 16px; height: 16px; flex: 0 0 16px; }
   #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab):hover { background: #fff1e6; border-color: #efbf9b; }
   #efficiencyTeamModal .efficiency-team-tabs > :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"] { background: #fff1e6; border-color: #efb68c; }
   /* 가지 선: '기동/정지' 아이콘 아래에서 내려와 소메뉴로 */

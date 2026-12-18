@@ -913,8 +913,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v34/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v33/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v35/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v34/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v21/);
   }
 });

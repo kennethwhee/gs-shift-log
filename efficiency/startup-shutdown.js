@@ -1,4 +1,4 @@
-/* STARTUP_PLANS_V1: 효율팀 > 기동/정지 > CURVE (12-18: 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서, 절차서는 startup-procedure.js)
+/* STARTUP_PLANS_V1: 효율팀 > 기동/정지 > CURVE (12-18: 메뉴 '기동/정지'를 누르면 소메뉴 CURVE · 절차서가 펼쳐짐, 절차서는 startup-procedure.js)
    - 기동: 계획 선택·저장, [기동 커브](엑셀식 입력 → 그래프) / [유동사 입고 계획](재고 Balance)
    - 정지: 준비 중
    저장은 PC 화면에서만(/api/startup-plans). 모바일 메뉴에는 표시하지 않는다. */
@@ -812,21 +812,29 @@
 
   let controller = null;
   root.GSStartupShutdown = {
-    selectView: view => controller?.selectView(view),
+    selectView: view => { syncStartupMenu(view); controller?.selectView(view); },
     isDirty: () => Boolean(controller?.isDirty())
   };
 
-  /* STARTUP_MENU_GROUP_V1 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서.
-     '기동/정지' 버튼은 자기 화면이 없다 — 누르면 마지막에 본 소메뉴(처음엔 CURVE)의 버튼을 누른 것과 같다.
-     선택 표시는 CSS(:has)가 맡는다: 소메뉴를 보는 동안 '기동/정지'도 선택 상태, 휴대폰은 그때만 소메뉴 줄이 보인다. */
-  const STARTUP_MENU_SUBS = Object.freeze(['efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab']);
+  /* STARTUP_MENU_GROUP_V2 (12-18 10:53): 효율팀 메뉴 '기동/정지'는 소메뉴 CURVE · 절차서를 접었다 폈다 하는 버튼.
+     처음엔 접힘. 누르면 소메뉴가 나오고 다시 누르면 접힌다(누르기만으로는 화면이 바뀌지 않음 — 소메뉴를 눌러야 그 화면).
+     효율팀 창을 새로 열면(화면 선택 없음) 다시 접히고, 다른 길로 CURVE·절차서 화면이 열리면 펼쳐서 보여 준다.
+     보이기·숨기기와 선택 표시는 CSS가 맡는다(aria-expanded, :has). */
+  const STARTUP_MENU_VIEWS = Object.freeze(['startup-shutdown', 'startup-procedure']);
+  const startupMenuButton = () => document.getElementById('efficiencyStartupMenuButton');
+  function setStartupMenuOpen(open) {
+    startupMenuButton()?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function syncStartupMenu(view) {
+    if (view === '') setStartupMenuOpen(false);
+    else if (STARTUP_MENU_VIEWS.includes(view)) setStartupMenuOpen(true);
+  }
   function bindStartupMenu() {
-    const parent = document.getElementById('efficiencyStartupMenuButton');
+    const parent = startupMenuButton();
     if (!parent || parent.dataset.startupMenuBound === 'true') return;
     parent.dataset.startupMenuBound = 'true';
-    let last = STARTUP_MENU_SUBS[0];
-    STARTUP_MENU_SUBS.forEach(id => document.getElementById(id)?.addEventListener('click', () => { last = id; }));
-    parent.addEventListener('click', () => document.getElementById(last)?.click());
+    if (parent.getAttribute('aria-expanded') !== 'true') setStartupMenuOpen(false);
+    parent.addEventListener('click', () => setStartupMenuOpen(parent.getAttribute('aria-expanded') !== 'true'));
   }
 
   function init() {

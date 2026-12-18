@@ -454,48 +454,61 @@ test('typed graph arrows skip a row whose words would cover a chart point, keep 
   assert.match(view, /obstacles: arrowBoxes/, 'value numbers step aside from the arrow words');
 });
 
-test('menu 기동/정지 opens the last sub-menu it showed (CURVE first), and clicks on CURVE · 절차서 still go to their own screens', () => {
+test('menu 기동/정지 folds and unfolds CURVE · 절차서 (folded at first); pressing it does not change the screen', () => {
   const view = read('efficiency/startup-shutdown.js');
-  const start = view.indexOf('const STARTUP_MENU_SUBS'), end = view.indexOf('\n  }\n', view.indexOf('function bindStartupMenu')) + 4;
+  const start = view.indexOf('const STARTUP_MENU_VIEWS'), end = view.indexOf('\n  }\n', view.indexOf('function bindStartupMenu')) + 4;
   assert.ok(start > 0 && end > start);
-  const opened = [];
-  const make = id => {
+  const clicked = [];
+  const make = (id, attrs = {}) => {
     const handlers = [];
-    return { id, dataset: {}, addEventListener: (type, fn) => { if (type === 'click') handlers.push(fn); }, click() { if (id !== 'efficiencyStartupMenuButton') opened.push(id); handlers.forEach(fn => fn()); } };
+    return { id, dataset: {}, attrs: { ...attrs }, getAttribute(name) { return this.attrs[name] ?? null; }, setAttribute(name, value) { this.attrs[name] = String(value); },
+      addEventListener: (type, fn) => { if (type === 'click') handlers.push(fn); }, click() { clicked.push(id); handlers.forEach(fn => fn()); } };
   };
-  const elements = Object.fromEntries(['efficiencyStartupMenuButton', 'efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab'].map(id => [id, make(id)]));
-  const context = { document: { getElementById: id => elements[id] ?? null } };
+  const parent = make('efficiencyStartupMenuButton', { 'aria-expanded': 'false' });
+  const context = { document: { getElementById: id => (id === parent.id ? parent : null) } };
   vm.createContext(context);
-  vm.runInContext(view.slice(start, end) + '; bindStartupMenu(); bindStartupMenu();', context);
-  const parent = elements.efficiencyStartupMenuButton;
+  vm.runInContext(view.slice(start, end) + '; bindStartupMenu(); bindStartupMenu(); this.syncStartupMenu = syncStartupMenu;', context);
+  const open = () => parent.getAttribute('aria-expanded');
   assert.equal(parent.dataset.startupMenuBound, 'true', 'bound once');
-  parent.click();
-  assert.deepEqual(opened, ['efficiencyStartupShutdownTab'], 'first time: CURVE');
-  elements.efficiencyStartupProcedureTab.click();
-  parent.click();
-  assert.deepEqual(opened.slice(-2), ['efficiencyStartupProcedureTab', 'efficiencyStartupProcedureTab'], 'then the last one used: 절차서');
-  elements.efficiencyStartupShutdownTab.click();
-  parent.click();
-  assert.equal(opened.at(-1), 'efficiencyStartupShutdownTab');
-  assert.equal(opened.length, 5, 'each click opens exactly one screen (bound once)');
+  assert.equal(open(), 'false', 'folded at first');
+  parent.click(); assert.equal(open(), 'true', 'press: unfold');
+  parent.click(); assert.equal(open(), 'false', 'press again: fold');
+  assert.deepEqual(clicked, ['efficiencyStartupMenuButton', 'efficiencyStartupMenuButton'], 'pressing it opens no screen');
+  context.syncStartupMenu('startup-procedure'); assert.equal(open(), 'true', 'a CURVE·절차서 screen opened another way shows its menu');
+  context.syncStartupMenu('smp-dispatch'); assert.equal(open(), 'true', 'other menus leave it as it is');
+  context.syncStartupMenu(''); assert.equal(open(), 'false', 'opening the efficiency window again starts folded');
+  assert.match(view, /selectView: view => \{ syncStartupMenu\(view\); controller\?\.selectView\(view\); \}/);
   assert.match(view, /document\.addEventListener\('DOMContentLoaded', \(\) => \{ bindStartupMenu\(\); init\(\); \}, \{ once: true \}\);\s+else \{ bindStartupMenu\(\); init\(\); \}/);
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const html = read(page);
+    assert.match(html, /id="efficiencyStartupMenuButton" data-startup-menu\s+aria-expanded="false" aria-controls="efficiencyStartupShutdownTab efficiencyStartupProcedureTab"/, page);
+    assert.match(html, /<span class="efficiency-team-tab__label">기동\/정지<\/span>\s+<span class="efficiency-startup-menu__chevron" aria-hidden="true"><\/span>/, page);
+    for (const id of ['efficiencyStartupShutdownTab', 'efficiencyStartupProcedureTab']) {
+      const at = html.indexOf(`id="${id}"`), button = html.slice(at, html.indexOf('</button>', at));
+      assert.doesNotMatch(button, /efficiency-team-tab__icon/, `${page}: ${id} has no icon`);
+    }
+  }
 });
 
-test('menu 기동/정지 looks selected while CURVE or 절차서 is open; on phones the sub-menu row shows only then', () => {
+test('folded 기동/정지 hides CURVE · 절차서 on PC and phones; it looks selected while one of them is open, even folded', () => {
   const css = read('efficiency/startup-shutdown.css');
-  const group = css.slice(css.indexOf('STARTUP_MENU_GROUP_V1'));
+  const group = css.slice(css.indexOf('STARTUP_MENU_GROUP_V1·V2'));
   assert.match(group, /#efficiencyTeamModal #efficiencyStartupMenuButton \{ color: #9a3412; background: #fff4ec; border: 1px solid #f6c9a8;/, 'same orange as before');
+  assert.match(group, /html body #efficiencyTeamModal \.efficiency-team-tabs\.efficiency-team-tabs > #efficiencyStartupMenuButton\[aria-expanded="false"\] ~ :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{ display: none !important; \}/);
+  assert.match(group, /\[aria-expanded="true"\] \.efficiency-startup-menu__chevron \{ transform: translateY\(2px\) rotate\(225deg\); \}/, 'arrow flips when open');
   assert.match(group, /@media screen and \(min-width: 769px\)/, 'PC tree only on PC');
-  assert.match(group, /:is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{\s+position: relative; overflow: visible; box-sizing: border-box;\s+width: calc\(100% - 35px\); min-height: 34px; height: 34px; margin: -4px 0 0 35px;/, 'PC: indented, lower sub-menus');
+  assert.match(group, /:is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{\s+position: relative; overflow: visible; box-sizing: border-box;\s+width: calc\(100% - 35px\); min-height: 34px; height: 34px; margin: -4px 0 0 35px; padding: 0 12px;/, 'PC: indented, lower sub-menus');
+  assert.doesNotMatch(group, /efficiency-team-tab__icon/, 'no icon rules for the sub-menus any more');
   assert.match(group, /\.efficiency-team-tabs:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\) > #efficiencyStartupMenuButton \{/);
   const phone = read('efficiency/mobile-menu-compact.css');
   assert.match(phone, /MOBILE_MENU_COMPACT_V4/);
-  assert.match(phone, /:not\(:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\)\) > :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{ display: none !important; \}/);
+  assert.doesNotMatch(phone, /:not\(:has\(/, 'the sub-menu row follows the fold, not the open screen');
   assert.match(phone, /> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\) \{\s+grid-column: span 2 !important;\s+min-height: 30px !important;/, 'phone: the sub-menu row is two wide buttons');
+  assert.match(phone, /> #efficiencyStartupMenuButton \.efficiency-startup-menu__chevron \{ width: 5px; height: 5px; margin: 0 0 0 3px;/);
   assert.match(phone, /:has\(> :is\(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab\)\[aria-selected="true"\]\) > #efficiencyStartupMenuButton \{ box-shadow: inset 0 -2px 0 #2f68ad !important; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/mobile-menu-compact\.css\?v=20261218-v4/, page);
+    assert.match(html, /\/efficiency\/mobile-menu-compact\.css\?v=20261218-v5/, page);
     assert.match(html, /efficiency-mobile-menu-v1\.js\?[^"]*&amp;menuGroup=20261218-v1/, page);
     assert.doesNotMatch(html, /menuName=20261218-v1/, `${page}: the startup-shutdown.js address is a plain new number`);
   }

@@ -423,11 +423,11 @@
 <script src="/efficiency/smp-today.js?v=20261201-v7" defer></script>
 <script src="/efficiency/smp-dispatch.js?v=20261217-v9" defer></script>
 <!-- STARTUP_PLANS_V1 -->
-<link rel="stylesheet" href="/efficiency/startup-shutdown.css?v=20261218-v34">
+<link rel="stylesheet" href="/efficiency/startup-shutdown.css?v=20261218-v35">
 <!-- MOBILE_MENU_COMPACT_V4: 휴대폰 효율팀 메뉴 4칸 × 2줄 + 기동/정지 소메뉴 줄 -->
-<link rel="stylesheet" href="/efficiency/mobile-menu-compact.css?v=20261218-v4">
+<link rel="stylesheet" href="/efficiency/mobile-menu-compact.css?v=20261218-v5">
 <script src="/efficiency/startup-plan-model.js?v=20261218-v21" defer></script>
-<script src="/efficiency/startup-shutdown.js?v=20261218-v33" defer></script>
+<script src="/efficiency/startup-shutdown.js?v=20261218-v34" defer></script>
 <script src="/efficiency/shutdown-plan.js?v=20261218-v15" defer></script>
 <link rel="stylesheet" href="/efficiency/startup-procedure.css?v=20261218-v1">
 <script src="/efficiency/startup-procedure-data.js?v=20261218-v1" defer></script>
@@ -5164,18 +5164,18 @@
     <span class="efficiency-team-tab__label">SMP 감발 검토</span>
   </button>
 
-  <!-- 기동/정지 (STARTUP_MENU_GROUP_V1, 12-18): 소메뉴 CURVE · 절차서. 이 버튼은 자기 화면이 없고, 누르면 마지막에 본 소메뉴(처음엔 CURVE)를 연다(startup-shutdown.js) -->
+  <!-- 기동/정지 (STARTUP_MENU_GROUP_V2, 12-18): 소메뉴 CURVE · 절차서를 접었다 폈다 하는 버튼(자기 화면 없음). 처음엔 접힘, 누를 때마다 펼침/접힘(startup-shutdown.js) -->
   <button type="button" class="efficiency-team-tab" id="efficiencyStartupMenuButton" data-startup-menu
-    title="기동/정지: CURVE · 절차서">
+    aria-expanded="false" aria-controls="efficiencyStartupShutdownTab efficiencyStartupProcedureTab" title="기동/정지: CURVE · 절차서">
     <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5v8" /><path d="M6.7 8.2a7.5 7.5 0 1 0 10.6 0" /></svg></span>
     <span class="efficiency-team-tab__label">기동/정지</span>
+    <span class="efficiency-startup-menu__chevron" aria-hidden="true"></span>
   </button>
 
   <!-- 기동/정지 > CURVE (STARTUP_PLANS_V1) -->
   <button type="button" class="efficiency-team-tab" id="efficiencyStartupShutdownTab"
     data-efficiency-tab="startup-shutdown" role="tab" aria-selected="false"
     aria-controls="efficiencyStartupShutdownView" aria-label="기동/정지 CURVE">
-    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18M4 17c3 0 4-2 6-6s3-6 5-6 3 2 5 2" /></svg></span>
     <span class="efficiency-team-tab__label">CURVE</span>
   </button>
 
@@ -5183,7 +5183,6 @@
   <button type="button" class="efficiency-team-tab" id="efficiencyStartupProcedureTab"
     data-efficiency-tab="startup-procedure" role="tab" aria-selected="false"
     aria-controls="efficiencyStartupProcedureView" aria-label="기동/정지 절차서">
-    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9z" /><path d="M8 5.5H6v15h12v-15h-2" /><path d="M9 11h6M9 14.5h6M9 18h4" /></svg></span>
     <span class="efficiency-team-tab__label">절차서</span>
   </button>
 
