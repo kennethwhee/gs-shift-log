@@ -522,19 +522,20 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.doesNotMatch(view, /data-ssp-zone/, 'no separate zone table');
 });
 
-test('mobile app shows the startup/shutdown menu in the 4 x 2 efficiency menu', () => {
+test('mobile app shows the startup/shutdown menu in the 3 x 3 efficiency menu', () => {
   const html = read('mobile-app/index.html');
   const runtime = read('mobile-app/mobile-runtime-v14.js');
   assert.match(html, /id="efficiencyStartupShutdownTab"[\s\S]*?data-efficiency-tab="startup-shutdown"/);
   assert.match(html, /id="efficiencyStartupShutdownView"\s+data-efficiency-view="startup-shutdown"/);
   const model = html.indexOf('/efficiency/startup-plan-model.js'), view = html.indexOf('/efficiency/startup-shutdown.js');
   assert.ok(model > 0 && view > model, 'model loads before the view');
-  assert.match(runtime, /"smp-dispatch","startup-shutdown"\]\);const normalizedView/);
-  assert.match(runtime, /window\.GSStartupShutdown\?\.selectView\(selectedView\)\}/);
+  assert.match(runtime, /"smp-dispatch","startup-shutdown","startup-procedure"\]\);const normalizedView/);
+  assert.match(runtime, /window\.GSStartupShutdown\?\.selectView\(selectedView\);window\.GSStartupProcedure\?\.selectView\(selectedView\)\}/);
   assert.match(read('maintenance/efficiency-mobile-menu-v1.css'), /:not\(#efficiencyStartupShutdownTab\)/);
   const menu = read('efficiency/mobile-menu-compact.css');
-  assert.match(menu, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(menu, /grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(menu, /#efficiencyStartupShutdownTab \{ order: 8 !important; \}/);
+  assert.match(menu, /#efficiencyStartupProcedureTab \{ order: 9 !important; \}/);
 });
 
 test('graph arrows typed on the PC are saved and drawn between their hours', () => {

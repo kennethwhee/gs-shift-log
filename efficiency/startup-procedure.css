@@ -1,0 +1,205 @@
+/* STARTUP_PROCEDURE_V1: 효율팀 > 기동/정지 절차 (Cold Start · Hot Start · Shut Down) */
+#efficiencyStartupProcedureView[hidden] { display: none !important; }
+#efficiencyStartupProcedureView.is-active { display: block !important; padding: 0 16px 16px; overflow: auto; }
+/* 메뉴: 기동/정지 CURVE와 같은 주황 계열로 묶어 보이게 */
+#efficiencyTeamModal #efficiencyStartupProcedureTab { color: #9a3412; background: #fff4ec; border: 1px solid #f6c9a8; }
+/* 절차를 연 동안만 효율팀 창을 브라우저 전체 크기로 넓힌다(기동/정지 CURVE와 같은 방식, 다른 메뉴는 원래 크기). */
+@media screen and (min-width: 769px) {
+  html body #efficiencyTeamModal[data-spr-wide="true"] { padding: 8px !important; }
+  html body #efficiencyTeamModal[data-spr-wide="true"] .efficiency-team-panel {
+    width: calc(100vw - 16px) !important; max-width: none !important;
+    height: calc(100vh - 16px) !important; height: calc(100dvh - 16px) !important; max-height: none !important; }
+}
+
+.spr { --spr-ink: #1e293b; --spr-muted: #53627b; --spr-line: #dfe5ee; --spr-tone: #1f56b8; --spr-tone-bg: #eaf2fe; --spr-tone-line: #a9c5f0;
+  color: var(--spr-ink); font-family: Pretendard, 'Noto Sans KR', sans-serif; font-size: 14px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+.spr[data-spr-kind="hot"] { --spr-tone: #c2410c; --spr-tone-bg: #fff4ec; --spr-tone-line: #f2c4a2; }
+.spr[data-spr-kind="shutdown"] { --spr-tone: #b42318; --spr-tone-bg: #fdeeee; --spr-tone-line: #f2b8b5; }
+.spr *, .spr *::before, .spr *::after { box-sizing: border-box; }
+.spr [hidden] { display: none !important; }
+.spr h3, .spr p, .spr ul, .spr ol, .spr dl, .spr dd { margin: 0; }
+.spr ul, .spr ol { padding: 0; list-style: none; }
+.spr button { min-height: 34px; padding: 4px 12px; border: 1px solid #d6deea; border-radius: 6px; background: #fff; color: #40516c; font: inherit; font-size: 14px; font-weight: 550; cursor: pointer; }
+.spr button:hover:not(:disabled) { background: #f3f6fb; border-color: #b9c5d8; }
+.spr button:disabled { cursor: default; opacity: .45; }
+.spr button:focus-visible, .spr input:focus-visible, .spr a:focus-visible, .spr summary:focus-visible { outline: 3px solid #92a5ef; outline-offset: 1px; }
+.spr input { min-width: 0; min-height: 34px; padding: 4px 8px; border: 1px solid #cbd5e1; border-radius: 5px; color: var(--spr-ink); background: #fff; font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; }
+.spr mark { padding: 0 1px; border-radius: 2px; background: #fde68a; color: inherit; }
+.spr-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.spr-hint { color: var(--spr-muted); font-size: 12.5px; }
+
+/* 맨 위: 제목 + Cold Start · Hot Start · Shut Down 탭 */
+.spr-heading { display: flex; align-items: center; gap: 18px; padding: 16px 0 10px; border-bottom: 1px solid var(--spr-line); margin-bottom: 10px; }
+.spr-heading h3 { font-size: 22px; font-weight: 750; letter-spacing: -.03em; white-space: nowrap; }
+.spr-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 8px; background: #f1f4f8; }
+.spr-tabs button { min-width: 112px; border-color: transparent; background: transparent; font-size: 15px; }
+.spr-tabs button[aria-selected="true"] { background: #fff; color: var(--spr-tone); border-color: var(--spr-tone-line); box-shadow: 0 1px 2px rgba(15, 23, 42, .08); font-weight: 700; }
+.spr-tabs button[data-spr-tab="cold"]:hover:not([aria-selected="true"]) { color: #1f56b8; }
+.spr-tabs button[data-spr-tab="hot"]:hover:not([aria-selected="true"]) { color: #c2410c; }
+.spr-tabs button[data-spr-tab="shutdown"]:hover:not([aria-selected="true"]) { color: #b42318; }
+.spr-source { margin-left: auto; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; color: var(--spr-muted); font-size: 12px; white-space: nowrap; }
+
+/* 기준 시각 · 찾기 */
+.spr-toolbar { display: flex; align-items: flex-end; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.spr-base { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; flex: 1 1 560px; }
+.spr-base-field { display: grid; gap: 3px; color: #40516b; font-size: 13px; font-weight: 650; }
+.spr-base-box { position: relative; display: block; }
+.spr-base-text { display: none; } /* 휴대폰 전용(아래 규칙): 작은 글자 + 투명한 실제 날짜 칸 */
+.spr-base-box input { width: 220px; border-color: var(--spr-tone-line); }
+.spr-base .spr-hint { flex: 1 1 240px; align-self: center; line-height: 1.35; }
+.spr-find { flex: 0 1 300px; }
+.spr-find input { width: 100%; }
+.spr-find-count { align-self: center; color: var(--spr-muted); font-size: 13px; font-weight: 650; min-width: 56px; }
+
+/* 왼쪽 단계 목록 + 오른쪽 절차 표 */
+.spr-body { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 14px; align-items: start; }
+.spr-toc { position: sticky; top: 8px; max-height: calc(100dvh - 250px); overflow: auto; padding: 6px; border: 1px solid var(--spr-line); border-radius: 8px; background: #fbfcfe; }
+.spr-toc li.is-dim { opacity: .35; }
+.spr-toc a { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 3px 6px; border-radius: 5px; color: #334155; font-size: 12.5px; line-height: 1.3; text-decoration: none; }
+.spr-toc a:hover { background: var(--spr-tone-bg); color: var(--spr-tone); }
+.spr-toc a.is-zero { background: #fff7d6; font-weight: 700; }
+.spr-toc-min { color: var(--spr-muted); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.spr-toc-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.spr-toc-clock { color: var(--spr-tone); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.spr-toc-clock small { display: block; color: var(--spr-muted); font-size: 10.5px; font-weight: 500; line-height: 1.1; }
+
+.spr-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; table-layout: fixed; }
+.spr-col-time { width: 100px; }
+.spr-col-step { width: 224px; }
+.spr-col-data { width: 236px; }
+.spr-table thead th { position: sticky; top: 0; z-index: 2; padding: 8px 10px; border-bottom: 1px solid #cfd8e3; background: #e8f1fb; color: #1e3a5f; font-size: 13px; font-weight: 750; text-align: left; }
+.spr-table thead th:first-child { border-top-left-radius: 8px; }
+.spr-table thead th:last-child { border-top-right-radius: 8px; }
+.spr-table thead small { color: var(--spr-muted); font-size: 11.5px; font-weight: 500; }
+.spr-step { scroll-margin-top: 46px; } /* 단계 목록에서 눌러 이동할 때 고정된 표 머리글에 가리지 않게 */
+.spr-step > * { padding: 10px; border-bottom: 1px solid #e3e8ef; vertical-align: top; text-align: left; }
+.spr-step:last-child > * { border-bottom: 0; }
+.spr-step > * + * { border-left: 1px solid #eef1f5; }
+.spr-step.is-zero > * { background: #fffbea; }
+.spr-step.is-zero > :first-child { box-shadow: inset 4px 0 0 #f4c34b; }
+.spr-step.is-pre > * { background: #f8fafc; }
+.spr-step.is-flash > * { animation: spr-flash 1.4s ease-out; }
+@keyframes spr-flash { 0%, 30% { background: var(--spr-tone-bg); } 100% { background: transparent; } }
+
+.spr-time { white-space: nowrap; }
+.spr-min { display: block; color: #0f172a; font-size: 17px; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.spr-min small { margin-left: 1px; color: var(--spr-muted); font-size: 11.5px; font-weight: 500; }
+.spr-hr { display: inline-block; color: var(--spr-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.spr-zero-tag, .spr-pre-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 3px; background: #f4c34b; color: #5c4300; font-size: 11px; font-weight: 700; }
+.spr-pre-tag { margin-left: 0; background: #e2e8f0; color: #475569; }
+.spr-clock { display: grid; margin-top: 6px; padding: 3px 6px; border: 1px solid var(--spr-tone-line); border-radius: 5px; background: var(--spr-tone-bg); color: var(--spr-tone); font-size: 11.5px; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.spr-clock b { font-size: 15px; }
+
+.spr-name { font-weight: 400; }
+.spr-name-line { display: flex; align-items: flex-start; gap: 7px; color: #0f172a; font-size: 15px; font-weight: 750; line-height: 1.35; }
+.spr-no { flex: none; display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; background: var(--spr-tone); color: #fff; font-size: 12.5px; font-weight: 750; }
+.spr-step-sub { margin-top: 6px !important; padding-left: 31px !important; color: var(--spr-muted); font-size: 13px; }
+.spr-name:not(:has(.spr-no)) .spr-step-sub { padding-left: 0 !important; }
+
+.spr-data-fold { display: none; }
+.spr-data { display: grid; gap: 0; }
+.spr-data > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 2px 0; border-bottom: 1px dotted #e2e8f0; font-size: 12.5px; }
+.spr-data > div:last-child { border-bottom: 0; }
+.spr-data > div.is-text { grid-template-columns: 1fr; }
+.spr-data dt { color: var(--spr-muted); }
+.spr-data dd { color: #0f172a; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
+/* 값은 글자만큼(최대 62%), 이름은 나머지. 긴 값(12.5%, Flow : 28000Nm3/h)이 이름을 밀어내지 않게 */
+.spr-data > div:not(.is-text) { grid-template-columns: minmax(0, 1fr) fit-content(62%); }
+.spr-data > div.is-text dd { text-align: left; font-weight: 500; }
+.spr-none { color: #94a3b8; font-size: 12.5px; }
+
+.spr-items { font-size: 13.5px; }
+.spr-items > * + * { margin-top: 5px; }
+.spr-line, .spr-sub { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; white-space: pre-line; }
+.spr-line > .spr-mark { min-width: 20px; color: var(--spr-tone); font-weight: 700; font-variant-numeric: tabular-nums; }
+.spr-sub { margin: 2px 0 0 26px; color: #334155; font-size: 13px; }
+.spr-sub > .spr-mark { min-width: 12px; color: #64748b; }
+.spr-note { padding: 5px 9px; border: 1px solid #f3dfa0; border-left: 3px solid #e7b416; border-radius: 4px; background: #fffbea; color: #4a3500; font-size: 13px; }
+.spr-note .spr-line { font-weight: 600; }
+.spr-note .spr-line > .spr-mark { min-width: 14px; color: #b7791f; }
+.spr-note .spr-sub { margin-left: 20px; color: #5c4300; }
+.spr-table-wrap { overflow-x: auto; }
+.spr-mini-table { border-collapse: collapse; margin-top: 2px; font-size: 12px; overflow-wrap: normal; word-break: keep-all; }
+.spr-mini-table caption { padding-bottom: 3px; color: var(--spr-muted); font-size: 12px; text-align: left; }
+.spr-mini-table :is(th, td) { padding: 3px 4px; border: 1px solid #d5d9e6; text-align: center; line-height: 1.3; }
+.spr-mini-table thead th { background: #eef0fb; color: #312e81; font-weight: 700; }
+.spr-mini-table tbody th { background: #f8fafc; font-weight: 650; white-space: nowrap; }
+.spr-mini-table td { white-space: nowrap; }
+
+.spr-empty { padding: 30px; color: var(--spr-muted); text-align: center; }
+.spr-foot { margin-top: 10px; color: var(--spr-muted); font-size: 12.5px; }
+.spr-foot p + p { margin-top: 2px; }
+
+/* 창이 좁으면(넓힌 창이 아닐 때) 단계 목록을 숨기고 표만 */
+@media screen and (min-width: 769px) and (max-width: 1280px) {
+  .spr-body { grid-template-columns: minmax(0, 1fr); }
+  .spr-toc { display: none; }
+  .spr-col-data { width: 240px; }
+}
+
+/* 휴대폰: 보기 전용, 단계마다 카드 한 장. 운전 데이터는 접어 둔다 */
+@media screen and (max-width: 768px) {
+  /* 손가락으로 위아래로 넘겨 본다(효율팀 휴대폰 공통 규칙 display:flex; overflow:hidden 이 아래를 자르지 않게) */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView.is-active { display: block !important; padding: 0 6px 14px !important; overflow-x: hidden !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr { width: 100%; min-width: 0; font-size: 12px; line-height: 1.4; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr button { min-height: 28px; padding: 1px 8px; border-radius: 4px; font-size: 12px; }
+  /* Cold·Hot·Shut Down 탭은 위에 붙여 두어 긴 절차를 내려 본 뒤에도 바로 바꿀 수 있게 */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-heading { position: sticky; top: 0; z-index: 5; gap: 6px; padding: 4px 0 6px; margin-bottom: 6px; background: #fff; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step { scroll-margin-top: 44px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-heading h3,
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-source,
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-hint,
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-toc { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs { flex: 1 1 auto; padding: 2px; gap: 2px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 1px 4px; font-size: 12.5px; }
+
+  /* 기준 시각 한 줄: [작은 날짜 글자(투명한 실제 칸을 겹침)] [지금] [지우기] / 찾기 */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-toolbar { gap: 5px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base { flex: 1 1 100%; flex-wrap: nowrap; gap: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base-field { flex: 1 1 auto; min-width: 0; gap: 1px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base-field > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base-text { display: flex; align-items: center; height: 28px; padding: 0 8px; border: 1px solid var(--spr-tone-line); border-radius: 4px; background: #fff; color: var(--spr-ink); font-size: 12px; font-weight: 650; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base-text.is-empty { color: #94a3b8; font-weight: 500; }
+  /* 실제 날짜 칸은 16px(아이폰은 이보다 작은 글자 칸을 누르면 화면을 확대한다), 보이지 않게 겹쳐서 누르면 달력이 열린다 */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base-box input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; -webkit-appearance: none; appearance: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-base > button { flex: none; align-self: flex-end; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-find { flex: 1 1 auto; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-find input { height: 30px; min-height: 30px; padding: 0 8px; border-radius: 4px; font-size: 16px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-find-count { min-width: 0; font-size: 11px; }
+
+  /* 표 → 단계 카드: [시간 | 절차 이름] / 운전 데이터(접힘) / 점검 및 조작 사항 */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-body { display: block; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-table { display: block; border: 0; background: transparent; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-table :is(colgroup, thead) { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-table tbody { display: grid; gap: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step { display: grid; grid-template-columns: 66px minmax(0, 1fr); overflow: hidden; border: 1px solid #dbe3ee; border-radius: 6px; background: #fff; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step > * { display: block; padding: 6px 7px; border: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step > .spr-time { grid-column: 1; border-right: 1px solid #eef1f5; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step > .spr-name { grid-column: 2; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step > :is(.spr-datacell, .spr-items) { grid-column: 1 / -1; border-top: 1px solid #eef1f5; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step.is-zero > :first-child { box-shadow: inset 3px 0 0 #f4c34b; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-min { font-size: 14px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-hr { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-zero-tag { margin-left: 0; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-clock { margin-top: 3px; padding: 1px 4px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-clock b { font-size: 12.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-name-line { gap: 5px; font-size: 13px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-no { min-width: 20px; height: 20px; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step-sub { margin-top: 3px !important; padding-left: 25px !important; font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-name:not(:has(.spr-no)) .spr-step-sub { padding-left: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-full { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold { display: block; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold summary { color: #3d56c6; font-size: 11.5px; font-weight: 650; cursor: pointer; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold[open] summary { margin-bottom: 3px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data > div { font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-datacell:has(.spr-none) { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-items { font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-items > * + * { margin-top: 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-line > .spr-mark { min-width: 16px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-sub { margin-left: 18px; font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-note { padding: 4px 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-note .spr-sub { margin-left: 14px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-mini-table { font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-mini-table :is(th, td) { padding: 2px 5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-foot { font-size: 11px; }
+}

@@ -1,4 +1,4 @@
-/* STARTUP_PLANS_V1: 효율팀 > 기동/정지
+/* STARTUP_PLANS_V1: 효율팀 > 기동/정지 CURVE (메뉴 이름 12-18 '기동/정지' → '기동/정지 CURVE', 절차서는 startup-procedure.js)
    - 기동: 계획 선택·저장, [기동 커브](엑셀식 입력 → 그래프) / [유동사 입고 계획](재고 Balance)
    - 정지: 준비 중
    저장은 PC 화면에서만(/api/startup-plans). 모바일 메뉴에는 표시하지 않는다. */
@@ -822,7 +822,7 @@
     if (!panel || !modal || panel.dataset.sspBound === 'true') return;
     panel.dataset.sspBound = 'true';
     panel.innerHTML = `<div class="ssp">
-      <header class="ssp-heading"><h3>기동/정지</h3>
+      <header class="ssp-heading"><h3>기동/정지 CURVE</h3>
         <div class="ssp-top-tabs" role="tablist" aria-label="기동/정지 구분">
           <button type="button" role="tab" data-ssp-top="startup" aria-selected="true">기동</button>
           <button type="button" role="tab" data-ssp-top="shutdown" aria-selected="false">정지</button>

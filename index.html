@@ -414,8 +414,8 @@
 <!-- GS_HEADER_MENU_DESIGN_V1_CSS -->
 <link rel="stylesheet" href="/assets/header-menu-design-v1.css?v=20261020-v1">
 <!-- GS_EFFICIENCY_MOBILE_MENU_V1 -->
-<link rel="stylesheet" href="/maintenance/efficiency-mobile-menu-v1.css?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1">
-<script src="/maintenance/efficiency-mobile-menu-v1.js?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1" defer></script>
+<link rel="stylesheet" href="/maintenance/efficiency-mobile-menu-v1.css?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1">
+<script src="/maintenance/efficiency-mobile-menu-v1.js?v=20261030-detail-v4&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1" defer></script>
 <!-- SMP_DISPATCH_V1 -->
 <link rel="stylesheet" href="/efficiency/smp-dispatch.css?v=20261217-v9">
 <script src="/efficiency/smp-dispatch-model.js?v=20261201-v1" defer></script>
@@ -424,11 +424,14 @@
 <script src="/efficiency/smp-dispatch.js?v=20261217-v9" defer></script>
 <!-- STARTUP_PLANS_V1 -->
 <link rel="stylesheet" href="/efficiency/startup-shutdown.css?v=20261218-v33">
-<!-- MOBILE_MENU_COMPACT_V1: 휴대폰 효율팀 메뉴 두 줄 -->
-<link rel="stylesheet" href="/efficiency/mobile-menu-compact.css?v=20261217-v2">
+<!-- MOBILE_MENU_COMPACT_V3: 휴대폰 효율팀 메뉴 3칸 × 3줄 -->
+<link rel="stylesheet" href="/efficiency/mobile-menu-compact.css?v=20261218-v3">
 <script src="/efficiency/startup-plan-model.js?v=20261218-v21" defer></script>
-<script src="/efficiency/startup-shutdown.js?v=20261218-v32" defer></script>
+<script src="/efficiency/startup-shutdown.js?v=20261218-v32&amp;menuName=20261218-v1" defer></script>
 <script src="/efficiency/shutdown-plan.js?v=20261218-v15" defer></script>
+<link rel="stylesheet" href="/efficiency/startup-procedure.css?v=20261218-v1">
+<script src="/efficiency/startup-procedure-data.js?v=20261218-v1" defer></script>
+<script src="/efficiency/startup-procedure.js?v=20261218-v1" defer></script>
 
   <link rel="stylesheet" href="/maintenance/morning-meeting-mechanical-preview-compact-v3.css?v=20261104-v3">
   <link rel="stylesheet" href="/maintenance/cofiring-basis-readability-v2.css?v=20261114-v2">
@@ -5161,12 +5164,20 @@
     <span class="efficiency-team-tab__label">SMP 감발 검토</span>
   </button>
 
-  <!-- 기동/정지 (STARTUP_PLANS_V1, PC 전용) -->
+  <!-- 기동/정지 CURVE (STARTUP_PLANS_V1) -->
   <button type="button" class="efficiency-team-tab" id="efficiencyStartupShutdownTab"
     data-efficiency-tab="startup-shutdown" role="tab" aria-selected="false"
     aria-controls="efficiencyStartupShutdownView">
     <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18M4 17c3 0 4-2 6-6s3-6 5-6 3 2 5 2" /></svg></span>
-    <span class="efficiency-team-tab__label">기동/정지</span>
+    <span class="efficiency-team-tab__label">기동/정지 CURVE</span>
+  </button>
+
+  <!-- 기동/정지 절차 (STARTUP_PROCEDURE_V1): Cold Start · Hot Start · Shut Down 절차서 -->
+  <button type="button" class="efficiency-team-tab" id="efficiencyStartupProcedureTab"
+    data-efficiency-tab="startup-procedure" role="tab" aria-selected="false"
+    aria-controls="efficiencyStartupProcedureView">
+    <span class="efficiency-team-tab__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9z" /><path d="M8 5.5H6v15h12v-15h-2" /><path d="M9 11h6M9 14.5h6M9 18h4" /></svg></span>
+    <span class="efficiency-team-tab__label">기동/정지 절차</span>
   </button>
 
 <!-- 석회석 -->
@@ -5287,6 +5298,10 @@
 <section class="efficiency-team-view" id="efficiencyStartupShutdownView"
   data-efficiency-view="startup-shutdown" role="tabpanel"
   aria-labelledby="efficiencyStartupShutdownTab" aria-hidden="true" hidden></section>
+
+<section class="efficiency-team-view" id="efficiencyStartupProcedureView"
+  data-efficiency-view="startup-procedure" role="tabpanel"
+  aria-labelledby="efficiencyStartupProcedureTab" aria-hidden="true" hidden></section>
 
 <section class="efficiency-team-view" id="efficiencyCofiringMonitorView"
   data-efficiency-view="cofiring-monitor" role="tabpanel"

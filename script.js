@@ -86313,6 +86313,8 @@ function switchEfficiencyTeamView(
 
       "startup-shutdown",
 
+      "startup-procedure",
+
       "limestone",
 
       "auxiliary-materials",
@@ -86553,6 +86555,7 @@ function switchEfficiencyTeamView(
   window.GSEfficiencyMobileV1?.selectView(selectedView);
   window.GSSmpDispatch?.selectView(selectedView);
   window.GSStartupShutdown?.selectView(selectedView);
+  window.GSStartupProcedure?.selectView(selectedView);
 }
 
 /* =====================================================

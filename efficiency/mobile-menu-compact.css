@@ -1,23 +1,24 @@
-/* MOBILE_MENU_COMPACT_V2: 휴대폰 효율팀 상단 메뉴를 4칸 × 2줄로 정리한다.
-   1줄: 석회석/소석회 · 부재료 · SMP 감발 검토 · 혼소율
-   2줄: 고형연료 · Bed Ash 반출 · Arm Roll · 기동/정지
+/* MOBILE_MENU_COMPACT_V3: 휴대폰 효율팀 상단 메뉴를 3칸 × 3줄로 정리한다(9개).
+   1줄: 석회석/소석회 · 부재료 · SMP 감발 검토
+   2줄: 혼소율 · 고형연료 · Bed Ash 반출
+   3줄: Arm Roll · 기동/정지 CURVE · 기동/정지 절차
    아이콘과 이름은 한 줄로, 글자 크기는 모두 같게 맞춘다. PC 화면은 바꾸지 않는다. */
 @media screen and (max-width: 768px) {
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     gap: 4px !important;
   }
 
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab) {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) {
     display: flex !important;
     flex-direction: row !important;
     align-items: center !important;
     justify-content: center !important;
     min-width: 0 !important;
-    min-height: 40px !important;
-    height: 40px !important;
+    min-height: 36px !important;
+    height: 36px !important;
     padding: 0 2px !important;
-    gap: 2px !important;
+    gap: 3px !important;
     overflow: hidden !important;
   }
 
@@ -29,9 +30,10 @@
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyBedAshDischargeTab { order: 6 !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyArmRollTab { order: 7 !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupShutdownTab { order: 8 !important; }
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #efficiencyStartupProcedureTab { order: 9 !important; }
 
   /* 글자 크기: 버튼마다 id로 지정해 다른 규칙(SMP 14px, 휴대폰 앱 레이아웃 등)보다 우선 */
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab) :is(.efficiency-team-tab__label, .efficiency-team-tab__label *) {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) :is(.efficiency-team-tab__label, .efficiency-team-tab__label *) {
     font-size: var(--gs-menu-font, 11px) !important;
     font-weight: 700 !important;
     line-height: 1 !important;
@@ -41,7 +43,7 @@
   }
 
   /* 아이콘과 이름의 세로 위치를 맞춘다(이름 칸만, 안쪽 숨김 글자는 건드리지 않음). */
-  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab) > .efficiency-team-tab__label {
+  html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > :is(#efficiencyLimestoneTab, #efficiencyAuxiliaryMaterialsTab, #efficiencySmpDispatchTab, #efficiencyCofiringMonitorTab, #efficiencySolidFuelTab, #efficiencyBedAshDischargeTab, #efficiencyArmRollTab, #efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab) > .efficiency-team-tab__label {
     display: block !important;
     margin: 0 !important;
     padding: 0 !important;
@@ -60,7 +62,7 @@
     transform: none !important;
   }
 }
-/* 폭이 좁은 휴대폰(375px 미만)에서는 "SMP 감발 검토"가 한 줄에 들어가도록 모든 메뉴 글자를 조금 줄인다. */
+/* 폭이 좁은 휴대폰(375px 미만)에서는 모든 메뉴 글자를 조금 줄인다. */
 @media screen and (max-width: 374px) {
   html body #efficiencyTeamModal { --gs-menu-font: 10.5px; }
 }
