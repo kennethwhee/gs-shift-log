@@ -155,12 +155,15 @@ export function normalizePlan(input) {
   if (hours === null || (!hours && hourTo - hourFrom + 1 > MAX_HOURS)) return null;
 
   const heatingInput = input.heating ?? {};
-  if (!isObject(heatingInput) || Object.keys(heatingInput).some(key => !['pivot', 'below', 'above'].includes(key))) return null;
-  const heating = {};
+  if (!isObject(heatingInput) || Object.keys(heatingInput).some(key => !['from', 'pivot', 'below', 'above'].includes(key))) return null;
+  // 승온율 기준(HEATING_ZONE_V2): below ℃/h 구간 = from ℃ ~ pivot ℃(from은 고를 수 있음 — 없거나 null이면 처음부터), 그 외 above ℃/h
+  const zoneFrom = heatingInput.from ?? null;
+  const heating = zoneFrom === null ? {} : { from: zoneFrom };
   for (const [key, min, max] of [['pivot', 0, 1500], ['below', 1, 500], ['above', 1, 500]]) {
     if (!finiteIn(heatingInput[key], min, max)) return null;
     heating[key] = heatingInput[key];
   }
+  if (zoneFrom !== null && (!finiteIn(zoneFrom, 0, 1500) || zoneFrom >= heating.pivot)) return null;
 
   const seriesInput = input.series ?? {};
   if (!isObject(seriesInput) || Object.keys(seriesInput).some(key => !SERIES.includes(key))) return null;

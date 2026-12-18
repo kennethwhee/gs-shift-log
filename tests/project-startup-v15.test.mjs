@@ -460,7 +460,7 @@ test('startup plans keep an overview and the fuel switch hour like the printed s
   assert.equal(created.payload.item.plan.fuelSwitchHour, 9);
 });
 
-test('heating rate: 40℃/h below 550℃ and 80℃/h from 550℃, gaps joined per hour, shading from the climb to 550℃', () => {
+test('heating rate: 40℃/h below 550℃ and 80℃/h from 550℃, gaps joined per hour, shading from the climb to the point at 550℃', () => {
   const M = loadModel();
   const plan = M.newPlan('unit2', '2026-12-12');
   assert.deepEqual({ ...plan.heating }, { pivot: 550, below: 40, above: 80 }, 'new plans start with 40 / 80');
@@ -476,15 +476,56 @@ test('heating rate: 40℃/h below 550℃ and 80℃/h from 550℃, gaps joined pe
   assert.equal(checks['14'].over, false);
   assert.equal(checks['16'].over, true, '710 -> 800 is 90℃/h');
   const zone = M.heatingZone(plan);
-  assert.deepEqual([zone.from, zone.to, zone.rate], [0, 6, 40], 'shaded point to point: start of the climb to the last point below 550℃');
+  assert.deepEqual([zone.from, zone.to, zone.rate], [0, 13, 40], 'shaded point to point: start of the climb to the point that reaches 550℃ (HEATING_ZONE_V2)');
   const curve = { ...plan, series: { ...plan.series, temp: { '-1': 30, '0': 30, '1': 110, '2': 190, '3': 270, '4': 310, '5': 350, '6': 390, '7': 430, '8': 470, '9': 510, '10': 550, '11': 630 } } };
-  assert.deepEqual([M.heatingZone(curve).from, M.heatingZone(curve).to], [0, 9], '0hr ~ 9hr like the printed curve (550℃ at 10hr is the 80℃/h band)');
+  assert.deepEqual([M.heatingZone(curve).from, M.heatingZone(curve).to], [0, 10], 'no start temperature: 0hr ~ 10hr (the 510 → 550 step is still checked at 40℃/h)');
   plan.series.temp = { '0': 30, '1': 70 };
   assert.deepEqual([M.heatingZone(plan).from, M.heatingZone(plan).to], [0, 1], 'not yet at 550℃: until the last rise');
   plan.series.temp = { '0': 30, '1': 30 };
   assert.equal(M.heatingZone(plan), null, 'no climb, no shading');
   const filled = M.fillByRate({ ...plan, series: { ...plan.series, temp: { '3': 270, '8': 470 } } }).temp;
   assert.deepEqual([4, 5, 6, 7].map(hour => filled[String(hour)]), [310, 350, 390, 430], 'filling below 550℃ climbs 40℃/h');
+});
+
+test('heating zone by temperature (HEATING_ZONE_V2): 40℃/h from 270℃ to 550℃, 80℃/h elsewhere', () => {
+  const M = loadModel();
+  const view = read('efficiency/startup-shutdown.js');
+  const plan = M.newPlan('unit2', '2026-12-18');
+  plan.title = '#2 BLR FBHE SH 2-2 Start-Up Curve';
+  assert.equal('from' in plan.heating, false, 'new plans keep the old rule until a start temperature is typed');
+  plan.hours = [-13, -5, -1, ...Array.from({ length: 23 }, (_, i) => i)]; plan.hourFrom = -13; plan.hourTo = 22;
+  const temps = [30, 30, 30, 30, 110, 190, 270, 310, 350, 390, 430, 470, 510, 550, 630, 710, 790, 830, 830, 780, 780, 820, 840, 850, 850, 850];
+  plan.series.temp = Object.fromEntries(plan.hours.map((hour, index) => [String(hour), temps[index]]));
+  assert.equal(M.heatingText(plan.heating), '550℃ 미만 40℃/h, 이상 80℃/h');
+  assert.deepEqual(['1', '2', '3'].map(hour => M.rateChecks(plan)[hour].over), [true, true, true], 'without a start temperature 30 → 270 at 80℃/h is over 40');
+  plan.heating.from = 270;
+  assert.equal(M.heatingText(plan.heating), '270~550℃ 40℃/h, 그 외 80℃/h');
+  const checks = M.rateChecks(plan);
+  assert.equal(Object.values(checks).some(check => check.over), false, 'the 2026-12-18 curve has no rate excess');
+  assert.deepEqual([checks['1'].limit, checks['3'].limit, checks['4'].limit, checks['10'].limit, checks['11'].limit], [80, 80, 40, 40, 80], 'the previous hour temperature decides: below 270 and from 550 are 80℃/h');
+  assert.deepEqual({ ...M.heatingZone(plan) }, { from: 3, to: 10, rate: 40 }, 'shaded 3hr (270℃, 00:00) ~ 10hr (550℃, 07:00) like the printed curve');
+  plan.heating.from = 300;
+  assert.deepEqual([M.heatingZone(plan).from, M.heatingZone(plan).to], [4, 10], 'between two points the zone starts at the first point at or above the start temperature');
+  assert.equal(M.rateChecks(plan)['4'].limit, 80, '270 → 310 starts below 300℃');
+  plan.heating.from = 270;
+  const filled = M.fillByRate({ ...plan, series: { ...plan.series, temp: { '0': 30, '3': 270, '4': 310, '8': 470 } } }).temp;
+  assert.deepEqual([1, 2, 5, 6, 7].map(hour => filled[String(hour)]), [110, 190, 350, 390, 430], 'filling uses 80℃/h below 270℃ and 40℃/h inside the zone');
+  assert.deepEqual({ ...M.canonical(plan).heating }, { from: 270, pivot: 550, below: 40, above: 80 });
+  const without = M.clone(plan); delete without.heating.from;
+  assert.equal(M.same(plan, without), false, 'typing a start temperature is a change to save');
+  assert.deepEqual({ ...M.canonical(without).heating }, { pivot: 550, below: 40, above: 80 }, 'old plans keep the same saved shape');
+  assert.equal('from' in M.withDefaults({ ...without, heating: { ...without.heating, from: null } }).heating, false);
+  const saved = normalizePlan(M.canonical(plan));
+  assert.deepEqual(saved.heating, { from: 270, pivot: 550, below: 40, above: 80 }, 'the API keeps the start temperature');
+  assert.deepEqual(normalizePlan({ ...M.canonical(plan), heating: { from: null, pivot: 550, below: 40, above: 80 } }).heating, { pivot: 550, below: 40, above: 80 }, 'null start = from the beginning');
+  assert.equal(normalizePlan({ ...M.canonical(plan), heating: { from: 550, pivot: 550, below: 40, above: 80 } }), null, 'start must be below the end');
+  assert.equal(normalizePlan({ ...M.canonical(plan), heating: { from: -1, pivot: 550, below: 40, above: 80 } }), null);
+  assert.equal(normalizePlan({ ...M.canonical(plan), heating: { from: '270', pivot: 550, below: 40, above: 80 } }), null);
+  assert.equal(normalizePlan({ ...M.canonical(plan), heating: { start: 270, pivot: 550, below: 40, above: 80 } }), null, 'unknown keys are refused');
+  assert.match(view, /data-ssp-heating="from"[^>]*placeholder="처음"/, 'the start temperature can be left empty');
+  assert.match(view, /data-ssp-heating="below"[^>]*>℃\/h 구간<\/span>/);
+  assert.match(view, /그 외 <input type="number" data-ssp-heating="above"/);
+  assert.match(view, /M\.heatingText\(plan\.heating\)/, 'legend and printout use the same rule text');
 });
 
 test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
@@ -913,9 +954,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v35/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v34/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v21/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v36/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v35/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v22/);
   }
 });
 

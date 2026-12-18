@@ -237,24 +237,39 @@
   const splitDateTime = value => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(value || ''))
     ? { date: value.slice(0, 10), clock: value.slice(11, 16) } : { date: '', clock: '' };
 
-  const limitFor = (heating, previous) => previous >= heating.pivot ? heating.above : heating.below;
+  /* 승온율 기준(HEATING_ZONE_V2, 12-18): "[below]℃/h 구간 [from]℃ ~ [pivot]℃, 그 외 [above]℃/h".
+     구간 시작 온도 heating.from은 고를 수 있음 — 비우면 처음부터 pivot 미만까지(예전 "550℃ 미만 40, 이상 80"과 같음).
+     검사는 앞 시간 온도로: from ≤ 앞 온도 < pivot 이면 구간 승온율, 아니면 그 외 승온율. */
+  const zoneStart = heating => isFiniteNumber(heating?.from) ? heating.from : null;
+  const inHeatingZone = (heating, value) => value < heating.pivot && (zoneStart(heating) === null || value >= heating.from);
+  const limitFor = (heating, previous) => inHeatingZone(heating, previous) ? heating.below : heating.above;
   const limitAt = (plan, hour, previous) => limitFor(plan.heating, previous);
-  /* 그래프 음영 "승온: 40℃/h 구간"(점에서 점까지): 온도가 오르기 시작한 점부터 기준 온도(550℃) 미만인 마지막 점까지.
-     예: 0hr 30℃ → … → 9hr 510℃ → 10hr 550℃ 이면 0hr ~ 9hr(550℃ 이상 점부터는 80℃/h 구간).
-     아직 기준 온도에 못 미치면 마지막으로 오른 점까지. 오르는 값이 없으면 null. */
+  /* 승온율 기준 글(표 안내·그래프 범례·출력 머리): "270~550℃ 40℃/h, 그 외 80℃/h" / 시작 온도가 없으면 "550℃ 미만 40℃/h, 이상 80℃/h" */
+  function heatingText(heating) {
+    const temp = value => format(value, 0), rate = value => format(value);
+    return zoneStart(heating) === null
+      ? `${temp(heating.pivot)}℃ 미만 ${rate(heating.below)}℃/h, 이상 ${rate(heating.above)}℃/h`
+      : `${temp(heating.from)}~${temp(heating.pivot)}℃ ${rate(heating.below)}℃/h, 그 외 ${rate(heating.above)}℃/h`;
+  }
+  /* 그래프 음영 "승온: 40℃/h 구간"(점에서 점까지) = 구간 승온율로 검사하는 칸들:
+     구간 시작 온도(비우면 처음) 이상에서 오르기 시작한 점부터 구간 끝 온도(pivot)에 닿은 첫 점까지.
+     예: 구간 270~550℃, 3hr 270℃ → … → 10hr 550℃ 이면 3hr ~ 10hr(설비운영팀 12-18 출력물과 같음). 시작 온도를 비우면 0hr ~ 10hr.
+     아직 끝 온도에 못 미치면 마지막으로 오른 점까지. 오르는 값이 없으면 null. */
   function heatingZone(plan) {
-    const temp = plan.series.temp || {};
+    const heating = plan.heating, start = zoneStart(heating), temp = plan.series.temp || {};
     const recorded = hours(plan).filter(hour => isFiniteNumber(temp[String(hour)]));
     let from = null, to = null;
     for (let index = 1; index < recorded.length; index++) {
       const previous = temp[String(recorded[index - 1])], current = temp[String(recorded[index])];
-      if (previous >= plan.heating.pivot) break;
-      if (current > previous && from === null) from = recorded[index - 1];
-      if (from === null) continue;
-      if (current >= plan.heating.pivot) { to = recorded[index - 1]; break; } // 기준 온도 이상이 되는 점 바로 앞 점까지
+      if (from === null) {
+        if (previous >= heating.pivot) break; // 구간을 찾기 전에 끝 온도를 넘었으면 칠할 곳이 없음
+        if (current > previous && (start === null || previous >= start)) from = recorded[index - 1];
+        else continue;
+      }
+      if (current >= heating.pivot) { to = recorded[index]; break; } // 끝 온도에 닿은 점까지
       if (current > previous) to = recorded[index];
     }
-    return from === null || to === null || to <= from ? null : { from, to, rate: plan.heating.below };
+    return from === null || to === null || to <= from ? null : { from, to, rate: heating.below };
   }
   /* 앞에 적은 온도 대비 시간당 상승폭이 기준 승온율을 넘는 시간을 찾는다.
      중간이 비어 있으면(1:00 → 8:00) 시간 수로 나눈다. 앞 값이 없으면 검사하지 않는다. */
@@ -422,7 +437,7 @@
       .sort((a, b) => Number(a[0]) - Number(b[0])));
     return {
       title: String(plan.title || '').trim(), unit: plan.unit, documentDate: plan.documentDate || '', baseTime: plan.baseTime || '',
-      hourFrom: plan.hourFrom, hourTo: plan.hourTo, ...(Array.isArray(plan.hours) && plan.hours.length ? { hours: plan.hours.slice() } : {}), heating: { pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
+      hourFrom: plan.hourFrom, hourTo: plan.hourTo, ...(Array.isArray(plan.hours) && plan.hours.length ? { hours: plan.hours.slice() } : {}), heating: { ...(zoneStart(plan.heating) === null ? {} : { from: plan.heating.from }), pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
       overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
       ignitionHour: isFiniteNumber(plan.ignitionHour) ? plan.ignitionHour : null, tieInHour: isFiniteNumber(plan.tieInHour) ? plan.tieInHour : null,
       arrows: (plan.arrows || []).map(row => ({ from: isFiniteNumber(row.from) ? row.from : null, to: isFiniteNumber(row.to) ? row.to : null, text: String(row.text || '').trim() })),
@@ -444,6 +459,7 @@
   /* 예전에 저장한 계획에 없는 칸(메모·연락처)을 빈 값으로 채운다. */
   function withDefaults(plan) {
     const copy = clone(plan);
+    if (copy.heating && typeof copy.heating === 'object' && zoneStart(copy.heating) === null) delete copy.heating.from; // 승온 구간 시작 온도: 비어 있으면 처음부터
     if (typeof copy.overview !== 'string') copy.overview = '';
     if (!isFiniteNumber(copy.fuelSwitchHour)) copy.fuelSwitchHour = null;
     if (!isFiniteNumber(copy.ignitionHour)) copy.ignitionHour = null;
@@ -693,6 +709,6 @@
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
     columnClocks, setClockEdit, rateMarksOn, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
-    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

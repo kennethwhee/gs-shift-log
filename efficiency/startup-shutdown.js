@@ -873,10 +873,10 @@
           <div class="ssp-curve-settings">
             <label>0시 기준 시각<input type="datetime-local" data-ssp-meta="baseTime" step="60"></label>
             <label>표시 시간<span class="ssp-range"><input type="number" data-ssp-meta="hourFrom" min="-48" max="0" step="1" aria-label="시작 hour"><span>~</span><input type="number" data-ssp-meta="hourTo" min="1" max="168" step="1" aria-label="마지막 hour"><span>hr</span></span></label>
-            <fieldset class="ssp-heating"><legend>승온율 기준 (Cyclone Outlet Temp)</legend>
-              <span><input type="number" data-ssp-heating="pivot" min="0" max="1500" step="1" aria-label="기준 온도">℃ 미만</span>
-              <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="기준 온도 미만 승온율">℃/h</span>
-              <span>이상 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="기준 온도 이상 승온율">℃/h</span>
+            <fieldset class="ssp-heating" title="구간 승온율은 앞 시간 온도가 시작 온도 이상 · 끝 온도 미만일 때 적용합니다. 시작 온도를 비우면 처음부터 끝 온도까지입니다."><legend>승온율 기준 (Cyclone Outlet Temp)</legend>
+              <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="구간 승온율">℃/h 구간</span>
+              <span class="ssp-heating-range"><input type="number" data-ssp-heating="from" min="0" max="1500" step="1" placeholder="처음" aria-label="구간 시작 온도(비우면 처음부터)">℃ ~ <input type="number" data-ssp-heating="pivot" min="0" max="1500" step="1" aria-label="구간 끝 온도">℃</span>
+              <span class="ssp-heating-else">그 외 <input type="number" data-ssp-heating="above" min="1" max="500" step="1" aria-label="구간 밖 승온율">℃/h</span>
             </fieldset>
             <div class="ssp-milestones" title="적은 hour의 '주요 작업 메모'에 자동으로 들어갑니다(따로 적지 않아도 됨)">
               <label>보일러 점화<span class="ssp-range"><input type="number" data-ssp-meta="ignitionHour" min="-48" max="168" step="1" placeholder="예: 0" aria-label="보일러 점화 hour"><span>hr</span></span></label>
@@ -1176,7 +1176,7 @@
         const value = plan[key] ?? '';
         if (input.value !== String(value)) input.value = String(value);
       });
-      panel.querySelectorAll('[data-ssp-heating]').forEach(input => { input.value = String(plan.heating[input.dataset.sspHeating]); });
+      panel.querySelectorAll('[data-ssp-heating]').forEach(input => { const value = plan.heating[input.dataset.sspHeating]; input.value = finite(value) ? String(value) : ''; });
       $('rate-marks').checked = marksOn();
       $('sand-unit').textContent = `(#${unitNo(plan.unit)}호기)`;
     }
@@ -1216,13 +1216,18 @@
       } else if (input.matches('[data-ssp-meta="documentDate"]')) {
         state.plan.documentDate = input.value || ''; renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-heating]')) {
-        const value = Number(input.value), key = input.dataset.sspHeating;
-        const [min, max] = key === 'pivot' ? [0, 1500] : [1, 500];
-        if (input.value === '' || !Number.isFinite(value) || value < min || value > max) {
-          setMessage(key === 'pivot' ? '기준 온도는 0~1500℃입니다.' : '승온율은 1~500℃/h입니다.', 'error');
-          input.value = String(state.plan.heating[key]); return;
+        // 승온율 기준(HEATING_ZONE_V2): [구간 승온율]℃/h 구간 [시작]℃ ~ [끝]℃, 그 외 [승온율]℃/h — 시작 온도만 비울 수 있음(처음부터)
+        const heating = state.plan.heating, key = input.dataset.sspHeating, text = input.value.trim(), value = Number(text);
+        if (key === 'from' && text === '') { delete heating.from; setMessage(''); renderRates(); renderChart(); renderStatus(); return; }
+        const temperature = key === 'from' || key === 'pivot', [min, max] = temperature ? [0, 1500] : [1, 500];
+        const bad = text === '' || !Number.isFinite(value) || value < min || value > max;
+        const reversed = !bad && ((key === 'from' && value >= heating.pivot) || (key === 'pivot' && finite(heating.from) && value <= heating.from));
+        if (bad || reversed) {
+          setMessage(reversed ? `승온 구간은 낮은 온도 ~ 높은 온도로 적어 주세요(예: 270 ~ 550℃).`
+            : temperature ? '승온 구간 온도는 0~1500℃입니다.' : '승온율은 1~500℃/h입니다.', 'error');
+          input.value = finite(heating[key]) ? String(heating[key]) : ''; return;
         }
-        state.plan.heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
+        heating[key] = value; setMessage(''); renderRates(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-rate-marks]')) {
         if (isPhone()) { setPhoneRateMarks(input.checked); renderRates(); renderChart(); return; } // 휴대폰: 이 휴대폰 화면에만
         if (input.checked) delete state.plan.rateMarks; else state.plan.rateMarks = false; // PC: 기본은 켬, 끈 계획만 false로 저장
@@ -1364,8 +1369,7 @@
         input.classList.toggle('is-over', isOver && marks);
         input.title = check ? `앞 값 대비 시간당 ${check.rise > 0 ? '+' : ''}${M.format(check.rise)}℃${check.gap > 1 ? ` (${check.gap}시간 평균)` : ''} (기준 ${M.format(check.limit)}℃/h)` : '';
       });
-      const h = state.plan.heating;
-      const rule = `${escape(M.format(h.pivot, 0))}℃ 미만 ${escape(M.format(h.below))}℃/h, 이상 ${escape(M.format(h.above))}℃/h`;
+      const rule = escape(M.heatingText(state.plan.heating));
       $('rate-note').innerHTML = !marks
         ? `승온율 초과 빨간 표시를 껐습니다${over ? `(초과 ${over}곳)` : ''} · 기준: ${rule}. 다시 보려면 '승온율 초과 표시'를 켜세요.`
         : over
@@ -1449,7 +1453,7 @@
         lastX = x(index);
         return `<text x="${x(index).toFixed(1)}" y="${Y1 + 17}" class="ssp-axis-x">${hour}</text>${c.time ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 31}" class="ssp-axis-time">${escape(c.time)}</text>` : ''}${dayLabel ? `<text x="${x(index).toFixed(1)}" y="${Y1 + 44}" class="ssp-axis-time ssp-axis-date">${escape(dayLabel)}</text>` : ''}`;
       }).join('');
-      // 승온 구간: 온도가 오르기 시작한 점부터 기준 온도(550℃) 미만 마지막 점까지 — 점에서 점까지만 음영 + "승온: 40℃/h 구간"
+      // 승온 구간(HEATING_ZONE_V2): 구간 시작 온도(비우면 처음) 이상에서 오르기 시작한 점부터 끝 온도(550℃)에 닿은 점까지 — 점에서 점까지만 음영 + "승온: 40℃/h 구간"
       const heat = M.heatingZone(plan);
       const zones = heat ? (() => {
         const left = xHour(heat.from), right = xHour(heat.to);
@@ -1558,7 +1562,7 @@
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
-        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h</span></div>
+        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span></div>
         ${svg}`;
     }
     function renderChart() {
@@ -1583,7 +1587,7 @@
       const markTable = marks.length ? `<table class="ssp-report-marks"><tr>${marks.map(([, name, kind]) => `<th class="is-${kind}"><i></i>${name}</th>`).join('')}</tr>
           <tr>${marks.map(([key]) => `<td><b>${escape(String(plan[key]))}hr</b> ${escape(markTime(plan, plan[key]))}</td>`).join('')}</tr></table>` : '';
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:9px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
-      const rule = `승온 기준 ${escape(M.format(plan.heating.pivot, 0))}℃ 미만 ${escape(M.format(plan.heating.below))}℃/h, 이상 ${escape(M.format(plan.heating.above))}℃/h`;
+      const rule = `승온 기준 ${escape(M.heatingText(plan.heating))}`;
       const bottom = reportBottom(plan);
       // A4 가로 한 장(내용 약 730px): 제목·범례(약 92)·작성 정보(약 30)·아래칸(개요 등)을 빼고 그래프(노란 상자 포함)를 맞춘다
       const svg = chartMarkup(1060, bottom ? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight(plan));

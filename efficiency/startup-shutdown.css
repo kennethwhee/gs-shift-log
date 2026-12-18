@@ -85,7 +85,10 @@
 .ssp-heating { display: flex; align-items: center; gap: 10px; margin: 0; padding: 2px 10px 6px; border: 1px solid #f1d2bb; border-radius: 6px; background: #fffaf6; color: #7c3b12; font-size: 13px; }
 .ssp-heating legend { padding: 0 4px; font-weight: 650; }
 .ssp-heating span { display: inline-flex; align-items: center; gap: 4px; }
-.ssp-heating input { width: 68px; min-height: 32px; }
+.ssp-heating input { width: 62px; min-height: 32px; }
+/* HEATING_ZONE_V2(12-18): [40]℃/h 구간 [270]℃ ~ [550]℃ │ 그 외 [80]℃/h — 시작 온도 칸을 비우면 '처음' */
+.ssp-heating .ssp-heating-else { padding-left: 10px; border-left: 1px solid #f1d2bb; }
+.ssp-heating input::placeholder { color: #c99a74; }
 
 /* 그래프 */
 .ssp-chart { margin: 0 0 10px; padding: 10px 12px 4px; border: 1px solid var(--ssp-line); border-radius: 8px; background: #fff; }
