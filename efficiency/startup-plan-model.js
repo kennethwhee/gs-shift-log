@@ -558,6 +558,94 @@
   }
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
 
+  /* ---------------- 일정 밀기 (SHIFT_HOURS_V1, 기동·정지 공통) ----------------
+     from hr부터(그 칸 포함) 값·작업 메모·고친 일·시간·주요 시점·노란 상자·화살표 끝과 칸을 by시간 뒤로(음수면 앞으로) 옮긴다.
+     - 뒤로 밀면 빈 자리(from ~ from+by-1)는 원래 칸 간격대로 빈 칸을 둔다(원래 from 칸이 있었을 때). 0시 칸은 늘 남긴다.
+     - 고친 일·시간은 보이던 날짜·시각도 같은 시간만큼 옮긴다(자동 시각과의 차이를 그대로).
+     - 앞당겨 덮이는 칸(from+by ~ from-1)에 적은 값·메모가 있으면 overwrite일 때만 지우고 옮긴다(아니면 conflict).
+     - 유동사 입고 계획·Bed Ash 기록(날짜·시간으로 적는 표)은 그대로 둔다.
+     plan을 바로 고친다. 결과 { ok, moved } 또는 { ok: false, message, conflict?, hours? } */
+  function shiftHours(plan, from, by, { overwrite = false } = {}) {
+    if (!Number.isInteger(from) || from < LIMITS.hourMin || from > LIMITS.hourMax) return { ok: false, message: `밀기 시작 hour는 ${LIMITS.hourMin}~${LIMITS.hourMax} 사이 정수로 적어 주세요.` };
+    if (!Number.isInteger(by) || by === 0 || Math.abs(by) > LIMITS.hourMax - LIMITS.hourMin) return { ok: false, message: '밀 시간은 0이 아닌 정수 hour로 적어 주세요. 앞당기려면 -2처럼 적습니다.' };
+    const list = hours(plan);
+    const moves = hour => hour >= from;
+    const covered = hour => by < 0 && hour >= from + by && hour < from; // 앞당기면 덮이는 자리
+    const filled = value => value !== null && value !== undefined && String(value).trim() !== '';
+    const maps = [...Object.values(plan.series || {}), plan.events || {}, plan.clockEdits || {}];
+    const hit = new Set();
+    for (const map of maps) for (const [key, value] of Object.entries(map || {})) if (covered(Number(key)) && filled(typeof value === 'object' ? (value?.date || value?.time) : value)) hit.add(Number(key));
+    if (hit.size && !overwrite) {
+      const hits = [...hit].sort((a, b) => a - b);
+      return { ok: false, conflict: true, hours: hits, message: `앞당기면 ${hits[0]}${hits.length > 1 ? `~${hits[hits.length - 1]}` : ''}hr 칸에 적은 값·메모가 지워집니다.` };
+    }
+    let next = list.filter(hour => !moves(hour) && !covered(hour)).concat(list.filter(moves).map(hour => hour + by));
+    if (by > 0 && list.includes(from)) { // 빈 자리는 원래 칸 간격대로(2시간 간격 표면 2시간마다)
+      const index = list.indexOf(from), step = Math.max(1, index + 1 < list.length ? list[index + 1] - from : index > 0 ? from - list[index - 1] : 1);
+      for (let hour = from; hour < from + by; hour += step) next.push(hour);
+    }
+    next = [...new Set([...next, 0])].sort((a, b) => a - b);
+    if (next[0] < LIMITS.hourMin || next[next.length - 1] > LIMITS.hourMax) return { ok: false, message: `옮기면 칸이 ${LIMITS.hourMin}~${LIMITS.hourMax}hr 밖으로 나갑니다. 밀 시간을 줄이거나 끝 칸을 지운 뒤 다시 해 주세요.` };
+    if (next.length > LIMITS.maxHours) return { ok: false, message: `옮기면 칸이 ${next.length}개가 되어 최대 ${LIMITS.maxHours}개를 넘습니다. 빈 칸을 지운 뒤 다시 해 주세요.` };
+    if (!next.some(hour => hour >= 1)) return { ok: false, message: '1hr 이후 칸이 하나는 있어야 합니다.' };
+    const marks = [...MILESTONES.map(item => plan[item.key]), ...(plan.noteBoxes || []).map(box => box?.hour), ...(plan.arrows || []).flatMap(row => [row?.from, row?.to])]
+      .filter(isFiniteNumber).filter(moves).map(hour => hour + by);
+    if (marks.some(hour => hour < LIMITS.hourMin || hour > LIMITS.hourMax)) return { ok: false, message: `옮기면 주요 시점·노란 상자·화살표가 ${LIMITS.hourMin}~${LIMITS.hourMax}hr 밖으로 나갑니다.` };
+    const before = JSON.stringify(plan);
+    let moved = 0;
+    const moveMap = (map, change = (hour, value) => value) => {
+      const output = {};
+      for (const [key, value] of Object.entries(map || {})) {
+        const hour = Number(key);
+        if (!Number.isFinite(hour) || covered(hour)) continue;
+        if (moves(hour)) { moved++; output[String(hour + by)] = change(hour, value); } else output[key] = value;
+      }
+      return output;
+    };
+    for (const key of Object.keys(plan.series || {})) plan.series[key] = moveMap(plan.series[key]);
+    if (plan.events) plan.events = moveMap(plan.events);
+    if (plan.clockEdits) {
+      const edits = moveMap(plan.clockEdits, (hour, edit) => {
+        const auto = clock(plan.baseTime, hour), next = clock(plan.baseTime, hour + by);
+        const date = edit?.date || auto.value.slice(0, 10), time = edit?.time || auto.time;
+        let shifted = { date: edit?.date || '', time: edit?.time || '' };
+        if (date && time) { const value = addHours(`${date}T${time}`, by); shifted = { date: value.slice(0, 10), time: value.slice(11, 16) }; }
+        else if (time) { const minutes = ((Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5)) + by * 60) % 1440 + 1440) % 1440; shifted.time = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`; }
+        const output = {};
+        if (shifted.date && shifted.date !== next.value.slice(0, 10)) output.date = shifted.date;
+        if (shifted.time && shifted.time !== next.time) output.time = shifted.time;
+        return output;
+      });
+      for (const key of Object.keys(edits)) if (!edits[key].date && !edits[key].time) delete edits[key];
+      if (Object.keys(edits).length) plan.clockEdits = edits; else delete plan.clockEdits;
+    }
+    const shiftHour = hour => { if (isFiniteNumber(hour) && moves(hour)) { moved++; return hour + by; } return hour; };
+    for (const item of MILESTONES) if (item.key in plan) plan[item.key] = shiftHour(plan[item.key]);
+    (plan.noteBoxes || []).forEach(box => { if (box) box.hour = shiftHour(box.hour); });
+    (plan.arrows || []).forEach(row => { if (row) { row.from = shiftHour(row.from); row.to = shiftHour(row.to); } });
+    setHours(plan, next);
+    if (JSON.stringify(plan) === before) return { ok: false, message: `${from}hr부터 옮길 칸이 없습니다.` };
+    return { ok: true, moved };
+  }
+
+  /* 직선으로 채우기(GRID_RANGE_V1): [[hour, 값|null], …] 왼쪽→오른쪽에서 적은 값 사이 빈칸을 hour 비례로 채운다.
+     소수 자리는 양 끝 값만큼(한 칸 차이가 1보다 작으면 소수 한 자리). 채운 뒤 값 배열을 돌려준다(적은 값은 그대로). */
+  const decimals = value => (String(value).split('.')[1] || '').length;
+  function fillLinear(points) {
+    const output = points.map(([, value]) => isFiniteNumber(value) ? value : null);
+    const known = points.map(([hour, value], index) => [index, hour, value]).filter(([, , value]) => isFiniteNumber(value));
+    for (let k = 0; k + 1 < known.length; k++) {
+      const [i0, h0, v0] = known[k], [i1, h1, v1] = known[k + 1];
+      if (i1 - i0 < 2 || h1 === h0) continue;
+      const digits = Math.min(2, Math.max(decimals(v0), decimals(v1), Math.abs(v1 - v0) / (h1 - h0) < 1 ? 1 : 0));
+      for (let i = i0 + 1; i < i1; i++) {
+        const value = v0 + (v1 - v0) * (points[i][0] - h0) / (h1 - h0);
+        output[i] = Math.round(value * 10 ** digits) / 10 ** digits;
+      }
+    }
+    return output;
+  }
+
   /* ---------------- 되돌리기·다시 하기 (EDIT_TOOLS_V1, 기동·정지 공통) ----------------
      계획 전체를 JSON 글자로 찍어 둔다(최근 limit단계). 같은 칸에 이어서 적는 동안(2초 안)은 한 단계로 묶고,
      'drag:'로 시작하는 묶음(그래프 점 끌기)은 놓을 때까지 한 단계. 묶음 이름이 없으면(버튼 등) 언제나 새 단계.
@@ -600,7 +688,7 @@
   }
 
   root.GSStartupPlanModel = Object.freeze({
-    createHistory,
+    createHistory, shiftHours, fillLinear,
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,

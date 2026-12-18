@@ -5,15 +5,21 @@
    POST   /api/startup-plans                     {kind, plan, requestId} 새 계획
    PUT    /api/startup-plans?id=N                {plan, expectedRevision, requestId} 수정
    DELETE /api/startup-plans?id=N&revision=R     삭제 표시(작성자 또는 최고관리자)
+   GET    /api/startup-plans?id=N&history=1      저장 이력(최근 30번, 새것부터) — PLAN_HISTORY_V1
+   GET    /api/startup-plans?id=N&revision=R     그 저장본의 계획(이력에서 불러오기)
 
    규칙
    - 로그인한 직원만 사용. 저장·삭제는 같은 사이트의 PC 화면 요청만 받는다.
    - revision이 다르면 409와 서버 최신값을 돌려주고 덮어쓰지 않는다.
    - 빈 칸은 저장하지 않는다(0과 구분). 숫자가 아닌 값은 거절한다.
-   - 테이블은 DB 연결마다 처음 한 번만 만든다. */
+   - 테이블은 DB 연결마다 처음 한 번만 만든다.
+   - 저장할 때마다 그 내용을 이력 테이블에 남긴다(계획마다 최근 30번). 이력 기록이 실패해도 저장은 그대로 성공한다.
+     이 기능 전에 저장한 계획은 처음 고칠 때 고치기 전 내용도 함께 남긴다. */
 import { authenticateEmployeeRequest } from '../_shared/employee-auth.js';
 
 const TABLE = 'startup_shutdown_plans';
+const HISTORY_TABLE = 'startup_shutdown_plan_revisions';
+const HISTORY_KEEP = 30;
 const KINDS = ['startup', 'shutdown'];
 const UNITS = ['unit1', 'unit2'];
 const SERIES = ['output', 'temp', 'load1', 'load2'];
@@ -378,8 +384,33 @@ async function ensureTable(db) {
     deleted_by_id TEXT
   )`).run();
   await db.prepare(`CREATE INDEX IF NOT EXISTS idx_${TABLE}_kind_updated ON ${TABLE}(kind, deleted_at, updated_at DESC)`).run();
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ${HISTORY_TABLE} (
+    plan_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    plan_json TEXT NOT NULL,
+    saved_by_id TEXT NOT NULL,
+    saved_by_name TEXT NOT NULL,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (plan_id, revision)
+  )`).run();
   readyDatabases.add(db);
 }
+
+/* 지금 저장된 내용을 이력에 남긴다(같은 revision은 한 번만). 계획마다 최근 HISTORY_KEEP번만 둔다.
+   이력은 덤이므로 실패해도 저장 응답은 바꾸지 않는다. */
+async function recordRevision(db, id) {
+  try {
+    await db.prepare(`INSERT OR IGNORE INTO ${HISTORY_TABLE}(plan_id, revision, kind, title, plan_json, saved_by_id, saved_by_name, saved_at)
+      SELECT id, revision, kind, title, plan_json, updated_by_id, updated_by_name, updated_at FROM ${TABLE} WHERE id = ? AND deleted_at IS NULL`).bind(id).run();
+    await db.prepare(`DELETE FROM ${HISTORY_TABLE} WHERE plan_id = ? AND revision NOT IN
+      (SELECT revision FROM ${HISTORY_TABLE} WHERE plan_id = ? ORDER BY revision DESC LIMIT ${HISTORY_KEEP})`).bind(id, id).run();
+  } catch (error) {
+    console.error('startup plan history failed:', error instanceof Error ? error.message : 'unknown error');
+  }
+}
+const historyItem = row => ({ revision: Number(row.revision), title: row.title, savedByName: row.saved_by_name, savedAt: row.saved_at });
 
 function summary(row) {
   return {
@@ -430,6 +461,27 @@ async function handleGet(context) {
     if (!id) return fail('계획 번호를 확인해 주세요.', 400);
     const row = await findLive(db, id);
     if (!row) return fail('계획을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+    if (params.has('history')) {
+      // 새것부터. 이 기능 전에 저장하고 아직 고치지 않은 계획은 지금 저장본만 보인다.
+      const result = await db.prepare(`SELECT revision, title, saved_by_name, saved_at FROM ${HISTORY_TABLE} WHERE plan_id = ? ORDER BY revision DESC LIMIT ${HISTORY_KEEP}`).bind(id).all();
+      const items = (result?.results || []).map(historyItem);
+      if (!items.some(item => item.revision === Number(row.revision))) {
+        items.unshift({ revision: Number(row.revision), title: row.title, savedByName: row.updated_by_name, savedAt: row.updated_at });
+      }
+      return json({ ok: true, id, revision: Number(row.revision), items });
+    }
+    if (params.has('revision')) {
+      const revision = Number(params.get('revision'));
+      if (!integerIn(revision, 1, 1e9)) return fail('저장본 번호를 확인해 주세요.', 400);
+      const saved = revision === Number(row.revision)
+        ? { revision: row.revision, kind: row.kind, title: row.title, plan_json: row.plan_json, saved_by_name: row.updated_by_name, saved_at: row.updated_at }
+        : await db.prepare(`SELECT * FROM ${HISTORY_TABLE} WHERE plan_id = ? AND revision = ? LIMIT 1`).bind(id, revision).first();
+      if (!saved) return fail('그 저장본을 찾을 수 없습니다. 오래된 이력은 최근 30번만 남습니다.', 404);
+      let plan = null;
+      try { plan = normalizeFor(row.kind, JSON.parse(saved.plan_json)); } catch { plan = null; }
+      if (!plan) return fail('저장본 형식을 읽지 못했습니다.', 500);
+      return json({ ok: true, item: { id, kind: row.kind, ...historyItem(saved), plan } });
+    }
     const item = detail(row);
     if (!item) return fail('저장된 계획 형식을 읽지 못했습니다.', 500);
     return json({ ok: true, item });
@@ -470,6 +522,7 @@ async function handlePost(context, user) {
       user.employeeNo, name, at, user.employeeNo, name, at).run();
   const saved = await db.prepare(`SELECT * FROM ${TABLE} WHERE create_request_id = ? LIMIT 1`).bind(body.requestId).first();
   if (!saved) return fail('저장 완료를 확인하지 못했습니다.', 500);
+  await recordRevision(db, Number(saved.id));
   return json({ ok: true, item: detail(saved), replayed: false }, 201);
 }
 
@@ -503,6 +556,7 @@ async function handlePut(context, user) {
   }
   const name = await userName(db, user.employeeNo);
   const at = new Date().toISOString();
+  await recordRevision(db, id); // 고치기 전 내용(이 기능 전에 저장한 계획도 되돌릴 수 있게)
   const result = await db.prepare(`UPDATE ${TABLE} SET title = ?, unit = ?, document_date = ?, plan_json = ?, revision = revision + 1,
       last_request_id = ?, updated_by_id = ?, updated_by_name = ?, updated_at = ?
     WHERE id = ? AND revision = ? AND deleted_at IS NULL`)
@@ -514,6 +568,7 @@ async function handlePut(context, user) {
   }
   const saved = await findLive(db, id);
   if (!saved || Number(saved.revision) !== body.expectedRevision + 1) return fail('저장 완료를 확인하지 못했습니다.', 500);
+  await recordRevision(db, id);
   return json({ ok: true, item: detail(saved), replayed: false });
 }
 

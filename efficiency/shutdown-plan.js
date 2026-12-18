@@ -115,6 +115,9 @@
       write: json => { state.plan = JSON.parse(json); state.invalid.clear(); state.pending.clear(); renderMeta(); renderGrid(); renderArrows(); renderChart(); renderBedAsh(); renderSurge(); renderStatus(); },
       onChange: () => syncEditButtons()
     }) : noHistory;
+    // 표 여러 칸 고르기(GRID_RANGE_V1, 기동 탭과 같은 방식)
+    const range = edit ? edit.createGridRange({ scope: pane.querySelector('[data-ssd-subpane="curve"]'), table: () => $('grid'), bar: $('range'),
+      write: pairs => writeCells(pairs), message: (text, kind = 'dirty') => setMessage(text, kind), enabled: () => !edit.isPhone() }) : { paint() {}, reset() {} };
     const visible = () => shared.modal.classList.contains('is-open') && !pane.hidden;
 
     /* ---------------- 상태·목록 ---------------- */
@@ -147,6 +150,7 @@
       $('undo').disabled = busy || !history.canUndo();
       $('redo').disabled = busy || !history.canRedo();
       $('copy').disabled = busy || !state.current;
+      $('history').disabled = busy || !state.current;
     }
     function renderList() {
       const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
@@ -182,7 +186,7 @@
       state.plan = M.shutdownWithDefaults(plan);
       state.saved = M.shutdownWithDefaults(plan);
       state.invalid.clear(); state.pending.clear();
-      if (keepHistory) history.rebase(); else history.reset(); // 저장 직후는 이어서, 다른 계획은 처음부터
+      if (keepHistory) history.rebase(); else { history.reset(); range.reset(); } // 저장 직후는 이어서, 다른 계획은 처음부터
       renderAll();
     }
     const freshPlan = () => M.newShutdownPlan(state.plan.unit, todayKst());
@@ -260,6 +264,51 @@
       setMessage('복사본을 만들었습니다 · 제목·0시 기준 시각을 고쳐 저장하면 새 계획으로 저장됩니다(원래 계획은 그대로).', 'dirty');
       const title = $('meta="title"');
       title.focus(); title.select();
+    }
+    function shiftSchedule() {
+      const fromInput = $('shift-from'), byInput = $('shift-by');
+      const from = fromInput.value.trim() === '' ? Number.NaN : Number(fromInput.value);
+      const by = byInput.value.trim() === '' ? Number.NaN : Number(byInput.value);
+      let result = M.shiftHours(state.plan, from, by);
+      if (!result.ok && result.conflict) {
+        if (!root.confirm(`${result.message} 계속할까요?`)) return;
+        result = M.shiftHours(state.plan, from, by, { overwrite: true });
+      }
+      if (!result.ok) { setMessage(result.message, 'error'); (Number.isInteger(from) ? byInput : fromInput).focus(); return; }
+      editGroup = 'shift:' + (++editSeq);
+      clearInvalid(key => key.startsWith('curve:') || key.startsWith('arrow:'));
+      renderMeta(); renderGrid(); renderArrows(); renderChart(); renderStatus();
+      setMessage(`${from}hr부터 ${by > 0 ? '+' : ''}${by}hr ${by > 0 ? '밀었습니다' : '앞당겼습니다'}(값·작업 메모·화살표 함께, Bed Ash 기록은 그대로) · 저장해야 반영 · Ctrl+Z로 되돌리기`, 'dirty');
+    }
+    const closeHistory = edit ? edit.bindPopover($('history-pop'), $('history')) : () => {};
+    async function openHistory() {
+      const pop = $('history-pop');
+      if (!pop.hidden) { closeHistory(); return; }
+      if (!state.current) return;
+      const current = state.current;
+      pop.hidden = false; $('history').setAttribute('aria-expanded', 'true');
+      pop.innerHTML = '<p class="ssp-history-note">이력을 불러오는 중…</p>';
+      try {
+        const payload = await shared.request(`${API}?id=${current.id}&history=1`, { method: 'GET' });
+        if (!Array.isArray(payload.items)) throw new Error('이력 응답을 확인하지 못했습니다.');
+        if (state.current?.id === current.id) pop.innerHTML = edit.historyList(payload.items, state.current.revision);
+      } catch (error) {
+        pop.innerHTML = `<p class="ssp-history-note is-error">${escape(error.message || '이력을 불러오지 못했습니다.')}</p>`;
+      }
+    }
+    async function loadRevision(revision) {
+      if (!state.current) return;
+      const id = state.current.id;
+      try {
+        const payload = await shared.request(`${API}?id=${id}&revision=${revision}`, { method: 'GET' });
+        if (!payload.item?.plan || state.current?.id !== id) throw new Error('저장본을 확인하지 못했습니다. 다시 열어 주세요.');
+        closeHistory();
+        editGroup = 'restore:' + (++editSeq);
+        state.plan = M.shutdownWithDefaults(payload.item.plan);
+        state.invalid.clear(); state.pending.clear();
+        renderMeta(); renderGrid(); renderArrows(); renderChart(); renderBedAsh(); renderSurge(); renderStatus();
+        setMessage(`v${revision}(${timeLabel(payload.item.savedAt)} ${payload.item.savedByName || ''} 저장)을 불러왔습니다 · 저장하면 이 내용으로 되돌아갑니다 · Ctrl+Z로 취소`, 'dirty');
+      } catch (error) { setMessage(error.message || '저장본을 불러오지 못했습니다.', 'error'); }
     }
     async function remove() {
       if (!state.current || state.saving) return;
@@ -343,8 +392,14 @@
         </thead><tbody>${rows.join('')}${events}</tbody>`;
       $('col-count').textContent = colCount(list);
       clearInvalid(key => key.startsWith('curve:'));
+      range.paint(); // 여러 칸 고른 표시를 새 표에 다시
     }
     function updateCurveCell(input) {
+      applyCurveCell(input);
+      state.message = ''; renderChart(); renderStatus();
+    }
+    /* 칸 하나를 계획에 넣기(그림은 다시 그리지 않음) */
+    function applyCurveCell(input) {
       const key = input.dataset.ssdCell, hour = String(input.dataset.hour);
       if (key === 'event') {
         if (input.value.trim()) state.plan.events[hour] = input.value.slice(0, 60); else delete state.plan.events[hour];
@@ -355,13 +410,19 @@
         if (value === null) delete state.plan.series[key][hour];
         else if (!Number.isNaN(value)) state.plan.series[key][hour] = value;
       }
+    }
+    /* 여러 칸 한꺼번에(고른 칸 지우기·채우기·붙여넣기): 되돌리기 한 단계, 그림은 한 번만 */
+    function writeCells(pairs) {
+      editGroup = 'range:' + (++editSeq);
+      for (const [input, text] of pairs) { input.value = text; applyCurveCell(input); }
       state.message = ''; renderChart(); renderStatus();
     }
 
     /* ---------------- 정지 커브 그래프 ---------------- */
     /* forPrint: 출력(인쇄·PDF·미리보기)용 — 제목·범례는 보고서 틀이 그리고, 같은 값이 이어지면 숫자를 한 번만 쓴다. */
+    let dragAxes = null; // 그래프 점을 끄는 동안 축 눈금 고정(POINT_DRAG_V1)
     function chartMarkup(width, bottom, forPrint = false) {
-      const plan = state.plan, list = M.hours(plan), axes = M.shutdownAxes(plan), showLabels = $('labels').checked;
+      const plan = state.plan, list = M.hours(plan), axes = (!forPrint && dragAxes) || M.shutdownAxes(plan), showLabels = $('labels').checked;
       const W = width, X0 = 64, X1 = W - 88, Y0 = 26, Y1 = bottom;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
@@ -404,7 +465,7 @@
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
         // 화면: 점을 누르면 그 표 칸으로(넓은 투명 원으로 누르기 쉽게). 출력은 예전 그대로.
         const open = (px, py, hour) => forPrint || !edit ? '<g>' : `<g class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`;
-        const dots = points.map(([px, py, value, hour], pointIndex) => `${open(px, py, hour)}${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
+        const dots = points.map(([px, py, value, hour], pointIndex) => `${open(px, py, hour)}${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint || !edit ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>
           ${showLabels && value !== 0 && (!forPrint || pointIndex === 0 || value !== points[pointIndex - 1][2]) ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
         return `<g class="ssd-series-${item.key}">${path}${dots}</g>`;
       }).join('');
@@ -675,6 +736,8 @@
       else if (button.hasAttribute('data-ssd-undo')) stepHistory(true);
       else if (button.hasAttribute('data-ssd-redo')) stepHistory(false);
       else if (button.hasAttribute('data-ssd-copy')) copyPlan();
+      else if (button.hasAttribute('data-ssd-history')) void openHistory();
+      else if (button.hasAttribute('data-ssd-shift')) shiftSchedule();
       else if (button.hasAttribute('data-ssd-print')) printDoc(curvePrintHtml());
       else if (button.hasAttribute('data-ssd-preview')) openPreview('curve');
       else if (button.hasAttribute('data-ssd-pdf')) void savePdf(curvePrintHtml(), { filename: curvePdfName(), button, onError: pdfError });
@@ -815,6 +878,51 @@
           : kind === 'event' ? pane.querySelector(`[data-ssd-cell="event"][data-hour="${a}"]`)
           : kind === 'arrow' ? pane.querySelector(`[data-ssd-arrow-field="text"][data-index="${a}"]`) : null;
         if (kind && !edit.revealField(el)) setMessage('그 값을 적는 칸이 표에 없습니다. 표시 시간과 칸을 확인해 주세요.');
+      });
+      // 그래프 점을 위아래로 끌어 값 고치기(PC 마우스): 온도는 5℃, 나머지는 1 단위
+      let chartFrame = 0;
+      const redrawSoon = () => { if (!chartFrame) chartFrame = root.requestAnimationFrame(() => { chartFrame = 0; renderChart(); }); };
+      edit.bindPointDrag($('chart'), {
+        enabled: () => !edit.isPhone() && !state.saving && !state.planRequest,
+        begin(key, hour) {
+          const item = M.SHUTDOWN_SERIES.find(entry => entry.key === key);
+          if (!item || !$(`cell="${key}"][data-hour="${hour}"`)) return null;
+          const axes = M.shutdownAxes(state.plan);
+          return { axes, axis: axes[item.axis], Y0: 26, Y1: plotBottom(), step: key === 'temp' ? 5 : 1, item, from: state.plan.series[key][String(hour)], group: 'drag:' + (++editSeq) };
+        },
+        move(drag, value) {
+          dragAxes = drag.axes;
+          const hour = String(drag.hour);
+          if (state.plan.series[drag.key][hour] === value) return;
+          state.plan.series[drag.key][hour] = value;
+          const input = $(`cell="${drag.key}"][data-hour="${hour}"`);
+          if (input) { input.value = String(value); markInvalid(`curve:${drag.key}:${hour}`, input, false); }
+          editGroup = drag.group;
+          state.message = `${seriesLabel(drag.item, state.plan)} ${hour}hr: ${M.format(drag.from)} → ${M.format(value)}${drag.item.unit} (놓으면 적용)`; state.messageKind = 'dirty';
+          redrawSoon(); renderStatus();
+        },
+        end(drag) {
+          dragAxes = null; history.cut();
+          if (chartFrame) { root.cancelAnimationFrame(chartFrame); chartFrame = 0; }
+          renderChart();
+          const value = state.plan.series[drag.key][String(drag.hour)];
+          setMessage(value === drag.from ? '값이 그대로입니다.' : `${seriesLabel(drag.item, state.plan)} ${drag.hour}hr을 ${M.format(drag.from)} → ${M.format(value)}${drag.item.unit}로 바꿨습니다 · 저장해야 반영 · Ctrl+Z로 되돌리기`, value === drag.from ? '' : 'dirty');
+        }
+      });
+      // 일정 밀기: 적은 hour부터 값·작업 메모·화살표와 칸을 함께 옮긴다(Bed Ash 기록은 그대로)
+      let lastCellHour = null;
+      pane.addEventListener('focusin', event => {
+        const input = event.target;
+        if (input.matches?.('[data-ssd-cell]')) lastCellHour = Number(input.dataset.hour);
+        if (input.matches?.('[data-ssd-shift-from]') && input.value === '' && Number.isInteger(lastCellHour)) { input.value = String(lastCellHour); input.select(); }
+      });
+      pane.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.matches?.('[data-ssd-shift-from], [data-ssd-shift-by]')) { event.preventDefault(); shiftSchedule(); }
+      });
+      // 저장 이력: 고르면 그 저장본을 '저장 전'으로 불러온다
+      $('history-pop').addEventListener('click', event => {
+        const button = event.target.closest?.('[data-history-load]');
+        if (button) void loadRevision(Number(button.dataset.historyLoad));
       });
     }
 

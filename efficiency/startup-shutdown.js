@@ -42,7 +42,15 @@
             <label class="ssp-col-add">칸 추가<input type="number" data-${prefix}-col-hour min="-48" max="168" step="1" placeholder="hr" aria-label="더할 칸 hour"><span>hr</span></label>
             <button type="button" data-${prefix}-col-add>추가</button>
             <button type="button" data-${prefix}-col-empty title="값과 작업 메모가 없는 칸을 모두 지웁니다(0시 칸은 남김)">빈 칸 지우기</button>
-            <span class="ssp-hint">hour 머리글의 × 로 칸 지우기 · 일·시간 칸은 눌러서 고칠 수 있습니다(고친 값은 파란 글씨, 지우면 자동).</span>
+            <span class="ssp-col-sep" aria-hidden="true"></span>
+            <label class="ssp-col-add ssp-shift" title="적은 hour부터 값·작업 메모·주요 시점·노란 상자·화살표를 함께 옮깁니다(칸도 같이). 앞당기려면 -2처럼 적습니다.">일정 밀기<input type="number" data-${prefix}-shift-from min="-48" max="168" step="1" placeholder="hr" aria-label="밀기 시작 hour"><span>hr부터</span><input type="number" data-${prefix}-shift-by min="-216" max="216" step="1" placeholder="+2" aria-label="밀 시간(hr), 앞당기면 -2처럼"><span>hr</span></label>
+            <button type="button" data-${prefix}-shift>밀기</button>
+            <span class="ssp-range-tools" data-${prefix}-range hidden><b data-range-count></b>
+              <button type="button" data-range-act="same" title="고른 줄마다 맨 왼쪽 값을 오른쪽 칸에 모두 넣습니다">왼쪽 값으로 채우기</button>
+              <button type="button" data-range-act="line" title="적은 값 사이 빈칸을 hour에 비례해 직선으로 채웁니다(숫자 줄만)">직선으로 채우기</button>
+              <button type="button" data-range-act="clear" title="고른 칸을 모두 비웁니다(Delete)">지우기</button>
+              <button type="button" data-range-act="copy" title="엑셀에 붙여 넣을 수 있게 복사합니다(Ctrl+C)">복사</button></span>
+            <span class="ssp-hint">hour 머리글의 × 로 칸 지우기 · 일·시간 칸은 눌러서 고칠 수 있습니다(고친 값은 파란 글씨, 지우면 자동) · 끌거나 Shift+방향키로 여러 칸을 고릅니다.</span>
           </div>`;
   const hourHead = (hour, prefix) => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}><span class="ssp-col-hour">${hour}</span>${hour === 0 ? ''
     : `<button type="button" class="ssp-col-remove" data-${prefix}-col-remove="${hour}" title="${hour}hr 칸 지우기" aria-label="${hour}hr 칸 지우기">×</button>`}</th>`;
@@ -134,7 +142,21 @@
             <button type="button" data-${prefix}-undo title="되돌리기 (Ctrl+Z)" aria-keyshortcuts="Control+Z">↶ 되돌리기</button>
             <button type="button" data-${prefix}-redo title="다시 하기 (Ctrl+Y)" aria-keyshortcuts="Control+Y">↷ 다시 하기</button>
             <button type="button" data-${prefix}-copy title="지금 계획을 복사해 새 계획으로 엽니다. 제목·0시 기준 시각을 고쳐 저장하면 새 계획이 되고, 원래 계획은 그대로 남습니다.">복사해서 새로</button>
+            <button type="button" data-${prefix}-history title="저장할 때마다 남는 이력을 보고, 예전 저장본을 불러옵니다" aria-haspopup="dialog" aria-expanded="false">저장 이력</button>
+            <div class="ssp-history-pop" data-${prefix}-history-pop role="dialog" aria-label="저장 이력" hidden></div>
           </div>`;
+  /* 저장 이력(PLAN_HISTORY_V1) 목록: 새것부터. 지금 저장본은 표시만, 나머지는 [불러오기] */
+  const historyList = (items, current) => `<p class="ssp-history-note">저장할 때마다 남습니다(최근 30번). 불러오면 '저장 전'으로 열리고, 저장해야 그 내용으로 되돌아갑니다.</p>
+          <ol class="ssp-history-list">${items.map(item => `<li${item.revision === current ? ' class="is-current"' : ''}><span class="ssp-history-rev">v${item.revision}</span>
+            <span class="ssp-history-when">${escape(timeLabel(item.savedAt))}</span><span class="ssp-history-who">${escape(item.savedByName || '')}</span>
+            ${item.revision === current ? '<em>지금 저장본</em>' : `<button type="button" data-history-load="${item.revision}">불러오기</button>`}</li>`).join('')}</ol>`;
+  /* 이력 창: 밖을 누르거나 Esc면 닫는다 */
+  function bindPopover(pop, button) {
+    const close = () => { pop.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+    document.addEventListener('pointerdown', event => { if (!pop.hidden && !pop.contains(event.target) && !button.contains(event.target)) close(); }, true);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !pop.hidden) { close(); button.focus(); } });
+    return close;
+  }
   /* 칸을 다시 그려도 같은 칸을 찾을 수 있게 data- 속성으로 고른다(되돌리기 뒤 커서 자리, 입력 묶음 이름) */
   function focusKey(el) {
     if (!el?.attributes || !el.matches?.('input, textarea, select, button')) return '';
@@ -178,6 +200,190 @@
       else if (key === 'y' || (key === 'z' && event.shiftKey)) { if (ownText) return; event.preventDefault(); redo(); }
     });
   }
+  /* ---------------- 표 여러 칸 고르기 (GRID_RANGE_V1, 기동·정지 공통, PC) ----------------
+     끌기·Shift+클릭·Shift+방향키로 고른다. Delete 지우기, Ctrl+C·Ctrl+X 복사·잘라내기(엑셀과 주고받기),
+     값 하나를 붙여 넣으면 고른 칸 모두에, Ctrl+Enter는 지금 칸 값을 고른 칸 모두에, Esc로 고르기 끝.
+     도구: 왼쪽 값으로 채우기 · 직선으로 채우기(적은 값 사이 빈칸을 hour 비례로) · 지우기 · 복사.
+     write([[칸, 글자], …]): 표·계획에 넣고 그림은 한 번만 다시 그린다(되돌리기 한 단계). */
+  function createGridRange({ scope, table, bar, write, message, enabled }) {
+    let anchor = null, focus = null, dragging = false, holding = false;
+    const isCell = el => Boolean(el?.matches?.('input[data-r][data-c]')) && Number(el.dataset.r) >= 0 && Boolean(table()?.contains(el));
+    const at = (r, c) => table()?.querySelector(`input[data-r="${r}"][data-c="${c}"]`) || null;
+    const pos = el => ({ r: Number(el.dataset.r), c: Number(el.dataset.c) });
+    const box = () => anchor && focus ? { r0: Math.min(anchor.r, focus.r), r1: Math.max(anchor.r, focus.r), c0: Math.min(anchor.c, focus.c), c1: Math.max(anchor.c, focus.c) } : null;
+    const multi = () => { const b = box(); return Boolean(b) && (b.r1 > b.r0 || b.c1 > b.c0); };
+    const rows = () => {
+      const b = box(), list = [];
+      if (!b) return list;
+      for (let r = b.r0; r <= b.r1; r++) { const row = []; for (let c = b.c0; c <= b.c1; c++) { const el = at(r, c); if (el) row.push(el); } if (row.length) list.push(row); }
+      return list;
+    };
+    const count = () => rows().reduce((sum, row) => sum + row.length, 0);
+    function paint() {
+      const chosen = new Set(multi() ? rows().flat() : []);
+      table()?.querySelectorAll('td.is-sel').forEach(td => { if (!chosen.has(td.querySelector('input'))) td.classList.remove('is-sel'); });
+      chosen.forEach(el => el.parentElement.classList.add('is-sel'));
+      bar.hidden = !chosen.size;
+      scope.classList.toggle('has-range', chosen.size > 0); // 고르는 동안 메모 칸은 넓게 펼치지 않음(고른 칸이 가려지지 않게)
+      if (chosen.size) bar.querySelector('[data-range-count]').textContent = `${chosen.size}칸 고름`;
+    }
+    const collapse = el => { anchor = focus = el && isCell(el) ? pos(el) : null; paint(); };
+    const keep = () => { const el = anchor && at(anchor.r, anchor.c); if (el) { holding = true; el.focus({ preventScroll: true }); holding = false; } };
+    function extend(dr, dc) {
+      const next = { r: focus.r + dr, c: focus.c + dc };
+      const el = at(next.r, next.c);
+      if (!el) return;
+      focus = next; paint();
+      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    const tsv = () => rows().map(row => row.map(el => el.value.replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+    function clear() { const pairs = rows().flat().filter(el => el.value !== '').map(el => [el, '']); if (pairs.length) write(pairs); return pairs.length; }
+    function fillAll(text) { const pairs = rows().flat().filter(el => el.value !== text).map(el => [el, text]); if (pairs.length) write(pairs); return pairs.length; }
+    function fillSame() {
+      const pairs = [];
+      for (const row of rows()) {
+        const start = row.findIndex(el => el.value.trim() !== ''); // 맨 왼쪽 값(비었으면 처음 적힌 값)
+        if (start < 0) continue;
+        row.slice(start + 1).forEach(el => { if (el.value !== row[start].value) pairs.push([el, row[start].value]); });
+      }
+      if (pairs.length) write(pairs);
+      return pairs.length;
+    }
+    function fillLine() {
+      const pairs = [];
+      for (const row of rows()) {
+        if (!row[0].matches('[inputmode="decimal"]')) continue; // 글 줄(주요 작업 메모)은 건너뜀
+        const values = row.map(el => M.parseNumber(el.value));
+        if (values.some(value => Number.isNaN(value))) continue;
+        const filled = M.fillLinear(row.map((el, index) => [Number(el.dataset.hour), values[index]]));
+        row.forEach((el, index) => { if (values[index] === null && filled[index] !== null) pairs.push([el, String(filled[index])]); });
+      }
+      if (pairs.length) write(pairs);
+      return pairs.length;
+    }
+    async function copyOut() {
+      const text = tsv(), n = count();
+      try { await root.navigator.clipboard.writeText(text); message(`${n}칸을 복사했습니다 · 엑셀에 그대로 붙여 넣을 수 있습니다.`); }
+      catch (_) {
+        const area = document.createElement('textarea');
+        area.value = text; area.style.cssText = 'position:fixed;left:-9999px;opacity:0';
+        document.body.append(area); area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (__) { ok = false; }
+        area.remove();
+        message(ok ? `${n}칸을 복사했습니다 · 엑셀에 그대로 붙여 넣을 수 있습니다.` : '복사하지 못했습니다. 칸을 고른 채로 Ctrl+C를 눌러 주세요.', ok ? '' : 'error');
+      }
+      keep();
+    }
+    scope.addEventListener('mousedown', event => {
+      if (!enabled() || event.button !== 0 || !isCell(event.target)) return;
+      if (event.shiftKey && anchor) { event.preventDefault(); focus = pos(event.target); paint(); return; } // Shift+클릭: 지금 칸은 그대로
+      dragging = true; // 이 칸으로 커서가 오면서(focusin) 새로 고르기 시작
+    });
+    scope.addEventListener('mouseover', event => {
+      if (!dragging || !(event.buttons & 1) || !anchor || !isCell(event.target)) return;
+      const next = pos(event.target);
+      if (next.r !== focus.r || next.c !== focus.c) { focus = next; paint(); }
+    });
+    document.addEventListener('mouseup', () => { dragging = false; });
+    scope.addEventListener('focusin', event => { if (!holding && isCell(event.target)) collapse(event.target); });
+    scope.addEventListener('keydown', event => {
+      const el = event.target;
+      if (!enabled() || !isCell(el) || event.isComposing || event.altKey) return;
+      const key = event.key, ctrl = event.ctrlKey || event.metaKey;
+      if (event.shiftKey && !ctrl && /^Arrow(Up|Down|Left|Right)$/.test(key)) {
+        const dr = key === 'ArrowDown' ? 1 : key === 'ArrowUp' ? -1 : 0, dc = key === 'ArrowRight' ? 1 : key === 'ArrowLeft' ? -1 : 0;
+        const whole = el.value.length === 0 || (el.selectionStart === 0 && el.selectionEnd === el.value.length);
+        const edge = dc < 0 ? el.selectionStart === 0 && el.selectionEnd === 0 : el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
+        // 숫자 칸은 늘 칸 고르기. 글 칸(주요 작업 메모)은 글자 끝에 있거나 전체를 골랐을 때만(칸 안 글자 고르기는 그대로)
+        if (dc && !multi() && !el.matches('[inputmode="decimal"]') && !whole && !edge) return;
+        event.preventDefault(); event.stopPropagation();
+        if (!anchor) collapse(el);
+        extend(dr, dc);
+        return;
+      }
+      if (!multi()) return;
+      if (key === 'Escape') { event.preventDefault(); event.stopPropagation(); collapse(el); }
+      else if ((key === 'Delete' || key === 'Backspace') && !ctrl) {
+        event.preventDefault(); event.stopPropagation();
+        const n = clear(); message(n ? `고른 칸 ${n}개를 지웠습니다 · Ctrl+Z로 되돌리기` : '지울 값이 없습니다.');
+      } else if (key === 'Enter' && ctrl) {
+        event.preventDefault(); event.stopPropagation();
+        const n = fillAll(el.value); message(n ? `고른 칸에 '${el.value}'을(를) 넣었습니다 · Ctrl+Z로 되돌리기` : '이미 모두 같은 값입니다.');
+      }
+    }, true);
+    scope.addEventListener('copy', event => {
+      if (!multi() || !isCell(event.target) || !event.clipboardData) return;
+      event.preventDefault(); event.clipboardData.setData('text/plain', tsv());
+      message(`${count()}칸을 복사했습니다 · 엑셀에 그대로 붙여 넣을 수 있습니다.`);
+    }, true);
+    scope.addEventListener('cut', event => {
+      if (!multi() || !isCell(event.target) || !event.clipboardData) return;
+      event.preventDefault(); event.clipboardData.setData('text/plain', tsv());
+      const n = clear(); message(`${n}칸을 잘라냈습니다 · Ctrl+Z로 되돌리기`);
+    }, true);
+    scope.addEventListener('paste', event => {
+      if (!multi() || !isCell(event.target)) return;
+      const text = event.clipboardData?.getData('text/plain') || '';
+      if (/[\t\n]/.test(text.replace(/\r?\n$/, ''))) return; // 여러 칸 붙여넣기는 원래대로(지금 칸부터)
+      event.preventDefault(); event.stopPropagation();
+      const value = text.trim(), n = fillAll(value);
+      message(n ? `고른 칸에 '${value}'을(를) 넣었습니다 · Ctrl+Z로 되돌리기` : '이미 모두 같은 값입니다.');
+    }, true);
+    bar.addEventListener('click', event => {
+      const act = event.target.closest?.('[data-range-act]')?.dataset.rangeAct;
+      if (!act || !multi()) return;
+      if (act === 'copy') { void copyOut(); return; }
+      const n = act === 'same' ? fillSame() : act === 'line' ? fillLine() : clear();
+      message(n ? `${n}칸을 ${act === 'clear' ? '지웠습니다' : '채웠습니다'} · Ctrl+Z로 되돌리기`
+        : act === 'line' ? '채울 빈칸이 없습니다. 고른 줄에 양 끝 값을 먼저 적어 주세요.' : act === 'same' ? '채울 칸이 없습니다.' : '지울 값이 없습니다.');
+      keep();
+    });
+    return { paint, reset: () => collapse(null), multi };
+  }
+
+  /* ---------------- 그래프 점 끌어서 값 고치기 (POINT_DRAG_V1, PC 마우스) ----------------
+     점·막대(data-goto="cell:…")를 위아래로 끌면 그 칸 값이 바뀐다. 3px 안쪽이면 누르기(그 칸으로 이동)로 본다.
+     begin(key, hour) → { axis, Y0, Y1, step } 또는 null, move(drag, 값), end(drag). 끄는 동안 축은 begin 때 그대로. */
+  function bindPointDrag(chart, { enabled, begin, move, end }) {
+    let drag = null, swallow = false;
+    chart.addEventListener('pointerdown', event => {
+      if (!enabled() || event.button !== 0 || event.pointerType === 'touch') return;
+      const [kind, key, hour] = String(event.target.closest?.('[data-goto]')?.dataset.goto || '').split(':');
+      if (kind !== 'cell') return;
+      const info = begin(key, Number(hour));
+      if (!info) return;
+      drag = { ...info, key, hour: Number(hour), id: event.pointerId, startY: event.clientY, moved: false };
+      event.preventDefault(); // 끄는 동안 글자가 골라지지 않게
+    });
+    chart.addEventListener('pointermove', event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      if (!drag.moved) {
+        if (Math.abs(event.clientY - drag.startY) < 3) return;
+        drag.moved = true;
+        try { chart.setPointerCapture(event.pointerId); } catch (_) { /* 그래도 그림 위에서는 따라감 */ }
+        chart.classList.add('is-dragging');
+      }
+      const svg = chart.querySelector('svg'), matrix = svg?.getScreenCTM?.();
+      if (!matrix) return;
+      const y = new root.DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()).y;
+      const { min, max } = drag.axis;
+      const raw = min + (drag.Y1 - y) / (drag.Y1 - drag.Y0) * (max - min);
+      move(drag, Math.min(max, Math.max(min, Math.round(raw / drag.step) * drag.step)));
+    });
+    const finish = event => {
+      if (!drag || event.pointerId !== drag.id) return;
+      const done = drag;
+      drag = null;
+      chart.classList.remove('is-dragging');
+      try { chart.releasePointerCapture(event.pointerId); } catch (_) { /* 이미 풀림 */ }
+      if (done.moved) { swallow = true; root.setTimeout(() => { swallow = false; }, 0); end(done); }
+    };
+    chart.addEventListener('pointerup', finish);
+    chart.addEventListener('pointercancel', finish);
+    chart.addEventListener('click', event => { if (swallow) { swallow = false; event.stopImmediatePropagation(); } }, true); // 끈 뒤에는 칸 이동 안 함
+  }
+
   /* 주요 작업 메모 칸: 누르면 넓게 펼쳐 긴 글도 보며 고친다(PC). 오른쪽 끝 칸은 왼쪽으로 펼친다. 기동·정지 표 모두. */
   const WIDE_MEMO = 300;
   function bindWideMemo(panel) {
@@ -667,6 +873,9 @@
       onChange: () => syncEditButtons()
     });
     const visible = () => modal.classList.contains('is-open') && !panel.hidden;
+    // 표 여러 칸 고르기(GRID_RANGE_V1): 기동 커브 표만(정지 표는 shutdown-plan.js)
+    const range = createGridRange({ scope: panel.querySelector('[data-ssp-subpane="curve"]'), table: () => $('grid'), bar: $('range'),
+      write: pairs => writeCells(pairs), message: (text, kind = 'dirty') => setMessage(text, kind), enabled: () => !isPhone() });
     const authHeaders = (extra = {}) => {
       try { return typeof root.getShiftLogAuthHeaders === 'function' ? root.getShiftLogAuthHeaders(extra) : { Accept: 'application/json', ...extra }; }
       catch (_) { return { Accept: 'application/json', ...extra }; }
@@ -724,6 +933,7 @@
       $('undo').disabled = busy || !history.canUndo();
       $('redo').disabled = busy || !history.canRedo();
       $('copy').disabled = busy || !state.current;
+      $('history').disabled = busy || !state.current;
     }
 
     /* ---------------- 목록 ---------------- */
@@ -769,7 +979,7 @@
       state.saved = M.withDefaults(plan);
       state.invalid.clear();
       state.pending.clear();
-      if (keepHistory) history.rebase(); else history.reset();
+      if (keepHistory) history.rebase(); else { history.reset(); range.reset(); }
       renderAll();
     }
     function confirmDiscard(action) {
@@ -1036,10 +1246,18 @@
         </thead><tbody>${rows.join('')}${events}</tbody>`;
       $('col-count').textContent = colCount(list);
       renderRates();
+      range.paint(); // 여러 칸 고른 표시를 새 표에 다시
     }
     // 주요 작업 칸 설명: 자동(위쪽 칸) 글자와 직접 적은 메모
     function eventTitle(auto, typed) { return [auto && `자동(위쪽 칸): ${auto}`, typed].filter(Boolean).join(' / '); }
     function updateCurveCell(input) {
+      applyCurveCell(input);
+      if (input.dataset.sspCell === 'temp') renderRates();
+      state.message = '';
+      renderChart(); renderStatus();
+    }
+    /* 칸 하나를 계획에 넣기(그림은 다시 그리지 않음) */
+    function applyCurveCell(input) {
       const key = input.dataset.sspCell, hour = String(input.dataset.hour);
       if (key === 'events') {
         const text = input.value.trim();
@@ -1050,10 +1268,13 @@
         markInvalid(`curve:${key}:${hour}`, input, Number.isNaN(value));
         if (value === null) delete state.plan.series[key][hour];
         else if (!Number.isNaN(value)) state.plan.series[key][hour] = value;
-        if (key === 'temp') renderRates();
       }
-      state.message = '';
-      renderChart(); renderStatus();
+    }
+    /* 여러 칸 한꺼번에(고른 칸 지우기·채우기·붙여넣기): 되돌리기 한 단계, 그림은 한 번만 */
+    function writeCells(pairs) {
+      editGroup = 'range:' + (++editSeq);
+      for (const [input, text] of pairs) { input.value = text; applyCurveCell(input); }
+      renderRates(); state.message = ''; renderChart(); renderStatus();
     }
     function renderRates() {
       const checks = M.rateChecks(state.plan), marks = marksOn();
@@ -1080,8 +1301,9 @@
     /* 노란 참고 사항 상자 글자 크기·폭: 출력(A4), PC 화면, 휴대폰(그래프를 줄여 보여 주므로 크게 그림) */
     const REF_MODES = { print: { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 }, screen: { font: 11, line: 14.5, min: 170, pref: 230, max: 340 }, phone: { font: 16, line: 21, min: 250, pref: 330, max: 440 } };
     /* maxHeight(출력): 그래프 전체 높이 한도. 작업 상자·노란 상자가 많으면 그래프(축) 높이를 줄여 A4 한 장에 맞춘다. */
+    let dragAxes = null; // 그래프 점을 끄는 동안 축 눈금 고정(POINT_DRAG_V1)
     function chartMarkup(width, plotBottom = 440, forPrint = false, maxHeight = 0) {
-      const plan = state.plan, list = M.hours(plan), axes = M.axes(plan), showLabels = $('labels').checked;
+      const plan = state.plan, list = M.hours(plan), axes = (!forPrint && dragAxes) || M.axes(plan), showLabels = $('labels').checked;
       const W = width, X0 = 64, X1 = W - 88, Y0 = 26;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
@@ -1181,7 +1403,7 @@
         if (!finite(value)) return '';
         const changed = !forPrint || value !== previous; previous = value;
         const top = yRight(Math.max(value, 0)), base = yRight(0);
-        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></rect>
+        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></rect>
           ${showLabels && value !== 0 && changed ? `<text x="${x(index).toFixed(1)}" y="${(top - 4).toFixed(1)}" class="ssp-value ssp-bar-value" fill="#2e75b6">${escape(M.format(value))}</text>` : ''}`;
       }).join(''); }).join('');
       // 선: 빈칸은 건너뛰고 적은 값끼리 잇는다(1:00 → 8:00 → 12:00 → 매시간).
@@ -1195,7 +1417,7 @@
           const changed = !forPrint || over || pointIndex === 0 || value !== points[pointIndex - 1][2];
           const hit = forPrint ? '' : `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`; // 화면: 누르기 쉽게 넓은 투명 원
           return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
-            <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}</title></g>
+            <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>
             ${showLabels && value !== 0 && changed ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key] > Y1 - 4 ? py - 10 : py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
         }).join('');
         return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
@@ -1617,6 +1839,8 @@
       else if (button.hasAttribute('data-ssp-undo')) stepHistory(true);
       else if (button.hasAttribute('data-ssp-redo')) stepHistory(false);
       else if (button.hasAttribute('data-ssp-copy')) copyPlan();
+      else if (button.hasAttribute('data-ssp-history')) void openHistory();
+      else if (button.hasAttribute('data-ssp-shift')) shiftSchedule();
       else if (button.hasAttribute('data-ssp-save')) void save();
       else if (button.hasAttribute('data-ssp-delete')) void remove();
       else if (button.hasAttribute('data-ssp-new')) {
@@ -1722,6 +1946,99 @@
       const target = event.target.closest?.('[data-goto]');
       if (target) goTo(target.dataset.goto);
     });
+    /* 그래프 점·막대를 위아래로 끌어 값 고치기(PC 마우스): 온도는 5℃, 나머지는 1 단위. 놓을 때까지 되돌리기 한 단계. */
+    let chartFrame = 0;
+    const redrawSoon = () => { if (!chartFrame) chartFrame = root.requestAnimationFrame(() => { chartFrame = 0; renderChart(); }); };
+    bindPointDrag($('chart'), {
+      enabled: () => !isPhone() && !state.saving && !state.planRequest,
+      begin(key, hour) {
+        const item = M.SERIES.find(entry => entry.key === key);
+        if (!item || !$(`cell="${key}"][data-hour="${hour}"`)) return null; // 표에 칸이 있을 때만
+        const axes = M.axes(state.plan); // 누른 때 눈금(끄는 동안 고정)
+        return { axes, axis: axes[item.axis], Y0: 26, Y1: plotBottom(), step: key === 'temp' ? 5 : 1, item, from: state.plan.series[key][String(hour)], group: 'drag:' + (++editSeq) };
+      },
+      move(drag, value) {
+        dragAxes = drag.axes;
+        const hour = String(drag.hour);
+        if (state.plan.series[drag.key][hour] === value) return;
+        state.plan.series[drag.key][hour] = value;
+        const input = $(`cell="${drag.key}"][data-hour="${hour}"`);
+        if (input) { input.value = String(value); markInvalid(`curve:${drag.key}:${hour}`, input, false); }
+        if (drag.key === 'temp') renderRates();
+        editGroup = drag.group;
+        state.message = `${seriesLabel(drag.item, state.plan)} ${hour}hr: ${M.format(drag.from)} → ${M.format(value)}${drag.item.unit} (놓으면 적용)`; state.messageKind = 'dirty';
+        redrawSoon(); renderStatus();
+      },
+      end(drag) {
+        dragAxes = null; history.cut();
+        if (chartFrame) { root.cancelAnimationFrame(chartFrame); chartFrame = 0; }
+        renderChart();
+        const value = state.plan.series[drag.key][String(drag.hour)];
+        setMessage(value === drag.from ? '값이 그대로입니다.' : `${seriesLabel(drag.item, state.plan)} ${drag.hour}hr을 ${M.format(drag.from)} → ${M.format(value)}${drag.item.unit}로 바꿨습니다 · 저장해야 반영 · Ctrl+Z로 되돌리기`, value === drag.from ? '' : 'dirty');
+      }
+    });
+
+    /* 일정 밀기(SHIFT_HOURS_V1): 적은 hour부터 값·작업 메모·주요 시점·노란 상자·화살표와 칸을 함께 옮긴다. */
+    let lastCellHour = null;
+    panel.addEventListener('focusin', event => { if (event.target.matches?.('[data-ssp-cell]')) lastCellHour = Number(event.target.dataset.hour); });
+    function shiftSchedule() {
+      const fromInput = $('shift-from'), byInput = $('shift-by');
+      const from = fromInput.value.trim() === '' ? Number.NaN : Number(fromInput.value);
+      const by = byInput.value.trim() === '' ? Number.NaN : Number(byInput.value);
+      let result = M.shiftHours(state.plan, from, by);
+      if (!result.ok && result.conflict) {
+        if (!root.confirm(`${result.message} 계속할까요?`)) return;
+        result = M.shiftHours(state.plan, from, by, { overwrite: true });
+      }
+      if (!result.ok) { setMessage(result.message, 'error'); (Number.isInteger(from) ? byInput : fromInput).focus(); return; }
+      editGroup = 'shift:' + (++editSeq);
+      clearInvalid(key => key.startsWith('curve:') || key.startsWith('arrow:'));
+      renderCurve();
+      setMessage(`${from}hr부터 ${by > 0 ? '+' : ''}${by}hr ${by > 0 ? '밀었습니다' : '앞당겼습니다'}(값·작업 메모·주요 시점·노란 상자·화살표 함께, 유동사 입고 계획은 그대로) · 저장해야 반영 · Ctrl+Z로 되돌리기`, 'dirty');
+    }
+    panel.addEventListener('focusin', event => {
+      const input = event.target;
+      if (input.matches?.('[data-ssp-shift-from]') && input.value === '' && Number.isInteger(lastCellHour)) { input.value = String(lastCellHour); input.select(); }
+    });
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.target.matches?.('[data-ssp-shift-from], [data-ssp-shift-by]')) { event.preventDefault(); shiftSchedule(); }
+    });
+
+    /* 저장 이력(PLAN_HISTORY_V1): 저장할 때마다 남는 저장본. 불러오면 '저장 전'으로 열리고 저장해야 그 내용이 된다. */
+    const closeHistory = bindPopover($('history-pop'), $('history'));
+    async function openHistory() {
+      const pop = $('history-pop');
+      if (!pop.hidden) { closeHistory(); return; }
+      if (!state.current) return;
+      const current = state.current;
+      pop.hidden = false; $('history').setAttribute('aria-expanded', 'true');
+      pop.innerHTML = '<p class="ssp-history-note">이력을 불러오는 중…</p>';
+      try {
+        const payload = await request(`${API}?id=${current.id}&history=1`, { method: 'GET' });
+        if (!Array.isArray(payload.items)) throw new Error('이력 응답을 확인하지 못했습니다.');
+        if (state.current?.id === current.id) pop.innerHTML = historyList(payload.items, state.current.revision);
+      } catch (error) {
+        pop.innerHTML = `<p class="ssp-history-note is-error">${escape(error.message || '이력을 불러오지 못했습니다.')}</p>`;
+      }
+    }
+    async function loadRevision(revision) {
+      if (!state.current) return;
+      const id = state.current.id;
+      try {
+        const payload = await request(`${API}?id=${id}&revision=${revision}`, { method: 'GET' });
+        if (!payload.item?.plan || state.current?.id !== id) throw new Error('저장본을 확인하지 못했습니다. 다시 열어 주세요.');
+        closeHistory();
+        editGroup = 'restore:' + (++editSeq);
+        state.plan = M.withDefaults(payload.item.plan);
+        state.invalid.clear(); state.pending.clear();
+        renderCurve(); renderSand();
+        setMessage(`v${revision}(${timeLabel(payload.item.savedAt)} ${payload.item.savedByName || ''} 저장)을 불러왔습니다 · 저장하면 이 내용으로 되돌아갑니다 · Ctrl+Z로 취소`, 'dirty');
+      } catch (error) { setMessage(error.message || '저장본을 불러오지 못했습니다.', 'error'); }
+    }
+    $('history-pop').addEventListener('click', event => {
+      const button = event.target.closest?.('[data-history-load]');
+      if (button) void loadRevision(Number(button.dataset.historyLoad));
+    });
 
     function selectTop(top) {
       state.top = top === 'shutdown' ? 'shutdown' : 'startup';
@@ -1746,7 +2063,7 @@
       reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError,
-      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup });
+      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });

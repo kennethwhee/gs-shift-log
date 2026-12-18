@@ -597,5 +597,33 @@
   .ssp-grid .ssp-row-events input { text-overflow: ellipsis; }
   .ssp .ssp-grid .ssp-row-events input:focus { position: absolute; top: 0; left: 0; width: 300px; height: 100%; z-index: 4; background: #fff; box-shadow: 0 6px 16px rgba(15, 23, 42, .2); }
   .ssp .ssp-grid .ssp-row-events td.is-wide-left input:focus { left: auto; right: 0; }
+  .ssp .has-range .ssp-grid .ssp-row-events input:focus { position: relative; width: 100%; box-shadow: none; }
 }
 @media (max-width: 768px) { html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-edit-tools { display: none !important; } }
+
+/* GRID_RANGE_V1·SHIFT_HOURS_V1·POINT_DRAG_V1·PLAN_HISTORY_V1: 여러 칸 고르기, 일정 밀기, 그래프 점 끌기, 저장 이력 */
+.ssp-col-sep { width: 1px; height: 20px; margin: 0 2px; background: #d6deea; }
+.ssp .ssp-shift input { width: 58px; }
+.ssp-range-tools { display: inline-flex; align-items: center; gap: 5px; padding: 2px 4px 2px 9px; border: 1px solid #9fd0b3; border-radius: 6px; background: #ecf7f0; }
+.ssp-range-tools b { color: #146c43; font-size: 12.5px; white-space: nowrap; }
+.ssp .ssp-col-tools .ssp-range-tools button { min-height: 26px; padding: 1px 8px; font-size: 12.5px; border-color: #b7dcc6; }
+.ssp-grid td.is-sel { background: #dff0e6; }
+.ssp-grid td.is-sel input:not(:focus) { background: transparent; }
+@media screen and (min-width: 769px) {
+  .ssp-chart .ssp-pt, .ssp-chart rect.ssp-goto { cursor: ns-resize; }
+  .ssp-chart.is-dragging, .ssp-chart.is-dragging * { cursor: grabbing !important; }
+}
+.ssp-chart.is-dragging { user-select: none; }
+.ssp-edit-tools { position: relative; }
+.ssp-history-pop { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 380px; max-height: 380px; overflow: auto; padding: 8px 10px 10px;
+  border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; box-shadow: 0 14px 30px rgba(15, 23, 42, .2); font-size: 13px; }
+.ssp-history-note { margin: 0 0 6px !important; color: var(--ssp-muted); font-size: 12px; line-height: 1.45; }
+.ssp-history-note.is-error { color: #b42318; font-weight: 600; }
+.ssp-history-list { margin: 0; padding: 0; list-style: none; }
+.ssp-history-list li { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 8px; padding: 5px 4px; border-top: 1px solid #eef2f7; }
+.ssp-history-list li.is-current { background: #f6f8fb; }
+.ssp-history-rev { color: #334155; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ssp-history-when { color: #334155; font-variant-numeric: tabular-nums; }
+.ssp-history-who { color: var(--ssp-muted); }
+.ssp-history-list em { color: #087566; font-size: 12px; font-style: normal; font-weight: 650; }
+.ssp .ssp-history-list button { min-height: 26px; padding: 1px 9px; font-size: 12.5px; }

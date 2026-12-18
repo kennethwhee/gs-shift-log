@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { DatabaseSync } from 'node:sqlite';
+import { onRequest } from '../functions/api/startup-plans.js';
 
 const root = new URL('../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');
@@ -98,7 +100,7 @@ test('both screens show 되돌리기·다시 하기·복사해서 새로 next to
   // 저장 직후는 단계를 이어 가고, 다른 계획·새 계획은 처음부터
   assert.match(view, /applyPlan\(payload\.item, savedPlan, \{ keepHistory: true \}\);/);
   assert.match(stop, /applyPlan\(payload\.item, savedPlan, \{ keepHistory: true \}\);/);
-  assert.match(view, /if \(keepHistory\) history\.rebase\(\); else history\.reset\(\);/);
+  assert.match(view, /if \(keepHistory\) history\.rebase\(\); else \{ history\.reset\(\); range\.reset\(\); \}/);
   // 붙여넣기가 칸마다 일으키는 input은 한 단계로(사람이 친 글자만 'type:' 묶음)
   assert.match(view, /panel\.addEventListener\('input', event => \{ if \(event\.isTrusted && ownPane\(event\.target\)\) editGroup = 'type:' \+ focusKey\(event\.target\); \}, true\);/);
   assert.match(view, /panel\.addEventListener\('paste', event => \{ if \(ownPane\(event\.target\)\) editGroup = 'paste:' \+ \(\+\+editSeq\); \}, true\);/);
@@ -162,4 +164,199 @@ test('the 주요 작업 메모 cell opens wide while typing (PC), to the left at
   assert.match(css, /\.ssp \.ssp-grid \.ssp-row-events input:focus \{ position: absolute; top: 0; left: 0; width: 300px;/);
   assert.match(css, /\.ssp \.ssp-grid \.ssp-row-events td\.is-wide-left input:focus \{ left: auto; right: 0; \}/);
   assert.match(css, /\.ssp-grid \.ssp-row-events input \{ text-overflow: ellipsis; \}/, 'long memos show … when not editing');
+});
+
+/* ---------------- 2차: 일정 밀기·여러 칸 채우기·점 끌기·저장 이력 ---------------- */
+const basePlan = M => M.withDefaults({ ...M.newPlan('unit2', '2026-12-18'), baseTime: '2026-12-20T13:00',
+  series: { output: { '4': 85, '5': 90, '19': 170 }, temp: { '5': 350, '6': 390 }, load1: {}, load2: {} }, events: { '5': 'A', '8': 'B' },
+  ignitionHour: 0, fuelSwitchHour: 9, tieInHour: 16, noteBoxes: [{ hour: 9, text: 'x' }, { hour: null, text: 'y' }],
+  arrows: [{ from: 0, to: 9, text: 'arr' }], clockEdits: { '6': { time: '19:30' }, '2': { date: '2026-12-21' } } });
+
+test('일정 밀기 moves values, memos, 주요 시점, yellow boxes, arrow ends and columns from an hour on', () => {
+  const M = loadModel();
+  const plan = basePlan(M);
+  const result = M.shiftHours(plan, 5, 2);
+  assert.equal(result.ok, true);
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(plan.series.output), { '4': 85, '7': 90, '21': 170 }, 'values from 5hr move by +2, earlier ones stay');
+  assert.deepEqual(plain(plan.series.temp), { '7': 350, '8': 390 });
+  assert.deepEqual(plain(plan.events), { '7': 'A', '10': 'B' });
+  assert.deepEqual([plan.ignitionHour, plan.fuelSwitchHour, plan.tieInHour], [0, 11, 18], '보일러 점화 at 0 stays, the others move');
+  assert.deepEqual(plain(plan.noteBoxes), [{ hour: 11, text: 'x' }, { hour: null, text: 'y' }]);
+  assert.deepEqual(plain(plan.arrows), [{ from: 0, to: 11, text: 'arr' }], 'an arrow across the hour stretches');
+  assert.deepEqual(plain(plan.clockEdits), { '2': { date: '2026-12-21' }, '8': { time: '21:30' } }, 'an edited 19:30 moves with its column to 21:30');
+  assert.deepEqual([plan.hourFrom, plan.hourTo, M.hours(plan).length], [-4, 21, 26], 'the empty 5·6hr columns stay in the table');
+});
+
+test('일정 밀기 back asks before overwriting, keeps 0hr, follows the column spacing and refuses bad ranges', () => {
+  const M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const plan = M.withDefaults({ ...M.newPlan('unit2', ''), series: { output: { '3': 1, '5': 2 }, temp: {}, load1: {}, load2: {} } });
+  const before = JSON.stringify(plan);
+  const conflict = M.shiftHours(plan, 5, -2);
+  assert.equal(conflict.conflict, true);
+  assert.deepEqual(plain(conflict.hours), [3]);
+  assert.equal(JSON.stringify(plan), before, 'nothing changes until confirmed');
+  assert.equal(M.shiftHours(plan, 5, -2, { overwrite: true }).ok, true);
+  assert.deepEqual(plain(plan.series.output), { '3': 2 });
+  const early = M.withDefaults({ ...M.newPlan('unit2', ''), series: { output: { '0': 5 }, temp: {}, load1: {}, load2: {} } });
+  assert.equal(M.shiftHours(early, -2, 1).ok, true);
+  assert.ok(M.hours(early).includes(0), '0hr column always stays');
+  assert.deepEqual(plain(early.series.output), { '1': 5 });
+  const stop = M.shutdownWithDefaults({ ...M.newShutdownPlan('unit1', ''), hours: Array.from({ length: 33 }, (_, i) => -16 + i * 2), hourFrom: -16, hourTo: 48, events: { '24': '자연 냉각' } });
+  assert.equal(M.shiftHours(stop, 24, 4).ok, true);
+  assert.deepEqual(plain(M.hours(stop).filter(hour => hour >= 20 && hour <= 32)), [20, 22, 24, 26, 28, 30, 32], 'a 2-hour table gets 2-hour empty columns');
+  assert.equal(stop.events['28'], '자연 냉각');
+  assert.match(M.shiftHours(M.withDefaults(M.newPlan('unit2', '')), 5, 200).message, /밖으로/);
+  assert.match(M.shiftHours(M.withDefaults(M.newPlan('unit2', '')), 5, 0).message, /0이 아닌 정수/);
+  assert.match(M.shiftHours(M.withDefaults(M.newPlan('unit2', '')), 30, 2).message, /옮길 칸이 없습니다/);
+});
+
+test('직선으로 채우기 fills only blanks between typed values, by hour, with sensible decimals', () => {
+  const M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(M.fillLinear([[0, 0], [1, null], [2, null], [3, 100], [5, null], [9, 50]])), [0, 33, 67, 100, 83, 50], 'a removed column (5→9) counts real hours');
+  assert.deepEqual(plain(M.fillLinear([[0, 0], [1, null], [2, null], [3, null], [4, 1]])), [0, 0.3, 0.5, 0.8, 1], 'small steps keep one decimal');
+  assert.deepEqual(plain(M.fillLinear([[0, null], [1, 5], [2, null]])), [null, 5, null], 'no value on one side: left blank');
+});
+
+test('both tables pick several cells and fill, clear, copy or paste them as one undo step', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const stop = read('efficiency/shutdown-plan.js');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /function createGridRange\(\{ scope, table, bar, write, message, enabled \}\)/);
+  assert.match(view, /data-range-act="same"[\s\S]*?data-range-act="line"[\s\S]*?data-range-act="clear"[\s\S]*?data-range-act="copy"/, 'tool buttons sit with the column tools');
+  assert.match(view, /if \(dc && !multi\(\) && !el\.matches\('\[inputmode="decimal"\]'\) && !whole && !edge\) return;/, 'Shift+←→ selects text only in memo cells');
+  assert.match(view, /if \(\/\[\\t\\n\]\/\.test\(text\.replace\(\/\\r\?\\n\$\/, ''\)\)\) return; \/\/ 여러 칸 붙여넣기는 원래대로/, 'a pasted block still starts at the cell');
+  assert.match(view, /function writeCells\(pairs\) \{\s*editGroup = 'range:' \+ \(\+\+editSeq\);/);
+  assert.match(stop, /function writeCells\(pairs\) \{\s*editGroup = 'range:' \+ \(\+\+editSeq\);/);
+  assert.match(view, /range\.paint\(\); \/\/ 여러 칸 고른 표시를 새 표에 다시/);
+  assert.match(stop, /range\.paint\(\); \/\/ 여러 칸 고른 표시를 새 표에 다시/);
+  assert.doesNotMatch(view, /KeyR|key === 'r'/, 'Ctrl+R stays the browser refresh');
+  assert.match(css, /\.ssp-grid td\.is-sel \{ background: #dff0e6; \}/);
+});
+
+test('chart points and bars can be dragged up and down with the axis held still (PC mouse only)', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const stop = read('efficiency/shutdown-plan.js');
+  assert.match(view, /function bindPointDrag\(chart, \{ enabled, begin, move, end \}\)/);
+  assert.match(view, /if \(!enabled\(\) \|\| event\.button !== 0 \|\| event\.pointerType === 'touch'\) return;/);
+  assert.match(view, /if \(Math\.abs\(event\.clientY - drag\.startY\) < 3\) return;/, 'a small wobble is still a click');
+  assert.match(view, /axes = \(!forPrint && dragAxes\) \|\| M\.axes\(plan\)/);
+  assert.match(stop, /axes = \(!forPrint && dragAxes\) \|\| M\.shutdownAxes\(plan\)/);
+  assert.match(view, /step: key === 'temp' \? 5 : 1/, 'temperature moves in 5℃ steps');
+  assert.match(view, /enabled: \(\) => !isPhone\(\) && !state\.saving && !state\.planRequest/);
+});
+
+test('일정 밀기 and 저장 이력 are on both screens', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const stop = read('efficiency/shutdown-plan.js');
+  assert.match(view, /data-\$\{prefix\}-shift-from[\s\S]*?data-\$\{prefix\}-shift-by[\s\S]*?data-\$\{prefix\}-shift>밀기/);
+  for (const [source, prefix] of [[view, 'ssp'], [stop, 'ssd']]) {
+    assert.match(source, /let result = M\.shiftHours\(state\.plan, from, by\);\s*if \(!result\.ok && result\.conflict\) \{\s*if \(!root\.confirm/);
+    assert.match(source, new RegExp(`button\\.hasAttribute\\('data-${prefix}-history'\\)\\) void openHistory\\(\\);`));
+    assert.match(source, /\?id=\$\{current\.id\}&history=1/);
+    assert.match(source, /\?id=\$\{id\}&revision=\$\{revision\}/);
+  }
+  assert.match(view, /data-\$\{prefix\}-history title=[^>]*>저장 이력<\/button>/);
+});
+
+/* ---------------- 저장 이력 API ---------------- */
+function createD1() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`CREATE TABLE users (employee_no TEXT PRIMARY KEY, name TEXT, role TEXT, is_active INTEGER);
+    CREATE TABLE employees (employee_no TEXT PRIMARY KEY, default_role TEXT);
+    CREATE TABLE shift_log_sessions (token_hash TEXT PRIMARY KEY, employee_no TEXT, expires_at TEXT, last_used_at TEXT);`);
+  return {
+    sqlite,
+    prepare(sql) {
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async first() { const row = sqlite.prepare(sql).get(...args); return row ? { ...row } : null; },
+        async all() { return { results: sqlite.prepare(sql).all(...args).map(row => ({ ...row })) }; },
+        async run() { const info = sqlite.prepare(sql).run(...args); return { meta: { changes: Number(info.changes) } }; }
+      };
+      return statement;
+    }
+  };
+}
+async function addUser(db, employeeNo, name, token) {
+  db.sqlite.prepare('INSERT INTO users VALUES (?,?,?,1)').run(employeeNo, name, 'user');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+  db.sqlite.prepare('INSERT INTO shift_log_sessions VALUES (?,?,?,?)').run(hash, employeeNo, new Date(Date.now() + 3600000).toISOString(), '');
+}
+const BASE = 'https://gs-shift-log.pages.dev/api/startup-plans';
+async function call(db, { method = 'GET', query = '', token = 'token-a', body } = {}) {
+  const init = { method, headers: { Authorization: 'Bearer ' + token } };
+  if (body !== undefined) { init.body = JSON.stringify(body); init.headers = { ...init.headers, 'Content-Type': 'application/json', 'X-ShiftLog-Client': 'desktop' }; }
+  else if (method !== 'GET') init.headers = { ...init.headers, 'X-ShiftLog-Client': 'desktop' };
+  const response = await onRequest({ request: new Request(BASE + query, init), env: { DB: db } });
+  return { status: response.status, payload: await response.json() };
+}
+let sequence = 0;
+const rid = () => 'hist-' + String(++sequence).padStart(4, '0') + '-0000-0000-0000';
+const apiPlan = title => ({ title, unit: 'unit2', documentDate: '2026-12-18', baseTime: '2026-12-20T13:00', hourFrom: -4, hourTo: 19,
+  heating: { pivot: 550, below: 40, above: 80 }, series: { output: {}, temp: { '0': 30 }, load1: {}, load2: {} }, events: { '0': title },
+  sand: { openingStock: null, rows: [], reuse: [], memo: { special: '', issue: '', handover: '', drivers: '' } } });
+
+test('every save is kept as a revision; the list is newest first and an old one can be read back', async () => {
+  const db = createD1();
+  await addUser(db, '1001', '이휘근', 'token-a');
+  await addUser(db, '1002', '김효율', 'token-b');
+  const created = await call(db, { method: 'POST', body: { kind: 'startup', plan: apiPlan('초안'), requestId: rid() } });
+  assert.equal(created.status, 201);
+  const id = created.payload.item.id;
+  const second = await call(db, { method: 'PUT', query: '?id=' + id, token: 'token-b', body: { plan: apiPlan('수정'), expectedRevision: 1, requestId: rid() } });
+  assert.equal(second.status, 200);
+  const list = await call(db, { query: `?id=${id}&history=1` });
+  assert.equal(list.status, 200);
+  assert.deepEqual(list.payload.items.map(item => [item.revision, item.savedByName]), [[2, '김효율'], [1, '이휘근']]);
+  assert.equal(list.payload.revision, 2);
+  const old = await call(db, { query: `?id=${id}&revision=1` });
+  assert.equal(old.status, 200);
+  assert.equal(old.payload.item.plan.events['0'], '초안', 'the old plan comes back as saved');
+  assert.equal(old.payload.item.savedByName, '이휘근');
+  assert.equal((await call(db, { query: `?id=${id}&revision=9` })).status, 404);
+  assert.equal((await call(db, { query: `?id=${id}&revision=x` })).status, 400);
+});
+
+test('plans saved before the history keep their old version on the first edit, and only 30 are kept', async () => {
+  const db = createD1();
+  await addUser(db, '1001', '이휘근', 'token-a');
+  const created = await call(db, { method: 'POST', body: { kind: 'startup', plan: apiPlan('예전'), requestId: rid() } });
+  const id = created.payload.item.id;
+  db.sqlite.exec('DELETE FROM startup_shutdown_plan_revisions'); // 이 기능 전에 저장한 계획처럼
+  const before = await call(db, { query: `?id=${id}&history=1` });
+  assert.deepEqual(before.payload.items.map(item => item.revision), [1], 'the current save shows even without history rows');
+  assert.equal((await call(db, { query: `?id=${id}&revision=1` })).payload.item.plan.events['0'], '예전');
+  await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: apiPlan('새로'), expectedRevision: 1, requestId: rid() } });
+  const after = await call(db, { query: `?id=${id}&history=1` });
+  assert.deepEqual(after.payload.items.map(item => item.revision), [2, 1], 'the edit kept the version from before');
+  for (let revision = 2; revision < 35; revision++) {
+    const saved = await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: apiPlan('v' + (revision + 1)), expectedRevision: revision, requestId: rid() } });
+    assert.equal(saved.status, 200);
+  }
+  const kept = await call(db, { query: `?id=${id}&history=1` });
+  assert.equal(kept.payload.items.length, 30);
+  assert.equal(kept.payload.items[0].revision, 35);
+  assert.equal(kept.payload.items.at(-1).revision, 6);
+  assert.equal((await call(db, { method: 'DELETE', query: `?id=${id}&revision=35` })).status, 200);
+  assert.equal((await call(db, { query: `?id=${id}&history=1` })).status, 404, 'a deleted plan has no history to open');
+});
+
+test('a history write failure never blocks saving', async () => {
+  const db = createD1();
+  await addUser(db, '1001', '이휘근', 'token-a');
+  const created = await call(db, { method: 'POST', body: { kind: 'startup', plan: apiPlan('a'), requestId: rid() } });
+  const id = created.payload.item.id;
+  const prepare = db.prepare.bind(db);
+  db.prepare = sql => /startup_shutdown_plan_revisions/.test(sql) && !/CREATE TABLE/.test(sql) ? { bind() { return this; }, async run() { throw new Error('disk I/O'); }, async all() { return { results: [] }; }, async first() { return null; } } : prepare(sql);
+  const original = console.error; console.error = () => {};
+  try {
+    const saved = await call(db, { method: 'PUT', query: '?id=' + id, body: { plan: apiPlan('b'), expectedRevision: 1, requestId: rid() } });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.payload.item.revision, 2);
+  } finally { console.error = original; }
 });
