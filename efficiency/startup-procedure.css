@@ -363,74 +363,79 @@
 .spr.is-editing .spr-print { display: none; }
 .spr.is-editing .spr-find { opacity: .5; }
 
-/* 고칠 수 있는 칸: 평소엔 글자처럼, 마우스를 올리면 테두리, 누르면 흰 칸 + 색 테두리. 높이는 글 길이만큼 */
-.spr .spr-ed-text { display: block; width: 100%; min-height: 28px; margin: 0; padding: 3px 6px; border: 1px solid #e2e8f0; border-radius: 5px; background: #fbfcfe; color: inherit;
-  font: inherit; font-size: 13.5px; line-height: 1.45; resize: vertical; field-sizing: content; overflow-wrap: anywhere; white-space: pre-wrap; }
-.spr .spr-ed-text:hover { border-color: #b9c5d8; }
-.spr .spr-ed-text:focus { outline: 2px solid var(--spr-tone-line); outline-offset: 0; border-color: var(--spr-tone); background: #fff; }
-.spr .spr-ed-text::placeholder { color: #a3aec0; }
-.spr .spr-ed-text.is-strong { color: #0f172a; font-size: 14.5px; font-weight: 700; }
-.spr .spr-ed-text.is-en { margin-top: 4px; color: var(--spr-muted); font-size: 12px; }
-.spr-ed-name { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 4px; align-items: start; }
-.spr .spr-ed-no { padding-inline: 4px; text-align: center; font-weight: 700; color: var(--spr-tone); }
-.spr-ed-row > * { background: #fff; }
-.spr-ed-row:focus-within > * { background: #fdfdf7; }
-.spr-ed-row.is-zero > * { background: #fffbea; }
-.spr-ed-row.is-order-warn > .spr-time { box-shadow: inset 4px 0 0 #f59e0b; }
-
-/* 시간(분) 칸 + 단계 단추(위로 · 아래로 · 아래에 새 단계 · 지우기) */
-.spr-ed-min { display: flex; align-items: baseline; gap: 2px; }
-.spr .spr-ed-min input { width: 64px; min-height: 30px; padding: 2px 6px; border-color: #d6deea; font-size: 15px; font-weight: 700; text-align: right; }
-.spr-ed-min span { color: var(--spr-muted); font-size: 11.5px; }
-.spr .spr-ed-min.is-invalid input { border-color: #dc2626; background: #fef2f2; color: #b91c1c; }
-.spr-ed-order { display: block; margin-top: 4px; color: #b45309; font-size: 11px; font-weight: 700; }
-.spr-ed-rowtools { display: grid; grid-template-columns: repeat(2, 28px); gap: 4px; margin-top: 10px; }
-.spr .spr-ed-btn { display: inline-grid; place-items: center; min-width: 26px; min-height: 26px; height: 26px; padding: 0 6px; border: 1px solid #d6deea; border-radius: 5px; background: #fff; color: #53627b; font-size: 13px; font-weight: 700; line-height: 1; }
-.spr .spr-ed-btn:hover:not(:disabled) { border-color: var(--spr-tone-line); background: var(--spr-tone-bg); color: var(--spr-tone); }
-.spr .spr-ed-btn[data-danger]:hover:not(:disabled) { border-color: #f2b8b5; background: #fdeeee; color: #b42318; }
-.spr .spr-ed-btn[data-kind] { min-width: 54px; font-size: 11.5px; }
-.spr .spr-ed-add { min-height: 26px; margin-top: 4px; padding: 0 10px; border: 1px dashed #b9c5d8; border-radius: 5px; background: transparent; color: #53627b; font-size: 12px; font-weight: 650; }
-.spr .spr-ed-add:hover:not(:disabled) { border-style: solid; border-color: var(--spr-tone-line); background: var(--spr-tone-bg); color: var(--spr-tone); }
-.spr-ed-adds { display: flex; flex-wrap: wrap; gap: 6px; }
-.spr-ed-lines { display: grid; gap: 3px; margin-top: 5px; }
-.spr-ed-lines > .spr-ed-add { justify-self: start; margin-top: 0; }
-.spr-ed-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px; align-items: start; }
-.spr .spr-ed-line .spr-ed-btn { opacity: .35; }
-.spr .spr-ed-line:hover .spr-ed-btn, .spr .spr-ed-line:focus-within .spr-ed-btn { opacity: 1; }
-
-/* 운전 데이터: [이름][수치][×] 한 줄씩 */
-.spr-ed-datalist { display: grid; gap: 3px; }
-.spr-ed-data { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto; gap: 3px; align-items: start; }
-.spr-ed-data.is-note { grid-template-columns: minmax(0, 1fr) auto; }
-.spr .spr-ed-data .spr-ed-text { font-size: 12.5px; }
-.spr-ed-datalist > .spr-ed-add { justify-self: start; }
-
-/* 점검 및 조작 사항: 항목(왼쪽 회색 띠) · ※ 주의(노란 상자) · 표 */
-.spr-ed-block { margin-bottom: 8px; padding: 6px 8px 8px; border: 1px solid #e3e8ef; border-left: 3px solid #cbd5e1; border-radius: 6px; background: #fff; }
-.spr-ed-block.is-note { border-color: #f3dc8c; border-left-color: #f4c34b; background: #fffbea; }
-.spr-ed-block.is-table { border-left-color: var(--spr-tone-line); }
-.spr-ed-blockbar { display: flex; align-items: center; gap: 4px; margin-bottom: 5px; }
-.spr-ed-blockbar > :first-child { margin-right: auto; }
-.spr-ed-kind { color: var(--spr-muted); font-size: 11.5px; font-weight: 750; }
-.spr-ed-block.is-table .spr-mini-table td { padding: 2px; }
-.spr-ed-block.is-table .spr-ed-text { min-height: 26px; font-size: 12.5px; }
-.spr-ed-cellx { width: 34px; border: 0 !important; background: transparent !important; }
-.spr-ed-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
-.spr-ed-boxes section { display: grid; gap: 4px; align-content: start; padding: 6px; border: 1px solid var(--spr-line); border-radius: 6px; background: #fbfcfe; }
-.spr .spr-ed-boxes section > .spr-ed-btn { justify-self: end; width: auto; }
-.spr-ed-notes { display: grid; gap: 4px; max-width: 900px; }
-.spr-ed-notes-title { color: #40516b; font-size: 12.5px; font-weight: 750; }
+/* 엑셀처럼 고치기(EXCEL_EDIT_V3, 12-18 사용자 요청 "엑셀 시트에서 입력하는 것처럼"): 원본 엑셀과 같은 칸(한 줄 = 한 행).
+   흰 칸 + 회색 칸 줄, 왼쪽 행 번호, 고른 칸은 초록 테두리(엑셀과 같은 색), 범위는 연한 초록. 단계(항목)가 시작하는 행은 위에 굵은 줄. */
+.spr.is-editing .spr-main { position: relative; }
+.spr-xl-hint { margin-bottom: 8px; padding: 7px 10px; border: 1px solid #cfe3d6; border-radius: 6px; background: #f3faf5; color: #3f4f68; font-size: 12px; line-height: 1.55; }
+.spr-xl-hint p + p { margin-top: 1px; }
+.spr-xl-hint b { margin-right: 4px; color: #14532d; }
+.spr-xl-hint kbd { padding: 0 4px; border: 1px solid #c9d3df; border-bottom-width: 2px; border-radius: 3px; background: #fff; color: #334155; font-family: inherit; font-size: 11px; font-weight: 600; line-height: 1.5; }
+.spr-xl-hint code { padding: 0 3px; border-radius: 3px; background: #fff; color: #7a4f00; font-family: inherit; font-size: 12px; font-weight: 700; line-height: 1.4; }
+.spr .spr-table.spr-xl { border-collapse: collapse; border: 1px solid #c3ccd8; border-radius: 0; background: #fff; table-layout: fixed; user-select: none; }
+.spr .spr-table.spr-xl thead th { position: sticky; top: 0; z-index: 3; padding: 5px 7px; border: 1px solid #c3ccd8; border-radius: 0; background: #eef1f5; color: #334155; font-size: 12.5px; font-weight: 700; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spr .spr-table.spr-xl thead th.spr-xl-corner { background: #e4e8ee; cursor: cell; }
+.spr .spr-table.spr-xl thead th.is-hl { background: #d7e9dc; color: #14532d; }
+.spr .spr-table.spr-xl tbody :is(td, th) { padding: 3px 6px; border: 1px solid #dde3ea; color: #1f2937; font-size: 13px; font-weight: 400; line-height: 1.45; text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; cursor: cell; }
+.spr .spr-table.spr-xl tbody th.spr-xl-rn { padding: 3px 2px; background: #f5f6f8; color: #8a94a6; font-size: 11px; text-align: center; white-space: nowrap; cursor: e-resize; }
+.spr .spr-table.spr-xl tbody th.spr-xl-rn.is-hl { background: #d7e9dc; color: #14532d; font-weight: 700; }
+.spr .spr-table.spr-xl tbody tr.is-start > * { border-top: 2px solid #8d9cb2; }
+.spr .spr-table.spr-xl tbody tr.is-start.is-top > * { border-top-width: 1px; }
+.spr .spr-table.spr-xl tbody tr { scroll-margin-top: 40px; }
+.spr .spr-table.spr-xl tbody tr.is-flash > td { animation: spr-flash 1.4s ease-out; }
+.spr .spr-table.spr-xl td.is-key { color: #0f172a; font-weight: 700; }
+.spr .spr-table.spr-xl td.is-time { text-align: right; font-variant-numeric: tabular-nums; }
+.spr .spr-table.spr-xl td.is-sub { padding-left: 16px; color: #475569; }
+.spr .spr-table.spr-xl td.is-val { color: #0f172a; font-weight: 600; }
+.spr .spr-table.spr-xl td.is-note { background: #fff8db; color: #7a4f00; font-weight: 600; }
+.spr .spr-table.spr-xl td.is-indent { color: #475569; }
+.spr .spr-table.spr-xl td.is-en { color: #64748b; font-size: 12px; }
+.spr .spr-table.spr-xl td.is-lead { color: #475569; }
+.spr .spr-table.spr-xl td.is-h { color: #0f172a; font-weight: 700; }
+.spr .spr-table.spr-xl td.is-box { color: #5b21b6; font-weight: 700; }
+.spr .spr-table.spr-xl td.is-bullet { padding-left: 18px; text-indent: -10px; }
+.spr .spr-table.spr-xl td.is-bullet::before { content: '•'; display: inline-block; width: 10px; text-indent: 0; color: #94a3b8; }
+.spr .spr-table.spr-xl td.is-locked { background: repeating-linear-gradient(135deg, #f6f7f9 0 6px, #eef1f4 6px 12px); color: #64748b; cursor: not-allowed; }
+.spr .spr-table.spr-xl td.is-table { white-space: normal; }
+.spr .spr-table.spr-xl td.is-table small { display: block; color: #94a3b8; font-size: 11px; }
+.spr-xl-tag { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 3px; background: #64748b; color: #fff; font-size: 11px; font-weight: 700; }
+.spr .spr-table.spr-xl td.is-invalid { background: #fdecec; color: #b42318; box-shadow: inset 0 0 0 1px #ef9a9a; }
+.spr .spr-table.spr-xl td:empty[data-ph]::before { content: attr(data-ph); color: #b3bccb; font-size: 12px; font-weight: 400; }
+.spr .spr-table.spr-xl td.is-sel { background-image: linear-gradient(rgba(33, 115, 70, .13), rgba(33, 115, 70, .13)); }
+.spr .spr-table.spr-xl td.is-active { outline: 2px solid #217346; outline-offset: -2px; }
+.spr .spr-table.spr-xl col.spr-xl-col-rn { width: 38px; }
+.spr .spr-table.spr-xl col.spr-xl-col-time { width: 74px; }
+.spr .spr-table.spr-xl col.spr-xl-col-proc { width: 18%; }
+.spr .spr-table.spr-xl col.spr-xl-col-dname { width: 14%; }
+.spr .spr-table.spr-xl col.spr-xl-col-dval { width: 11%; }
+.spr .spr-table.spr-xl col.spr-xl-col-no { width: 62px; }
+.spr .spr-table.spr-xl col.spr-xl-col-title { width: 19%; }
+.spr .spr-table.spr-xl col.spr-xl-col-sym { width: 38%; }
+.spr .spr-xl-notes { margin-bottom: 6px; }
+.spr-xl-source { color: var(--spr-muted); font-size: 12px; }
+/* 칸 글쓰기 상자: 고를 때는 보이지 않고(키보드·한글 입력만 받음), 고치는 동안 칸 위에 흰 상자 + 초록 테두리 */
+.spr .spr-xl-input { position: absolute; z-index: 2; display: block; min-height: 0; margin: 0; padding: 3px 6px; border: 0; border-radius: 0; outline: none; resize: none; overflow: hidden;
+  background: transparent; color: transparent; caret-color: transparent; font-family: inherit; font-size: 13px; font-weight: 400; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; opacity: 0; pointer-events: none; box-sizing: border-box; box-shadow: none; }
+.spr .spr-xl-input.is-editing { opacity: 1; color: #0f172a; caret-color: #0f172a; background: #fff; box-shadow: 0 0 0 2px #217346, 0 6px 16px rgba(15, 23, 42, .16); pointer-events: auto; cursor: text; }
+.spr-xl-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid #e3e8ef; }
+.spr-xl-menu-tip { margin: 2px 6px 2px; padding-top: 4px; border-top: 1px solid #e3e8ef; color: #94a3b8; font-size: 11px; }
+/* ⋯ 메뉴 */
+.spr-ed-menu { position: fixed; z-index: 100002; display: grid; min-width: 176px; padding: 4px; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; box-shadow: 0 10px 28px rgba(15, 23, 42, .18); }
+.spr.spr-ed-menu button { min-height: 32px; padding: 4px 12px; border: 0; border-radius: 5px; background: transparent; color: #334155; text-align: left; font-size: 13px; font-weight: 600; }
+.spr.spr-ed-menu button:hover:not(:disabled), .spr.spr-ed-menu button:focus-visible { background: #f1f5fb; outline: none; }
+.spr.spr-ed-menu button[data-danger] { color: #b42318; }
 
 /* 아래에 붙는 수정 막대 */
 .spr-ed-bar { position: sticky; bottom: 0; z-index: 6; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-top: 12px; padding: 10px 14px;
   border: 1px solid #f3dc8c; border-radius: 10px; background: #fffdf3; box-shadow: 0 -6px 18px rgba(15, 23, 42, .12); }
-.spr-ed-bar-title { display: grid; line-height: 1.3; }
+.spr-ed-bar-title { display: grid; flex: 1 1 0; min-width: 220px; line-height: 1.3; }
 .spr-ed-bar-title b { color: #8a5a00; font-size: 14px; }
-.spr-ed-bar-title small { color: var(--spr-muted); font-size: 12px; }
+.spr-ed-bar-title small { overflow: hidden; color: var(--spr-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.spr-ed-bar > .spr-ed-count, .spr-ed-bar > .spr-ed-warn { flex: none; white-space: nowrap; }
+.spr-ed-bar-actions { display: flex; flex: none; gap: 8px; margin-left: auto; }
+.spr-ed-bar-actions button { white-space: nowrap; }
 .spr-ed-count { padding: 3px 9px; border-radius: 12px; background: #eef2f7; color: #53627b; font-size: 12.5px; font-weight: 700; }
 .spr-ed-count.is-dirty { background: #e7f6ec; color: #15803d; }
 .spr-ed-warn { padding: 3px 9px; border-radius: 12px; background: #fdeeee; color: #b42318; font-size: 12.5px; font-weight: 700; }
-.spr-ed-bar-gap { flex: 1 1 auto; }
 
 /* 저장 창 · 수정 이력 창 */
 .spr-dialog { position: fixed; inset: 0; z-index: 100001; display: grid; place-items: center; padding: 20px; background: rgba(15, 23, 42, .55); }
@@ -473,6 +478,7 @@
 .spr-diff-lines .is-del { background: #fff6f6; }
 .spr-diff-lines .is-move { background: #fffbeb; }
 .spr-diff-moved { margin-right: 6px; padding: 0 6px; border-radius: 3px; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 750; }
+.spr-diff-renum { color: var(--spr-muted); font-size: 12.5px; font-style: italic; }
 .spr-diff ins { padding: 0 1px; border-radius: 2px; background: #c9f2d5; color: #14532d; text-decoration: none; }
 .spr-diff del { padding: 0 1px; border-radius: 2px; background: #fbd5d5; color: #991b1b; text-decoration: line-through; text-decoration-thickness: 1.5px; }
 

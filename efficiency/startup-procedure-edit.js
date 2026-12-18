@@ -2,8 +2,9 @@
    - 서버 /api/startup-procedures: 탭(cold · hot · shutdown · upset)마다 버전. 저장할 때마다 새 버전(내용 전체 · 누가 · 언제 · 수정 사유 · 바뀐 단계).
      버전 0 = 원본 데이터 파일(엑셀 · 번역). 되돌리기도 새 버전으로 저장되어 이력에 남는다.
    - 로그인 직원 누구나 PC에서 수정, 저장하면 바로 모두에게 반영(12-18 사용자 결정). 휴대폰은 보기만(저장본 내용은 휴대폰에도 보임).
-   - [✎ 수정] → 표에서 바로 고치기: 글자 칸을 눌러 고치고, 단계·항목·줄은 작은 버튼으로 추가·삭제·위아래 이동.
-     아래 막대 [↶ 되돌리기][↷ 다시 하기](Ctrl+Z · Ctrl+Y — 글 칸 안에서는 브라우저의 글자 되돌리기) [취소] [저장…](Ctrl+S)
+   - [✎ 수정] → 표가 원본 엑셀 시트처럼 바뀐다(EXCEL_EDIT_V3, 12-18 사용자 요청 "엑셀 시트에서 입력하는 것처럼"): 한 줄 = 한 행, 칸을 눌러 바로 입력,
+     Enter 아래 칸 · Tab 오른쪽 칸 · Alt+Enter 칸 안 줄바꿈 · 더블클릭/F2 이어서 고치기 · Delete 지우기 · Ctrl+C/V(엑셀과 주고받기) · 오른쪽 클릭 행 넣기·지우기.
+     아래 막대 [↶ 되돌리기][↷ 다시 하기](Ctrl+Z · Ctrl+Y) [취소] [저장…](Ctrl+S)
      저장 창: 바뀐 부분(지운 글자 빨강 취소선 · 새 글자 초록) 확인 + 수정 사유(필수).
    - [수정 이력] → 버전 목록(새것부터 원본 v0까지). 고르면 그 버전에서 바뀐 부분 / 그 버전 이후 지금까지 바뀐 부분, [이 버전으로 되돌리기].
    - 동시 수정: 화면이 보고 있던 버전이 최신이 아니면 서버가 거절(409) → 먼저 저장한 사람·버전을 알려 준다(덮어쓰지 않음).
@@ -318,24 +319,42 @@
     const time = item.pre ? '시작 전 · ' : Number.isInteger(item.min) ? `${item.min}분 · ` : '';
     return `${time}${item.no ? `${item.no}. ` : ''}${item.name || '(이름 없음)'}`;
   }
-  /* 줄 비교: 지운 줄 · 새 줄 · 고친 줄(같은 이름표끼리 짝 → 낱말 비교) */
+  /* 줄 비교: 지운 줄 · 새 줄 · 고친 줄(같은 이름표 + 비슷한 글끼리 짝 → 낱말 비교) · 자리 옮긴 줄 · 번호만 바뀐 줄.
+     줄을 넣거나 지우면 아래 번호가 다시 매겨지므로, 번호(1)·⑴)만 다른 줄은 같은 줄로 맞춘다. */
+  const looseLine = text => { const marker = markerOf(text); return marker && marker.n ? `${marker.kind}#${String(text).slice(marker.length)}` : String(text ?? ''); };
+  const bodyOf = text => { const marker = markerOf(text); return String(text ?? '').slice(marker ? marker.length : 0); };
+  function similarity(x, y) {
+    const a = (bodyOf(x).match(TOKEN) || []).filter(token => token.trim());
+    const b = (bodyOf(y).match(TOKEN) || []).filter(token => token.trim());
+    if (!a.length || !b.length) return 0;
+    const same = lcsOps(a, b, (p, q) => p === q).filter(op => op.op === 'eq').length;
+    return (2 * same) / (a.length + b.length);
+  }
   function lineDiff(before, after) {
-    const key = item => `${item.label}\u0000${item.text}`;
+    const key = item => `${item.label}\u0000${looseLine(item.text)}`;
     const out = [];
     let dels = [], inss = [];
     const flush = () => {
-      const used = new Set();
+      const pairOf = new Map(); // 새 줄 자리 → 짝지은 지운 줄
+      const single = dels.length === 1 && inss.length === 1; // 한 줄을 통째로 고쳐 쓴 것
       dels.forEach(del => {
-        const index = inss.findIndex((ins, i) => !used.has(i) && ins.label === del.label);
-        if (index >= 0) { used.add(index); out.push({ op: 'mod', label: del.label, before: del.text, after: inss[index].text }); }
+        let best = -1, score = single ? -1 : 0.34; // 여러 줄이 바뀐 곳은 낱말이 1/3 넘게 같은 줄끼리만 '고친 줄'
+        inss.forEach((ins, i) => {
+          if (pairOf.has(i) || ins.label !== del.label) return;
+          const value = similarity(del.text, ins.text);
+          if (value > score) { score = value; best = i; }
+        });
+        if (best >= 0) pairOf.set(best, del);
         else out.push({ op: 'del', label: del.label, text: del.text });
       });
-      inss.forEach((ins, i) => { if (!used.has(i)) out.push({ op: 'ins', label: ins.label, text: ins.text }); });
+      inss.forEach((ins, i) => out.push(pairOf.has(i) ? { op: 'mod', label: ins.label, before: pairOf.get(i).text, after: ins.text } : { op: 'ins', label: ins.label, text: ins.text }));
       dels = []; inss = [];
     };
     for (const op of lcsOps(before, after, (x, y) => key(x) === key(y))) {
-      if (op.op === 'eq') flush();
-      else if (op.op === 'del') dels.push(before[op.a]);
+      if (op.op === 'eq') {
+        flush();
+        if (before[op.a].text !== after[op.b].text) out.push({ op: 'mod', label: after[op.b].label, before: before[op.a].text, after: after[op.b].text, renumbered: true });
+      } else if (op.op === 'del') dels.push(before[op.a]);
       else inss.push(after[op.b]);
     }
     flush();
@@ -343,10 +362,16 @@
     const moved = new Set();
     out.forEach((entry, index) => {
       if (entry.op !== 'del') return;
-      const target = out.findIndex((other, j) => other.op === 'ins' && !moved.has(j) && other.label === entry.label && other.text === entry.text);
-      if (target >= 0) { moved.add(target); moved.add(index); out[target] = { op: 'move', label: entry.label, text: entry.text }; }
+      const target = out.findIndex((other, j) => other.op === 'ins' && !moved.has(j) && other.label === entry.label && looseLine(other.text) === looseLine(entry.text));
+      if (target >= 0) { moved.add(target); moved.add(index); out[target] = { op: 'move', label: entry.label, text: out[target].text }; }
     });
-    return out.filter((entry, index) => !(moved.has(index) && entry.op === 'del'));
+    const lines = out.filter((entry, index) => !(moved.has(index) && entry.op === 'del'));
+    // 번호만 바뀐 줄이 3줄 이상이면(줄을 넣거나 지워서 다시 매김) 한 줄로 줄여서 알린다
+    const renumbered = lines.filter(entry => entry.renumbered);
+    if (renumbered.length < 3) return lines.map(({ renumbered: _, ...entry }) => entry);
+    const first = markerOf(renumbered[0].after), last = markerOf(renumbered[renumbered.length - 1].after);
+    const range = first && last ? ` (${prefixFor(first, first.n)} ~ ${prefixFor(last, last.n)})` : '';
+    return [...lines.filter(entry => !entry.renumbered), { op: 'renum', label: '번호', text: `줄을 넣거나 지워서 번호만 다시 매긴 줄 ${renumbered.length}개${range}` }];
   }
   /* 두 버전 비교 → [{ id, type: edit|add|remove|move, name, lines }] (나중 버전 순서, 지운 단계는 원래 자리) */
   function diffDocs(key, before, after) {
@@ -394,8 +419,236 @@
     return items.map(item => `<article class="spr-diff-card is-${item.type}">
         <header><span class="spr-diff-tag">${TYPE_LABEL[item.type]}</span><strong>${escape(item.name)}</strong>${item.type === 'edit' && item.moved ? '<span class="spr-diff-tag is-move">순서 바뀜</span>' : ''}</header>
         ${item.lines.length ? `<dl class="spr-diff-lines">${item.lines.map(entry => `<div class="is-${entry.op}"><dt>${escape(entry.label)}</dt><dd>${entry.op === 'mod' ? textDiffHtml(entry.before, entry.after, escape)
-          : entry.op === 'ins' ? `<ins>${escape(entry.text)}</ins>` : entry.op === 'move' ? `<span class="spr-diff-moved">자리 옮김</span>${escape(entry.text)}` : `<del>${escape(entry.text)}</del>`}</dd></div>`).join('')}</dl>` : '<p class="spr-diff-move">내용은 같고 순서만 바뀌었습니다.</p>'}
+          : entry.op === 'ins' ? `<ins>${escape(entry.text)}</ins>` : entry.op === 'move' ? `<span class="spr-diff-moved">자리 옮김</span>${escape(entry.text)}`
+          : entry.op === 'renum' ? `<span class="spr-diff-renum">${escape(entry.text)}</span>` : `<del>${escape(entry.text)}</del>`}</dd></div>`).join('')}</dl>` : '<p class="spr-diff-move">내용은 같고 순서만 바뀌었습니다.</p>'}
       </article>`).join('');
+  }
+
+  /* ---------------- 줄 머리 번호(비교용): '1) ' · '⑴ ' · '- ' · '→ ' · '· ' ----------------
+     줄을 넣거나 지워서 아래 번호만 다시 매긴 줄은 저장 창 비교에서 한 줄로 줄여 알린다(lineDiff). */
+  const CIRCLED = '⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇';
+  function markerOf(text) {
+    const value = String(text ?? '');
+    let m = /^(\d{1,3})(\)[ \t]?)/.exec(value);
+    if (m) return { kind: 'num', n: Number(m[1]), tail: m[2], length: m[0].length };
+    m = /^([\u2474-\u2487])([ \t]?)/.exec(value);
+    if (m) return { kind: 'circ', n: CIRCLED.indexOf(m[1]) + 1, tail: m[2], length: m[0].length };
+    m = /^(-|→|·)([ \t]?)/.exec(value);
+    if (m) return { kind: m[1], n: 0, tail: m[2], length: m[0].length };
+    return null;
+  }
+  const prefixFor = (marker, n) => !marker ? '' : marker.kind === 'num' ? `${n})` : marker.kind === 'circ' ? CIRCLED[Math.max(1, Math.min(n, CIRCLED.length)) - 1] : marker.kind;
+
+  /* ---------------- 엑셀처럼 고치기(EXCEL_EDIT_V3, 12-18 사용자 요청 "엑셀 시트에서 입력하는 것처럼") : 내용 ↔ 표 칸 ----------------
+     원본 엑셀 시트와 같은 모양: 한 줄 = 한 행, 단계 하나 = 여러 행, 칸 하나 = 글 한 덩어리(Alt+Enter로 칸 안 줄바꿈).
+     엑셀 절차(cold · hot · shutdown): [시간(분) | 주요 운전 절차 | 운전 데이터 | 수치 | 점검 및 조작 사항]
+       - 시간 칸에 숫자(또는 '시작 전')가 있는 행부터 새 단계. 단계 첫 행의 절차 칸 = '번호. 이름'(예: 1. Draft System 사전점검), 그 아래 행 = 절차 아래 줄.
+       - 점검 칸: ※로 시작 → 노란 주의 상자 / 앞에 빈칸 → 바로 위 항목(상자)의 아래 줄 / 그 밖 → 점검 항목. 표는 잠긴 칸 하나(여기서는 고치지 않음).
+     비정상 운전: [번호 | 구분(첫 행 제목 · 둘째 행 영문) | 증상(첫 행 안내 문장 · 다음 행부터 증상) | 조치 사항]
+       - 번호 칸에 글이 있는 행부터 새 항목. 본문 항목(6.1 일반 사항 등)은 증상 칸에 본문: '• ' 목록 · '■ ' 소제목(영문은 괄호) · '▶ ' 상자 제목(그 아래 '• '는 상자 목록). 본문 항목의 조치 칸은 잠김.
+     행 메모(m): id(단계·항목 첫 행 — 버전 사이 같은 단계를 찾는 데 씀, 시간 칸을 비워도 단계는 그대로), table(잠긴 표), kind·group·body(비정상 운전).
+     단계(항목)마다 맨 아래에 빈 행 하나를 둔다(엑셀의 단계 사이 빈 줄 — 새 줄을 쓰는 자리). 빈 행은 저장할 때 빠진다. */
+  const PRE_WORD = '시작 전';
+  const SUB_INDENT = '   ';
+  const PROC_COLS = Object.freeze([
+    { key: 'time', label: '시간(분)' }, { key: 'proc', label: '주요 운전 절차' }, { key: 'dname', label: '운전 데이터 (참고)' },
+    { key: 'dval', label: '수치' }, { key: 'check', label: '점검 및 조작 사항' }
+  ]);
+  const UPSET_COLS = Object.freeze([{ key: 'no', label: '번호' }, { key: 'title', label: '구분' }, { key: 'sym', label: '증상' }, { key: 'act', label: '조치 사항' }]);
+  const NOTE_COLS = Object.freeze([{ key: 'note', label: '맨 아래 Note' }]);
+  const UPSET_NOTE_COLS = Object.freeze([{ key: 'note', label: '번역 메모' }]);
+  const colsFor = (key, sheet = 'main') => sheet === 'notes' ? (key === 'upset' ? UPSET_NOTE_COLS : NOTE_COLS) : key === 'upset' ? UPSET_COLS : PROC_COLS;
+  const cellText = (row, c) => String(row?.c?.[c] ?? '');
+  const blankRow = width => ({ c: Array.from({ length: width }, () => ''), m: {} });
+  const isBlankRow = row => !row.m.id && !row.m.table && row.c.every(cell => !String(cell ?? '').trim());
+  const opensBlock = row => Boolean(row.m.id) || Boolean(cellText(row, 0).trim());
+  /* 행 → 묶음(단계·항목): 저장 계산과 화면 그리기가 같은 규칙을 쓴다. 첫 묶음 앞에 글이 있는 행이 있으면 그 행부터 묶음(시간 없는 단계). */
+  function blocksOf(rows) {
+    const blocks = [];
+    let current = null;
+    rows.forEach((row, r) => {
+      if (opensBlock(row) || (!current && !isBlankRow(row))) { current = { start: r, end: r }; blocks.push(current); }
+      else if (current) current.end = r;
+    });
+    return blocks;
+  }
+  /* 엑셀 절차 → 행 */
+  function procToRows(doc) {
+    const rows = [];
+    for (const step of doc.steps) {
+      const proc = [step.no ? `${step.no}. ${step.name}` : step.name, ...(step.sub || [])];
+      const data = step.data || [];
+      const check = [];
+      for (const block of step.blocks || []) {
+        if (block.k === 'table') { check.push({ table: block }); continue; }
+        check.push({ text: block.t });
+        (block.s || []).forEach(line => check.push({ text: SUB_INDENT + line }));
+      }
+      const count = Math.max(proc.length, data.length, check.length) + 1;
+      for (let i = 0; i < count; i += 1) {
+        const time = i ? '' : step.pre ? PRE_WORD : Number.isInteger(step.min) ? String(step.min) : '';
+        const m = i ? {} : { id: step.id };
+        if (check[i]?.table) m.table = clone(check[i].table);
+        rows.push({ c: [time, proc[i] ?? '', data[i]?.[0] ?? '', data[i]?.[1] ?? '', check[i]?.text ?? ''], m });
+      }
+    }
+    return rows;
+  }
+  /* 시간 칸: 숫자(-420 · +30 · 30분) · '시작 전' · 빈칸. 그 밖은 잘못된 칸 */
+  function readTime(text) {
+    const value = String(text ?? '').trim().replace(/\u2212/g, '-');
+    if (!value) return { min: null };
+    if (/^시작\s*전$/.test(value)) return { pre: true, min: null };
+    const m = /^([+-]?\d{1,6})\s*(?:분)?$/.exec(value);
+    return m ? { min: Number(m[1]) } : { bad: true };
+  }
+  const STEP_NAME = /^(\d{1,3}(?:-\d{1,2})?)\.(?:\s+|$)([\s\S]*)$/;
+  /* 행 → 엑셀 절차. starts[i] = i번째 단계의 첫 행, invalid = 잘못된 시간 칸 */
+  function rowsToProc(rows, makeId) {
+    const steps = [], starts = [], invalid = [];
+    for (const { start, end } of blocksOf(rows)) {
+      const first = rows[start];
+      const time = readTime(cellText(first, 0));
+      if (time.bad) invalid.push({ r: start, c: 0 });
+      const head = cellText(first, 1).trim();
+      const named = STEP_NAME.exec(head);
+      const step = { id: first.m.id || makeId(), min: time.pre ? null : time.min ?? null, no: named ? named[1] : '', name: named ? named[2].trim() : head, sub: [], data: [], blocks: [] };
+      if (time.pre) step.pre = true;
+      let last = null;
+      for (let r = start; r <= end; r += 1) {
+        const row = rows[r];
+        if (r > start && cellText(row, 1).trim()) step.sub.push(cellText(row, 1).trim());
+        const name = cellText(row, 2).trim(), value = cellText(row, 3).trim();
+        if (name || value) step.data.push(value ? [name, value] : [name]);
+        if (row.m.table) { step.blocks.push(clone(row.m.table)); last = null; }
+        const text = cellText(row, 4).replace(/\r\n?/g, '\n');
+        if (!text.trim()) continue;
+        if (/^\s/.test(text) && last) { (last.s || (last.s = [])).push(text.trim()); continue; }
+        const t = text.trim();
+        last = { k: t.startsWith('※') ? 'note' : 'item', t };
+        step.blocks.push(last);
+      }
+      if (!step.sub.length) delete step.sub;
+      if (!step.data.length) delete step.data;
+      steps.push(step); starts.push(start);
+    }
+    return { content: { steps }, starts, invalid };
+  }
+  /* 비정상 운전 본문 ↔ 줄 */
+  function bodyLines(body) {
+    const out = [];
+    for (const block of body || []) {
+      if (block.k === 'p') out.push(block.t);
+      else if (block.k === 'ul') block.items.forEach(item => out.push(`• ${item}`));
+      else if (block.k === 'h') out.push(`■ ${block.t}${block.en ? ` (${block.en})` : ''}`);
+      else if (block.k === 'lists') block.lists.forEach(list => { out.push(`▶ ${list.head}`); list.items.forEach(item => out.push(`• ${item}`)); });
+    }
+    return out;
+  }
+  function readBody(lines) {
+    const body = [];
+    let last = null, box = null, m;
+    for (const raw of lines) {
+      const text = String(raw ?? '').trim();
+      if (!text) continue;
+      if ((m = /^▶\s*([\s\S]*)$/.exec(text))) {
+        if (!last || last.k !== 'lists' || !box) { last = { k: 'lists', lists: [] }; body.push(last); }
+        box = { head: m[1].trim(), items: [] };
+        last.lists.push(box);
+      } else if ((m = /^[•·]\s*([\s\S]*)$/.exec(text))) {
+        if (box) box.items.push(m[1].trim());
+        else {
+          if (!last || last.k !== 'ul') { last = { k: 'ul', items: [] }; body.push(last); }
+          last.items.push(m[1].trim());
+        }
+      } else if ((m = /^■\s*([\s\S]*?)\s*(?:\(([^()]*)\))?$/.exec(text))) {
+        last = { k: 'h', t: m[1].trim(), ...(m[2] && m[2].trim() ? { en: m[2].trim() } : {}) }; body.push(last); box = null;
+      } else { last = { k: 'p', t: text }; body.push(last); box = null; }
+    }
+    return body;
+  }
+  /* 비정상 운전 → 행 */
+  function upsetToRows(doc) {
+    const rows = [];
+    for (const section of doc.sections) {
+      const kind = section.symptoms || !section.body?.length ? 'sym' : 'body';
+      const titles = [section.title, section.en || ''];
+      const left = kind === 'sym' ? [section.symptoms?.head || '', ...(section.symptoms?.items || [])] : bodyLines(section.body);
+      const right = kind === 'sym' ? section.actions || [] : [];
+      if (kind === 'sym' && !section.symptoms) left.length = 0;
+      const count = Math.max(2, left.length, right.length) + 1;
+      for (let i = 0; i < count; i += 1) {
+        const m = i ? {} : { id: section.id, kind, ...(section.group ? { group: true } : {}), ...(kind === 'sym' && section.body?.length ? { body: clone(section.body) } : {}) };
+        rows.push({ c: [i ? '' : section.no || '', titles[i] ?? '', left[i] ?? '', right[i] ?? ''], m });
+      }
+    }
+    return rows;
+  }
+  const unbullet = text => String(text ?? '').replace(/^\s*[•·]\s*/, '').trim();
+  /* 행 → 비정상 운전 */
+  function rowsToUpset(rows, makeId) {
+    const sections = [], starts = [];
+    for (const { start, end } of blocksOf(rows)) {
+      const first = rows[start];
+      const part = c => rows.slice(start, end + 1).map(row => cellText(row, c));
+      const titles = part(1), left = part(2), right = part(3);
+      const en = titles.slice(1).map(text => text.trim()).filter(Boolean).join(' ');
+      const section = { id: first.m.id || makeId(), no: cellText(first, 0).trim(), title: titles[0].trim() };
+      if (en) section.en = en;
+      if (first.m.group) section.group = true;
+      if (first.m.kind === 'body') {
+        const body = readBody(left);
+        if (body.length) section.body = body;
+      } else {
+        if (first.m.body?.length) section.body = clone(first.m.body);
+        const head = left[0].trim();
+        const items = left.slice(1).map(unbullet).filter(Boolean);
+        const actions = right.map(unbullet).filter(Boolean);
+        if (head || items.length || actions.length) { section.symptoms = { head, items }; section.actions = actions; }
+      }
+      sections.push(section); starts.push(start);
+    }
+    return { content: { sections }, starts, invalid: [] };
+  }
+  /* 맨 아래 Note · 번역 메모: 한 행 = 한 줄 */
+  const listToRows = list => [...(list || []).map(text => ({ c: [text], m: {} })), blankRow(1)];
+  const rowsToList = rows => rows.map(row => cellText(row, 0).trim()).filter(Boolean);
+  function docToSheets(key, doc) {
+    return key === 'upset' ? { main: upsetToRows(doc), notes: listToRows(doc.notes) } : { main: procToRows(doc), notes: listToRows(doc.note) };
+  }
+  function sheetsToDoc(key, sheets, makeId) {
+    if (key === 'upset') {
+      const result = rowsToUpset(sheets.main, makeId);
+      return { ...result, content: { notes: rowsToList(sheets.notes), sections: result.content.sections } };
+    }
+    const result = rowsToProc(sheets.main, makeId);
+    return { ...result, content: { note: rowsToList(sheets.notes), steps: result.content.steps } };
+  }
+  /* 엑셀 클립보드(탭 · 줄바꿈, 칸 안에 줄바꿈·탭·따옴표가 있으면 "…") */
+  function toTsv(matrix) {
+    return matrix.map(row => row.map(cell => {
+      const text = String(cell ?? '');
+      return /[\t\n\r"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    }).join('\t')).join('\r\n');
+  }
+  function fromTsv(text) {
+    const source = String(text ?? '').replace(/\r\n?/g, '\n');
+    const rows = [];
+    let row = [], cell = '', quoted = false, fresh = true;
+    for (let i = 0; i < source.length; i += 1) {
+      const ch = source[i];
+      if (quoted) {
+        if (ch === '"') { if (source[i + 1] === '"') { cell += '"'; i += 1; } else quoted = false; }
+        else cell += ch;
+        continue;
+      }
+      if (ch === '"' && fresh) { quoted = true; fresh = false; continue; }
+      if (ch === '\t') { row.push(cell); cell = ''; fresh = true; continue; }
+      if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; fresh = true; continue; }
+      cell += ch; fresh = false;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
   }
 
   /* ---------------- 화면 연결 ---------------- */
@@ -472,174 +725,502 @@
     }
 
     /* ---------------- 수정 상태 ---------------- */
-    const edit = { key: null, baseRevision: 0, base: null, draft: null, past: [], future: [], group: '', groupAt: 0, invalid: new Set(), raw: new Map(), message: '' };
-    const draftNow = () => normalizeDoc(edit.key, edit.draft);
-    const isDirty = () => Boolean(edit.key) && (edit.invalid.size > 0 || JSON.stringify(draftNow()) !== JSON.stringify(edit.base));
-    // 되돌리기 단계: 바꾸기 직전 내용을 쌓는다. 한 칸에 이어서 친 글자(2초 안)는 한 단계.
-    function note(group = '') {
-      const now = Date.now();
-      if (group && group === edit.group && now - edit.groupAt < 2000) { edit.groupAt = now; return; }
-      edit.past.push(JSON.stringify(edit.draft));
-      if (edit.past.length > 100) edit.past.shift();
-      edit.future = [];
-      edit.group = group; edit.groupAt = now;
-    }
-    function undo() {
-      if (!edit.past.length) return;
-      edit.future.push(JSON.stringify(edit.draft));
-      edit.draft = JSON.parse(edit.past.pop());
-      edit.group = ''; edit.invalid.clear(); edit.raw.clear();
-      rerender();
-    }
-    function redo() {
-      if (!edit.future.length) return;
-      edit.past.push(JSON.stringify(edit.draft));
-      edit.draft = JSON.parse(edit.future.pop());
-      edit.group = ''; edit.invalid.clear(); edit.raw.clear();
-      rerender();
-    }
-
-    /* 경로('steps/3/blocks/0/t')로 내용 읽고 쓰기 */
-    const pathParts = path => String(path).split('/').filter(Boolean).map(part => /^\d+$/.test(part) ? Number(part) : part);
-    const getAt = (target, path) => pathParts(path).reduce((value, part) => value === null || value === undefined ? undefined : value[part], target);
-    function parentOf(path) {
-      const parts = pathParts(path);
-      const last = parts.pop();
-      const parentPath = parts.join('/');
-      return { parent: parts.length ? getAt(edit.draft, parentPath) : edit.draft, last, parentPath };
-    }
-    function arrayAt(path) {
-      const { parent, last } = parentOf(path);
-      if (!Array.isArray(parent[last])) parent[last] = [];
-      return parent[last];
-    }
-    function setAt(path, value) {
-      const { parent, last } = parentOf(path);
-      if (parent !== null && typeof parent === 'object') parent[last] = value;
-    }
-    function newId(key) {
-      const used = new Set((edit.draft.steps || edit.draft.sections || []).map(item => item.id));
+    const edit = { key: null, baseRevision: 0, base: null, rows: [], noteRows: [], past: [], future: [], message: '' };
+    let idSeq = 0;
+    function makeId() {
+      const used = new Set(edit.rows.map(row => row.m.id).filter(Boolean));
       let id = '';
-      do { id = `${key}-n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`; } while (used.has(id));
+      do { idSeq += 1; id = `${edit.key}-n${Date.now().toString(36)}${idSeq.toString(36)}`; } while (used.has(id));
       return id;
     }
-    function template(tpl) {
-      const key = edit.key;
-      if (tpl === 'line') return '';
-      if (tpl === 'data') return ['', ''];
-      if (tpl === 'item') return { k: 'item', t: '' };
-      if (tpl === 'note') return { k: 'note', t: '' };
-      if (/^row\d{1,2}$/.test(tpl)) return Array.from({ length: Number(tpl.slice(3)) }, () => '');
-      if (tpl === 'step') return { id: newId(key), min: 0, no: '', name: '', blocks: [{ k: 'item', t: '' }] };
-      if (tpl === 'section-sym') return { id: newId(key), no: '', title: '', symptoms: { head: '', items: [''] }, actions: [''] };
-      if (tpl === 'section-text') return { id: newId(key), no: '', title: '', body: [{ k: 'p', t: '' }] };
-      if (tpl === 'p') return { k: 'p', t: '' };
-      if (tpl === 'ul') return { k: 'ul', items: [''] };
-      if (tpl === 'h') return { k: 'h', t: '', en: '' };
-      if (tpl === 'box') return { head: '', items: [''] };
-      return null;
-    }
-    const prevMin = (steps, at) => { for (let i = at - 1; i >= 0; i -= 1) if (!steps[i].pre && Number.isInteger(steps[i].min)) return steps[i].min; return 0; };
+    const sheetsNow = () => ({ main: edit.rows, notes: edit.noteRows });
+    // 표 → 내용(정리 전): 새 단계 id는 부를 때마다 새로 만든다(저장할 때 한 번만 쓰므로 괜찮음)
+    const draftResult = () => sheetsToDoc(edit.key, sheetsNow(), makeId);
+    const draftNow = () => normalizeDoc(edit.key, draftResult().content);
+    const isDirty = () => {
+      if (!edit.key) return false;
+      const result = draftResult();
+      return result.invalid.length > 0 || JSON.stringify(normalizeDoc(edit.key, result.content)) !== JSON.stringify(edit.base);
+    };
 
-    /* ---------------- 수정 화면 그리기(표에서 바로 고치기) ---------------- */
-    const field = (path, value, { multi = false, cls = '', placeholder = '', name = '' } = {}) =>
-      `<textarea class="spr-ed-text${cls ? ` ${cls}` : ''}" data-path="${path}"${multi ? ' data-multi="1"' : ''} rows="1" spellcheck="false" placeholder="${escape(placeholder)}"${name ? ` aria-label="${escape(name)}"` : ''}>${escape(value ?? '')}</textarea>`;
-    const tool = (act, path, text, title, extra = '') => `<button type="button" class="spr-ed-btn" data-ed="${act}" data-path="${path}" title="${escape(title)}" aria-label="${escape(title)}"${extra}>${text}</button>`;
-    const addButton = (path, tpl, text, at) => `<button type="button" class="spr-ed-add" data-ed="ins" data-path="${path}" data-tpl="${tpl}"${at === undefined ? '' : ` data-at="${at}"`}>${text}</button>`;
-    function lineList(path, list, { placeholder = '', add = '+ 줄', multi = false, name = '' } = {}) {
-      return `<div class="spr-ed-lines" data-list="${path}">${(list || []).map((text, index) => `<div class="spr-ed-line">${field(`${path}/${index}`, text, { multi, placeholder, name })}${tool('del', `${path}/${index}`, '×', '이 줄 지우기')}</div>`).join('')}${addButton(path, 'line', add)}</div>`;
+    /* ---------------- 엑셀처럼 표(EXCEL_EDIT_V3) ---------------- */
+    const cur = { sheet: 'main', r: 0, c: 0, ar: 0, ac: 0, editing: false, mode: '', original: '' };
+    const rowsOf = sheet => sheet === 'notes' ? edit.noteRows : edit.rows;
+    const colsOf = sheet => colsFor(edit.key, sheet);
+    const tableOf = sheet => sheet === 'notes' ? $('[data-spr-foot] table[data-xl="notes"]') : $('[data-spr-table]');
+    const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+    const range = () => ({ r1: Math.min(cur.r, cur.ar), r2: Math.max(cur.r, cur.ar), c1: Math.min(cur.c, cur.ac), c2: Math.max(cur.c, cur.ac) });
+    const cellAt = (sheet, r, c) => tableOf(sheet)?.tBodies[0]?.rows[r]?.cells[c + 1] || null;
+    const blockAt = (rows, r) => blocksOf(rows).find(block => r >= block.start && r <= block.end) || null;
+    // 잠긴 칸: 표(엑셀 절차의 점검 칸) · 본문 항목의 조치 칸(비정상 운전)
+    function isLocked(sheet, r, c) {
+      if (sheet !== 'main') return false;
+      const row = edit.rows[r];
+      if (!row) return true;
+      if (edit.key !== 'upset') return c === 4 && Boolean(row.m.table);
+      if (c !== 3) return false;
+      const block = blockAt(edit.rows, r);
+      return Boolean(block) && edit.rows[block.start].m.kind === 'body';
     }
-    const moveTools = (path, index, count) => `${tool('up', path, '↑', '위로', index === 0 ? ' disabled' : '')}${tool('down', path, '↓', '아래로', index === count - 1 ? ' disabled' : '')}${tool('del', path, '×', '지우기', ' data-danger="1"')}`;
-    function blockEditor(block, path, index, count) {
-      if (block.k === 'table') {
-        const cols = Math.max(1, ...block.rows.map(row => row.length), ...block.head.map(row => row.reduce((sum, cell) => sum + cell[1], 0)));
-        const head = block.head.map(row => `<tr>${row.map(([text, colspan, rowspan]) => `<th${colspan > 1 ? ` colspan="${colspan}"` : ''}${rowspan > 1 ? ` rowspan="${rowspan}"` : ''}>${escape(text)}</th>`).join('')}<th class="spr-ed-cellx"></th></tr>`).join('');
-        const rows = block.rows.map((row, r) => `<tr>${row.map((cell, c) => `<td>${field(`${path}/rows/${r}/${c}`, cell, { name: '표 칸' })}</td>`).join('')}<td class="spr-ed-cellx">${tool('del', `${path}/rows/${r}`, '×', '이 표 줄 지우기')}</td></tr>`).join('');
-        return `<div class="spr-ed-block is-table"><div class="spr-ed-blockbar"><span class="spr-ed-kind">표</span>${moveTools(path, index, count)}</div>
-          ${field(`${path}/cap`, block.cap || '', { placeholder: '표 제목(없어도 됨)', name: '표 제목' })}
-          <div class="spr-table-wrap"><table class="spr-mini-table"><thead>${head}</thead><tbody>${rows}</tbody></table></div>${addButton(`${path}/rows`, `row${cols}`, '+ 표 줄')}</div>`;
+    // 묶음(단계·항목)마다 맨 아래 빈 행 하나 — 새 줄을 쓰는 자리(엑셀의 단계 사이 빈 줄)
+    function tidy() {
+      const rows = edit.rows, width = colsOf('main').length;
+      const blocks = blocksOf(rows);
+      for (let i = blocks.length - 1; i >= 0; i -= 1) {
+        const end = blocks[i].end;
+        if (!isBlankRow(rows[end])) rows.splice(end + 1, 0, blankRow(width));
       }
-      const note = block.k === 'note';
-      return `<div class="spr-ed-block ${note ? 'is-note' : 'is-item'}"><div class="spr-ed-blockbar">${tool('kind', path, note ? '※ 주의' : '항목', note ? '보통 항목으로 바꾸기' : '※ 주의 상자로 바꾸기', ' data-kind="1"')}${moveTools(path, index, count)}</div>
-        ${field(`${path}/t`, block.t, { multi: true, placeholder: note ? '※ 주의 내용' : '내용 (예: 1) ID Fan Lube Oil Pump 기동)', name: note ? '주의 내용' : '점검·조작 내용' })}
-        ${lineList(`${path}/s`, block.s, { placeholder: '- 아래 줄', add: '+ 아래 줄', name: '아래 줄' })}</div>`;
+      if (!rows.length) rows.push(blankRow(width));
+      if (!edit.noteRows.length || !isBlankRow(edit.noteRows[edit.noteRows.length - 1])) edit.noteRows.push(blankRow(1));
     }
-    function stepEditor(step, index, steps) {
-      const p = `steps/${index}`;
-      const before = (() => { for (let i = index - 1; i >= 0; i -= 1) if (!steps[i].pre && Number.isInteger(steps[i].min)) return steps[i].min; return null; })();
-      const orderWarn = !step.pre && before !== null && Number.isInteger(step.min) && step.min < before;
-      const invalid = edit.invalid.has(`${p}/min`);
-      const hr = host.hourText(step.min);
-      const time = step.pre ? '<span class="spr-pre-tag">시작 전</span>'
-        : `<label class="spr-ed-min${invalid ? ' is-invalid' : ''}"><input type="text" inputmode="numeric" data-path="${p}/min" value="${escape(edit.raw.get(`${p}/min`) ?? step.min ?? '')}" aria-label="시간(분)"${invalid ? ' aria-invalid="true"' : ''}><span>분</span></label>${hr ? `<span class="spr-hr">(${hr})</span>` : ''}${orderWarn ? '<span class="spr-ed-order" title="앞 단계보다 시간이 빠릅니다. 순서를 확인해 주세요.">순서 확인</span>' : ''}`;
-      const tools = `<div class="spr-ed-rowtools">${tool('up', p, '↑', '이 단계를 위로', index === 0 ? ' disabled' : '')}${tool('down', p, '↓', '이 단계를 아래로', index === steps.length - 1 ? ' disabled' : '')}${tool('ins', 'steps', '＋', '아래에 새 단계', ` data-tpl="step" data-at="${index + 1}"`)}${tool('del', p, '×', '이 단계 지우기', ' data-danger="1"')}</div>`;
-      const data = `<div class="spr-ed-datalist">${(step.data || []).map((row, r) => row.length < 2
-        ? `<div class="spr-ed-data is-note">${field(`${p}/data/${r}/0`, row[0], { placeholder: '메모 줄', name: '운전 데이터 메모' })}${tool('del', `${p}/data/${r}`, '×', '이 데이터 줄 지우기')}</div>`
-        : `<div class="spr-ed-data">${field(`${p}/data/${r}/0`, row[0], { placeholder: '이름', name: '운전 데이터 이름' })}${field(`${p}/data/${r}/1`, row[1], { placeholder: '수치', name: '수치' })}${tool('del', `${p}/data/${r}`, '×', '이 데이터 줄 지우기')}</div>`).join('')}${addButton(`${p}/data`, 'data', '+ 데이터')}</div>`;
-      const blocks = `${(step.blocks || []).map((block, b) => blockEditor(block, `${p}/blocks/${b}`, b, step.blocks.length)).join('')}<div class="spr-ed-adds">${addButton(`${p}/blocks`, 'item', '+ 항목')}${addButton(`${p}/blocks`, 'note', '+ ※ 주의')}</div>`;
-      return `<tr id="spr-${edit.key}-${index}" class="spr-step spr-ed-row${step.min === 0 ? ' is-zero' : ''}${step.pre ? ' is-pre' : ''}${orderWarn ? ' is-order-warn' : ''}">
-          <td class="spr-time">${time}${tools}</td>
-          <th scope="row" class="spr-name"><div class="spr-ed-name">${field(`${p}/no`, step.no, { cls: 'spr-ed-no', placeholder: '번호', name: '단계 번호' })}${field(`${p}/name`, step.name, { cls: 'is-strong', placeholder: '단계 이름', name: '단계 이름' })}</div>
-            ${lineList(`${p}/sub`, step.sub, { placeholder: '절차 아래 줄', add: '+ 아래 줄', name: '절차 아래 줄' })}</th>
-          <td class="spr-datacell">${data}</td>
-          <td class="spr-items">${blocks}</td>
-        </tr>`;
+
+    // 되돌리기: 바꾸기 직전 표와 고른 칸을 쌓는다(엑셀처럼 칸 하나 고칠 때마다 한 단계)
+    const snapshot = () => JSON.stringify({ rows: edit.rows, notes: edit.noteRows, sel: { sheet: cur.sheet, r: cur.r, c: cur.c } });
+    function note() {
+      edit.past.push(snapshot());
+      if (edit.past.length > 100) edit.past.shift();
+      edit.future = [];
     }
-    function upsetBlockEditor(block, path, index, count) {
-      const kind = { p: '문단', ul: '목록', h: '소제목', lists: '상자' }[block.k] || block.k;
-      let inner = '';
-      if (block.k === 'p') inner = field(`${path}/t`, block.t, { multi: true, placeholder: '문단 내용', name: '문단' });
-      else if (block.k === 'h') inner = `${field(`${path}/t`, block.t, { cls: 'is-strong', placeholder: '소제목', name: '소제목' })}${field(`${path}/en`, block.en || '', { cls: 'is-en', placeholder: '영문(없어도 됨)', name: '소제목 영문' })}`;
-      else if (block.k === 'ul') inner = lineList(`${path}/items`, block.items, { multi: true, placeholder: '목록 줄', add: '+ 목록 줄', name: '목록 줄' });
-      else if (block.k === 'lists') {
-        inner = `<div class="spr-ed-boxes">${block.lists.map((list, l) => `<section>${field(`${path}/lists/${l}/head`, list.head, { cls: 'is-strong', placeholder: '상자 제목', name: '상자 제목' })}
-          ${lineList(`${path}/lists/${l}/items`, list.items, { multi: true, placeholder: '상자 목록 줄', add: '+ 줄', name: '상자 목록 줄' })}${tool('del', `${path}/lists/${l}`, '상자 지우기', '이 상자 지우기')}</section>`).join('')}</div>${addButton(`${path}/lists`, 'box', '+ 상자')}`;
+    function restore(text) {
+      const saved = JSON.parse(text);
+      edit.rows = saved.rows; edit.noteRows = saved.notes;
+      cur.sheet = saved.sel.sheet; cur.r = cur.ar = saved.sel.r; cur.c = cur.ac = saved.sel.c;
+      clampSelection();
+      renderSheets(); scheduleBar(); focusInput();
+    }
+    function undo() {
+      closeMenu();
+      if (cur.editing) commitEdit();
+      if (!edit.past.length) return;
+      edit.future.push(snapshot());
+      restore(edit.past.pop());
+    }
+    function redo() {
+      closeMenu();
+      if (cur.editing) commitEdit();
+      if (!edit.future.length) return;
+      edit.past.push(snapshot());
+      restore(edit.future.pop());
+    }
+    /* 내용 바꾸기(한 번 = 되돌리기 한 단계). mutate()가 { sheet, row, c, row2, c2 }를 돌려주면 그 칸(범위)을 고른다(행은 행 객체). */
+    function change(mutate) {
+      note();
+      const rows = rowsOf(cur.sheet);
+      const keep = { row: rows[cur.r], anchor: rows[cur.ar] };
+      const target = mutate() || null;
+      tidy();
+      if (target) {
+        cur.sheet = target.sheet || cur.sheet;
+        const now = rowsOf(cur.sheet);
+        cur.r = Math.max(0, now.indexOf(target.row)); cur.c = target.c ?? cur.c;
+        cur.ar = target.row2 ? Math.max(0, now.indexOf(target.row2)) : cur.r; cur.ac = target.c2 ?? cur.c;
+      } else {
+        const now = rowsOf(cur.sheet);
+        const r = now.indexOf(keep.row), a = now.indexOf(keep.anchor);
+        if (r >= 0) cur.r = r;
+        if (a >= 0) cur.ar = a;
       }
-      return `<div class="spr-ed-block is-${block.k}"><div class="spr-ed-blockbar"><span class="spr-ed-kind">${kind}</span>${moveTools(path, index, count)}</div>${inner}</div>`;
+      clampSelection();
+      renderSheets();
+      scheduleBar();
     }
-    function sectionEditor(section, index, sections) {
-      const p = `sections/${index}`;
-      const tools = `<div class="spr-ed-rowtools">${tool('up', p, '↑', '이 항목을 위로', index === 0 ? ' disabled' : '')}${tool('down', p, '↓', '이 항목을 아래로', index === sections.length - 1 ? ' disabled' : '')}${tool('ins', 'sections', '＋', section.symptoms ? '아래에 새 증상·조치 항목' : '아래에 새 글 항목', ` data-tpl="${section.symptoms ? 'section-sym' : 'section-text'}" data-at="${index + 1}"`)}${tool('del', p, '×', '이 항목 지우기', ' data-danger="1"')}</div>`;
-      const name = `<th scope="row" class="spr-up-name">${tools}<div class="spr-ed-name">${field(`${p}/no`, section.no, { cls: 'spr-ed-no', placeholder: '번호', name: '번호' })}${field(`${p}/title`, section.title, { cls: 'is-strong', placeholder: '제목', name: '제목' })}</div>${field(`${p}/en`, section.en || '', { cls: 'is-en', placeholder: '영문 제목(없어도 됨)', name: '영문 제목' })}</th>`;
-      const attrs = ` id="spr-upset-${index}" class="spr-step spr-up-row spr-ed-row${section.group ? ' is-group' : ''}"`;
-      if (section.symptoms) {
-        return `<tr${attrs}>${name}
-          <td class="spr-up-sym" data-label="증상">${field(`${p}/symptoms/head`, section.symptoms.head, { placeholder: '증상 안내 글(없어도 됨)', name: '증상 안내' })}${lineList(`${p}/symptoms/items`, section.symptoms.items, { multi: true, placeholder: '증상', add: '+ 증상', name: '증상' })}</td>
-          <td class="spr-up-act" data-label="조치 사항">${lineList(`${p}/actions`, section.actions, { multi: true, placeholder: '조치 사항', add: '+ 조치', name: '조치 사항' })}</td></tr>`;
+    function clampSelection() {
+      if (!rowsOf(cur.sheet).length) cur.sheet = 'main';
+      const last = rowsOf(cur.sheet).length - 1, width = colsOf(cur.sheet).length - 1;
+      cur.r = clamp(cur.r, 0, last); cur.ar = clamp(cur.ar, 0, last);
+      cur.c = clamp(cur.c, 0, width); cur.ac = clamp(cur.ac, 0, width);
+    }
+
+    /* 그리기 */
+    function cellHtml(sheet, rows, r, c, info) {
+      const text = cellText(rows[r], c);
+      const classes = [];
+      let ph = '', html = escape(text);
+      if (sheet === 'main' && edit.key !== 'upset') {
+        if (c === 0) { classes.push('is-time'); if (info.first) classes.push('is-key'); if (info.badTime) classes.push('is-invalid'); }
+        else if (c === 1) { if (info.first) { classes.push('is-key'); ph = '번호. 단계 이름'; } else if (text.trim()) classes.push('is-sub'); }
+        else if (c === 3) classes.push('is-val');
+        else if (c === 4) {
+          const table = rows[r].m.table;
+          if (table) {
+            classes.push('is-locked', 'is-table');
+            html = `<span class="spr-xl-tag">표</span>${escape(table.cap || '표')}<small>표는 이 화면에서 고치지 않습니다 · 행을 지우면 표도 지워집니다</small>`;
+          } else if (text.trim().startsWith('※')) classes.push('is-note');
+          else if (/^\s/.test(text) && text.trim()) classes.push('is-indent');
+        }
+      } else if (sheet === 'main') {
+        if (c === 0) { classes.push('is-no'); if (info.first) classes.push('is-key'); }
+        else if (c === 1) { if (info.first) { classes.push('is-key'); ph = '제목'; } else if (info.offset === 1) { classes.push('is-en'); ph = '영문 제목'; } }
+        else if (c === 2) {
+          const value = text.trim();
+          if (info.kind === 'sym') { if (info.offset === 0) { classes.push('is-lead'); ph = '증상 앞 안내 문장(없어도 됨)'; } else if (value) classes.push('is-bullet'); }
+          else if (value.startsWith('■')) classes.push('is-h');
+          else if (value.startsWith('▶')) classes.push('is-box');
+        } else if (c === 3) {
+          if (info.kind === 'body') { classes.push('is-locked'); if (info.offset === 0) ph = '본문 항목은 증상 칸에 씁니다'; }
+          else if (text.trim()) classes.push('is-bullet');
+        }
       }
-      const body = section.body || [];
-      return `<tr${attrs}>${name}<td class="spr-up-body" colspan="2">${body.map((block, b) => upsetBlockEditor(block, `${p}/body/${b}`, b, body.length)).join('')}
-          <div class="spr-ed-adds">${addButton(`${p}/body`, 'p', '+ 문단')}${addButton(`${p}/body`, 'ul', '+ 목록')}${addButton(`${p}/body`, 'h', '+ 소제목')}</div></td></tr>`;
+      return `<td${classes.length ? ` class="${classes.join(' ')}"` : ''}${ph ? ` data-ph="${escape(ph)}"` : ''}>${html}</td>`;
     }
-    const notesEditor = (path, list, title) => `<div class="spr-ed-notes"><p class="spr-ed-notes-title">${escape(title)}</p>${lineList(path, list, { multi: true, placeholder: title, add: `+ ${title} 줄`, name: title })}</div>`;
-    // 글 칸 높이를 내용에 맞춘다(field-sizing을 모르는 브라우저만)
-    const autoSize = !root.CSS?.supports?.('field-sizing', 'content');
-    function fitField(element) { if (autoSize && element?.tagName === 'TEXTAREA') { element.style.height = 'auto'; element.style.height = `${element.scrollHeight + 2}px`; } }
-    function fitFields(scope) {
-      if (!autoSize || !scope) return;
-      const fields = [...scope.querySelectorAll('textarea.spr-ed-text')];
-      fields.forEach(element => { element.style.height = 'auto'; });
-      const heights = fields.map(element => element.scrollHeight); // 모두 잰 다음 한꺼번에 바꾼다
-      fields.forEach((element, index) => { element.style.height = `${heights[index] + 2}px`; });
+    function renderSheet(sheet) {
+      const table = tableOf(sheet);
+      if (!table) return;
+      const rows = rowsOf(sheet), cols = colsOf(sheet);
+      const blocks = sheet === 'main' ? blocksOf(rows) : [];
+      const owner = new Array(rows.length).fill(-1);
+      blocks.forEach((block, index) => { for (let r = block.start; r <= block.end; r += 1) owner[r] = index; });
+      const bad = new Set(sheet === 'main' && edit.key !== 'upset' ? draftResult().invalid.map(item => item.r) : []);
+      const body = rows.map((row, r) => {
+        const index = owner[r], block = blocks[index];
+        const info = { first: Boolean(block) && block.start === r, offset: block ? r - block.start : -1, kind: block ? rows[block.start].m.kind || 'sym' : '', badTime: bad.has(r) };
+        const attrs = info.first ? ` id="spr-${edit.key}-${index}" class="is-start${index === 0 ? ' is-top' : ''}"` : '';
+        return `<tr${attrs}><th scope="row" class="spr-xl-rn">${r + 1}</th>${cols.map((col, c) => cellHtml(sheet, rows, r, c, info)).join('')}</tr>`;
+      }).join('');
+      table.innerHTML = `<colgroup><col class="spr-xl-col-rn">${cols.map(col => `<col class="spr-xl-col-${col.key}">`).join('')}</colgroup>
+        <thead><tr><th scope="col" class="spr-xl-corner" title="표 전체 고르기"><span class="spr-sr-only">행 번호</span></th>${cols.map(col => `<th scope="col">${escape(col.label)}</th>`).join('')}</tr></thead>
+        <tbody>${body}</tbody>`;
+    }
+    function renderSheets() {
+      renderSheet('main');
+      renderSheet('notes');
+      painted = [];
+      paint();
+    }
+    let painted = [];
+    function paint() {
+      painted.forEach(element => element.classList.remove('is-sel', 'is-active', 'is-hl'));
+      painted = [];
+      const table = tableOf(cur.sheet);
+      if (!edit.key || !table) { input.hidden = true; return; }
+      const { r1, r2, c1, c2 } = range();
+      const body = table.tBodies[0];
+      for (let r = r1; r <= r2; r += 1) {
+        const row = body?.rows[r];
+        if (!row) continue;
+        row.cells[0].classList.add('is-hl'); painted.push(row.cells[0]);
+        if (r1 === r2 && c1 === c2) continue;
+        for (let c = c1; c <= c2; c += 1) { const cell = row.cells[c + 1]; if (cell) { cell.classList.add('is-sel'); painted.push(cell); } }
+      }
+      const head = table.tHead?.rows[0];
+      for (let c = c1; c <= c2; c += 1) { const th = head?.cells[c + 1]; if (th) { th.classList.add('is-hl'); painted.push(th); } }
+      const active = cellAt(cur.sheet, cur.r, cur.c);
+      if (active) { active.classList.add('is-active'); painted.push(active); }
+      placeInput();
+    }
+
+    /* 칸 글쓰기 상자: 고른 칸 위에 늘 있는 보이지 않는 글상자(키보드·한글 입력·복사·붙여넣기를 받음).
+       글자를 치면(한글 조합 시작 포함) 그 칸을 새 글로 바꾸며 고치기, 더블클릭·F2는 있던 글에 이어서 고치기 — 엑셀과 같다. */
+    const input = document.createElement('textarea');
+    input.className = 'spr-xl-input';
+    input.rows = 1; input.spellcheck = false; input.wrap = 'soft';
+    input.setAttribute('autocomplete', 'off'); input.setAttribute('aria-label', '고른 칸');
+    input.hidden = true;
+    function placeInput() {
+      const main = $('.spr-main');
+      const cell = cellAt(cur.sheet, cur.r, cur.c);
+      if (!edit.key || !main || !cell) { input.hidden = true; return; }
+      if (input.parentElement !== main) main.appendChild(input);
+      input.hidden = false;
+      const box = main.getBoundingClientRect(), rect = cell.getBoundingClientRect();
+      input.style.left = `${rect.left - box.left}px`;
+      input.style.top = `${rect.top - box.top}px`;
+      input.style.width = `${rect.width}px`;
+      input.style.height = `${rect.height}px`;
+      if (cur.editing) grow(rect.height);
+    }
+    function grow(min = cellAt(cur.sheet, cur.r, cur.c)?.getBoundingClientRect().height || 24) {
+      input.style.height = 'auto';
+      input.style.height = `${Math.max(min, input.scrollHeight + 2)}px`;
+    }
+    const focusInput = () => { if (edit.key && document.activeElement !== input) input.focus({ preventScroll: true }); };
+    // 고른 칸이 보이게(위 고정 머리글 · 아래 수정 막대에 가리지 않게)
+    function reveal() {
+      const cell = cellAt(cur.sheet, cur.r, cur.c);
+      if (!cell) return;
+      const view = panel.getBoundingClientRect(), rect = cell.getBoundingClientRect();
+      const head = cur.sheet === 'main' ? tableOf('main')?.tHead?.getBoundingClientRect().height || 0 : 0;
+      const top = Math.max(view.top, 0) + head + 4;
+      const bottom = Math.min(view.bottom, root.innerHeight) - (bar.hidden ? 0 : bar.getBoundingClientRect().height + 16);
+      if (rect.top < top) panel.scrollTop -= top - rect.top;
+      else if (rect.bottom > bottom) panel.scrollTop += Math.min(rect.bottom - bottom, rect.top - top);
+      placeInput();
+    }
+    function select(sheet, r, c, { extend = false, keepFocus = false } = {}) {
+      if (cur.editing) commitEdit();
+      if (sheet !== cur.sheet) extend = false;
+      cur.sheet = sheet;
+      const rows = rowsOf(sheet), width = colsOf(sheet).length;
+      cur.r = clamp(r, 0, rows.length - 1); cur.c = clamp(c, 0, width - 1);
+      if (!extend) { cur.ar = cur.r; cur.ac = cur.c; }
+      paint(); reveal();
+      if (!keepFocus) focusInput();
+    }
+    function move(dr, dc, { extend = false, wrap = false } = {}) {
+      const rows = rowsOf(cur.sheet), width = colsOf(cur.sheet).length;
+      let r = cur.r + dr, c = cur.c + dc;
+      if (wrap && c >= width) { c = 0; r += 1; }
+      if (wrap && c < 0) { c = width - 1; r -= 1; }
+      if (!extend && r >= rows.length && cur.sheet === 'main') return select('notes', 0, 0);
+      if (!extend && r < 0 && cur.sheet === 'notes') return select('main', edit.rows.length - 1, edit.key === 'upset' ? 2 : 4);
+      select(cur.sheet, r, c, { extend });
+    }
+    function selectRows(sheet, r1, r2) {
+      select(sheet, r2, colsOf(sheet).length - 1);
+      cur.ar = clamp(r1, 0, rowsOf(sheet).length - 1); cur.ac = 0;
+      paint();
+    }
+    // 열 전체 · 표 전체 고르기(화면은 움직이지 않음)
+    function selectBox(sheet, r1, c1, r2, c2) {
+      if (cur.editing) commitEdit();
+      cur.sheet = sheet;
+      const last = rowsOf(sheet).length - 1, width = colsOf(sheet).length - 1;
+      cur.ar = clamp(r1, 0, last); cur.ac = clamp(c1, 0, width);
+      cur.r = clamp(r2, 0, last); cur.c = clamp(c2, 0, width);
+      paint(); focusInput();
+    }
+
+    /* 고치기 시작 · 끝 */
+    let noticeTimer = 0;
+    function cellNotice(text) {
+      barNotice = text; renderBar();
+      root.clearTimeout(noticeTimer);
+      noticeTimer = root.setTimeout(() => { if (barNotice === text) { barNotice = ''; renderBar(); } }, 4000);
+    }
+    const lockedText = () => edit.key === 'upset' ? '본문 항목(6.1 일반 사항 등)은 증상 칸에 씁니다. 조치 칸은 비워 둡니다.' : '표는 이 화면에서 고치지 않습니다. 행을 지우면 표도 지워집니다.';
+    function beginEdit(mode, { keep = false, value = null } = {}) {
+      const row = rowsOf(cur.sheet)[cur.r];
+      if (!row) return false;
+      if (isLocked(cur.sheet, cur.r, cur.c)) { cellNotice(lockedText()); return false; }
+      cur.editing = true; cur.mode = mode;
+      cur.original = cellText(row, cur.c);
+      cur.ar = cur.r; cur.ac = cur.c;
+      if (!keep) input.value = value ?? cur.original;
+      input.classList.add('is-editing');
+      paint();
+      if (mode === 'edit' && !keep) { const end = input.value.length; input.setSelectionRange(end, end); }
+      reveal();
+      return true;
+    }
+    function commitEdit() {
+      if (!cur.editing) return false;
+      const value = input.value.replace(/\r\n?/g, '\n');
+      cur.editing = false; cur.mode = '';
+      input.classList.remove('is-editing');
+      input.value = '';
+      if (value === cur.original) { paint(); return true; }
+      const sheet = cur.sheet, r = cur.r, c = cur.c;
+      change(() => { rowsOf(sheet)[r].c[c] = value; });
+      return true;
+    }
+    function cancelEdit() {
+      if (!cur.editing) return;
+      cur.editing = false; cur.mode = '';
+      input.classList.remove('is-editing');
+      input.value = '';
+      paint();
+    }
+    function insertNewline() {
+      const start = input.selectionStart, end = input.selectionEnd;
+      input.setRangeText('\n', start, end, 'end');
+      grow();
+    }
+
+    /* 범위: 지우기 · 복사 · 붙여넣기(엑셀과 서로 주고받기) */
+    function rangeValues() {
+      const { r1, r2, c1, c2 } = range();
+      const rows = rowsOf(cur.sheet);
+      const out = [];
+      for (let r = r1; r <= r2; r += 1) { const line = []; for (let c = c1; c <= c2; c += 1) line.push(isLocked(cur.sheet, r, c) ? '' : cellText(rows[r], c)); out.push(line); }
+      return out;
+    }
+    function clearRange() {
+      const { r1, r2, c1, c2 } = range();
+      const sheet = cur.sheet, rows = rowsOf(sheet);
+      let any = false;
+      for (let r = r1; r <= r2; r += 1) for (let c = c1; c <= c2; c += 1) if (!isLocked(sheet, r, c) && cellText(rows[r], c)) any = true;
+      if (!any) return;
+      change(() => { for (let r = r1; r <= r2; r += 1) for (let c = c1; c <= c2; c += 1) if (!isLocked(sheet, r, c)) rows[r].c[c] = ''; });
+    }
+    function pasteText(text) {
+      const matrix = fromTsv(text);
+      if (!matrix.length) return;
+      const sheet = cur.sheet, width = colsOf(sheet).length;
+      const { r1, r2, c1, c2 } = range();
+      if (matrix.length === 1 && matrix[0].length === 1 && (r2 > r1 || c2 > c1)) {
+        const rows = rowsOf(sheet);
+        change(() => { for (let r = r1; r <= r2; r += 1) for (let c = c1; c <= c2; c += 1) if (!isLocked(sheet, r, c)) rows[r].c[c] = matrix[0][0]; });
+        return;
+      }
+      const tall = matrix.length, wide = Math.min(width - c1, Math.max(...matrix.map(line => line.length)));
+      change(() => {
+        const rows = rowsOf(sheet);
+        while (rows.length < r1 + tall) rows.push(blankRow(width));
+        matrix.forEach((line, i) => line.forEach((value, j) => {
+          const c = c1 + j;
+          if (c < width && !isLocked(sheet, r1 + i, c)) rows[r1 + i].c[c] = value;
+        }));
+        return { sheet, row: rows[r1 + tall - 1], c: c1 + Math.max(0, wide - 1), row2: rows[r1], c2: c1 };
+      });
+    }
+
+    /* 행 넣기 · 지우기 · 단계(항목) 옮기기 */
+    const WORD = () => edit.key === 'upset' ? '항목' : '단계';
+    function insertRows(where) {
+      const { r1, r2 } = range();
+      const sheet = cur.sheet, width = colsOf(sheet).length, count = r2 - r1 + 1;
+      const at = where === 'above' ? r1 : r2 + 1;
+      change(() => {
+        const rows = rowsOf(sheet);
+        const fresh = Array.from({ length: count }, () => blankRow(width));
+        rows.splice(at, 0, ...fresh);
+        return { sheet, row: fresh[0], c: cur.c };
+      });
+    }
+    function deleteRows() {
+      const { r1, r2 } = range();
+      const sheet = cur.sheet, rows = rowsOf(sheet);
+      if (sheet === 'main') {
+        const blocks = blocksOf(rows);
+        const cuts = blocks.some(block => block.start >= r1 && block.start <= r2 && block.end > r2);
+        if (cuts && !root.confirm(`고른 행에 ${WORD()}의 첫 행(시간·이름)이 들어 있습니다. 지우면 그 ${WORD()}의 남은 줄은 바로 위 ${WORD()}에 붙습니다. 지울까요?\n(${WORD()}을 통째로 지우려면 오른쪽 클릭 → '이 ${WORD()} 통째로 지우기')`)) return;
+      }
+      change(() => {
+        rows.splice(r1, r2 - r1 + 1);
+        if (!rows.length) rows.push(blankRow(colsOf(sheet).length));
+        return { sheet, row: rows[Math.min(r1, rows.length - 1)], c: cur.c };
+      });
+    }
+    function moveBlock(direction) {
+      const rows = edit.rows, blocks = blocksOf(rows);
+      const index = blocks.findIndex(block => cur.r >= block.start && cur.r <= block.end);
+      const other = index + direction;
+      if (cur.sheet !== 'main' || index < 0 || other < 0 || other >= blocks.length) return;
+      const offset = cur.r - blocks[index].start, c = cur.c;
+      change(() => {
+        const a = blocks[Math.min(index, other)], b = blocks[Math.max(index, other)];
+        const upper = rows.slice(a.start, a.end + 1), lower = rows.slice(b.start, b.end + 1);
+        rows.splice(a.start, b.end - a.start + 1, ...lower, ...rows.slice(a.end + 1, b.start), ...upper);
+        const moved = direction < 0 ? lower : upper;
+        return { sheet: 'main', row: moved[Math.min(offset, moved.length - 1)], c };
+      });
+      flashRows();
+    }
+    function newBlockBelow() {
+      const rows = edit.rows;
+      const block = cur.sheet === 'main' ? blockAt(rows, cur.r) : null;
+      const at = cur.sheet === 'main' && block ? block.end + 1 : rows.length;
+      change(() => {
+        const row = blankRow(colsOf('main').length);
+        row.m.id = makeId();
+        if (edit.key === 'upset') row.m.kind = 'sym';
+        rows.splice(at, 0, row);
+        return { sheet: 'main', row, c: 0 };
+      });
+    }
+    function deleteBlock() {
+      const block = cur.sheet === 'main' ? blockAt(edit.rows, cur.r) : null;
+      if (!block) return;
+      change(() => {
+        edit.rows.splice(block.start, block.end - block.start + 1);
+        if (!edit.rows.length) edit.rows.push(blankRow(colsOf('main').length));
+        return { sheet: 'main', row: edit.rows[Math.min(block.start, edit.rows.length - 1)], c: cur.c };
+      });
+    }
+    function flashRows() {
+      const row = tableOf('main')?.tBodies[0]?.rows[cur.r];
+      const block = blockAt(edit.rows, cur.r);
+      if (!row || !block) return;
+      const body = tableOf('main').tBodies[0];
+      for (let r = block.start; r <= block.end; r += 1) { const tr = body.rows[r]; tr.classList.remove('is-flash'); void tr.offsetWidth; tr.classList.add('is-flash'); }
+    }
+
+    /* 오른쪽 클릭 메뉴 */
+    let menu = null;
+    function closeMenu() {
+      if (!menu) return;
+      document.removeEventListener('mousedown', menu.onDown, true);
+      document.removeEventListener('keydown', menu.onKey, true);
+      menu.layer.remove();
+      menu = null;
+    }
+    function openMenu(x, y) {
+      closeMenu();
+      const { r1, r2 } = range();
+      const count = r2 - r1 + 1;
+      const main = cur.sheet === 'main';
+      const blocks = main ? blocksOf(edit.rows) : [];
+      const index = blocks.findIndex(block => cur.r >= block.start && cur.r <= block.end);
+      const word = WORD();
+      const entries = [
+        ['above', `위에 행 넣기${count > 1 ? ` (${count}행)` : ''}`], ['below', `아래에 행 넣기${count > 1 ? ` (${count}행)` : ''}`],
+        ['delete-rows', `행 지우기${count > 1 ? ` (${count}행)` : ''}`, false, true], ['clear', '내용 지우기 (Delete)'],
+        ...(main ? [null, ['new-block', `아래에 새 ${word}`], ['block-up', `이 ${word} 위로 옮기기`, index <= 0], ['block-down', `이 ${word} 아래로 옮기기`, index < 0 || index >= blocks.length - 1],
+          ['delete-block', `이 ${word} 통째로 지우기`, index < 0 || blocks.length <= 1, true]] : [])
+      ];
+      const layer = document.createElement('div');
+      layer.className = 'spr spr-ed-menu spr-xl-menu';
+      layer.setAttribute('role', 'menu');
+      layer.innerHTML = entries.map(entry => entry ? `<button type="button" role="menuitem" data-xl-act="${entry[0]}"${entry[2] ? ' disabled' : ''}${entry[3] ? ' data-danger="1"' : ''}>${escape(entry[1])}</button>` : '<hr>').join('')
+        + '<p class="spr-xl-menu-tip">복사 Ctrl+C · 붙여넣기 Ctrl+V (엑셀에서 복사한 것도)</p>';
+      document.body.appendChild(layer);
+      const width = layer.offsetWidth, height = layer.offsetHeight;
+      layer.style.left = `${Math.max(8, Math.min(root.innerWidth - width - 8, x))}px`;
+      layer.style.top = `${Math.max(8, y + height > root.innerHeight - 8 ? y - height : y)}px`;
+      const onDown = event => { if (!layer.contains(event.target)) closeMenu(); };
+      const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(); focusInput(); } };
+      document.addEventListener('mousedown', onDown, true);
+      document.addEventListener('keydown', onKey, true);
+      layer.addEventListener('click', event => {
+        const item = event.target.closest('[data-xl-act]');
+        if (!item || item.disabled) return;
+        closeMenu();
+        const act = item.dataset.xlAct;
+        if (act === 'above' || act === 'below') insertRows(act);
+        else if (act === 'delete-rows') deleteRows();
+        else if (act === 'clear') clearRange();
+        else if (act === 'new-block') newBlockBelow();
+        else if (act === 'block-up') moveBlock(-1);
+        else if (act === 'block-down') moveBlock(1);
+        else if (act === 'delete-block') deleteBlock();
+        focusInput();
+      });
+      menu = { layer, onDown, onKey };
+    }
+
+    /* 수정 화면: 보기 표 자리에 엑셀처럼 표 */
+    const hint = document.createElement('div');
+    hint.className = 'spr-xl-hint';
+    function hintHtml(key) {
+      const common = '<b>엑셀처럼 고치기</b> 칸을 누르고 바로 입력 · <kbd>Enter</kbd> 아래 칸 · <kbd>Tab</kbd> 오른쪽 칸 · <kbd>Alt</kbd>+<kbd>Enter</kbd> 칸 안 줄바꿈 · 더블클릭(<kbd>F2</kbd>) 이어서 고치기 · <kbd>Delete</kbd> 지우기 · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>V</kbd> 복사·붙여넣기(엑셀과 주고받기) · <kbd>Ctrl</kbd>+<kbd>Z</kbd> 되돌리기 · 오른쪽 클릭: 행 넣기·지우기';
+      const rules = key === 'upset'
+        ? '번호 칸에 번호를 쓰면 새 항목 · 구분: 첫 행 제목, 둘째 행 영문 · 증상: 첫 행 안내 문장, 다음 행부터 증상 · 본문 항목: <code>• </code>목록 <code>■ </code>소제목 <code>▶ </code>상자'
+        : '시간 칸에 숫자를 쓰면 그 행부터 새 단계 · 절차 칸 첫 행 <code>1. 이름</code> · 점검 칸: <code>※</code>로 시작하면 노란 주의 상자, 앞에 빈칸을 두면 위 항목의 아래 줄';
+      return `<p>${common}</p><p>${rules}</p>`;
     }
     function renderTable() {
-      const key = edit.key, draft = edit.draft;
+      const key = edit.key;
       const table = $('[data-spr-table]');
-      if (key === 'upset') {
-        table.dataset.kind = 'upset';
-        table.innerHTML = `<caption class="spr-sr-only">${escape(host.UPSET_TAB)} 수정</caption>${host.UPSET_HEAD}<tbody data-spr-steps>${draft.sections.map((section, index) => sectionEditor(section, index, draft.sections)).join('')}</tbody>`;
-        $('[data-spr-toc]').innerHTML = host.tocHtml('upset', draft.sections);
-        $('[data-spr-foot]').innerHTML = notesEditor('notes', draft.notes, '번역 메모');
-      } else {
-        delete table.dataset.kind;
-        table.innerHTML = `<caption class="spr-sr-only">${escape(label(key))} 수정</caption>${host.procHead(null)}<tbody data-spr-steps>${draft.steps.map((step, index) => stepEditor(step, index, draft.steps)).join('')}</tbody>`;
-        $('[data-spr-toc]').innerHTML = host.tocHtml(key, draft.steps);
-        $('[data-spr-foot]').innerHTML = notesEditor('note', draft.note, '맨 아래 Note');
-      }
+      const main = $('.spr-main');
+      table.classList.add('spr-xl');
+      table.dataset.xl = 'main';
+      if (key === 'upset') table.dataset.kind = 'upset'; else delete table.dataset.kind;
+      hint.innerHTML = hintHtml(key);
+      if (hint.parentElement !== main) main.insertBefore(hint, table);
+      $('[data-spr-foot]').innerHTML = `<table class="spr-table spr-xl spr-xl-notes" data-xl="notes"></table><p class="spr-xl-source">${escape(host.sourceLabel(key))}</p>`;
       $('[data-spr-empty]').hidden = true;
       $('[data-spr-find-count]').textContent = '';
-      fitFields(table); fitFields($('[data-spr-foot]'));
+      renderSheets();
       renderBar();
+    }
+    function leaveTable() {
+      const table = $('[data-spr-table]');
+      table.classList.remove('spr-xl');
+      delete table.dataset.xl;
+      hint.remove();
+      input.remove();
+      cur.editing = false; input.value = ''; input.classList.remove('is-editing');
+      painted = [];
     }
 
     /* 머리 단추: [✎ 수정] [수정 이력] (PC만, 휴대폰은 CSS로 숨김) */
@@ -648,7 +1229,7 @@
       panel.querySelector('.spr').classList.toggle('is-editing', editing);
       slot.innerHTML = editing
         ? `<span class="spr-ed-flag">✎ ${escape(label(edit.key))} 수정 중</span>`
-        : `<button type="button" data-ed-open title="이 탭 내용을 표에서 바로 고칩니다. 저장하면 버전이 남고 언제든 되돌릴 수 있습니다.">✎ 수정</button>
+        : `<button type="button" data-ed-open title="이 탭 내용을 엑셀처럼 표에서 고칩니다. 저장하면 버전이 남고 언제든 되돌릴 수 있습니다.">✎ 수정</button>
            <button type="button" data-ed-history title="누가·언제·왜 고쳤는지, 바뀐 부분 비교, 이전 버전·원본으로 되돌리기">수정 이력</button>${edit.message ? `<span class="spr-ed-msg" role="status">${escape(edit.message)}</span>` : ''}`;
       if (findInput) {
         findInput.disabled = editing;
@@ -671,38 +1252,26 @@
     function renderBar() {
       if (!edit.key) { bar.hidden = true; return; }
       bar.hidden = false;
-      const next = draftNow();
+      const result = draftResult();
+      const next = normalizeDoc(edit.key, result.content);
       const items = next ? diffDocs(edit.key, edit.base, next) : [];
-      bar.innerHTML = `<span class="spr-ed-bar-title"><b>✎ ${escape(label(edit.key))} 수정 중</b><small>v${edit.baseRevision}${edit.baseRevision ? '' : '(원본)'} 기준 · 글자 칸을 눌러 고치고, 단계 왼쪽 버튼으로 옮기기·추가·지우기</small></span>
+      bar.innerHTML = `<span class="spr-ed-bar-title"><b>✎ ${escape(label(edit.key))} 수정 중</b><small>v${edit.baseRevision}${edit.baseRevision ? '' : '(원본)'} 기준 · 엑셀처럼 칸을 눌러 입력 · 오른쪽 클릭: 행 넣기·지우기</small></span>
         <span class="spr-ed-count${items.length ? ' is-dirty' : ''}" title="${escape(countText(items))}">${items.length ? `바뀐 곳 ${items.length}개` : '아직 바뀐 곳 없음'}</span>
-        ${edit.invalid.size ? `<span class="spr-ed-warn">숫자가 아닌 시간 칸 ${edit.invalid.size}개</span>` : ''}
+        ${result.invalid.length ? `<span class="spr-ed-warn">잘못된 시간 칸 ${result.invalid.length}개</span>` : ''}
         ${barNotice ? `<span class="spr-ed-warn" role="alert">${escape(barNotice)}</span>` : ''}
-        <span class="spr-ed-bar-gap"></span>
-        <button type="button" data-ed-undo${edit.past.length ? '' : ' disabled'} title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
-        <button type="button" data-ed-redo${edit.future.length ? '' : ' disabled'} title="다시 하기 (Ctrl+Y)">↷ 다시 하기</button>
-        <button type="button" data-ed-cancel>취소</button>
-        <button type="button" class="spr-primary" data-ed-save${items.length || edit.invalid.size ? '' : ' disabled'} title="저장 (Ctrl+S)">저장…</button>`;
+        <span class="spr-ed-bar-actions">
+          <button type="button" data-ed-undo${edit.past.length ? '' : ' disabled'} title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+          <button type="button" data-ed-redo${edit.future.length ? '' : ' disabled'} title="다시 하기 (Ctrl+Y)">↷ 다시 하기</button>
+          <button type="button" data-ed-cancel>취소</button>
+          <button type="button" class="spr-primary" data-ed-save${items.length || result.invalid.length ? '' : ' disabled'} title="저장 (Ctrl+S)">저장…</button>
+        </span>`;
+      // 왼쪽 단계 목록도 지금 표대로
+      const list = edit.key === 'upset' ? result.content.sections : result.content.steps;
+      $('[data-spr-toc]').innerHTML = host.tocHtml(edit.key, list);
+      placeInput();
     }
     let barTimer = 0;
-    const scheduleBar = () => { root.clearTimeout(barTimer); barTimer = root.setTimeout(renderBar, 250); };
-
-    function focusUnder(prefix) {
-      const target = [...panel.querySelectorAll('textarea[data-path], input[data-path]')].find(element => element.dataset.path === prefix || element.dataset.path.startsWith(`${prefix}/`));
-      if (!target) return false;
-      target.focus({ preventScroll: true });
-      target.scrollIntoView?.({ block: 'nearest' });
-      return true;
-    }
-    function rerender({ focus = null, button = null } = {}) {
-      const top = panel.scrollTop;
-      const active = document.activeElement?.closest?.('[data-path]');
-      const activePath = active && panel.contains(active) && active.matches('textarea, input') ? active.dataset.path : '';
-      host.renderSteps();
-      panel.scrollTop = top;
-      if (button && panel.querySelector(button)) panel.querySelector(button).focus({ preventScroll: true });
-      else if (focus) focusUnder(focus);
-      else if (activePath) panel.querySelector(`[data-path="${activePath}"]`)?.focus({ preventScroll: true });
-    }
+    const scheduleBar = () => { root.clearTimeout(barTimer); barTimer = root.setTimeout(renderBar, 200); };
 
     /* ---------------- 수정 시작 · 끝 ---------------- */
     async function start() {
@@ -717,71 +1286,39 @@
       edit.key = key;
       edit.baseRevision = revisionNow(key);
       edit.base = contentNow(key);
-      edit.draft = clone(edit.base);
-      edit.past = []; edit.future = []; edit.group = ''; edit.invalid.clear(); edit.raw.clear(); barNotice = '';
+      const sheets = docToSheets(key, edit.base);
+      edit.rows = sheets.main; edit.noteRows = sheets.notes;
+      edit.past = []; edit.future = []; barNotice = '';
+      Object.assign(cur, { sheet: 'main', r: 0, c: 1, ar: 0, ac: 1, editing: false, mode: '', original: '' });
       state.query = '';
       if (findInput) findInput.value = '';
       renderSlot();
       host.render();
+      panel.scrollTop = 0;
+      focusInput();
     }
-    function stop() {
-      edit.key = null; edit.base = null; edit.draft = null; edit.past = []; edit.future = []; edit.invalid.clear(); edit.raw.clear(); barNotice = '';
+    function finish() {
+      closeMenu();
+      leaveTable();
+      edit.key = null; edit.base = null; edit.rows = []; edit.noteRows = []; edit.past = []; edit.future = []; barNotice = '';
       bar.hidden = true;
       if (findInput) findInput.disabled = false;
       renderSlot();
-      host.render();
     }
+    function stop() { finish(); host.render(); }
     function cancel() {
+      if (cur.editing) commitEdit();
       if (isDirty() && !root.confirm('고친 내용을 저장하지 않고 수정을 끝낼까요?')) return;
       stop();
     }
     function canLeave() {
       if (!edit.key) return true;
+      if (cur.editing) commitEdit();
       if (isDirty() && !root.confirm('저장하지 않은 수정이 있습니다. 버리고 다른 탭으로 갈까요?')) return false;
-      edit.key = null; // stop()과 같지만 다시 그리기는 탭을 바꾼 쪽에서
-      edit.base = null; edit.draft = null; edit.past = []; edit.future = []; edit.invalid.clear(); edit.raw.clear(); barNotice = '';
-      bar.hidden = true;
-      if (findInput) findInput.disabled = false;
-      renderSlot();
+      finish(); // 다시 그리기는 탭을 바꾼 쪽에서
       return true;
     }
-    root.addEventListener('beforeunload', event => { if (isDirty()) { event.preventDefault(); event.returnValue = ''; } });
-
-    /* 단추: 추가 · 지우기 · 위아래 · 항목↔주의 */
-    function act(control) {
-      const kind = control.dataset.ed, path = control.dataset.path;
-      if (!edit.key || !path || control.disabled) return;
-      note();
-      let focus = null, button = null;
-      if (kind === 'ins') {
-        const list = arrayAt(path);
-        const at = control.dataset.at === undefined ? list.length : Math.max(0, Math.min(Number(control.dataset.at), list.length));
-        const value = template(control.dataset.tpl);
-        if (value === null) { edit.past.pop(); return; }
-        if (control.dataset.tpl === 'step') value.min = prevMin(list, at);
-        list.splice(at, 0, value);
-        focus = `${path}/${at}`;
-      } else if (kind === 'del') {
-        const { parent, last, parentPath } = parentOf(path);
-        if (!Array.isArray(parent)) { edit.past.pop(); return; }
-        if (/^(steps|sections)$/.test(parentPath) && parent.length <= 1) { edit.past.pop(); root.alert('마지막 하나는 지울 수 없습니다.'); return; }
-        parent.splice(last, 1);
-        focus = parent.length ? `${parentPath}/${Math.min(last, parent.length - 1)}` : parentPath;
-      } else if (kind === 'up' || kind === 'down') {
-        const { parent, last, parentPath } = parentOf(path);
-        const to = kind === 'up' ? last - 1 : last + 1;
-        if (!Array.isArray(parent) || to < 0 || to >= parent.length) { edit.past.pop(); return; }
-        [parent[last], parent[to]] = [parent[to], parent[last]];
-        button = `[data-ed="${kind}"][data-path="${parentPath}/${to}"]`; // 같은 단추를 계속 누르면 계속 옮겨지게
-      } else if (kind === 'kind') {
-        const block = getAt(edit.draft, path);
-        if (!block) { edit.past.pop(); return; }
-        block.k = block.k === 'note' ? 'item' : 'note';
-        button = `[data-ed="kind"][data-path="${path}"]`;
-      } else { edit.past.pop(); return; }
-      edit.group = ''; edit.invalid.clear(); edit.raw.clear(); barNotice = '';
-      rerender({ focus, button });
-    }
+    root.addEventListener('beforeunload', event => { if (edit.key && (cur.editing || isDirty())) { event.preventDefault(); event.returnValue = ''; } });
 
     /* ---------------- 저장(사유 + 바뀐 부분 확인) · 되돌리기 ---------------- */
     let dialog = null;
@@ -860,21 +1397,23 @@
     }
     function openSave(returnFocus = null) {
       if (!edit.key) return;
+      if (cur.editing) commitEdit();
       const key = edit.key;
-      if (edit.invalid.size) {
-        barNotice = '시간(분) 칸에는 숫자만 적어 주세요(예: -50, 120).';
+      const result = draftResult();
+      if (result.invalid.length) {
+        barNotice = '시간 칸에는 숫자(예: -50, 120)나 "시작 전"만 적어 주세요.';
         renderBar();
-        panel.querySelector(`[data-path="${[...edit.invalid][0]}"]`)?.focus();
+        select('main', result.invalid[0].r, result.invalid[0].c);
         return;
       }
-      const next = draftNow();
-      if (!next) { barNotice = '내용 형식을 확인하지 못했습니다. 너무 긴 글이 있는지 확인해 주세요.'; renderBar(); return; }
+      const next = normalizeDoc(key, result.content);
+      if (!next) { barNotice = '내용 형식을 확인하지 못했습니다. 너무 긴 글(단계 이름 300자, 점검 칸 3,000자 넘음)이 있는지 확인해 주세요.'; renderBar(); return; }
       const problems = validate(key, next);
       if (problems.length) {
         barNotice = problems[0].message;
         renderBar();
-        // 빈 단계는 정리 뒤 번호라 원래 칸과 같다(단계·항목은 지우지 않으므로)
-        focusUnder(problems[0].path);
+        const index = Number((/^(?:steps|sections)\/(\d+)\//.exec(problems[0].path) || [])[1]);
+        if (Number.isInteger(index) && result.starts[index] !== undefined) select('main', result.starts[index], 1);
         return;
       }
       const items = diffDocs(key, edit.base, next);
@@ -961,79 +1500,182 @@
 
     /* ---------------- 이벤트 ---------------- */
     panel.addEventListener('click', event => {
-      const control = event.target.closest('[data-ed-open], [data-ed-history], [data-ed-undo], [data-ed-redo], [data-ed-cancel], [data-ed-save], [data-ed]');
+      const control = event.target.closest('[data-ed-open], [data-ed-history], [data-ed-undo], [data-ed-redo], [data-ed-cancel], [data-ed-save]');
       if (!control || !panel.contains(control)) return;
       if (control.matches('[data-ed-open]')) { void start(); return; }
       if (control.matches('[data-ed-history]')) { void openHistory(state.key, control); return; }
+      if (!edit.key) return;
       if (control.matches('[data-ed-undo]')) { undo(); return; }
       if (control.matches('[data-ed-redo]')) { redo(); return; }
       if (control.matches('[data-ed-cancel]')) { cancel(); return; }
-      if (control.matches('[data-ed-save]')) { openSave(control); return; }
-      act(control);
+      if (control.matches('[data-ed-save]')) openSave(control);
     });
-    panel.addEventListener('input', event => {
+
+    /* 마우스: 칸 고르기(끌면 범위) · 행 번호(행 전체) · 머리글(열 전체) · 더블클릭(이어서 고치기) · 오른쪽 클릭(메뉴) */
+    let drag = null;
+    const hitCell = target => {
+      const table = target?.closest?.('table[data-xl]');
+      const cell = target?.closest?.('td, th');
+      if (!table || !cell || !table.contains(cell) || !panel.contains(table)) return null;
+      const sheet = table.dataset.xl;
+      const section = cell.parentElement.parentElement.tagName;
+      return { sheet, head: section === 'THEAD', r: cell.parentElement.sectionRowIndex, c: cell.cellIndex - 1 };
+    };
+    panel.addEventListener('mousedown', event => {
       if (!edit.key) return;
-      const element = event.target.closest?.('[data-path]');
-      if (!element || !panel.contains(element) || !element.matches('textarea, input')) return;
-      const path = element.dataset.path;
-      if (/\/min$/.test(path)) {
-        const raw = element.value.trim();
-        const box = element.closest('.spr-ed-min');
-        if (/^-?\d{1,6}$/.test(raw)) {
-          note(`text:${path}`);
-          setAt(path, Number(raw));
-          edit.invalid.delete(path); edit.raw.delete(path);
-          element.removeAttribute('aria-invalid'); box?.classList.remove('is-invalid');
-        } else {
-          edit.invalid.add(path); edit.raw.set(path, element.value);
-          element.setAttribute('aria-invalid', 'true'); box?.classList.add('is-invalid');
-        }
-        scheduleBar();
+      const hit = hitCell(event.target);
+      if (!hit) return;
+      const width = colsOf(hit.sheet).length, last = rowsOf(hit.sheet).length - 1;
+      if (event.button === 2) { // 오른쪽 단추: 고른 범위 밖이면 그 칸(행)을 고른다 — 메뉴는 contextmenu에서
+        const { r1, r2, c1, c2 } = range();
+        const inside = hit.sheet === cur.sheet && !hit.head && hit.r >= r1 && hit.r <= r2 && (hit.c < 0 || (hit.c >= c1 && hit.c <= c2));
+        if (!inside && !hit.head) { if (hit.c < 0) selectBox(hit.sheet, hit.r, 0, hit.r, width - 1); else select(hit.sheet, hit.r, hit.c); }
         return;
       }
-      note(`text:${path}`);
-      setAt(path, element.value);
-      fitField(element);
-      scheduleBar();
-    });
-    // 칸에서 나오면 왼쪽 목록(시간·번호·이름)과 그 줄의 시간(hr)만 새로 그린다 — 표 전체를 다시 그리면 누른 칸의 초점이 사라지므로
-    panel.addEventListener('change', event => {
-      if (!edit.key) return;
-      const element = event.target.closest?.('[data-path]');
-      if (!element || !/^(steps|sections)\/\d+\/(min|no|name|title)$/.test(element.dataset.path)) return;
-      $('[data-spr-toc]').innerHTML = host.tocHtml(edit.key, edit.key === 'upset' ? edit.draft.sections : edit.draft.steps);
-      if (/\/min$/.test(element.dataset.path) && !edit.invalid.has(element.dataset.path)) {
-        const cell = element.closest('.spr-time');
-        const step = getAt(edit.draft, element.dataset.path.replace(/\/min$/, ''));
-        const hr = host.hourText(step?.min);
-        let span = cell?.querySelector('.spr-hr');
-        if (cell && hr && !span) { span = document.createElement('span'); span.className = 'spr-hr'; cell.querySelector('.spr-ed-min')?.after(span); }
-        if (span) { if (hr) span.textContent = `(${hr})`; else span.remove(); }
+      if (event.button !== 0) return;
+      event.preventDefault();
+      closeMenu();
+      if (hit.head) { // 머리글: 열 전체(왼쪽 위 빈칸 = 표 전체)
+        if (hit.c < 0) selectBox(hit.sheet, 0, 0, last, width - 1);
+        else selectBox(hit.sheet, 0, event.shiftKey && cur.sheet === hit.sheet ? cur.ac : hit.c, last, hit.c);
+        drag = { sheet: hit.sheet, mode: 'col' };
+        return;
       }
+      if (hit.c < 0) { // 행 번호: 행 전체
+        const from = event.shiftKey && cur.sheet === hit.sheet ? cur.ar : hit.r;
+        selectBox(hit.sheet, from, 0, hit.r, width - 1);
+        reveal();
+        drag = { sheet: hit.sheet, mode: 'row' };
+        return;
+      }
+      select(hit.sheet, hit.r, hit.c, { extend: event.shiftKey && cur.sheet === hit.sheet });
+      drag = { sheet: hit.sheet, mode: 'cell' };
     });
-    panel.addEventListener('keydown', event => {
+    panel.addEventListener('mousemove', event => {
+      if (!drag) return;
+      if (!(event.buttons & 1)) { drag = null; return; }
+      const hit = hitCell(event.target);
+      if (!hit || hit.sheet !== drag.sheet || hit.head) return;
+      if (drag.mode === 'row') { cur.r = hit.r; cur.c = colsOf(drag.sheet).length - 1; }
+      else if (drag.mode === 'col') { cur.c = Math.max(0, hit.c); }
+      else if (hit.c >= 0) { cur.r = hit.r; cur.c = hit.c; }
+      paint();
+    });
+    document.addEventListener('mouseup', () => { drag = null; });
+    panel.addEventListener('dblclick', event => {
       if (!edit.key) return;
+      const hit = hitCell(event.target);
+      if (!hit || hit.head || hit.c < 0) return;
+      event.preventDefault();
+      if (hit.sheet !== cur.sheet || hit.r !== cur.r || hit.c !== cur.c) select(hit.sheet, hit.r, hit.c);
+      if (beginEdit('edit')) focusInput();
+    });
+    panel.addEventListener('contextmenu', event => {
+      if (!edit.key) return;
+      const hit = hitCell(event.target);
+      if (!hit || hit.head) return;
+      event.preventDefault();
+      if (cur.editing) commitEdit();
+      openMenu(event.clientX, event.clientY);
+    });
+
+    /* 키보드(고른 칸 글상자) */
+    input.addEventListener('keydown', event => {
+      if (!edit.key) return;
+      if (event.isComposing || event.keyCode === 229) { // 한글 조합 중은 입력기가 처리(Tab은 다른 단추로 넘어가지 않게만, Esc는 창이 닫히지 않게)
+        if (event.key === 'Tab') event.preventDefault();
+        if (event.key === 'Escape') event.stopPropagation();
+        return;
+      }
+      const key = event.key;
       const mod = event.ctrlKey || event.metaKey;
-      if (mod && !event.altKey && event.code === 'KeyS') { event.preventDefault(); openSave(); return; }
-      const inField = Boolean(event.target.matches?.('textarea, input'));
-      if (mod && !event.altKey && !inField) {
-        if (event.code === 'KeyZ' && !event.shiftKey) { event.preventDefault(); undo(); return; }
-        if (event.code === 'KeyY' || (event.code === 'KeyZ' && event.shiftKey)) { event.preventDefault(); redo(); return; }
-      }
-      // 한 줄 칸에서 Enter: 목록 줄이면 바로 아래에 새 줄, 아니면 줄바꿈을 막는다(한글 조합 중은 그대로)
-      if (event.key === 'Enter' && !event.shiftKey && !mod && event.target.tagName === 'TEXTAREA' && !event.target.dataset.multi && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault();
-        const path = event.target.dataset.path || '';
-        const match = /^(.*)\/(\d+)$/.exec(path);
-        const list = event.target.closest('.spr-ed-lines');
-        if (match && list && list.dataset.list === match[1]) {
-          note();
-          arrayAt(match[1]).splice(Number(match[2]) + 1, 0, '');
-          edit.group = '';
-          rerender({ focus: `${match[1]}/${Number(match[2]) + 1}` });
+      if (key === 'Escape') event.stopPropagation(); // 창이 닫히지 않게(Esc = 고치기 취소)
+      if (mod && !event.altKey && event.code === 'KeyS') { event.preventDefault(); if (cur.editing) commitEdit(); openSave(); return; }
+      if (cur.editing) {
+        if (key === 'Enter' && event.altKey) { event.preventDefault(); insertNewline(); return; }
+        if (key === 'Enter') { event.preventDefault(); commitEdit(); move(event.shiftKey ? -1 : 1, 0); return; }
+        if (key === 'Tab') { event.preventDefault(); commitEdit(); move(0, event.shiftKey ? -1 : 1, { wrap: true }); return; }
+        if (key === 'Escape') { event.preventDefault(); cancelEdit(); return; }
+        if (cur.mode === 'enter' && !mod && !event.shiftKey && !event.altKey && /^Arrow(Up|Down|Left|Right)$/.test(key)) {
+          // 글자를 쳐서 시작한 고치기: 화살표 = 저장하고 옆 칸으로(엑셀과 같음). 더블클릭·F2로 시작했으면 칸 안에서 커서 이동
+          event.preventDefault(); commitEdit();
+          move(key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0, key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1 : 0);
         }
+        return;
       }
+      if (mod && !event.altKey) {
+        if (event.code === 'KeyZ') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
+        if (event.code === 'KeyY') { event.preventDefault(); redo(); return; }
+        if (event.code === 'KeyA') { event.preventDefault(); selectBox(cur.sheet, 0, 0, rowsOf(cur.sheet).length - 1, colsOf(cur.sheet).length - 1); return; }
+        if (key === 'Home') { event.preventDefault(); select(cur.sheet, 0, 0); return; }
+        if (key === 'End') { event.preventDefault(); select(cur.sheet, rowsOf(cur.sheet).length - 1, colsOf(cur.sheet).length - 1); return; }
+        if (/^Arrow/.test(key)) {
+          event.preventDefault();
+          const r = key === 'ArrowUp' ? 0 : key === 'ArrowDown' ? rowsOf(cur.sheet).length - 1 : cur.r;
+          const c = key === 'ArrowLeft' ? 0 : key === 'ArrowRight' ? colsOf(cur.sheet).length - 1 : cur.c;
+          select(cur.sheet, r, c, { extend: event.shiftKey });
+        }
+        return; // Ctrl+C · X · V 는 copy · cut · paste 이벤트로
+      }
+      const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[key];
+      if (step) { event.preventDefault(); move(step[0], step[1], { extend: event.shiftKey }); return; }
+      if (key === 'Tab') { event.preventDefault(); move(0, event.shiftKey ? -1 : 1, { wrap: true }); return; }
+      if (key === 'Enter') { event.preventDefault(); move(event.shiftKey ? -1 : 1, 0); return; }
+      if (key === 'F2') { event.preventDefault(); beginEdit('edit'); return; }
+      if (key === 'Delete') { event.preventDefault(); clearRange(); return; }
+      if (key === 'Backspace') { event.preventDefault(); if (beginEdit('enter', { value: '' })) grow(); return; }
+      if (key === 'Home') { event.preventDefault(); select(cur.sheet, cur.r, 0, { extend: event.shiftKey }); return; }
+      if (key === 'End') { event.preventDefault(); select(cur.sheet, cur.r, colsOf(cur.sheet).length - 1, { extend: event.shiftKey }); return; }
+      if (key === 'PageDown' || key === 'PageUp') { event.preventDefault(); move(key === 'PageDown' ? 15 : -15, 0, { extend: event.shiftKey }); return; }
+      if (key === 'Escape') { event.preventDefault(); cur.ar = cur.r; cur.ac = cur.c; paint(); }
     });
+    // 고른 칸에서 글자를 치면(한글 조합 시작 포함) 그 칸을 새 글로 고치기 시작
+    input.addEventListener('compositionstart', () => {
+      if (!edit.key || cur.editing) return;
+      if (!beginEdit('enter', { keep: true })) input.dataset.locked = '1';
+    });
+    input.addEventListener('compositionend', () => {
+      if (input.dataset.locked !== '1') return;
+      delete input.dataset.locked;
+      root.setTimeout(() => { if (!cur.editing) input.value = ''; }, 0);
+    });
+    input.addEventListener('input', event => {
+      if (!edit.key) return;
+      if (cur.editing) { grow(); return; }
+      if (event.isComposing || input.dataset.locked === '1') return;
+      if (!input.value) return;
+      if (!beginEdit('enter', { keep: true })) { input.value = ''; return; }
+      grow();
+    });
+    // 다른 곳을 누르면 고치던 칸은 저장(엑셀과 같음). 다른 창으로 갔다 오는 것은 그대로
+    input.addEventListener('blur', () => {
+      if (!cur.editing) return;
+      root.setTimeout(() => {
+        if (!cur.editing || document.activeElement === input || !document.hasFocus()) return;
+        commitEdit();
+      }, 0);
+    });
+    input.addEventListener('copy', event => {
+      if (!edit.key || cur.editing) return;
+      event.preventDefault();
+      event.clipboardData?.setData('text/plain', toTsv(rangeValues()));
+    });
+    input.addEventListener('cut', event => {
+      if (!edit.key || cur.editing) return;
+      event.preventDefault();
+      event.clipboardData?.setData('text/plain', toTsv(rangeValues()));
+      clearRange();
+    });
+    input.addEventListener('paste', event => {
+      if (!edit.key || cur.editing) return; // 고치는 중에는 칸 안에 글자 그대로
+      event.preventDefault();
+      pasteText(event.clipboardData?.getData('text/plain') || '');
+    });
+    input.addEventListener('drop', event => event.preventDefault());
+    root.addEventListener('resize', () => { closeMenu(); if (edit.key) placeInput(); });
+    panel.addEventListener('scroll', closeMenu, { passive: true });
+    // 표 폭이 바뀌면(단계 목록 숨기기 등) 글상자 자리도 다시
+    if (root.ResizeObserver) new root.ResizeObserver(() => { if (edit.key) placeInput(); }).observe(panel);
 
     host.setEditor({
       get editing() { return edit.key; },
@@ -1047,7 +1689,8 @@
 
   root.GSStartupProcedureEdit = Object.freeze({
     attach,
-    calc: Object.freeze({ normalizeDoc, originalContent, validate, diffDocs, changeList, countText, diffHtml, textDiffHtml, stepLines, sectionLines }) // 계산 확인용(테스트)
+    calc: Object.freeze({ normalizeDoc, originalContent, validate, diffDocs, lineDiff, changeList, countText, diffHtml, textDiffHtml, stepLines, sectionLines, markerOf,
+      docToSheets, sheetsToDoc, blocksOf, readTime, readBody, bodyLines, toTsv, fromTsv, colsFor }) // 계산 확인용(테스트)
   });
   // 보기 화면이 먼저 준비됐으면 바로 연결(아니면 보기 화면이 준비될 때 attach를 부른다)
   if (root.GSStartupProcedure?.host) attach(root.GSStartupProcedure.host);

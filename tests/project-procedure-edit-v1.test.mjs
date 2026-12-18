@@ -241,13 +241,142 @@ test('comparison: steps are matched by id — added, removed, moved and edited s
   assert.deepEqual(plain(calc.diffDocs('hot', before, notes)).map(item => [item.id, item.name]), [['doc-notes', '맨 아래 Note']]);
 });
 
+test('excel-style sheet: every tab becomes rows like the original Excel sheet and comes back unchanged', () => {
+  const { calc, original } = loadScreen();
+  let n = 0;
+  const makeId = () => `new-${n += 1}`;
+  for (const key of ['cold', 'hot', 'shutdown', 'upset']) {
+    const doc = original(key);
+    const sheets = calc.docToSheets(key, doc);
+    const back = calc.sheetsToDoc(key, sheets, makeId);
+    assert.deepEqual(plain(calc.normalizeDoc(key, back.content)), doc, `${key}: opening the sheet and saving without typing changes nothing`);
+    assert.equal(back.invalid.length, 0);
+    assert.equal(back.starts.length, (doc.steps || doc.sections).length);
+    assert.equal(n, 0, 'existing steps keep their ids');
+    // every step (item) ends with one empty row — the place to type a new line, like the blank row between steps in Excel
+    const blocks = calc.blocksOf(sheets.main);
+    assert.equal(blocks.length, (doc.steps || doc.sections).length);
+    for (const block of blocks) assert.ok(plain(sheets.main[block.end].c).every(cell => cell === ''), `${key} block ends with a blank row`);
+  }
+  const cold = calc.docToSheets('cold', original('cold')).main;
+  assert.deepEqual(plain(cold[0].c), ['-420', '보일러 수질 개선', '', '', '※ Water Volume(Total : 130.2m3)']);
+  assert.deepEqual(plain(cold[1].c), ['', '(보일러 2회 충배수)', '', '', '   - Eco 1 to Drum inlet : 49.9m3 / Drum : 27.1m3 / Combustor : 41.5m3 / Evaporator : 11.7m3']);
+  assert.match(cold[2].c[4], /^1\) 보일러 충수[^\n]*\n보일러 배수/, 'a two-line item stays one cell (Alt+Enter line break)');
+  assert.ok(cold.some(row => row.c[1] === '1. Draft System 사전점검'), 'step number and name share the procedure cell like the Excel sheet');
+  const hot = calc.docToSheets('hot', original('hot')).main;
+  assert.equal(hot[0].c[0], '시작 전');
+  assert.ok(hot.some(row => row.m.table), 'tables are kept as locked cells');
+  const upset = calc.docToSheets('upset', original('upset')).main;
+  assert.ok(upset.some(row => row.c[2] === '■ 소내 정전 대비 사항 (Provisions for Station Blackout)'));
+  assert.ok(upset.some(row => row.c[2] === '▶ UPS(무정전 전원) 연결'));
+});
+
+test('excel-style sheet: typing rules — time starts a step, "N. name", ※ note box, leading spaces make a sub line, empty rows vanish', () => {
+  const { calc } = loadScreen();
+  const row = (...cells) => ({ c: cells, m: {} });
+  const rows = [
+    { c: ['-30', '2. Bag Filter 기동', 'Bed Temp', '440 ℃', '1) Bag Filter Auto Mode 전환'], m: { id: 'cold-5' } },
+    row('', '1) Bag Filter System', 'Memo only', '', '   - 현장 확인'),
+    row('', '', '', '', ''),
+    row('', '', '', '', '※ 주의 사항'),
+    row('', '', '', '', '  ⑴ 상자 안 줄'),
+    row('', '', '', '', '2) 다음 항목\n둘째 줄'),
+    row('', '', '', '', ''),
+    row('시작 전', 'MFT 발생', '', '', ''),
+    row('45분', '새 단계', '', '', '1) 확인'),
+    row('abc', '잘못된 시간', '', '', ''),
+    row('', '', '', '', '')
+  ];
+  const result = calc.sheetsToDoc('cold', { main: rows, notes: [row('Note 한 줄'), row('')] }, () => 'cold-new');
+  assert.deepEqual(plain(result.starts), [0, 7, 8, 9]);
+  assert.deepEqual(plain(result.invalid), [{ r: 9, c: 0 }]);
+  const [first, pre, added, bad] = plain(result.content.steps);
+  assert.deepEqual(first, {
+    id: 'cold-5', min: -30, no: '2', name: 'Bag Filter 기동', sub: ['1) Bag Filter System'], data: [['Bed Temp', '440 ℃'], ['Memo only']],
+    blocks: [{ k: 'item', t: '1) Bag Filter Auto Mode 전환', s: ['- 현장 확인'] }, { k: 'note', t: '※ 주의 사항', s: ['⑴ 상자 안 줄'] }, { k: 'item', t: '2) 다음 항목\n둘째 줄' }]
+  });
+  assert.deepEqual(pre, { id: 'cold-new', min: null, no: '', name: 'MFT 발생', blocks: [], pre: true });
+  assert.equal(added.min, 45);
+  assert.equal(bad.min, null);
+  assert.deepEqual(plain(result.content.note), ['Note 한 줄']);
+  assert.deepEqual(plain(calc.readTime('\u2212420')), { min: -420 });
+  assert.deepEqual(plain(calc.readTime('시작전')), { pre: true, min: null });
+  // a row whose time is cleared stays a step when it was one (the id), so clearing a time never merges steps by surprise
+  const kept = calc.sheetsToDoc('cold', { main: [{ c: ['', 'Drum 충수', '', '', ''], m: { id: 'cold-1' } }], notes: [] }, () => 'x');
+  assert.deepEqual(plain(kept.content.steps.map(step => [step.id, step.min])), [['cold-1', null]]);
+  // upset: number starts an item, second title row = English title, first symptom row = lead sentence, bullets optional
+  const upset = calc.sheetsToDoc('upset', { main: [
+    { c: ['6.9', '새 항목', '이런 증상이 나타난다.', '• 보고한다.'], m: {} },
+    { c: ['', 'New Item', '• 증상 하나', ''], m: {} },
+    { c: ['', '', '증상 둘', '기록한다.'], m: {} }
+  ], notes: [] }, () => 'upset-new');
+  assert.deepEqual(plain(upset.content.sections), [{ id: 'upset-new', no: '6.9', title: '새 항목', en: 'New Item', symptoms: { head: '이런 증상이 나타난다.', items: ['증상 하나', '증상 둘'] }, actions: ['보고한다.', '기록한다.'] }]);
+  assert.deepEqual(plain(calc.readBody(['문단', '• 목록', '■ 소제목 (Sub Title)', '▶ 상자', '• 상자 줄', '▶ 둘째 상자'])), [
+    { k: 'p', t: '문단' }, { k: 'ul', items: ['목록'] }, { k: 'h', t: '소제목', en: 'Sub Title' }, { k: 'lists', lists: [{ head: '상자', items: ['상자 줄'] }, { head: '둘째 상자', items: [] }] }
+  ]);
+});
+
+test('excel-style sheet: copy and paste speak the Excel clipboard format (tabs, line breaks, quotes)', () => {
+  const { calc } = loadScreen();
+  const matrix = [['SPB Air Pr.', '3500 mmH2O'], ['두 줄\n칸', '따옴표 "A"'], ['', '탭\t있음']];
+  const text = calc.toTsv(matrix);
+  assert.equal(text, 'SPB Air Pr.\t3500 mmH2O\r\n"두 줄\n칸"\t"따옴표 ""A"""\r\n\t"탭\t있음"');
+  assert.deepEqual(plain(calc.fromTsv(text)), matrix);
+  assert.deepEqual(plain(calc.fromTsv('a\tb\r\nc\td\r\n')), [['a', 'b'], ['c', 'd']], 'Excel adds a line break at the end');
+  assert.deepEqual(plain(calc.fromTsv('   - 들여쓴 줄')), [['   - 들여쓴 줄']], 'leading spaces from Excel are kept (they make a sub line)');
+  assert.deepEqual(plain(calc.fromTsv('')), []);
+});
+
+test('comparison: a line added in the middle of a numbered list shows as one new line, not as every line below it rewritten', () => {
+  const { calc } = loadScreen();
+  const lines = (label, ...texts) => texts.map(text => ({ label, text }));
+  const before = lines('점검·조작', '1) ID Fan Lube Oil Pump 기동', '2) SDA Inlet Damper Open', '3) ID Fan Inlet Vane Open 100%', '4) SA, PA Inlet/Outlet Damper Open', '5) SA, PA Inlet Guide Vane Open 100%', '6) Bag Filter Outlet Damper Open', '7) Spiess V/V 5% Open 유지');
+  const after = [...lines('점검·조작', '1) ID Fan Lube Oil Pump 기동', '2) SDA Inlet Damper Open', '3) SDA Outlet Damper Open 확인'), ...lines('※ 주의', '※ Seal Pot 압력 확인 후 진행'),
+    ...lines('점검·조작', '4) ID Fan Inlet Vane Open 90%', '5) SA, PA Inlet/Outlet Damper Open', '6) SA, PA Inlet Guide Vane Open 100%', '7) Bag Filter Outlet Damper Open', '8) Spiess V/V 5% Open 유지')];
+  assert.deepEqual(plain(calc.lineDiff(before, after)), [
+    { op: 'ins', label: '점검·조작', text: '3) SDA Outlet Damper Open 확인' },
+    { op: 'ins', label: '※ 주의', text: '※ Seal Pot 압력 확인 후 진행' },
+    { op: 'mod', label: '점검·조작', before: '3) ID Fan Inlet Vane Open 100%', after: '4) ID Fan Inlet Vane Open 90%' },
+    { op: 'renum', label: '번호', text: '줄을 넣거나 지워서 번호만 다시 매긴 줄 4개 (5) ~ 8))' }
+  ]);
+  assert.match(calc.diffHtml([{ id: 'x', type: 'edit', name: 'x', lines: calc.lineDiff(before, after) }]), /<span class="spr-diff-renum">줄을 넣거나 지워서 번호만 다시 매긴 줄 4개/);
+  // a number changed by hand is still shown
+  assert.deepEqual(plain(calc.lineDiff(lines('점검·조작', '1) a b c', '2) x y z'), lines('점검·조작', '1) a b c', '5) x y z'))), [{ op: 'mod', label: '점검·조작', before: '2) x y z', after: '5) x y z' }]);
+  // one line rewritten in place → one changed line; several lines → only similar lines are paired
+  assert.deepEqual(plain(calc.lineDiff(lines('점검·조작', '1) 보일러 충수 확인'), lines('점검·조작', '1) 완전히 다른 내용'))).map(line => line.op), ['mod']);
+  assert.deepEqual(plain(calc.lineDiff(lines('점검·조작', '1) 보일러 충수 확인', '2) Drum Level 확인'), lines('점검·조작', '1) 완전히 다른 내용', '2) Drum Level 150mm 확인'))).map(line => line.op), ['del', 'ins', 'mod']);
+});
+
+test('edit mode is an Excel-like sheet: click a cell and type, keyboard and mouse like Excel (no form boxes)', () => {
+  const editJs = read('efficiency/startup-procedure-edit.js');
+  const css = read('efficiency/startup-procedure.css');
+  assert.match(editJs, /EXCEL_EDIT_V3/);
+  assert.doesNotMatch(editJs, /contenteditable/, 'no in-place rich text editing any more');
+  assert.doesNotMatch(editJs, /INLINE_EDIT_V2|numberedToNote|data-ed-menu/, 'the previous click-the-text editor is gone');
+  assert.match(editJs, /input\.className = 'spr-xl-input'/, 'one hidden text box over the selected cell takes the typing');
+  assert.match(editJs, /input\.addEventListener\('compositionstart'/, 'Korean typing starts editing the cell right away');
+  assert.match(editJs, /event\.isComposing \|\| event\.keyCode === 229/, 'keys are left to the Korean input method while composing');
+  assert.match(editJs, /if \(key === 'Enter' && event\.altKey\) \{ event\.preventDefault\(\); insertNewline\(\); return; \}/, 'Alt+Enter = line break inside the cell');
+  assert.match(editJs, /if \(key === 'Enter'\) \{ event\.preventDefault\(\); commitEdit\(\); move\(event\.shiftKey \? -1 : 1, 0\); return; \}/, 'Enter = next cell down');
+  assert.match(editJs, /if \(key === 'Tab'\) \{ event\.preventDefault\(\); commitEdit\(\); move\(0, event\.shiftKey \? -1 : 1, \{ wrap: true \}\); return; \}/, 'Tab = next cell right');
+  assert.match(editJs, /if \(key === 'F2'\) \{ event\.preventDefault\(\); beginEdit\('edit'\); return; \}/);
+  assert.match(editJs, /if \(key === 'Delete'\) \{ event\.preventDefault\(\); clearRange\(\); return; \}/);
+  assert.match(editJs, /input\.addEventListener\('paste'/);
+  assert.match(editJs, /input\.addEventListener\('copy'/);
+  assert.match(editJs, /panel\.addEventListener\('contextmenu'/, 'right click: insert or delete rows');
+  assert.match(editJs, /if \(key === 'Escape'\) event\.stopPropagation\(\);/, 'Esc cancels the cell, never closes the window');
+  assert.match(css, /\.spr \.spr-table\.spr-xl td\.is-active \{ outline: 2px solid #217346; outline-offset: -2px; \}/, 'selected cell in Excel green');
+  assert.match(css, /\.spr \.spr-xl-input\.is-editing \{ opacity: 1;/);
+  assert.doesNotMatch(css, /\.spr-ed-rowtools|\.spr-ed-text|\.spr-ed-boxes|\.spr-ed-menu-btn|\.spr-ed-ghost/, 'old editor styles removed');
+});
+
 test('screen wiring: edit module loads after the view on PC and phone, PC-only buttons, version badge, saved content shown everywhere', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     const view = html.indexOf('/efficiency/startup-procedure.js?v=20261218-v4');
-    const edit = html.indexOf('/efficiency/startup-procedure-edit.js?v=20261218-v1');
+    const edit = html.indexOf('/efficiency/startup-procedure-edit.js?v=20261218-v2');
     assert.ok(view > 0 && edit > view, `${page}: edit module after the view`);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v4"/);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v5"/);
   }
   const viewJs = read('efficiency/startup-procedure.js');
   const editJs = read('efficiency/startup-procedure-edit.js');
