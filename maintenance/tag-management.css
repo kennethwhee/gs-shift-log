@@ -1,0 +1,126 @@
+/* TAG_MANAGEMENT_V1: 계획정비대비 > Yellow Tag 관리 · Red Tag 관리
+   엑셀 시트처럼: 머리줄은 Yellow 연노랑 · Red 연분홍, 회수 완료(확인 O) 줄은 회색, 미회수 줄은 왼쪽 색 띠. 휴대폰은 카드(보기만). */
+.tgm {
+  --tgm-head: #fff2cc; --tgm-head-strong: #ffe699; --tgm-line: #c9ced6; --tgm-cell-line: #d9dee5; --tgm-group: #7c8696;
+  --tgm-mark: #d97706; --tgm-tab: #ffc000; --tgm-tab-line: #c99700; --tgm-tab-ink: #3f2e00;
+  --tgm-chip: #fff3d1; --tgm-chip-ink: #8a5a00; --tgm-done: #e3e6eb; --tgm-done-ink: #475467;
+}
+.tgm[data-tgm-color="red"] {
+  --tgm-head: #fbe2d5; --tgm-head-strong: #f8cbad; --tgm-mark: #dc2626;
+  --tgm-tab: #e5483d; --tgm-tab-line: #b3261e; --tgm-tab-ink: #ffffff; --tgm-chip: #fde8e6; --tgm-chip-ink: #b42318;
+}
+.tgm-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.tgm [hidden] { display: none !important; }
+
+/* Yellow / Red 전환 */
+.tgm .tgm-color-tabs .management-tab[data-tgm-color="yellow"].is-active { background: #ffe9a6; color: #5b4300; }
+.tgm .tgm-color-tabs .management-tab[data-tgm-color="red"].is-active { background: #fde1dd; color: #b42318; }
+
+.tgm-search input {
+  box-sizing: border-box; width: 250px; height: 36px; padding: 0 10px;
+  border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #1f2937; font: inherit; font-size: 13px;
+}
+.tgm-search input:focus { outline: 2px solid #93b4f5; outline-offset: 0; }
+
+/* 근무 자리 탭(엑셀 시트 탭처럼) */
+.tgm-sheet-tabs {
+  display: flex; align-items: flex-end; gap: 4px; min-height: 40px; padding: 8px 16px 0;
+  border-top: 1px solid #dfe5ee; background: #eef2f6; overflow-x: auto;
+}
+.tgm-sheet-tab {
+  display: inline-flex; align-items: center; gap: 7px; min-height: 32px; padding: 6px 14px 7px;
+  border: 1px solid #9aa7b5; border-bottom-width: 2px; background: #f7f8fa; color: #344054;
+  font: inherit; font-size: 12.5px; font-weight: 800; line-height: 1; white-space: nowrap; cursor: pointer;
+}
+.tgm-sheet-tab:hover:not(.is-active) { background: #ffffff; }
+.tgm-sheet-tab.is-active { position: relative; z-index: 1; transform: translateY(-1px); border-color: var(--tgm-tab-line); background: var(--tgm-tab); color: var(--tgm-tab-ink); }
+.tgm-sheet-tab .tgm-tab-count { padding: 2px 6px; border-radius: 999px; background: rgba(255, 255, 255, .85); color: var(--tgm-chip-ink); font-size: 11px; font-weight: 800; }
+.tgm-sheet-tab .tgm-tab-count.is-zero { color: #667085; font-weight: 700; }
+.tgm-sheet-tab .tgm-tab-dirty { width: 7px; height: 7px; border-radius: 50%; background: #f79009; }
+
+/* 상태 줄 + 보기(전체 · 미회수 · 회수 완료) */
+.tgm-meta { flex-wrap: wrap; row-gap: 6px; }
+.tgm-filters { display: inline-flex; gap: 4px; margin-left: auto; }
+.tgm-filters button {
+  height: 28px; padding: 0 11px; border: 1px solid #d0d5dd; border-radius: 999px; background: #fff; color: #475467;
+  font: inherit; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.tgm-filters button b { margin-left: 3px; font-weight: 800; }
+.tgm-filters button[aria-pressed="true"] { border-color: #1f56b8; background: #eaf1fe; color: #1f56b8; }
+.tgm-filters button[data-tgm-filter="open"] b { color: var(--tgm-chip-ink); }
+
+/* 표 */
+.tgm-table-wrap { max-height: calc(100vh - 248px); min-height: 220px; overflow: auto; border-top: 1px solid var(--tgm-line); background: #fff; }
+.tgm-table-wrap[inert] { opacity: .65; }
+.tgm-table { width: 100%; min-width: 1420px; border-collapse: separate; border-spacing: 0; table-layout: fixed; color: #1f2937; font-size: 12.5px; }
+.tgm-table th {
+  position: sticky; top: 0; z-index: 2; box-sizing: border-box; height: 27px; padding: 0 4px;
+  border-right: 1px solid var(--tgm-line); border-bottom: 1px solid var(--tgm-line); background: var(--tgm-head);
+  color: #1f2937; font-weight: 800; text-align: center; white-space: nowrap;
+}
+.tgm-table thead tr:nth-child(2) th { top: 27px; font-weight: 700; } /* 첫 줄 높이(27px, 아래 선 포함)와 같게: 틈 없이 붙는다 */
+.tgm-table th.tgm-group { background: var(--tgm-head-strong); }
+.tgm-table td { height: 30px; padding: 0; border-right: 1px solid var(--tgm-cell-line); border-bottom: 1px solid var(--tgm-cell-line); background: #fff; }
+.tgm-table .is-group-start { border-left: 2px solid var(--tgm-group); }
+.tgm-table .is-group-end { border-right: 2px solid var(--tgm-group); }
+.tgm-table input {
+  display: block; box-sizing: border-box; width: 100%; height: 30px; padding: 0 6px; border: 0; background: transparent;
+  color: inherit; font: inherit; text-align: center; text-overflow: ellipsis;
+}
+.tgm-table td.is-left input { text-align: left; }
+.tgm-table input:focus { outline: 2px solid #2563eb; outline-offset: -2px; background: #eff6ff; }
+.tgm-table input[aria-invalid="true"] { background: #fee2e2; color: #b42318; font-weight: 800; }
+.tgm-table input[readonly] { cursor: default; }
+.tgm-table input::placeholder { color: #c0c6d0; font-weight: 400; }
+.tgm-check { display: block; width: 100%; height: 30px; border: 0; background: transparent; color: transparent; font: inherit; font-weight: 900; cursor: pointer; }
+.tgm-check[aria-pressed="true"] { color: #111827; }
+.tgm-check[aria-pressed="false"]:hover:not(:disabled) { color: #c7cdd6; }
+.tgm-check:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.tgm-check:disabled { cursor: default; }
+
+/* 줄 상태: 회수 완료(확인 O) = 엑셀처럼 회색, 미회수 = 왼쪽 색 띠 + 기기명 굵게 */
+.tgm-table tr.is-done td { background: var(--tgm-done); color: var(--tgm-done-ink); }
+.tgm-table tr.is-open td.tgm-no { box-shadow: inset 4px 0 0 var(--tgm-mark); }
+.tgm-table tr.is-open td.tgm-equipment input { font-weight: 800; }
+.tgm-table tbody tr:hover td:not(.tgm-act) { filter: brightness(.985); }
+
+/* 끝 칸: [회수] [×] */
+.tgm-table td.tgm-act { padding: 0 4px; text-align: center; white-space: nowrap; }
+.tgm-act button { height: 22px; padding: 0 7px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: #344054; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.tgm-act .tgm-return { border-color: var(--tgm-mark); color: var(--tgm-mark); }
+.tgm-act .tgm-return:hover { background: var(--tgm-chip); }
+.tgm-act .tgm-delete { border-color: transparent; background: transparent; color: #98a2b3; font-size: 14px; }
+.tgm-act .tgm-delete:hover { color: #d92d20; }
+
+.tgm-empty { margin: 0; padding: 28px 16px; color: #667085; text-align: center; }
+.tgm-cards, .tgm-phone-note { display: none; }
+
+/* 휴대폰: 카드로 보기만 */
+@media screen and (max-width: 768px) {
+  .tgm-pc-only { display: none !important; }
+  .tgm .management-toolbar__left { width: 100%; }
+  .tgm .tgm-color-tabs { width: 100%; }
+  .tgm .tgm-color-tabs .management-tab { flex: 1 1 0; }
+  .tgm-search { flex: 1 1 160px; }
+  .tgm-search input { width: 100%; height: 34px; font-size: 16px; }
+  .tgm-sheet-tabs { padding: 8px 10px 0; }
+  .tgm-filters { width: 100%; margin-left: 0; }
+  .tgm-filters button { flex: 1 1 0; padding: 0 6px; }
+  .tgm-phone-note { display: block; margin: 8px 12px 0; color: #667085; font-size: 11.5px; }
+  .tgm-table-wrap { display: none; }
+  .tgm-cards { display: grid; gap: 8px; padding: 10px; }
+  .tgm-card { padding: 10px 12px; border: 1px solid #dfe3ea; border-radius: 10px; background: #fff; }
+  .tgm-card.is-open { border-left: 4px solid var(--tgm-mark); }
+  .tgm-card.is-done { background: #f2f4f7; color: var(--tgm-done-ink); }
+  .tgm-card header { display: flex; align-items: flex-start; gap: 8px; }
+  .tgm-card header strong { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+  .tgm-card .tgm-card-no { flex: 0 0 auto; padding: 2px 6px; border-radius: 6px; background: #eef2f6; color: #475467; font-size: 11.5px; font-weight: 800; }
+  .tgm-chip { flex: 0 0 auto; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; }
+  .tgm-chip.is-open { background: var(--tgm-chip); color: var(--tgm-chip-ink); }
+  .tgm-chip.is-done { background: #e4e7ec; color: #475467; }
+  .tgm-card dl { display: grid; gap: 3px; margin: 7px 0 0; }
+  .tgm-card-line { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; font-size: 12.5px; line-height: 1.4; }
+  .tgm-card-line dt { color: #667085; font-weight: 700; }
+  .tgm-card-line dd { margin: 0; overflow-wrap: anywhere; }
+  .tgm-card-line dd .tgm-muted { color: #98a2b3; }
+}

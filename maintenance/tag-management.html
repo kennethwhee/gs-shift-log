@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="ko" data-shift-log-page="tag-management">
+<head>
+  <!-- TAG_MANAGEMENT_V1: 계획정비대비 > Yellow Tag 관리 · Red Tag 관리 (엑셀 'Red, Yellow Tag 추적 관리 List'와 같은 칸) -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Tag 관리 - GS Shift Log</title>
+  <link rel="stylesheet" href="management-common.css?v=20260822-maintenance-v1">
+  <link rel="stylesheet" href="tag-management.css?v=20261218-v1">
+  <script src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1" defer></script>
+  <script src="management-common.js?v=20260822-maintenance-v1" defer></script>
+  <script src="tag-management-model.js?v=20261218-v1" defer></script>
+  <script src="tag-management.js?v=20261218-v1" defer></script>
+</head>
+<body>
+  <div class="management-shell tgm" id="tagManagementRoot" data-tgm-color="yellow">
+    <header class="management-header">
+      <div class="management-header__inner">
+        <div class="management-brand">
+          <div class="management-brand__mark">GS</div>
+          <div class="management-brand__text">
+            <strong id="tgmTitle">Yellow Tag 관리</strong>
+            <span id="tgmSubtitle">계획정비 · Tag 추적 관리</span>
+          </div>
+        </div>
+        <div class="management-header__actions">
+          <button type="button" class="management-button" id="tgmHomeButton" aria-label="업무일지로 돌아가기" data-shift-log-return hidden>업무일지로 돌아가기</button>
+          <button type="button" class="management-button tgm-pc-only" id="tgmUploadButton" title="엑셀 파일(BO1 · BO2 · TO 시트)을 그대로 불러와 저장합니다">엑셀 업로드</button>
+          <button type="button" class="management-button tgm-pc-only" id="tgmDownloadButton" title="이 연도의 Red · Yellow 6개 시트를 엑셀과 같은 모양으로 내려받습니다">엑셀 다운로드</button>
+          <button type="button" class="management-button is-primary tgm-pc-only" id="tgmSaveButton" title="저장 (Ctrl+S)" disabled>저장</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="management-main">
+      <div class="management-auth-warning" id="tgmAuthWarning" hidden></div>
+
+      <section class="management-panel tgm-panel">
+        <div class="management-toolbar">
+          <div class="management-toolbar__left">
+            <div class="management-tabs tgm-color-tabs" role="tablist" aria-label="Tag 구분">
+              <button type="button" class="management-tab" role="tab" data-tgm-color="yellow" aria-selected="false">Yellow Tag 관리</button>
+              <button type="button" class="management-tab" role="tab" data-tgm-color="red" aria-selected="false">Red Tag 관리</button>
+            </div>
+            <label class="management-field">
+              <span>연도</span>
+              <select id="tgmYearSelect" aria-label="연도"></select>
+            </label>
+            <label class="tgm-search">
+              <span class="tgm-sr-only">찾기</span>
+              <input type="search" id="tgmSearch" placeholder="기기명·TAG NO.·이름 찾기" aria-label="Tag 찾기 (기기명 · TAG NO. · 이름)" autocomplete="off">
+            </label>
+          </div>
+          <div class="management-toolbar__right">
+            <button type="button" class="management-button" id="tgmReloadButton">다시 불러오기</button>
+            <button type="button" class="management-button is-primary tgm-pc-only" id="tgmAddButton">+ Tag 추가</button>
+          </div>
+        </div>
+
+        <div class="tgm-sheet-tabs" id="tgmSheetTabs" role="tablist" aria-label="근무 자리"></div>
+
+        <div class="management-meta tgm-meta">
+          <span class="management-status-dot" id="tgmStatusDot"></span>
+          <strong id="tgmContext">Yellow Tag · BO1</strong>
+          <span id="tgmStatusText">불러오는 중</span>
+          <span id="tgmModifier"></span>
+          <div class="tgm-filters" id="tgmFilters" role="group" aria-label="보기">
+            <button type="button" data-tgm-filter="all" aria-pressed="true">전체 <b>0</b></button>
+            <button type="button" data-tgm-filter="open" aria-pressed="false">미회수 <b>0</b></button>
+            <button type="button" data-tgm-filter="done" aria-pressed="false">회수 완료 <b>0</b></button>
+          </div>
+        </div>
+
+        <p class="tgm-phone-note">휴대폰은 보기만 됩니다. 발행 · 회수 입력과 저장은 PC에서 해 주세요.</p>
+
+        <div class="tgm-table-wrap" id="tgmTableWrap">
+          <table class="tgm-table" id="tgmTable">
+            <thead id="tgmHead"></thead>
+            <tbody id="tgmBody"></tbody>
+          </table>
+        </div>
+        <div class="tgm-cards" id="tgmCards"></div>
+        <p class="tgm-empty" id="tgmEmpty" hidden></p>
+      </section>
+    </main>
+
+    <input type="file" id="tgmFileInput" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+    <datalist id="tgmStateOptions">
+      <option value="Open"></option>
+      <option value="Close"></option>
+      <option value="Local"></option>
+      <option value="Remote"></option>
+      <option value="Crack Open"></option>
+    </datalist>
+  </div>
+</body>
+</html>
