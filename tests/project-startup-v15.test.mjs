@@ -344,7 +344,7 @@ test('bed sand rows can be ticked as received, shown in green with a done count'
   assert.equal(M.same(a, b), false, 'ticking a row is a change to save');
   const view = read('efficiency/startup-shutdown.js');
   const css = read('efficiency/startup-shutdown.css');
-  assert.match(view, /<th scope="col" title="입고 완료">완료<\/th><th scope="col">날짜<\/th>/);
+  assert.match(view, /<th scope="col" title="입고 완료(?: — 누르면 바로 저장)?">완료<\/th><th scope="col">날짜<\/th>/);
   assert.match(view, /data-ssp-sand-done data-index="\$\{index\}"/);
   assert.match(view, /badge\.textContent = `완료 \$\{done\}\/\$\{rows\.length\}`/);
   assert.match(css, /\.ssp-sand tr\.is-done td \{ background: #ecfdf3; \}/);
@@ -566,10 +566,45 @@ test('now marker (NOW_MARKER_V1): the curve chart, the table time cell and the s
   assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);/, 'screen only — never on the printout or PDF');
   assert.match(view, /\$\{nowMark\}\n        <\/svg>`;/, 'drawn last, on top');
   assert.match(view, /function paintNowGrid\(\)[\s\S]*?input\[data-ssp-clock="time"\]\[data-c="\$\{now\.column\}"\]/);
-  assert.match(view, /function paintNowSand\(\)[\s\S]*?M\.sandNowIndex\(state\.plan\.sand, M\.nowWall\(\)\)/);
+  assert.match(view, /function paintNowSand\(\)[\s\S]*?M\.sandNowIndex\(state\.plan\.sand, (?:M\.nowWall\(\)|wall)\)/);
   assert.match(view, /function startNowClock\(\)[\s\S]*?if \(document\.hidden \|\| !visible\(\)\) return;[\s\S]*?if \(!dragAxes && state\.top === 'startup' && state\.sub === 'curve'\) renderChart\(\);[\s\S]*?root\.setInterval\(tick, 15000\);/, 'every minute while shown, not while a point is dragged');
   assert.match(css, /\.ssp-chart \.ssp-now-line \{ stroke: #7c3aed;/);
   assert.match(css, /\.ssp-sand tbody tr\.is-now > td:nth-child\(3\)::after \{ content: '지금';/);
+});
+
+test('sand plan (SAND_READABLE_V1 · SAND_NOW_LINE_V1 · DONE_AUTOSAVE_V1 · SAVE_BAR_V1): readable rows, a now line, 완료 saves at once, a save bar follows', () => {
+  const M = loadModel();
+  const wall = text => Date.parse(text + ':00Z');
+  const rows = [['2026-12-14', '00:00', null, null], ['2026-12-19', '21:00', null, 25], ['2026-12-19', '22:00', 30, 15], ['2026-12-19', '23:00', null, 15], ['2026-12-20', '00:00', null, 15], ['2026-12-20', '01:00', 30, 25]]
+    .map(([date, clock, inc, use]) => ({ date, clock, in: inc, use, note: '', done: false }));
+  const sand = { openingStock: 155, rows, reuse: [], memo: {} };
+  const before = M.sandNowInfo(sand, wall('2026-12-18T16:32'));
+  assert.deepEqual([before.state, before.next.index, Math.round(before.next.wait), before.delivery.index, before.delivery.tons], ['wait', 1, 1708, 2, 30], 'before the plan: next row 12/19 21:00 in 28h28m, first delivery 22:00 30톤');
+  const now = M.sandNowInfo(sand, wall('2026-12-19T22:20'));
+  assert.deepEqual([now.state, now.index, now.stock, now.delivery.index, Math.round(now.delivery.wait)], ['now', 2, 145, 5, 160], '22:20: the 22:00 row, stock 145, next delivery 01:00 in 2h40m');
+  rows[5].done = true;
+  assert.equal(M.sandNowInfo(sand, wall('2026-12-19T22:20')).delivery, null, 'a delivery already checked done is not "next"');
+  assert.deepEqual([M.sandNowInfo(sand, wall('2026-12-20T03:00')).state, M.sandNowInfo({ rows: [] }, wall('2026-12-20T03:00'))], ['after', null]);
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /function paintSandRows\(\)[\s\S]*?'is-day-start'[\s\S]*?'is-same-day'[\s\S]*?const hasIn = finite\(row\.in\) && row\.in > 0;\n        tr\.classList\.toggle\('has-in', hasIn\);/);
+  assert.match(view, /function renderSandTotals\(\) \{\n      paintSandRows\(\);/, 'repainted after every edit');
+  assert.match(view, /<td class="ssp-in-cell"><input type="text" inputmode="decimal" data-ssp-sand-field="in"/);
+  assert.match(view, /<p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden><\/p>/, 'not .ssp-now-line (the chart line uses that)');
+  assert.match(view, /info\.state === 'wait' \? ` · 다음 줄 <b>\$\{escape\(at\(info\.next\)\)\}<\/b>까지/);
+  assert.match(view, /const nowLine = !plan\.baseTime \? '' :/, 'the curve shows 지금 too, even outside the chart');
+  assert.match(view, /autoSaveDone\(Number\(input\.dataset\.index\), row\.done\)/, '완료 saves right away');
+  assert.match(view, /function autoSaveDone\(index, done\) \{\n      if \(!state\.current \|\| !signedIn\(\) \|\| isPhone\(\)\) return;/, 'only a saved plan on a signed-in PC');
+  assert.match(view, /if \(state\.saving\) \{ state\.saveAgain = note; return; \}/);
+  assert.match(view, /const again = state\.saveAgain; state\.saveAgain = null;\n        if \(again && isDirty\(\)\) void save\(\{ note: again \}\);/, 'a click during saving is saved right after');
+  assert.match(view, /const bar = state\.saving \? 'saving' : dirty \? \(kind === 'error' \? 'error' : 'dirty'\) : state\.savedNote \? 'saved' : '';\n      const barKind = signedIn\(\) && !isPhone\(\) \? bar : '';/, 'save bar: dirty / saving / saved / error, PC and signed in only');
+  assert.match(view, /if \(note \|\| !M\.same\(state\.plan, plan\) \|\| state\.pending\.size \|\| state\.invalid\.size\) \{\n          state\.current = currentOf\(payload\.item\);\n          state\.saved = M\.withDefaults\(savedPlan\);/, 'edits made while saving are kept, not overwritten by the saved copy');
+  assert.match(view, /button\.hasAttribute\('data-ssp-save'\) \|\| button\.hasAttribute\('data-ssp-savebar-save'\)/);
+  assert.match(css, /\.ssp-savebar \{ position: sticky; bottom: -16px;/, 'flush with the bottom of the scrolling view (its padding is 16px)');
+  assert.match(css, /\.ssp-savebar\[data-state="saved"\] \.ssp-savebar-text::before \{ content: '✓';/);
+  assert.match(css, /\.ssp-sand tbody tr\.has-in:not\(\.is-done\) > td\.ssp-in-cell \{ background: #e8f0ff; \}/);
+  assert.match(view, /tr\.classList\.toggle\('is-reuse', hasIn && \/재이용\|재사용\/\.test\(row\.note \|\| ''\)\)/, '재이용 rows get their own color');
+  assert.match(css, /\.ssp-sand tbody tr\.has-in\.is-reuse:not\(\.is-done\) > td\.ssp-in-cell \{ background: #ffedd5; \}/);
+  assert.match(css, /\.ssp \.ssp-sand tbody :is\(input\[data-ssp-sand-field="in"\], input\[data-ssp-sand-field="use"\]\), \.ssp-sand tbody td\.ssp-stock, \.ssp-sand tfoot td\[data-ssp-total\] \{ font-size: 15\.5px; \}/, 'ton numbers a bit bigger');
 });
 
 test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
@@ -998,9 +1033,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v38/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v37/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v23/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v39/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v38/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v24/);
   }
 });
 

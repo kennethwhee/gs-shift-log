@@ -152,6 +152,48 @@
 .ssp-sand tbody tr.is-now > td:first-child { box-shadow: inset 4px 0 0 #7c3aed; }
 .ssp-sand tbody tr.is-now > td:nth-child(3) { position: relative; }
 .ssp-sand tbody tr.is-now > td:nth-child(3)::after { content: '지금'; position: absolute; top: 50%; right: 6px; padding: 1px 7px; border-radius: 9px; background: #7c3aed; color: #fff; font-size: 11px; font-weight: 700; line-height: 16px; transform: translateY(-50%); pointer-events: none; }
+/* 지금 한 줄(SAND_NOW_LINE_V1): 유동사 표 위·그래프 위 — 계획 시작 전에도 지금과 다음 줄·다음 입고까지 남은 시간 */
+.ssp-now-status { margin: 0 0 8px; padding: 6px 12px; border-radius: 8px; background: #f5f3ff; color: #4c1d95; font-size: 13.5px; line-height: 1.5; }
+.ssp-now-status[hidden] { display: none; }
+.ssp-now-status b { font-weight: 700; }
+.ssp-now-dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: #7c3aed; vertical-align: 0; animation: ssp-now-pulse 2s ease-in-out infinite; }
+@keyframes ssp-now-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .ssp-now-dot { animation: none; } }
+.ssp-chart .ssp-now-status { width: fit-content; margin: 4px auto 6px; }
+/* 읽기 쉽게(SAND_READABLE_V1): 날짜가 바뀌는 줄은 날짜 진하게 + 위 굵은 줄, 같은 날 줄은 날짜 흐리게, 시간은 진하게, 입고가 있는 줄은 입고 칸 파랑 */
+.ssp-sand tbody tr.is-day-start > td { border-top: 2px solid #b8c4d4; }
+.ssp-sand tbody tr.is-day-start:first-child > td { border-top: 0; }
+.ssp .ssp-sand tbody tr.is-day-start input[data-ssp-sand-field="date"] { color: #0f172a; font-weight: 700; }
+.ssp .ssp-sand tbody tr.is-same-day input[data-ssp-sand-field="date"]:not(:focus) { color: #a3b0c2; }
+.ssp .ssp-sand tbody input[data-ssp-sand-field="clock"] { color: #0f172a; font-weight: 650; }
+.ssp-sand tbody tr.has-in:not(.is-done) > td.ssp-in-cell { background: #e8f0ff; }
+.ssp .ssp-sand tbody tr.has-in:not(.is-done) input[data-ssp-sand-field="in"] { color: #1d4ed8; font-weight: 800; }
+.ssp .ssp-sand tbody tr.has-in:not(.is-done) input[data-ssp-sand-field="note"] { color: #1d4ed8; font-weight: 700; }
+/* 재이용 입고는 주황(신사 입고는 파랑) — 비고에 '재이용'이 있는 줄 */
+.ssp-sand tbody tr.has-in.is-reuse:not(.is-done) > td.ssp-in-cell { background: #ffedd5; }
+.ssp .ssp-sand tbody tr.has-in.is-reuse:not(.is-done) :is(input[data-ssp-sand-field="in"], input[data-ssp-sand-field="note"]) { color: #c2410c; }
+.ssp .ssp-sand tbody input[data-ssp-sand-field="use"] { color: #475467; }
+/* 톤 숫자(입고·사용·재고·합계)는 조금 크게(12-18 요청). 휴대폰은 그대로(휴대폰 규칙이 이긴다) */
+.ssp .ssp-sand tbody :is(input[data-ssp-sand-field="in"], input[data-ssp-sand-field="use"]), .ssp-sand tbody td.ssp-stock, .ssp-sand tfoot td[data-ssp-total] { font-size: 15.5px; }
+/* 입고 완료 바로 저장(DONE_AUTOSAVE_V1): 저장된 줄을 잠깐 초록으로 */
+.ssp-sand tbody tr.is-saved-flash > td { animation: ssp-saved-flash 1.6s ease-out; }
+@keyframes ssp-saved-flash { 0%, 35% { background-color: #bbf7d0; } }
+/* 저장 막대(SAVE_BAR_V1): 화면 아래에 붙어 따라오는 저장 상태(PC) — 위쪽 저장 단추가 멀어도 놓치지 않게.
+   고친 내용 있음(주황) → 저장 중 → 저장됨(초록, 4초) / 저장 못 함(빨강) */
+.ssp-savebar { position: sticky; bottom: -16px; z-index: 8; display: flex; align-items: center; gap: 12px; min-height: 58px; margin: 14px -16px -16px; padding: 10px 16px; border-top: 1px solid #f3c58a; background: #fff8ec; box-shadow: 0 -6px 16px rgba(15, 23, 42, .08); }
+.ssp-savebar[hidden] { display: none; }
+.ssp-savebar-text { margin-right: auto; color: #92400e; font-size: 14px; font-weight: 700; }
+.ssp-savebar-text::before { content: '●'; margin-right: 6px; color: #f59e0b; }
+.ssp-savebar button { min-width: 96px; }
+.ssp-savebar[data-state="saving"] { border-top-color: #cbd5e1; background: #f8fafc; }
+.ssp-savebar[data-state="saving"] .ssp-savebar-text { color: #475467; }
+.ssp-savebar[data-state="saving"] .ssp-savebar-text::before { color: #94a3b8; }
+.ssp-savebar[data-state="saved"] { border-top-color: #86efac; background: #ecfdf3; }
+.ssp-savebar[data-state="saved"] .ssp-savebar-text { color: #067647; }
+.ssp-savebar[data-state="saved"] .ssp-savebar-text::before { content: '✓'; color: #12b76a; }
+.ssp-savebar[data-state="error"] { border-top-color: #fca5a5; background: #fef3f2; }
+.ssp-savebar[data-state="error"] .ssp-savebar-text { color: #b42318; }
+.ssp-savebar[data-state="error"] .ssp-savebar-text::before { content: '!'; color: #d92d20; }
 /* 표 '일'·'시간' 칸: 0시 기준 시각으로 자동 입력, 눌러서 고칠 수 있음. 직접 고친 값은 파란 글씨 */
 .ssp-grid thead .ssp-clock-cell { padding: 0; }
 .ssp .ssp-grid thead .ssp-clock-cell input { height: 24px; min-height: 24px; padding: 1px 2px; color: #53627b; font-size: 12px; cursor: text; }

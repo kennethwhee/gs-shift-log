@@ -190,6 +190,19 @@
     const end = next - current.at <= 6 * 3600000 ? next : current.at + 3600000;
     return wall < end ? current.index : -1;
   }
+  /* 유동사 표 위 '지금' 한 줄(SAND_NOW_LINE_V1): 지금 줄(sandNowIndex)·그 줄 재고, 다음 줄, 다음 입고(입고 > 0, 아직 완료 안 한 줄).
+     state: now(지금 줄 있음) · wait(다음 줄을 기다림 — 계획 시작 전이나 줄 사이가 길게 빈 때) · after(마지막 줄 지남). 시각이 있는 줄이 없으면 null. */
+  function sandNowInfo(sand, wall) {
+    const rows = (sand?.rows || []).map((row, index) => ({ row, index, at: wallMs(row.date, row.clock) })).filter(item => Number.isFinite(item.at)).sort((a, b) => a.at - b.at || a.index - b.index);
+    if (!rows.length || !Number.isFinite(wall)) return null;
+    const index = sandNowIndex(sand, wall), balance = sandBalance(sand);
+    const next = rows.find(item => item.at > wall) || null;
+    const delivery = rows.find(item => item.at >= (index >= 0 ? rows.find(r => r.index === index).at : wall) && isFiniteNumber(item.row.in) && item.row.in > 0 && !item.row.done && item.index !== index) || null;
+    const pick = item => item ? { index: item.index, at: item.at, wait: (item.at - wall) / 60000, tons: isFiniteNumber(item.row.in) ? item.row.in : null } : null;
+    if (index >= 0) return { state: 'now', index, at: rows.find(item => item.index === index).at, stock: balance.rows[index]?.stock ?? null, next: pick(next), delivery: pick(delivery) };
+    if (next) return { state: 'wait', next: pick(next), delivery: pick(delivery) };
+    return { state: 'after', last: pick(rows[rows.length - 1]) };
+  }
   /* 칸 날짜(field 'date', 'YYYY-MM-DD')·시각(field 'time', 'HH:MM') 고치기. 빈 값이면 자동으로 되돌린다.
      시각이 자동 값과 같으면 따로 두지 않는다(0시 기준 시각을 바꾸면 같이 움직이게). */
   function setClockEdit(plan, hour, field, value) {
@@ -741,7 +754,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

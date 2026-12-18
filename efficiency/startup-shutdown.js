@@ -917,8 +917,9 @@
             <div class="ssp-sand-main">
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span></h4>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div>
+              <p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden></p>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
-              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">완료 체크는 누르면 바로 저장됩니다. 날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
               <section class="ssp-memo" aria-label="특이사항·문제사항·전달사항">
                 <h4>메모</h4>
                 <div class="ssp-memo-grid">${M.MEMO_FIELDS.map(field => `<label>${field.label}<textarea data-ssp-memo="${field.key}" rows="5" maxlength="${M.LIMITS.memoChars}" placeholder="${MEMO_PLACEHOLDERS[field.key]}"></textarea></label>`).join('')}</div>
@@ -934,6 +935,8 @@
             </aside>
           </div>
         </section>
+        <div class="ssp-savebar" data-ssp-savebar role="status" aria-live="polite" hidden><span class="ssp-savebar-text" data-ssp-savebar-text>저장하지 않은 변경이 있습니다</span>
+          <button type="button" class="ssp-primary" data-ssp-savebar-save title="Ctrl+S">저장</button></div>
       </section>
       <section data-ssp-pane="shutdown" data-ssd-root hidden></section>
     </div>`;
@@ -942,7 +945,9 @@
     const picker = planPicker($('list'));
     const state = {
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
-      current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: ''
+      current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: '',
+      saveAgain: null, // 입고 완료 바로 저장 중에 또 눌렀으면 끝난 뒤 한 번 더(DONE_AUTOSAVE_V1)
+      savedNote: '' // 방금 저장한 내용(저장 막대에 4초)
     };
     state.saved = M.clone(state.plan);
     /* 되돌리기·다시 하기(EDIT_TOOLS_V1): 계획 전체를 단계별로 기억한다. 입력 묶음 이름(editGroup)은 아래 이벤트에서 정한다. */
@@ -1000,6 +1005,16 @@
       $('status').dataset.state = kind;
       const busy = Boolean(state.saving || state.planRequest);
       $('save').disabled = busy || !signedIn() || (!dirty && Boolean(state.current));
+      /* 저장 막대(SAVE_BAR_V1): 화면 아래에 붙어 따라오는 저장 상태(PC, 로그인). 위쪽 저장 단추와 같은 동작.
+         고친 내용 있음 [저장] → 저장 중… → ✓ 저장됨(4초 뒤 사라짐) / 저장 못 함 [다시 저장] */
+      const bar = state.saving ? 'saving' : dirty ? (kind === 'error' ? 'error' : 'dirty') : state.savedNote ? 'saved' : '';
+      const barKind = signedIn() && !isPhone() ? bar : '';
+      $('savebar').hidden = !barKind;
+      $('savebar').dataset.state = barKind;
+      $('savebar-text').textContent = { saving: '저장 중…', dirty: '저장하지 않은 변경이 있습니다', saved: state.savedNote, error: text }[barKind] || '';
+      $('savebar-save').hidden = barKind === 'saving' || barKind === 'saved';
+      $('savebar-save').textContent = barKind === 'error' ? '다시 저장' : '저장';
+      $('savebar-save').disabled = busy;
       $('delete').disabled = busy || !state.current;
       $('reload').disabled = busy || !state.current;
       $('new').disabled = busy;
@@ -1054,8 +1069,9 @@
 
     /* ---------------- 계획 열기 ---------------- */
     /* keepHistory: 저장 직후처럼 같은 계획을 이어서 고칠 때는 되돌리기 단계를 남긴다(다른 계획·새 계획은 처음부터). */
+    const currentOf = item => item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
     function applyPlan(item, plan, { keepHistory = false } = {}) {
-      state.current = item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
+      state.current = currentOf(item);
       state.plan = M.withDefaults(plan);
       state.saved = M.withDefaults(plan);
       state.invalid.clear();
@@ -1088,7 +1104,16 @@
     }
 
     /* ---------------- 저장·삭제 ---------------- */
-    async function save() {
+    /* 입고 완료 체크는 누르면 바로 저장(DONE_AUTOSAVE_V1): 저장된 계획 + PC + 로그인일 때. 다른 고친 내용이 있으면 함께 저장된다.
+       저장 중에 또 누르면 끝난 뒤 한 번 더 저장. 새 계획(제목 등을 아직 저장 안 함)은 저장 단추·저장 막대로. */
+    function autoSaveDone(index, done) {
+      if (!state.current || !signedIn() || isPhone()) return;
+      const row = state.plan.sand.rows[index] || {}, day = /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') ? `${Number(row.date.slice(5, 7))}/${Number(row.date.slice(8, 10))} ` : '';
+      const note = { index, text: `${day}${row.clock ? row.clock + ' ' : ''}${done ? '입고 완료를 저장했습니다' : '입고 완료 해제를 저장했습니다'}` };
+      if (state.saving) { state.saveAgain = note; return; }
+      void save({ note });
+    }
+    async function save({ note = null } = {}) {
       if (state.saving) return;
       // 입력 중인 날짜·시간 칸이 있으면 먼저 정리한다(blur 때 change가 먼저 실행됨).
       if (panel.contains(document.activeElement) && document.activeElement.matches('input')) document.activeElement.blur();
@@ -1111,12 +1136,35 @@
         const { plan: savedPlan, ...summary } = payload.item;
         state.list = [summary, ...state.list.filter(item => item.id !== summary.id)];
         state.saving = false;
-        applyPlan(payload.item, savedPlan, { keepHistory: true });
-        setMessage(`저장했습니다 · ${summary.updatedByName} ${timeLabel(summary.updatedAt)}`, 'saved');
+        /* 저장하는 사이에 고친 내용(또 누른 완료 체크, 입력 중인 칸)은 지우지 않는다: 저장된 기준(revision·saved)만 바꾸고 화면은 그대로.
+           완료 바로 저장도 화면을 다시 그리지 않는다(입력하던 칸·스크롤 그대로). 그 밖에는 서버가 정리한 모양으로 다시 그린다. */
+        if (note || !M.same(state.plan, plan) || state.pending.size || state.invalid.size) {
+          state.current = currentOf(payload.item);
+          state.saved = M.withDefaults(savedPlan);
+          renderList();
+        } else applyPlan(payload.item, savedPlan, { keepHistory: true });
+        const done = `${note?.text || '저장했습니다'} · ${summary.updatedByName} ${timeLabel(summary.updatedAt)}`;
+        flashSaved(done);
+        if (isDirty()) setMessage(`${done} · 그 뒤에 고친 내용은 저장 전`, 'dirty'); // 저장하는 사이에 고친 칸이 있으면
+        else setMessage(done, 'saved');
+        if (note) flashSandRow(note.index); // 바로 저장한 완료 줄을 잠깐 초록으로
+        const again = state.saveAgain; state.saveAgain = null;
+        if (again && isDirty()) void save({ note: again });
       } catch (error) {
-        state.saving = false;
-        setMessage(error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.', 'error');
+        state.saving = false; state.saveAgain = null;
+        setMessage(`${note ? '입고 완료를 저장하지 못했습니다 — ' : ''}${error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.'}`, 'error');
       }
+    }
+    let savedTimer = 0;
+    function flashSaved(text) {
+      state.savedNote = text;
+      root.clearTimeout(savedTimer);
+      savedTimer = root.setTimeout(() => { state.savedNote = ''; renderStatus(); }, 4000);
+    }
+    function flashSandRow(index) {
+      const row = $('sand').querySelector(`tbody tr[data-index="${index}"]`);
+      if (!row) return;
+      row.classList.remove('is-saved-flash'); void row.offsetWidth; row.classList.add('is-saved-flash');
     }
     /* Ctrl+S: 저장 버튼을 누를 수 있을 때만(변경사항이 없거나 저장 중이면 그대로) */
     function saveByKey() { if (!$('save').disabled) void save(); }
@@ -1188,7 +1236,7 @@
       if (input.matches('[data-ssp-clock]')) { commitClockCell(input); return; }
       if (input.matches('[data-ssp-sand-done]')) {
         const row = state.plan.sand.rows[Number(input.dataset.index)];
-        if (row) { row.done = input.checked; input.closest('tr').classList.toggle('is-done', row.done); renderDoneCount(); state.message = ''; renderStatus(); }
+        if (row) { row.done = input.checked; input.closest('tr').classList.toggle('is-done', row.done); renderDoneCount(); paintNowSand(); state.message = ''; renderStatus(); autoSaveDone(Number(input.dataset.index), row.done); }
         return;
       }
       if (input.matches('[data-ssp-sand-field="date"], [data-ssp-sand-field="clock"]')) {
@@ -1354,10 +1402,34 @@
       if (cell) { cell.classList.add('is-now'); cell.dataset.now = `지금 ${now.text}`; }
     }
     function paintNowSand() {
-      const table = $('sand'), index = M.sandNowIndex(state.plan.sand, M.nowWall());
+      const table = $('sand'), wall = M.nowWall(), index = M.sandNowIndex(state.plan.sand, wall);
       table.querySelectorAll('tr.is-now').forEach(row => { row.classList.remove('is-now'); row.removeAttribute('title'); });
       const row = index >= 0 ? table.querySelector(`tbody tr[data-index="${index}"]`) : null;
-      if (row) { row.classList.add('is-now'); row.title = `지금 ${M.wallText(M.nowWall())}`; }
+      if (row) { row.classList.add('is-now'); row.title = `지금 ${M.wallText(wall)}`; }
+      // 표 위 한 줄(SAND_NOW_LINE_V1): 계획 시작 전에도 '지금'과 다음 줄·다음 입고까지 남은 시간이 보이게
+      const line = $('sand-now'), info = M.sandNowInfo(state.plan.sand, wall);
+      line.hidden = !info;
+      if (!info) return;
+      const at = item => wallLabel(item.at), tons = value => `${M.format(value, 1)}톤`;
+      const delivery = info.delivery ? ` · 다음 입고 <b>${escape(at(info.delivery))}</b> ${escape(tons(info.delivery.tons))} (${escape(waitLabel(info.delivery.wait))} 후)` : '';
+      const current = info.state === 'now' ? state.plan.sand.rows[info.index] : null;
+      line.innerHTML = `<span class="ssp-now-dot"></span><b>지금 ${escape(wallLabel(wall))}</b>` + (
+        info.state === 'now' ? ` · <b>${escape(at(info))}</b> 줄${finite(info.stock) ? ` · 재고 ${escape(tons(info.stock))}` : ''}${current && finite(current.in) && current.in > 0 && !current.done ? ` · 이 시간 입고 ${escape(tons(current.in))}(완료 체크 전)` : ''}${delivery}`
+        : info.state === 'wait' ? ` · 다음 줄 <b>${escape(at(info.next))}</b>까지 ${escape(waitLabel(info.next.wait))}${delivery}`
+        : ` · 마지막 줄(${escape(at(info.last))})이 지났습니다`);
+    }
+    const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
+    /* 벽시계 ms → '12/19(토) 22:20' */
+    function wallLabel(wall) {
+      const d = new Date(wall), pad = n => String(n).padStart(2, '0');
+      return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${DAYS[d.getUTCDay()]}) ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    }
+    /* 남은 시간: 25분 · 2시간 40분 · 1일 4시간(분은 올림) */
+    function waitLabel(minutes) {
+      const total = Math.max(0, Math.ceil(minutes - 1e-9)), days = Math.floor(total / 1440), hours = Math.floor((total % 1440) / 60), mins = total % 60;
+      if (days) return `${days}일${hours ? ` ${hours}시간` : ''}`;
+      if (hours) return `${hours}시간${mins ? ` ${mins}분` : ''}`;
+      return `${mins}분`;
     }
     /* 1분마다(창이 보일 때만): 그래프 지금 선을 옮기고 표·유동사 표의 지금 칸·줄을 다시. 점을 끄는 중에는 그래프를 다시 그리지 않는다. */
     function startNowClock() {
@@ -1615,9 +1687,15 @@
           ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowMark}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
+      // 지금 한 줄(SAND_NOW_LINE_V1과 같은 모양): 그래프 범위 밖이어도 '지금'과 0시(보일러 점화)까지 남은 시간이 보이게
+      const wall = M.nowWall(), first = clocks[0], last = clocks[clocks.length - 1];
+      const firstAt = Date.parse(`${first.date}T${first.time}:00Z`), lastAt = Date.parse(`${last.date}T${last.time}:00Z`), zeroAt = plan.baseTime ? Date.parse(plan.baseTime + ':00Z') : Number.NaN;
+      const nowLine = !plan.baseTime ? '' : `<p class="ssp-now-status"><span class="ssp-now-dot"></span><b>지금 ${escape(wallLabel(wall))}</b>${now ? ` · 그래프 ${escape(M.format(now.hour, 1))}hr 자리(보라 선)`
+        : wall < firstAt ? ` · 그래프 시작(${escape(wallLabel(firstAt))}) 전${Number.isFinite(zeroAt) ? ` · 0시(${escape(wallLabel(zeroAt))})까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : ''}`
+        : wall > lastAt ? ` · 그래프 끝(${escape(wallLabel(lastAt))})이 지났습니다` : ''}</p>`;
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span></div>
-        ${svg}`;
+        ${nowLine}${svg}`;
     }
     function renderChart() {
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
@@ -1768,13 +1846,13 @@
         <td class="ssp-done-cell"><input type="checkbox" data-ssp-sand-done data-index="${index}"${row.done ? ' checked' : ''} title="입고 완료" aria-label="${index + 1}행 입고 완료"></td>
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="16" data-ssp-sand-field="date" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.date)}" placeholder="예: 1220" title="1220, 12/20, 2025-12-20 처럼 입력" aria-label="${index + 1}행 날짜"></td>
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="10" data-ssp-sand-field="clock" data-index="${index}" data-r="${index}" data-c="1" value="${escape(row.clock)}" placeholder="예: 1900" title="1900 → 19:00, 900 → 09:00" aria-label="${index + 1}행 시간"></td>
-        <td><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
+        <td class="ssp-in-cell"><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
         <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="3" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
         <td class="ssp-stock" data-ssp-stock="${index}" data-c="4">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
         <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="5" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
         <td class="ssp-row-action"><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
-        <thead><tr><th scope="col" title="입고 완료">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <thead><tr><th scope="col" title="입고 완료 — 누르면 바로 저장">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
         <tfoot><tr><th scope="row" colspan="3">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
       renderSandTotals();
@@ -1796,7 +1874,24 @@
         if (document.activeElement !== area) area.value = state.plan.sand.memo[area.dataset.sspMemo] || '';
       });
     }
+    /* 읽기 쉽게(SAND_READABLE_V1): 날짜가 바뀌는 줄은 날짜 진하게 + 위에 굵은 줄, 같은 날 줄은 날짜 흐리게,
+       입고가 있는 줄은 입고 칸 파랑(비고가 재이용이면 주황) */
+    function paintSandRows() {
+      let previous = null;
+      state.plan.sand.rows.forEach((row, index) => {
+        const tr = $('sand').querySelector(`tbody tr[data-index="${index}"]`);
+        if (!tr) return;
+        const date = row.date || '';
+        tr.classList.toggle('is-day-start', Boolean(date) && date !== previous);
+        tr.classList.toggle('is-same-day', Boolean(date) && date === previous);
+        const hasIn = finite(row.in) && row.in > 0;
+        tr.classList.toggle('has-in', hasIn);
+        tr.classList.toggle('is-reuse', hasIn && /재이용|재사용/.test(row.note || '')); // 비고가 재이용이면 주황(신사 등 그 밖의 입고는 파랑)
+        if (date) previous = date;
+      });
+    }
     function renderSandTotals() {
+      paintSandRows();
       const balance = M.sandBalance(state.plan.sand);
       balance.rows.forEach((row, index) => {
         const cell = panel.querySelector(`[data-ssp-stock="${index}"]`);
@@ -1988,7 +2083,7 @@
       else if (button.hasAttribute('data-ssp-copy')) copyPlan();
       else if (button.hasAttribute('data-ssp-history')) void openHistory();
       else if (button.hasAttribute('data-ssp-shift')) shiftSchedule();
-      else if (button.hasAttribute('data-ssp-save')) void save();
+      else if (button.hasAttribute('data-ssp-save') || button.hasAttribute('data-ssp-savebar-save')) void save();
       else if (button.hasAttribute('data-ssp-delete')) void remove();
       else if (button.hasAttribute('data-ssp-new')) {
         if (!confirmDiscard('새 계획을 열면')) return;
