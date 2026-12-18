@@ -528,6 +528,21 @@ test('heating zone by temperature (HEATING_ZONE_V2): 40℃/h from 270℃ to 550�
   assert.match(view, /M\.heatingText\(plan\.heating\)/, 'legend and printout use the same rule text');
 });
 
+test('milestone columns (MILESTONE_COLUMNS_V1): 보일러 점화 · 연료 전환 · Tie-in hour columns are tinted in the curve table', () => {
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css'), shutdown = read('efficiency/shutdown-plan.js');
+  assert.match(view, /const MILESTONE_CLASS = Object\.freeze\(\{ ignitionHour: 'is-ignition', fuelSwitchHour: 'is-fuel', tieInHour: 'is-tiein' \}\);/);
+  assert.match(view, /function milestoneColumns\(plan\) \{[\s\S]*?for \(const item of M\.MILESTONES\)[\s\S]*?!marks\.has\(hour\)/, 'one colour per hour, in milestone order');
+  assert.match(view, /clocks = M\.columnClocks\(plan, list\), marks = milestoneColumns\(plan\);/);
+  assert.equal((view.match(/<td\$\{columnAttr\(hour, marks\)\}><input/g) || []).length, 2, 'value rows and the work memo row');
+  assert.match(view, /clockCells\('date', clocks, 'ssp', marks\)[\s\S]*?clockCells\('time', clocks, 'ssp', marks\)[\s\S]*?hourHead\(hour, 'ssp', marks\)/, 'date, time and hour headers too');
+  assert.match(view, /title="\$\{escape\(marks\.get\(hour\)\.label\)\}"/, 'the hour header names the milestone');
+  assert.match(shutdown, /hourHead\(hour, 'ssd'\)/, 'shutdown tables keep only the 0 column colour');
+  assert.match(css, /\.ssp-grid \.is-ignition:not\(\.is-sel\) \{ background: #fff4ec !important; \}/, '보일러 점화 keeps the 0시 colour');
+  assert.match(css, /\.ssp-grid \.is-fuel:not\(\.is-sel\) \{ background: #fdf3d3 !important; \}/);
+  assert.match(css, /\.ssp-grid \.is-tiein:not\(\.is-sel\) \{ background: #e8f0ff !important; \}/);
+  assert.match(css, /\.ssp-head-hour th\.is-fuel \{ box-shadow: inset 0 3px 0 #b45309; \}/, 'strip in the chart line colour');
+});
+
 test('bed sand injection arrows add the 사용 column before the fuel switch and in total', () => {
   const M = loadModel();
   const plan = M.newPlan('unit2');
@@ -763,7 +778,7 @@ test('the API keeps an explicit column list and drops values of removed columns'
 test('both screens show × on hour headers and column tools on PC only', () => {
   for (const [file, prefix] of [['efficiency/startup-shutdown.js', 'ssp'], ['efficiency/shutdown-plan.js', 'ssd']]) {
     const view = read(file);
-    assert.match(view, new RegExp(`head\\('hour', list\\.map\\(hour => hourHead\\(hour, '${prefix}'\\)\\)`), `${file}: × on hour headers`);
+    assert.match(view, new RegExp(`head\\('hour', list\\.map\\(hour => hourHead\\(hour, '${prefix}'(?:, marks)?\\)\\)`), `${file}: × on hour headers`);
     assert.match(view, new RegExp(`\\$\\{colTools\\('${prefix}'\\)\\}`), `${file}: column tools above the table`);
     assert.match(view, /M\.hasHourData\(state\.plan, hour\) && !root\.confirm\(/, `${file}: asks before removing a column with values`);
     assert.match(view, /const xHour = hour => X0 \+ step \* \(M\.hourIndex\(list, hour\) \+ 0\.5\)/, `${file}: arrows and zones follow the columns`);
@@ -821,8 +836,8 @@ test('both screens draw editable 일·시간 cells and use them in the chart; th
   const view = read('efficiency/startup-shutdown.js');
   const shutdown = read('efficiency/shutdown-plan.js');
   for (const [source, prefix] of [[view, 'ssp'], [shutdown, 'ssd']]) {
-    assert.match(source, new RegExp(`head\\('일', clockCells\\('date', clocks, '${prefix}'\\), 'ssp-head-day'\\)`));
-    assert.match(source, new RegExp(`head\\('시간', clockCells\\('time', clocks, '${prefix}'\\), 'ssp-head-time'\\)`));
+    assert.match(source, new RegExp(`head\\('일', clockCells\\('date', clocks, '${prefix}'(?:, marks)?\\), 'ssp-head-day'\\)`));
+    assert.match(source, new RegExp(`head\\('시간', clockCells\\('time', clocks, '${prefix}'(?:, marks)?\\), 'ssp-head-time'\\)`));
     assert.match(source, /const clocks = M\.columnClocks\(plan, list\); \/\/ 표에서 고친 날짜·시각 그대로/, 'chart labels follow edited dates and times');
     assert.match(source, new RegExp(`readClockCell\\(state\\.plan, input, '${prefix}'\\)`));
   }
@@ -954,8 +969,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v36/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v35/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v37/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v36/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v22/);
   }
 });

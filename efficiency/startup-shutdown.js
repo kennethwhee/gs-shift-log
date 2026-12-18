@@ -55,7 +55,10 @@
               <button type="button" data-range-act="copy" title="엑셀에 붙여 넣을 수 있게 복사합니다(Ctrl+C)">복사</button></span>
             <span class="ssp-hint">hour 머리글의 × 로 칸 지우기 · 일·시간 칸은 눌러서 고칠 수 있습니다(고친 값은 파란 글씨, 지우면 자동) · 끌거나 Shift+방향키로 여러 칸을 고릅니다.</span>
           </div>`;
-  const hourHead = (hour, prefix) => `<th scope="col"${hour === 0 ? ' class="is-zero"' : ''}><span class="ssp-col-hour">${hour}</span>${hour === 0 ? ''
+  /* 표 칸 class: 0시 칸(is-zero) + 주요 시점 칸 색(MILESTONE_COLUMNS_V1, 기동만 — marks = hour → { cls, label }) */
+  const columnClass = (hour, marks) => [hour === 0 ? 'is-zero' : '', marks?.get(hour)?.cls || ''].filter(Boolean).join(' ');
+  const columnAttr = (hour, marks) => { const cls = columnClass(hour, marks); return cls ? ` class="${cls}"` : ''; };
+  const hourHead = (hour, prefix, marks = null) => `<th scope="col"${columnAttr(hour, marks)}${marks?.get(hour) ? ` title="${escape(marks.get(hour).label)}"` : ''}><span class="ssp-col-hour">${hour}</span>${hour === 0 ? ''
     : `<button type="button" class="ssp-col-remove" data-${prefix}-col-remove="${hour}" title="${hour}hr 칸 지우기" aria-label="${hour}hr 칸 지우기">×</button>`}</th>`;
   const colCount = list => `${list.length}칸 · ${list[0]} ~ ${list[list.length - 1]}hr`;
 
@@ -66,7 +69,7 @@
   const clockTitle = (kind, c) => clockEdited(kind, c)
     ? `직접 고친 ${kind === 'date' ? '날짜' : '시각'} · 자동: ${(kind === 'date' ? c.autoDay : c.autoTime) || '없음'} (지우면 자동으로 돌아갑니다)`
     : kind === 'date' ? '날짜를 적으면 이 칸에 표시합니다. 예: 12/21' : '시각을 고칠 수 있습니다. 예: 0830 → 08:30';
-  const clockCells = (kind, clocks, prefix) => clocks.map((c, index) => `<td class="ssp-clock-cell${c.hour === 0 ? ' is-zero' : ''}"><input type="text" autocomplete="off" maxlength="12" data-${prefix}-clock="${kind}" data-hour="${c.hour}" data-r="${kind === 'date' ? -2 : -1}" data-c="${index}"${clockEdited(kind, c) ? ' class="is-edited"' : ''} value="${escape(clockValue(kind, c))}" title="${escape(clockTitle(kind, c))}" aria-label="${c.hour}hr ${kind === 'date' ? '날짜' : '시각'}"></td>`);
+  const clockCells = (kind, clocks, prefix, marks = null) => clocks.map((c, index) => `<td class="${['ssp-clock-cell', columnClass(c.hour, marks)].filter(Boolean).join(' ')}"><input type="text" autocomplete="off" maxlength="12" data-${prefix}-clock="${kind}" data-hour="${c.hour}" data-r="${kind === 'date' ? -2 : -1}" data-c="${index}"${clockEdited(kind, c) ? ' class="is-edited"' : ''} value="${escape(clockValue(kind, c))}" title="${escape(clockTitle(kind, c))}" aria-label="${c.hour}hr ${kind === 'date' ? '날짜' : '시각'}"></td>`);
   /* 고친 뒤에는 표를 다시 그리지 않고(입력 위치 유지) 일·시간 칸의 값·색만 맞춘다. 알아볼 수 없는 칸은 적은 글자 그대로 둔다. */
   function syncClockCells(table, plan, prefix, force = false) {
     const clocks = M.columnClocks(plan);
@@ -1305,9 +1308,20 @@
     }
 
     /* ---------------- 기동 커브 표 ---------------- */
+    /* 주요 시점 칸 색(MILESTONE_COLUMNS_V1, 12-18): 보일러 점화(0시 칸과 같은 살구색)·연료 전환(연한 노랑)·Tie-in(연한 파랑) hour 칸 전체.
+       hour 머리글 위에는 그래프 세로 점선과 같은 색 띠. 같은 hour에 둘 이상이면 앞의 것. */
+    const MILESTONE_CLASS = Object.freeze({ ignitionHour: 'is-ignition', fuelSwitchHour: 'is-fuel', tieInHour: 'is-tiein' });
+    function milestoneColumns(plan) {
+      const marks = new Map(), unit = plan.unit === 'unit1' ? 1 : 2;
+      for (const item of M.MILESTONES) {
+        const hour = plan[item.key];
+        if (finite(hour) && !marks.has(hour)) marks.set(hour, { cls: MILESTONE_CLASS[item.key], label: item.label(unit) });
+      }
+      return marks;
+    }
     function renderGrid() {
       const plan = state.plan, list = M.hours(plan);
-      const clocks = M.columnClocks(plan, list);
+      const clocks = M.columnClocks(plan, list), marks = milestoneColumns(plan);
       const head = (label, cells, cls = '') => `<tr class="${cls}"><th scope="row">${label}</th>${cells.join('')}</tr>`;
       clearInvalid(key => key.startsWith('curve:')); // 표를 계획 값으로 다시 그리므로 알아볼 수 없던 칸 표시도 지운다
       [...state.pending].filter(key => key.startsWith('clock:')).forEach(key => state.pending.delete(key));
@@ -1315,17 +1329,17 @@
         `${escape(seriesLabel(item, plan))} <small>${item.unit}</small>`,
         list.map((hour, columnIndex) => {
           const value = plan.series[item.key][String(hour)];
-          return `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" inputmode="decimal" autocomplete="off" data-ssp-cell="${item.key}" data-hour="${hour}" data-r="${rowIndex}" data-c="${columnIndex}" value="${finite(value) ? String(value) : ''}" aria-label="${escape(seriesLabel(item, plan))} ${hour}hr"></td>`;
+          return `<td${columnAttr(hour, marks)}><input type="text" inputmode="decimal" autocomplete="off" data-ssp-cell="${item.key}" data-hour="${hour}" data-r="${rowIndex}" data-c="${columnIndex}" value="${finite(value) ? String(value) : ''}" aria-label="${escape(seriesLabel(item, plan))} ${hour}hr"></td>`;
         }), 'ssp-row-' + item.key));
       const autoLabels = M.milestoneLabels(plan); // 보일러 점화·연료 전환·Tie-in(위쪽 칸)
       const events = head('주요 작업 <small>메모</small>', list.map((hour, columnIndex) => {
         const typed = plan.events[String(hour)] || '', auto = (autoLabels.get(hour) || []).map(item => item.label).join(' · ');
-        return `<td${hour === 0 ? ' class="is-zero"' : ''}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(typed)}"${auto ? ` placeholder="${escape(auto)}" class="has-auto"` : ''} title="${escape(eventTitle(auto, typed))}" aria-label="${hour}hr 주요 작업"></td>`;
+        return `<td${columnAttr(hour, marks)}><input type="text" maxlength="60" autocomplete="off" data-ssp-cell="events" data-hour="${hour}" data-r="${M.SERIES.length}" data-c="${columnIndex}" value="${escape(typed)}"${auto ? ` placeholder="${escape(auto)}" class="has-auto"` : ''} title="${escape(eventTitle(auto, typed))}" aria-label="${hour}hr 주요 작업"></td>`;
       }), 'ssp-row-events');
       $('grid').innerHTML = `<caption class="ssp-sr-only">시간별 발전량·온도·부하 입력</caption><thead>
-        ${head('일', clockCells('date', clocks, 'ssp'), 'ssp-head-day')}
-        ${head('시간', clockCells('time', clocks, 'ssp'), 'ssp-head-time')}
-        ${head('hour', list.map(hour => hourHead(hour, 'ssp')), 'ssp-head-hour')}
+        ${head('일', clockCells('date', clocks, 'ssp', marks), 'ssp-head-day')}
+        ${head('시간', clockCells('time', clocks, 'ssp', marks), 'ssp-head-time')}
+        ${head('hour', list.map(hour => hourHead(hour, 'ssp', marks)), 'ssp-head-hour')}
         </thead><tbody>${rows.join('')}${events}</tbody>`;
       $('col-count').textContent = colCount(list);
       renderRates();
