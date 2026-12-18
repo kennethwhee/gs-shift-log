@@ -253,7 +253,7 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
   assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, plotBottom\(\)\)/, 'the plot area is about 410px tall');
   assert.match(view, /const plotBottom = \(\) => isPhone\(\) \? 360 : 440;/, 'phones draw a lower chart');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261217-v\d+/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261218-v\d+/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -297,7 +297,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261217-v\d+/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261218-v\d+/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -909,9 +909,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261217-v30/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261217-v28/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261217-v19/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v31/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v29/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v20/);
   }
 });
 
@@ -939,7 +939,7 @@ test('phones pick a plan from a compact list; plan labels have no author name', 
   assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
   assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
   assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261217-v11/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261218-v12/);
 });
 
 test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, sand plan, shutdown curve and Bed Ash', () => {

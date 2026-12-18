@@ -558,7 +558,49 @@
   }
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
 
+  /* ---------------- 되돌리기·다시 하기 (EDIT_TOOLS_V1, 기동·정지 공통) ----------------
+     계획 전체를 JSON 글자로 찍어 둔다(최근 limit단계). 같은 칸에 이어서 적는 동안(2초 안)은 한 단계로 묶고,
+     'drag:'로 시작하는 묶음(그래프 점 끌기)은 놓을 때까지 한 단계. 묶음 이름이 없으면(버튼 등) 언제나 새 단계.
+     read(): 지금 계획 JSON, write(json): 그 계획으로 바꾸고 화면을 다시 그림(그동안 note는 무시). */
+  function createHistory({ read, write, onChange = () => {}, limit = 80, now = () => Date.now() }) {
+    let undoStack = [], redoStack = [], last = null, group = '', at = 0, busy = false;
+    const changed = () => { try { onChange(); } catch (_) { /* 버튼 표시 실패는 기록과 무관 */ } };
+    function note(nextGroup = '') {
+      if (busy) return false;
+      const current = read();
+      if (last === null) { last = current; return false; }
+      if (current === last) return false;
+      const time = now();
+      const keep = Boolean(nextGroup) && nextGroup === group && (nextGroup.startsWith('drag:') || time - at < 2000);
+      if (!keep) { undoStack.push(last); if (undoStack.length > limit) undoStack.shift(); }
+      redoStack = []; last = current; group = nextGroup; at = time;
+      changed();
+      return true;
+    }
+    function move(from, to) {
+      note(); // 아직 기록하지 않은 변경이 있으면 먼저 한 단계로 남긴다
+      if (!from.length) return false;
+      to.push(last); last = from.pop(); group = '';
+      busy = true;
+      try { write(last); } finally { busy = false; }
+      last = read(); // 다시 그리면서 정리된 모양을 기준으로
+      changed();
+      return true;
+    }
+    return {
+      note,
+      reset() { undoStack = []; redoStack = []; last = read(); group = ''; changed(); },
+      rebase() { last = read(); group = ''; changed(); }, // 저장 뒤: 서버가 정리한 모양을 기준으로(이전 단계는 그대로)
+      cut() { group = ''; }, // 다음 변경은 새 단계로
+      undo: () => move(undoStack, redoStack),
+      redo: () => move(redoStack, undoStack),
+      canUndo: () => undoStack.length > 0,
+      canRedo: () => redoStack.length > 0
+    };
+  }
+
   root.GSStartupPlanModel = Object.freeze({
+    createHistory,
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,

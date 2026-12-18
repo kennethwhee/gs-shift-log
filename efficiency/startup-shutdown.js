@@ -87,8 +87,9 @@
   const clockError = kind => kind === 'date' ? '날짜는 12/21, 2026-12-21처럼 적어 주세요. 지우면 자동 날짜로 돌아갑니다.'
     : '시각은 08:30, 0830처럼 적어 주세요. 지우면 자동 시각으로 돌아갑니다.';
 
-  /* 화살표들을 위에서부터 한 줄씩 쌓아 그린다. 양 끝에는 위아래 수직 점선(같은 자리는 한 번만). */
-  function arrowSvg(marks, { plan, xHour, Y0, Y1, id }) {
+  /* 화살표들을 위에서부터 한 줄씩 쌓아 그린다. 양 끝에는 위아래 수직 점선(같은 자리는 한 번만).
+     goto(화면만): 화살표 → 그 화살표를 적은 줄('arrow:번호'). 누르기 쉽게 굵은 투명 선을 겹친다. */
+  function arrowSvg(marks, { plan, xHour, Y0, Y1, id, goto = null }) {
     const edges = new Set();
     let level = 0;
     const arrows = marks.map(mark => {
@@ -96,10 +97,98 @@
       if (to <= from) return '';
       const left = xHour(from), right = xHour(to), y = Y0 + 46 + (level++) * 30;
       edges.add(left.toFixed(1)); edges.add(right.toFixed(1));
-      return `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#${id}-start)" marker-end="url(#${id}-end)"/>
+      const spec = goto ? goto(mark) : '';
+      const svg = `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#${id}-start)" marker-end="url(#${id}-end)"/>
           ${mark.text ? `<text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label">${escape(mark.text)}</text>` : ''}`;
+      return spec ? `<g class="ssp-goto" data-goto="${spec}"><line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y - 5}" y2="${y - 5}" class="ssp-hit-line"/>${svg}</g>` : svg;
     }).join('');
     return [...edges].map(px => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge"/>`).join('') + arrows;
+  }
+  /* 그래프 화살표 → 표의 몇 번째 줄인지(customArrows는 순서·모양을 정리해 돌려주므로 시작·끝·내용으로 찾는다). 유동사 화살표는 없음. */
+  function arrowLookup(plan) {
+    const used = new Set();
+    return mark => {
+      if (!mark || 'tons' in mark) return '';
+      const index = (plan.arrows || []).findIndex((row, i) => !used.has(i) && finite(row.from) && finite(row.to) &&
+        Math.min(row.from, row.to) === mark.from && Math.max(row.from, row.to) === mark.to && String(row.text || '').trim() === mark.text);
+      if (index < 0) return '';
+      used.add(index);
+      return 'arrow:' + index;
+    };
+  }
+
+  /* 그래프 노란 상자(notePlacement.anchored 순서) → 참고 사항 상자 번호(plan.noteBoxes). 같은 hour·글이면 앞에서부터. */
+  function refLookup(plan, anchored) {
+    const used = new Set();
+    return anchored.map(note => {
+      const index = (plan.noteBoxes || []).findIndex((box, i) => !used.has(i) && (finite(box?.hour) ? box.hour : null) === note.hour && String(box?.text || '').trim() === note.text);
+      if (index >= 0) used.add(index);
+      return index;
+    });
+  }
+
+  /* ---------------- 편집 도구(EDIT_TOOLS_V1, 기동·정지 공통) ----------------
+     상태 줄 오른쪽: 되돌리기·다시 하기·복사해서 새로. 단축키 Ctrl+Z, Ctrl+Y(Ctrl+Shift+Z), Ctrl+S.
+     그래프의 점·막대·작업 상자·노란 상자·화살표·주요 시점 글자를 누르면 그 값을 적는 칸으로 간다. */
+  const editTools = prefix => `<div class="ssp-edit-tools" role="group" aria-label="편집 도구">
+            <button type="button" data-${prefix}-undo title="되돌리기 (Ctrl+Z)" aria-keyshortcuts="Control+Z">↶ 되돌리기</button>
+            <button type="button" data-${prefix}-redo title="다시 하기 (Ctrl+Y)" aria-keyshortcuts="Control+Y">↷ 다시 하기</button>
+            <button type="button" data-${prefix}-copy title="지금 계획을 복사해 새 계획으로 엽니다. 제목·0시 기준 시각을 고쳐 저장하면 새 계획이 되고, 원래 계획은 그대로 남습니다.">복사해서 새로</button>
+          </div>`;
+  /* 칸을 다시 그려도 같은 칸을 찾을 수 있게 data- 속성으로 고른다(되돌리기 뒤 커서 자리, 입력 묶음 이름) */
+  function focusKey(el) {
+    if (!el?.attributes || !el.matches?.('input, textarea, select, button')) return '';
+    const attrs = [...el.attributes].filter(attr => attr.name.startsWith('data-'));
+    return attrs.length ? el.tagName.toLowerCase() + attrs.map(attr => `[${attr.name}="${String(attr.value).replace(/["\\]/g, '\\$&')}"]`).join('') : '';
+  }
+  /* 되돌리기로 바뀐 표의 첫 칸(왼쪽부터): { key, hour } — key는 값 줄 이름 또는 작업 메모 칸 이름(eventKey) */
+  function firstChangedCell(before, after, keys, eventKey) {
+    const same = (a, b) => (a ?? null) === (b ?? null);
+    for (const hour of M.hours(after)) {
+      for (const key of keys) if (!same(before.series?.[key]?.[String(hour)], after.series?.[key]?.[String(hour)])) return { key, hour };
+      if (String(before.events?.[String(hour)] || '') !== String(after.events?.[String(hour)] || '')) return { key: eventKey, hour };
+    }
+    return null;
+  }
+  /* 그래프에서 누른 곳 → 그 값을 적는 칸: 보이게 굴리고(표는 가로로도) 커서를 두고 잠깐 노랗게 표시.
+     휴대폰은 키보드가 뜨지 않게 표시만 한다. */
+  function revealField(el) {
+    if (!el) return false;
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    if (!isPhone()) {
+      el.focus({ preventScroll: true });
+      if (el.matches('textarea, input[type="text"]')) el.select?.();
+    }
+    const mark = el.closest('.ssp-ref-card') || el;
+    mark.classList.remove('is-flash'); void mark.offsetWidth; mark.classList.add('is-flash');
+    root.setTimeout(() => mark.classList.remove('is-flash'), 2300); // 굴러가는 동안 끝나지 않게 넉넉히
+    return true;
+  }
+  /* Ctrl+Z·Ctrl+Y·Ctrl+S: 그 화면(기동 또는 정지)이 보일 때만. 표 밖의 글 칸(제목·개요·참고 사항·메모·화살표 글)은
+     브라우저 되돌리기(쓰던 글자 단위)를 그대로 쓴다. 한글 입력 중에도 같은 자리 키로 알아본다. */
+  function bindEditKeys(pane, { active, undo, redo, save }) {
+    document.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing || event.defaultPrevented || !active()) return;
+      const target = event.target;
+      if (!(target === document.body || target === document.documentElement || pane.contains(target))) return;
+      const key = ({ KeyZ: 'z', KeyY: 'y', KeyS: 's' })[event.code] || String(event.key || '').toLowerCase();
+      const ownText = Boolean(target.matches?.('textarea, input[type="text"]:not([data-r])'));
+      if (key === 's') { event.preventDefault(); save(); }
+      else if (key === 'z' && !event.shiftKey) { if (ownText) return; event.preventDefault(); undo(); }
+      else if (key === 'y' || (key === 'z' && event.shiftKey)) { if (ownText) return; event.preventDefault(); redo(); }
+    });
+  }
+  /* 주요 작업 메모 칸: 누르면 넓게 펼쳐 긴 글도 보며 고친다(PC). 오른쪽 끝 칸은 왼쪽으로 펼친다. 기동·정지 표 모두. */
+  const WIDE_MEMO = 300;
+  function bindWideMemo(panel) {
+    panel.addEventListener('focusin', event => {
+      const input = event.target;
+      if (!input.matches?.('.ssp-row-events input')) return;
+      const scroller = input.closest('.ssp-grid-scroll'), cell = input.parentElement;
+      if (!scroller || !cell) return;
+      const room = scroller.getBoundingClientRect().right - cell.getBoundingClientRect().left;
+      cell.classList.toggle('is-wide-left', room < WIDE_MEMO + 6);
+    });
   }
   /* 화살표 칸 입력: 맞으면 plan.arrows를 고치고 true, 틀리면 false */
   function readArrowCell(plan, input, key) {
@@ -490,7 +579,8 @@
           <label class="ssp-unit-field">호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
           <label class="ssp-date-field">작성일<input type="date" data-ssp-meta="documentDate"></label>
         </div></div>
-        <p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
+        <div class="ssp-statusbar"><p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
+          ${editTools('ssp')}</div>
         <div class="ssp-sub-tabs" role="tablist" aria-label="기동 계획 항목">
           <button type="button" role="tab" data-ssp-sub="curve" aria-selected="true">기동 커브</button>
           <button type="button" role="tab" data-ssp-sub="sand" aria-selected="false">유동사 입고 계획</button>
@@ -569,6 +659,13 @@
       current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: ''
     };
     state.saved = M.clone(state.plan);
+    /* 되돌리기·다시 하기(EDIT_TOOLS_V1): 계획 전체를 단계별로 기억한다. 입력 묶음 이름(editGroup)은 아래 이벤트에서 정한다. */
+    let editGroup = '', editSeq = 0;
+    const history = M.createHistory({
+      read: () => JSON.stringify(state.plan),
+      write: json => { state.plan = JSON.parse(json); state.invalid.clear(); state.pending.clear(); renderCurve(); renderSand(); },
+      onChange: () => syncEditButtons()
+    });
     const visible = () => modal.classList.contains('is-open') && !panel.hidden;
     const authHeaders = (extra = {}) => {
       try { return typeof root.getShiftLogAuthHeaders === 'function' ? root.getShiftLogAuthHeaders(extra) : { Accept: 'application/json', ...extra }; }
@@ -599,6 +696,7 @@
     /* ---------------- 상태 표시 ---------------- */
     function setMessage(message, kind = '') { state.message = message; state.messageKind = kind; renderStatus(); }
     function renderStatus() {
+      history.note(editGroup); // 바뀐 내용이 있으면 되돌리기 단계로 남긴다(모든 입력이 여기를 지난다)
       const dirty = isDirty();
       let text = state.message;
       let kind = state.messageKind;
@@ -617,8 +715,15 @@
       $('reload').disabled = busy || !state.current;
       $('new').disabled = busy;
       $('list').disabled = busy;
+      syncEditButtons();
       picker.sync();
       panel.toggleAttribute('aria-busy', busy);
+    }
+    function syncEditButtons() {
+      const busy = Boolean(state.saving || state.planRequest);
+      $('undo').disabled = busy || !history.canUndo();
+      $('redo').disabled = busy || !history.canRedo();
+      $('copy').disabled = busy || !state.current;
     }
 
     /* ---------------- 목록 ---------------- */
@@ -657,12 +762,14 @@
     }
 
     /* ---------------- 계획 열기 ---------------- */
-    function applyPlan(item, plan) {
+    /* keepHistory: 저장 직후처럼 같은 계획을 이어서 고칠 때는 되돌리기 단계를 남긴다(다른 계획·새 계획은 처음부터). */
+    function applyPlan(item, plan, { keepHistory = false } = {}) {
       state.current = item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
       state.plan = M.withDefaults(plan);
       state.saved = M.withDefaults(plan);
       state.invalid.clear();
       state.pending.clear();
+      if (keepHistory) history.rebase(); else history.reset();
       renderAll();
     }
     function confirmDiscard(action) {
@@ -713,12 +820,48 @@
         const { plan: savedPlan, ...summary } = payload.item;
         state.list = [summary, ...state.list.filter(item => item.id !== summary.id)];
         state.saving = false;
-        applyPlan(payload.item, savedPlan);
+        applyPlan(payload.item, savedPlan, { keepHistory: true });
         setMessage(`저장했습니다 · ${summary.updatedByName} ${timeLabel(summary.updatedAt)}`, 'saved');
       } catch (error) {
         state.saving = false;
         setMessage(error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.', 'error');
       }
+    }
+    /* Ctrl+S: 저장 버튼을 누를 수 있을 때만(변경사항이 없거나 저장 중이면 그대로) */
+    function saveByKey() { if (!$('save').disabled) void save(); }
+
+    /* ---------------- 되돌리기·다시 하기·복사해서 새로 (EDIT_TOOLS_V1) ---------------- */
+    function stepHistory(back) {
+      if (state.saving || state.planRequest) return; // 저장·불러오는 중에는 기다린다
+      const before = state.plan, focused = focusKey(document.activeElement);
+      if (!(back ? history.undo() : history.redo())) { setMessage(back ? '되돌릴 내용이 없습니다.' : '다시 할 내용이 없습니다.'); return; }
+      editGroup = '';
+      // 바뀐 곳을 보여 준다: 유동사 계획이 바뀌었으면 그 탭, 표 값이면 그 칸(노랗게 표시), 아니면 커서를 있던 칸에 둔다.
+      const sandChanged = JSON.stringify(before.sand) !== JSON.stringify(state.plan.sand);
+      if (sandChanged !== (state.sub === 'sand')) selectSub(sandChanged ? 'sand' : 'curve');
+      const cell = sandChanged ? null : firstChangedCell(before, state.plan, M.SERIES.map(item => item.key), 'events');
+      const target = cell ? panel.querySelector(`[data-ssp-cell="${cell.key}"][data-hour="${cell.hour}"]`) : null;
+      if (target) revealField(target);
+      else if (focused) panel.querySelector(focused)?.focus({ preventScroll: true });
+      const word = back ? '되돌렸습니다' : '다시 했습니다';
+      setMessage(isDirty() ? `${word} · 변경사항 있음 · 저장 전` : `${word} · 저장된 내용과 같습니다`, isDirty() ? 'dirty' : 'saved');
+    }
+    function copyPlan() {
+      if (!state.current) return;
+      if (isDirty() && !root.confirm('저장하지 않은 변경사항은 지금 계획에 저장되지 않고 복사본에만 들어갑니다. 계속할까요?')) return;
+      const copy = M.clone(state.plan);
+      copy.title = `${String(copy.title || '').trim()} (복사)`.trim().slice(0, 100);
+      copy.documentDate = todayKst();
+      (copy.sand?.rows || []).forEach(row => { row.done = false; }); // 입고 완료 표시는 새 계획에서 다시
+      state.current = null;
+      state.plan = M.withDefaults(copy);
+      state.saved = M.withDefaults(M.newPlan(copy.unit, todayKst())); // 저장 전 새 계획
+      state.invalid.clear(); state.pending.clear();
+      history.reset();
+      renderAll();
+      setMessage('복사본을 만들었습니다 · 제목·0시 기준 시각을 고쳐 저장하면 새 계획으로 저장됩니다(원래 계획은 그대로).', 'dirty');
+      const title = panel.querySelector('[data-ssp-meta="title"]');
+      title.focus(); title.select();
     }
     async function remove() {
       if (!state.current || state.saving) return;
@@ -982,13 +1125,14 @@
       // 이웃 글자와 가까우면 글자를 그래프 안쪽 한 줄 아래로 내린다.
       let lastMarkX = -Infinity, lastMarkY = 0;
       const milestoneLines = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
-        .map(([key, label, kind]) => ({ hour: plan[key], label, kind }))
+        .map(([key, label, kind]) => ({ key, hour: plan[key], label, kind }))
         .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
         .sort((a, b) => a.hour - b.hour)
         .map(mark => {
           const fx = xHour(mark.hour), ly = fx - lastMarkX < 66 && lastMarkY === Y0 - 8 ? Y0 + 10 : Y0 - 8;
           lastMarkX = fx; lastMarkY = ly;
-          return `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/><text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
+          const line = `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/><text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
+          return forPrint ? line : `<g class="ssp-goto" data-goto="meta:${mark.key}">${line}</g>`; // 화면: 누르면 위쪽 주요 시점 칸으로
         }).join('');
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
@@ -1019,7 +1163,7 @@
         ...($('sand-marks').checked ? M.sandMarks(plan).map(mark => ({ ...mark, text: `${mark.label}: ${M.format(mark.tons, 1)}톤` })) : []),
         ...M.customArrows(plan)
       ];
-      const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow' });
+      const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow', goto: forPrint ? null : arrowLookup(plan) });
       const marker = (shape, cx, cy, color) => {
         if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
         if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
@@ -1037,7 +1181,7 @@
         if (!finite(value)) return '';
         const changed = !forPrint || value !== previous; previous = value;
         const top = yRight(Math.max(value, 0)), base = yRight(0);
-        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></rect>
+        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></rect>
           ${showLabels && value !== 0 && changed ? `<text x="${x(index).toFixed(1)}" y="${(top - 4).toFixed(1)}" class="ssp-value ssp-bar-value" fill="#2e75b6">${escape(M.format(value))}</text>` : ''}`;
       }).join(''); }).join('');
       // 선: 빈칸은 건너뛰고 적은 값끼리 잇는다(1:00 → 8:00 → 12:00 → 매시간).
@@ -1049,7 +1193,8 @@
         const dots = points.map(([px, py, value, hour], pointIndex) => {
           const over = item.key === 'temp' && checks[String(hour)]?.over;
           const changed = !forPrint || over || pointIndex === 0 || value !== points[pointIndex - 1][2];
-          return `<g>${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
+          const hit = forPrint ? '' : `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`; // 화면: 누르기 쉽게 넓은 투명 원
+          return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
             <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}</title></g>
             ${showLabels && value !== 0 && changed ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key] > Y1 - 4 ? py - 10 : py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
         }).join('');
@@ -1060,8 +1205,8 @@
       const eventMarks = events.map(({ hour, text, c, label, px, width, cx, level }) => {
         const ty = eventTop + level * rowGap;
         return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
-          <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
-          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
+          ${forPrint ? '' : `<g class="ssp-goto" data-goto="event:${hour}">`}<rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
+          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>${forPrint ? '' : '</g>'}`;
       }).join('');
       // 노란 참고 사항 상자(REF_BOXES_V1): 작업 상자 아래 줄에 두고, 점선 화살표로 그 시간 작업 상자를 가리킨다(출력물처럼).
       // 화살표를 작업 상자보다 먼저 그려, 다른 상자와 겹치는 부분은 상자 뒤로 지나가게 한다.
@@ -1084,9 +1229,11 @@
         const d = Math.abs(bx - tx) < 0.5 ? `M${tx.toFixed(1)} ${top} V${ty.toFixed(1)}` : `M${bx.toFixed(1)} ${top} V${top - 8} H${tx.toFixed(1)} V${ty.toFixed(1)}`;
         return `<path d="${d}" class="ssp-ref-arrow" marker-end="url(#ssp-arrow-end)"/>`;
       }).join('');
-      const refBoxes = refs.boxes.map(box => {
+      const refIndex = forPrint ? [] : refLookup(plan, M.notePlacement(plan).anchored); // 화면: 누르면 그 노란 상자 입력 칸으로
+      const refBoxes = refs.boxes.map((box, boxIndex) => {
         const top = rowTops[box.row], first = top + 5 + refs.mode.line * 0.8;
-        return `<g class="ssp-ref"><rect x="${box.left.toFixed(1)}" y="${top}" width="${box.width.toFixed(1)}" height="${box.height}" rx="2" class="ssp-ref-box"/><rect x="${(box.left + 0.5).toFixed(1)}" y="${top + 0.5}" width="3" height="${box.height - 1}" class="ssp-ref-edge"/>
+        const goto = refIndex[boxIndex] >= 0 ? ` data-goto="ref:${refIndex[boxIndex]}"` : '';
+        return `<g class="ssp-ref${goto ? ' ssp-goto' : ''}"${goto}><rect x="${box.left.toFixed(1)}" y="${top}" width="${box.width.toFixed(1)}" height="${box.height}" rx="2" class="ssp-ref-box"/><rect x="${(box.left + 0.5).toFixed(1)}" y="${top + 0.5}" width="3" height="${box.height - 1}" class="ssp-ref-edge"/>
           <text class="ssp-ref-text" style="font-size:${refs.mode.font}px">${box.lines.map((line, index) => `<tspan x="${(box.left + 10).toFixed(1)}" y="${(first + index * refs.mode.line).toFixed(1)}">${escape(line)}</tspan>`).join('')}</text><title>${escape(`${box.hour}hr 참고 사항`)}</title></g>`;
       }).join('');
       const H = Y1 + below;
@@ -1467,6 +1614,9 @@
       if (!button || !panel.contains(button) || button.disabled) return;
       if (button.dataset.sspTop) selectTop(button.dataset.sspTop);
       else if (button.dataset.sspSub) selectSub(button.dataset.sspSub);
+      else if (button.hasAttribute('data-ssp-undo')) stepHistory(true);
+      else if (button.hasAttribute('data-ssp-redo')) stepHistory(false);
+      else if (button.hasAttribute('data-ssp-copy')) copyPlan();
       else if (button.hasAttribute('data-ssp-save')) void save();
       else if (button.hasAttribute('data-ssp-delete')) void remove();
       else if (button.hasAttribute('data-ssp-new')) {
@@ -1540,6 +1690,39 @@
       void openPlan(id ? Number(id) : null);
     });
 
+    /* 되돌리기 단계 묶기(EDIT_TOOLS_V1): 한 칸에 이어 적는 글자는 한 단계, 버튼·붙여넣기·칸 벗어남(change)은 한 번에 한 단계.
+       붙여넣기가 칸마다 일으키는 input(isTrusted=false)은 붙여넣기 묶음 그대로 둔다. 정지 탭은 shutdown-plan.js가 따로 기억한다. */
+    const ownPane = target => !target.closest?.('[data-ssd-root]');
+    panel.addEventListener('input', event => { if (event.isTrusted && ownPane(event.target)) editGroup = 'type:' + focusKey(event.target); }, true);
+    panel.addEventListener('change', event => { if (ownPane(event.target)) { editGroup = 'change:' + (++editSeq); history.cut(); } }, true);
+    panel.addEventListener('click', event => { if (ownPane(event.target)) editGroup = 'click:' + (++editSeq); }, true);
+    panel.addEventListener('paste', event => { if (ownPane(event.target)) editGroup = 'paste:' + (++editSeq); }, true);
+    bindEditKeys(panel.querySelector('[data-ssp-pane="startup"]'), {
+      active: () => visible() && state.top === 'startup' && !isPhone(),
+      undo: () => stepHistory(true), redo: () => stepHistory(false), save: saveByKey
+    });
+    bindWideMemo(panel);
+    /* 그래프를 누르면 그 값을 적는 칸으로: 점·막대 → 표 칸, 작업 상자 → 주요 작업 메모(자동 글자만이면 위쪽 주요 시점 칸),
+       노란 상자 → 참고 사항 상자, 화살표 → 그래프 화살표 줄, 주요 시점 글자 → 위쪽 칸 */
+    function goTo(spec) {
+      const [kind, a, b] = String(spec || '').split(':');
+      let el = null;
+      if (kind === 'cell') el = panel.querySelector(`[data-ssp-cell="${a}"][data-hour="${b}"]`);
+      else if (kind === 'event') {
+        const memo = panel.querySelector(`[data-ssp-cell="events"][data-hour="${a}"]`);
+        const milestone = M.MILESTONES.find(item => state.plan[item.key] === Number(a));
+        el = String(state.plan.events[a] || '').trim() || !milestone ? memo : panel.querySelector(`[data-ssp-meta="${milestone.key}"]`);
+        el = el || memo;
+      } else if (kind === 'ref') el = panel.querySelector(`[data-ssp-ref-text][data-index="${a}"]`);
+      else if (kind === 'arrow') el = panel.querySelector(`[data-ssp-arrow-field="text"][data-index="${a}"]`);
+      else if (kind === 'meta') el = panel.querySelector(`[data-ssp-meta="${a}"]`);
+      if (!revealField(el)) setMessage('그 값을 적는 칸이 표에 없습니다. 표시 시간과 칸을 확인해 주세요.');
+    }
+    $('chart').addEventListener('click', event => {
+      const target = event.target.closest?.('[data-goto]');
+      if (target) goTo(target.dataset.goto);
+    });
+
     function selectTop(top) {
       state.top = top === 'shutdown' ? 'shutdown' : 'startup';
       panel.querySelectorAll('[data-ssp-top]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspTop === state.top)));
@@ -1562,7 +1745,8 @@
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId, planPicker, planOption,
       reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
-      clockCells, syncClockCells, readClockCell, clockError });
+      clockCells, syncClockCells, readClockCell, clockError,
+      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });

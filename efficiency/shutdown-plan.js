@@ -25,6 +25,8 @@
   function build(shared, pane) {
     const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError, reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, shortDate } = shared;
+    // 편집 도구(EDIT_TOOLS_V1): 되돌리기·다시 하기·복사해서 새로·Ctrl+S, 그래프 누르면 그 칸으로. 예전 기동 파일이면 없이 동작.
+    const edit = shared.editTools && M.createHistory ? shared : null;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
@@ -41,7 +43,8 @@
         <label class="ssp-unit-field">호기<select data-ssd-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
         <label class="ssp-date-field">작성일<input type="date" data-ssd-meta="documentDate"></label>
       </div></div>
-      <p class="ssp-status" data-ssd-status role="status" aria-live="polite"></p>
+      <div class="ssp-statusbar"><p class="ssp-status" data-ssd-status role="status" aria-live="polite"></p>
+        ${edit ? edit.editTools('ssd') : ''}</div>
       <div class="ssp-sub-tabs" role="tablist" aria-label="정지 계획 항목">
         <button type="button" role="tab" data-ssd-sub="curve" aria-selected="true">정지 커브</button>
         <button type="button" role="tab" data-ssd-sub="bedash" aria-selected="false">Bed Ash 배출</button>
@@ -104,11 +107,20 @@
     };
     state.saved = M.shutdownWithDefaults(state.plan);
     const isDirty = () => !M.sameShutdown(state.plan, state.saved) || state.invalid.size > 0 || state.pending.size > 0;
+    /* 되돌리기·다시 하기: 기동 탭과 같은 방식(정지 계획만 따로 기억) */
+    let editGroup = '', editSeq = 0;
+    const noHistory = { note() {}, reset() {}, rebase() {}, cut() {}, undo: () => false, redo: () => false, canUndo: () => false, canRedo: () => false };
+    const history = edit ? M.createHistory({
+      read: () => JSON.stringify(state.plan),
+      write: json => { state.plan = JSON.parse(json); state.invalid.clear(); state.pending.clear(); renderMeta(); renderGrid(); renderArrows(); renderChart(); renderBedAsh(); renderSurge(); renderStatus(); },
+      onChange: () => syncEditButtons()
+    }) : noHistory;
     const visible = () => shared.modal.classList.contains('is-open') && !pane.hidden;
 
     /* ---------------- 상태·목록 ---------------- */
     function setMessage(message, kind = '') { state.message = message; state.messageKind = kind; renderStatus(); }
     function renderStatus() {
+      history.note(editGroup); // 바뀐 내용이 있으면 되돌리기 단계로
       const dirty = isDirty();
       let text = state.message, kind = state.messageKind;
       if (!text) {
@@ -126,7 +138,15 @@
       $('reload').disabled = busy || !state.current;
       $('new').disabled = busy;
       $('list').disabled = busy;
+      syncEditButtons();
       picker.sync();
+    }
+    function syncEditButtons() {
+      if (!edit) return;
+      const busy = Boolean(state.saving || state.planRequest);
+      $('undo').disabled = busy || !history.canUndo();
+      $('redo').disabled = busy || !history.canRedo();
+      $('copy').disabled = busy || !state.current;
     }
     function renderList() {
       const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
@@ -157,11 +177,12 @@
       if (state.current || state.planRequest || isDirty() || !state.list.length) return;
       void openPlan(state.list[0].id);
     }
-    function applyPlan(item, plan) {
+    function applyPlan(item, plan, { keepHistory = false } = {}) {
       state.current = item ? { id: item.id, revision: item.revision, title: item.title, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
       state.plan = M.shutdownWithDefaults(plan);
       state.saved = M.shutdownWithDefaults(plan);
       state.invalid.clear(); state.pending.clear();
+      if (keepHistory) history.rebase(); else history.reset(); // 저장 직후는 이어서, 다른 계획은 처음부터
       renderAll();
     }
     const freshPlan = () => M.newShutdownPlan(state.plan.unit, todayKst());
@@ -201,12 +222,44 @@
         const { plan: savedPlan, ...summary } = payload.item;
         state.list = [summary, ...state.list.filter(item => item.id !== summary.id)];
         state.saving = false;
-        applyPlan(payload.item, savedPlan);
+        applyPlan(payload.item, savedPlan, { keepHistory: true });
         setMessage(`저장했습니다 · ${summary.updatedByName} ${timeLabel(summary.updatedAt)}`, 'saved');
       } catch (error) {
         state.saving = false;
         setMessage(error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.', 'error');
       }
+    }
+    /* ---------------- 되돌리기·다시 하기·복사해서 새로 (기동 탭과 같은 방식) ---------------- */
+    function stepHistory(back) {
+      if (state.saving || state.planRequest) return; // 저장·불러오는 중에는 기다린다
+      const before = state.plan, focused = edit.focusKey(document.activeElement);
+      if (!(back ? history.undo() : history.redo())) { setMessage(back ? '되돌릴 내용이 없습니다.' : '다시 할 내용이 없습니다.'); return; }
+      editGroup = '';
+      const ashChanged = JSON.stringify(before.bedAsh) !== JSON.stringify(state.plan.bedAsh);
+      const onAsh = !pane.querySelector('[data-ssd-subpane="bedash"]').hidden;
+      if (ashChanged !== onAsh) selectSub(ashChanged ? 'bedash' : 'curve');
+      const cell = ashChanged ? null : edit.firstChangedCell(before, state.plan, M.SHUTDOWN_SERIES.map(item => item.key), 'event');
+      const target = cell ? pane.querySelector(`[data-ssd-cell="${cell.key}"][data-hour="${cell.hour}"]`) : null;
+      if (target) edit.revealField(target);
+      else if (focused) pane.querySelector(focused)?.focus({ preventScroll: true });
+      const word = back ? '되돌렸습니다' : '다시 했습니다';
+      setMessage(isDirty() ? `${word} · 변경사항 있음 · 저장 전` : `${word} · 저장된 내용과 같습니다`, isDirty() ? 'dirty' : 'saved');
+    }
+    function copyPlan() {
+      if (!state.current) return;
+      if (isDirty() && !root.confirm('저장하지 않은 변경사항은 지금 계획에 저장되지 않고 복사본에만 들어갑니다. 계속할까요?')) return;
+      const copy = M.shutdownWithDefaults(state.plan);
+      copy.title = `${String(copy.title || '').trim()} (복사)`.trim().slice(0, 100);
+      copy.documentDate = todayKst();
+      state.current = null;
+      state.plan = copy;
+      state.saved = M.shutdownWithDefaults(M.newShutdownPlan(copy.unit, todayKst())); // 저장 전 새 계획
+      state.invalid.clear(); state.pending.clear();
+      history.reset();
+      renderAll();
+      setMessage('복사본을 만들었습니다 · 제목·0시 기준 시각을 고쳐 저장하면 새 계획으로 저장됩니다(원래 계획은 그대로).', 'dirty');
+      const title = $('meta="title"');
+      title.focus(); title.select();
     }
     async function remove() {
       if (!state.current || state.saving) return;
@@ -349,7 +402,9 @@
         const points = list.map((hour, index) => [hour, index, plan.series[item.key][String(hour)]]).filter(([, , value]) => finite(value))
           .map(([hour, index, value]) => [x(index), y(value), value, hour]);
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
-        const dots = points.map(([px, py, value, hour], pointIndex) => `<g>${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
+        // 화면: 점을 누르면 그 표 칸으로(넓은 투명 원으로 누르기 쉽게). 출력은 예전 그대로.
+        const open = (px, py, hour) => forPrint || !edit ? '<g>' : `<g class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`;
+        const dots = points.map(([px, py, value, hour], pointIndex) => `${open(px, py, hour)}${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}</title></g>
           ${showLabels && value !== 0 && (!forPrint || pointIndex === 0 || value !== points[pointIndex - 1][2]) ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
         return `<g class="ssd-series-${item.key}">${path}${dots}</g>`;
       }).join('');
@@ -363,13 +418,14 @@
         if (level < 0) { level = levels.length; levels.push(0); }
         levels[level] = cx + width / 2;
         const ty = Y1 + 62 + level * rowGap;
+        const goto = !forPrint && edit; // 화면: 누르면 그 시간 주요 작업 메모 칸으로
         return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
-          <rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
-          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([clocks[index].day, clocks[index].time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>`;
+          ${goto ? `<g class="ssp-goto" data-goto="event:${hour}">` : ''}<rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
+          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([clocks[index].day, clocks[index].time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>${goto ? '</g>' : ''}`;
       }).join('');
       // 그래프 화살표(직접 입력): 시작 hr ~ 끝 hr 사이 <--- 내용 --->
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
-      const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow' });
+      const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow', goto: forPrint || !edit ? null : edit.arrowLookup(plan) });
       const H = Y1 + 56 + levels.length * rowGap + 10;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
@@ -616,6 +672,9 @@
       const button = event.target.closest('button');
       if (!button || !pane.contains(button) || button.disabled) return;
       if (button.dataset.ssdSub) selectSub(button.dataset.ssdSub);
+      else if (button.hasAttribute('data-ssd-undo')) stepHistory(true);
+      else if (button.hasAttribute('data-ssd-redo')) stepHistory(false);
+      else if (button.hasAttribute('data-ssd-copy')) copyPlan();
       else if (button.hasAttribute('data-ssd-print')) printDoc(curvePrintHtml());
       else if (button.hasAttribute('data-ssd-preview')) openPreview('curve');
       else if (button.hasAttribute('data-ssd-pdf')) void savePdf(curvePrintHtml(), { filename: curvePdfName(), button, onError: pdfError });
@@ -737,6 +796,27 @@
       } else return;
       setMessage(`붙여 넣었습니다.${rejected ? ` 알아볼 수 없는 값 ${rejected}칸은 넣지 않았습니다.` : ''}`, rejected ? 'dirty' : '');
     });
+
+    /* 되돌리기 단계 묶기·단축키·그래프 누르기(기동 탭과 같은 방식) */
+    if (edit) {
+      pane.addEventListener('input', event => { if (event.isTrusted) editGroup = 'type:' + edit.focusKey(event.target); }, true);
+      pane.addEventListener('change', () => { editGroup = 'change:' + (++editSeq); history.cut(); }, true);
+      pane.addEventListener('click', () => { editGroup = 'click:' + (++editSeq); }, true);
+      pane.addEventListener('paste', () => { editGroup = 'paste:' + (++editSeq); }, true);
+      edit.bindEditKeys(pane, {
+        active: () => visible() && !edit.isPhone(),
+        undo: () => stepHistory(true), redo: () => stepHistory(false),
+        save: () => { if (!$('save').disabled) void save(); }
+      });
+      // 점 → 표 칸, 작업 상자 → 주요 작업 메모 칸, 화살표 → 그래프 화살표 줄
+      $('chart').addEventListener('click', event => {
+        const [kind, a, b] = String(event.target.closest?.('[data-goto]')?.dataset.goto || '').split(':');
+        const el = kind === 'cell' ? pane.querySelector(`[data-ssd-cell="${a}"][data-hour="${b}"]`)
+          : kind === 'event' ? pane.querySelector(`[data-ssd-cell="event"][data-hour="${a}"]`)
+          : kind === 'arrow' ? pane.querySelector(`[data-ssd-arrow-field="text"][data-index="${a}"]`) : null;
+        if (kind && !edit.revealField(el)) setMessage('그 값을 적는 칸이 표에 없습니다. 표시 시간과 칸을 확인해 주세요.');
+      });
+    }
 
     let chartWidth = 0;
     if (root.ResizeObserver) new root.ResizeObserver(() => {
