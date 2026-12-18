@@ -625,7 +625,7 @@ test('sand plan follows the 0시 base time (SAND_FOLLOW_BASE_V1): same shift, op
   assert.equal(M.shiftSandRows(sand, 0), 0);
   assert.equal(M.shiftSandRows({ rows: [{ date: '2026-12-20', clock: '01:00', in: null, use: null }] }, 60), 1, 'no 입고·사용 anywhere: every row with a time moves');
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
-  assert.match(view, /state\.plan\.baseTime = input\.value \|\| '';\n        const aligned = M\.alignSand\(state\.plan\);/, 'base time change moves the sand rows in the same edit (one undo step)');
+  assert.match(view, /state\.plan\.baseTime = input\.value \|\| '';\n(?:        announceBase\(\);\n)?        const aligned = M\.alignSand\(state\.plan\);/, 'base time change moves the sand rows in the same edit (one undo step)');
   assert.doesNotMatch(view, /baseBefore/, 'the sand anchor remembers the 0시 instead');
   assert.match(view, /<input type="text" inputmode="decimal" data-ssp-sand-shift placeholder="예: \+15"/);
   assert.match(view, /button\.hasAttribute\('data-ssp-sand-shift-apply'\)\) shiftSandByInput\(\);/);
@@ -670,7 +670,7 @@ test('sand table is tied to the 0시 (SAND_ANCHOR_V1): plans opened later line u
   assert.equal('anchorTime' in normalizePlan(base).sand, false);
   const view = read('efficiency/startup-shutdown.js');
   assert.match(view, /const aligned = M\.alignSand\(state\.plan, \{ guess: true \}\);\n      state\.saved = M\.withDefaults\(plan\);\n      if \(!aligned\.moved \|\| isPhone\(\)\) M\.alignSand\(state\.saved, \{ guess: true \}\);/, 'opening a plan lines the sand table up; only a real move is unsaved (PC)');
-  assert.match(view, /const aligned = applyPlan\(payload\.item, payload\.item\.plan\);\n        if \(aligned\.moved && !isPhone\(\)\) setMessage\(alignText\(aligned, true\), 'dirty'\); else setMessage\(''\);/);
+  assert.match(view, /const aligned = applyPlan\(payload\.item, payload\.item\.plan\);\n[^\n]*\n        if \(aligned\.moved && !isPhone\(\) && signedIn\(\)\) void save\(\{ note: \{ index: -1, text: alignText\(aligned, true, true\), fail: '유동사 시간 맞춤을 저장하지 못했습니다' \} \}\);\n        else if \(aligned\.moved && !isPhone\(\)\) setMessage\(alignText\(aligned, true\), 'dirty'\); else setMessage\(''\);/, 'lined up on open → saved at once on a signed-in PC (SAND_ANCHOR_SAVE_V1)');
   assert.match(view, /const aligned = M\.alignSand\(state\.plan, \{ guess: true \}\); \/\/ 예전 저장본도/, 'history restore too');
 });
 
@@ -1101,8 +1101,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v41/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v41/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v26/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v42/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v27/);
   }
 });
 

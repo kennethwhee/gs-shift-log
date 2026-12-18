@@ -373,10 +373,10 @@ test('edit mode is an Excel-like sheet: click a cell and type, keyboard and mous
 test('screen wiring: edit module loads after the view on PC and phone, PC-only buttons, version badge, saved content shown everywhere', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const view = html.indexOf('/efficiency/startup-procedure.js?v=20261218-v5');
+    const view = html.indexOf('/efficiency/startup-procedure.js?v=20261218-v6');
     const edit = html.indexOf('/efficiency/startup-procedure-edit.js?v=20261218-v2');
     assert.ok(view > 0 && edit > view, `${page}: edit module after the view`);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v6"/);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v7"/);
   }
   const viewJs = read('efficiency/startup-procedure.js');
   const editJs = read('efficiency/startup-procedure-edit.js');

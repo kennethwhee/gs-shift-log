@@ -185,7 +185,7 @@ test('the step list on the left starts hidden (12-18), opens from a slim rail an
   assert.match(view, /<div class="spr-toc-head"><span data-spr-toc-label>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /toc: saved\.tocOpen === true,/, 'hidden unless the user opened it; the old toc value (true by the old default) is ignored');
-  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc(?:, follow: state\.follow)? \}\)/);
+  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc(?:, follow: state\.follow)?(?:, link: state\.link)? \}\)/);
   assert.match(view, /\$\('\[data-spr-body\]'\)\.classList\.toggle\('is-toc-hidden', !state\.toc\)/);
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr-body\.is-toc-hidden \{ grid-template-columns: 30px minmax\(0, 1fr\); \}/);
@@ -214,14 +214,14 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(viewJs, /<button type="button" data-spr-preview>출력 미리보기<\/button>\s*<button type="button" class="spr-primary" data-spr-print>인쇄<\/button>\s*<button type="button" data-spr-pdf>PDF 저장<\/button>/);
   assert.match(viewJs, /const PDF_TOOLS = \{ canvas: '\/efficiency\/vendor\/html2canvas\.min\.js', pdf: '\/efficiency\/vendor\/jspdf\.umd\.min\.js' \};/, 'same-site PDF tools, loaded only when pressed');
   assert.match(viewJs, /new root\.jspdf\.jsPDF\(\{ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true \}\)/);
-  assert.match(viewJs, /repeat = head && end > head\[1\] \+ 0\.5 && end < tableBottom - 0\.5 \? head : null;/, 'PDF pages after the first start with the table head again');
+  assert.match(viewJs, /repeat = tables\.find\(table => end > table\.head\[1\] \+ 0\.5 && end < table\.bottom - 0\.5\)\?\.head \|\| null;/, 'PDF pages after the first start with the head of the table that was cut (several tables on the reference tabs)');
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr-report \.spr-step \{ break-inside: avoid; page-break-inside: avoid; \}/, 'a step is not split between printed pages');
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v6"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v5"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v7"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v6"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
@@ -263,10 +263,10 @@ test("'비정상 운전' tab: manual chapter 6 Operation Upsets (Korean translat
   assert.equal(upsetFrozen, true);
   // 탭·화면
   const js = read('efficiency/startup-procedure.js');
-  assert.match(js, /const KEYS = UPSET \? \[\.\.\.PROC_KEYS, 'upset'\] : PROC_KEYS;/, 'fourth tab after Shut Down');
+  assert.match(js, /const KEYS = \[\.\.\.PROC_KEYS, \.\.\.REF_KEYS, \.\.\.\(UPSET \? \['upset'\] : \[\]\)\];/, 'reference tabs after Shut Down, 비정상 운전 last');
   assert.match(js, /const UPSET_TAB = '비정상 운전';/);
-  assert.match(js, /\$\('\.spr-base'\)\.hidden = state\.key === 'upset';/, 'no base time for a list without times');
-  assert.match(js, /const listName = upset \? '항목 목록' : '단계 목록';\n\s+panel\.querySelectorAll\('\[data-spr-toc-label\]'\)\.forEach/, 'list name follows the tab, open or folded');
+  assert.match(js, /\$\('\.spr-base'\)\.hidden = state\.key === 'upset'(?: \|\| isRef\(state\.key\))?;/, 'no base time for a list without times');
+  assert.match(js, /const listName = upset \? '항목 목록' : (?:ref \? '표 목록' : )?'단계 목록';\n\s+panel\.querySelectorAll\('\[data-spr-toc-label\]'\)\.forEach/, 'list name follows the tab, open or folded');
   assert.match(js, /class="spr-toc-rail"[^>]*>\$\{chevron\('right'\)\}<span data-spr-toc-label>단계 목록<\/span>/);
   // 출력: 같은 A4 가로, 구분 | 증상 | 조치 사항
   const html = view.calc.reportHtml('upset', '');
@@ -312,3 +312,72 @@ test('now step (NOW_MARKER_V1): the step whose expected time has come, with the 
   assert.match(css, /\.spr-now\[hidden\], \.spr-now \[hidden\], \.spr-hint\[hidden\] \{ display: none !important; \}/);
 });
 
+/* 참고 탭(REF_TABS_V1) · CURVE 0시 연동(PROC_BASE_LINK_V1), 12-18 */
+function loadWithReference() {
+  const sandbox = { document: { readyState: 'complete', getElementById: () => null, querySelector: () => null } };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  for (const file of ['startup-procedure-data.js', 'startup-upsets-data.js', 'startup-reference-data.js', 'startup-procedure.js']) vm.runInContext(read(`efficiency/${file}`), sandbox);
+  return { ref: plain(sandbox.GSStartupReferenceData), view: sandbox.GSStartupProcedure, frozen: Object.isFrozen(sandbox.GSStartupReferenceData.docs.records.tables[0].rows[0]) };
+}
+
+test("reference tabs (REF_TABS_V1): the Excel sheets 'BLR & TBN Condition' and 'TBN Rolling, Tie-in, Tie-out 조건' as they are, view only", () => {
+  const { ref, view, frozen } = loadWithReference();
+  assert.ok(frozen);
+  assert.deepEqual([...view.calc.KEYS], ['cold', 'hot', 'shutdown', 'cond', 'records', 'upset'], 'after Shut Down, 비정상 운전 last');
+  const { cond, records } = ref.docs;
+  assert.deepEqual([cond.tab, records.tab], ['BLR & TBN Condition', 'TBN Rolling·Tie-in·Tie-out']);
+  assert.deepEqual(cond.tables.map(table => [table.title, table.rows.length]), [['BLR Condition & Ramp Rate Condition', 3], ['TBN Rolling Condition', 6]]);
+  assert.deepEqual(records.tables.map(table => [table.title, table.rows.length]), [['1. TBN Rolling 조건', 37], ['2. Tie-in 조건', 45], ['3. Tie-Out 조건', 29]], 'Rolling 37 · Tie-in 45 · Tie-out 29');
+  // 병합 칸 그대로: 'BLR Ramp Rate'는 5칸, 3%/min은 세 줄, Cold는 두 줄(N6·N5), N6 케이싱 온도는 HP·IP 두 칸
+  assert.deepEqual(cond.tables[0].head[0][3], { t: 'BLR Ramp Rate', c: 5 });
+  assert.deepEqual(cond.tables[0].rows[0][4], { t: '3%/min\n(BLR Master: 2%/min)', c: 2, r: 3 });
+  assert.deepEqual(cond.tables[1].rows[0].slice(0, 4), [{ t: 'Cold', c: 2, r: 2 }, 'N6', '50min', { t: '< 130', c: 2 }]);
+  assert.deepEqual(cond.tables[1].head[1], ['HP', 'IP', { t: 'TBN 입구 압력(bara)', c: 2 }, 'TBN 입구 온도(℃)']);
+  // 실적 표: 날짜는 YYYY-MM-DD, 머리 빈칸은 '날짜', TBN Casing Temp는 HP TBN·IP TBN 두 칸
+  assert.deepEqual(records.tables[0].rows[0], ['2026-06-11', 'Tayozhnoe', '#1', '30', '100', '498', '124', '9', '492', 'Hot', 'N1', '477', '401', '#2', '7.8', '8.3', '36.3', '7.1']);
+  assert.deepEqual(records.tables[0].head[0][0], { t: '날짜', r: 2 });
+  assert.deepEqual(records.tables[0].head[1], ['HP TBN', 'IP TBN']);
+  assert.equal(records.tables[1].head[0][1], 'BLR Master(%)\n#1 : #2');
+  assert.deepEqual(records.tables[2].rows.at(-1).slice(0, 4), ['2019-08-19', '30 : 90', '101', '119 : 239']);
+  const width = row => row.reduce((sum, cell) => sum + (typeof cell === 'object' ? cell.c || 1 : 1), 0);
+  for (const table of [...cond.tables, ...records.tables]) {
+    const grid = width(table.head[0]); // 첫 머리 줄의 칸 수(병합 포함) = 표의 열 수
+    // 줄 병합이 없는 표는 모든 줄이 같은 열 수
+    if (!table.rows.some(row => row.some(cell => typeof cell === 'object' && cell.r > 1))) table.rows.forEach(row => assert.equal(width(row), grid, `${table.title}: every row as wide as the head`));
+  }
+  assert.deepEqual(records.tables.map(table => width(table.head[0])), [18, 12, 13]);
+  // 화면·출력 표: rowspan·colspan, 칸 안 줄바꿈은 <br>
+  const html = view.calc.refTableHtml('cond', ref.docs.cond.tables[0], 0);
+  assert.match(html, /<th colspan="2" rowspan="2">Start up<br>구분<\/th>/);
+  assert.match(html, /<td colspan="2" rowspan="3">3%\/min<br>\(BLR Master: 2%\/min\)<\/td>/);
+  const report = view.calc.reportHtml('records', '');
+  assert.equal((report.match(/<table class="spr-ref-table">/g) || []).length, 3);
+  assert.equal((report.match(/<tbody>/g) || []).length, 3);
+  assert.match(report, /<p class="spr-report-kicker">기동\/정지 절차서 · TBN Rolling·Tie-in·Tie-out<\/p><h1>TBN Rolling, Tie-in, Tie-out 조건<\/h1>/);
+  assert.equal(view.calc.pdfName('cond', ''), '기동정지 절차서 - BLR & TBN Condition.pdf');
+  assert.equal(view.calc.pdfName('records', '2026-12-20T12:00'), '기동정지 절차서 - TBN Rolling, Tie-in, Tie-out 조건.pdf');
+  // 화면: 기준 시각·수정 단추 없음, 찾기는 줄 단위(병합 표는 표 전체), 목록 이름 '표 목록'
+  const js = read('efficiency/startup-procedure.js'), css = read('efficiency/startup-procedure.css');
+  assert.match(js, /const rows = query && !refMerged\(table\) \? table\.rows\.filter\(\(row, i\) => texts\[i\]\.includes\(query\)\) : table\.rows;/);
+  assert.match(css, /\.spr\[data-spr-kind="cond"\] \.spr-edit-slot, \.spr\[data-spr-kind="records"\] \.spr-edit-slot \{ display: none; \}/, 'view only');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const text = read(page);
+    const data = text.indexOf('/efficiency/startup-reference-data.js?v=20261218-v1'), viewFile = text.indexOf('/efficiency/startup-procedure.js');
+    assert.ok(data > 0 && data < viewFile, `${page}: reference data before the view`);
+  }
+});
+
+test('Cold·Hot base time follows the CURVE 0시 (PROC_BASE_LINK_V1): 0시 + 보일러 점화 hr, on by default, a typed time turns it off for that tab', () => {
+  const js = read('efficiency/startup-procedure.js'), curve = read('efficiency/startup-shutdown.js');
+  assert.match(js, /const LINK_KEYS = \['cold', 'hot'\];/);
+  assert.match(js, /link: Object\.fromEntries\(LINK_KEYS\.map\(key => \[key, saved\.link\?\.\[key\] !== false\]\)\)/, 'on by default, remembered per tab');
+  assert.match(js, /return \{ value: new Date\(zero \+ hours \* 3600000\)\.toISOString\(\)\.slice\(0, 16\), zero: live\.baseTime, hours, title: live\.title \};/, 'CURVE 0시 + 보일러 점화 hr');
+  assert.match(js, /const baseOf = key => linked\(key\)\?\.value \?\? state\.base\[key\];/);
+  assert.doesNotMatch(js.replace(/state\.base\[state\.key\] = /g, ''), /state\.base\[state\.key\]/, 'every read goes through baseOf');
+  assert.match(js, /if \(LINK_KEYS\.includes\(state\.key\)\) state\.link\[state\.key\] = false; \/\/ 직접 적으면/);
+  assert.match(js, /root\.addEventListener\('gs-startup-base', \(\) => \{ if \(!panel\.hidden && LINK_KEYS\.includes\(state\.key\)\) \{ renderBase\(\); renderSteps\(\); \} \}\);/);
+  assert.match(js, /if \(view === VIEW\) root\.GSStartupShutdown\?\.ensureStartupPlan\?\.\(\);/, 'opens the latest CURVE plan if none is open yet');
+  assert.match(curve, /root\.GSStartupShutdown\.startupBase = \(\) => M\.isBaseTime\?\.\(state\.plan\.baseTime\) \? Object\.freeze\(\{/);
+  assert.match(curve, /function applyPlan[\s\S]*?renderAll\(\);\n      announceBase\(\);\n      return aligned;/, 'tells the procedure when a plan opens');
+});

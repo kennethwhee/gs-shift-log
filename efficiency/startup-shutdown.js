@@ -1083,12 +1083,16 @@
       state.pending.clear();
       if (keepHistory) history.rebase(); else { history.reset(); range.reset(); }
       renderAll();
+      announceBase();
       return aligned;
     }
+    /* 절차서 기준 시각 연동(PROC_BASE_LINK_V1): 0시·보일러 점화 hr가 바뀌거나 계획을 열면 절차서에 알린다 */
+    const announceBase = () => root.dispatchEvent(new CustomEvent('gs-startup-base'));
     /* 유동사 표를 0시에 맞춰 옮겼을 때 알림(SAND_ANCHOR_V1) */
-    function alignText({ minutes, moved }, opened) {
+    function alignText({ minutes, moved }, opened, saved = false) {
       const base = state.plan.baseTime, when = `${Number(base.slice(5, 7))}/${Number(base.slice(8, 10))} ${base.slice(11, 16)}`;
-      return `${opened ? `0시 기준 시각(${when})에 맞춰 유동사 입고 계획 시간을` : '유동사 입고 계획 시간도'} ${spanLabel(minutes)} ${minutes > 0 ? '늦췄습니다' : '앞당겼습니다'}(${moved}줄 · 기초 재고·완료 줄은 그대로) · 저장 전`;
+      const verb = minutes > 0 ? (saved ? '늦춰 저장했습니다' : '늦췄습니다') : (saved ? '앞당겨 저장했습니다' : '앞당겼습니다');
+      return `${opened ? `0시 기준 시각(${when})에 맞춰 유동사 입고 계획 시간을` : '유동사 입고 계획 시간도'} ${spanLabel(minutes)} ${verb}(${moved}줄 · 기초 재고·완료 줄은 그대로)${saved ? '' : ' · 저장 전'}`;
     }
     function confirmDiscard(action) {
       if (!isDirty()) return true;
@@ -1105,7 +1109,9 @@
         if (!payload.item?.plan || payload.item.id !== Number(id)) throw new Error('선택한 계획과 응답이 다릅니다. 다시 선택해 주세요.');
         state.planRequest = null;
         const aligned = applyPlan(payload.item, payload.item.plan);
-        if (aligned.moved && !isPhone()) setMessage(alignText(aligned, true), 'dirty'); else setMessage('');
+        // 유동사 표를 0시에 맞춰 옮겼으면 PC(로그인)는 바로 저장한다(SAND_ANCHOR_SAVE_V1) — '저장 전'으로 남아 매번 저장을 누르지 않게
+        if (aligned.moved && !isPhone() && signedIn()) void save({ note: { index: -1, text: alignText(aligned, true, true), fail: '유동사 시간 맞춤을 저장하지 못했습니다' } });
+        else if (aligned.moved && !isPhone()) setMessage(alignText(aligned, true), 'dirty'); else setMessage('');
       } catch (error) {
         if (state.planRequest !== controllerToken) return;
         state.planRequest = null;
@@ -1163,7 +1169,7 @@
         if (again && isDirty()) void save({ note: again });
       } catch (error) {
         state.saving = false; state.saveAgain = null;
-        setMessage(`${note ? '입고 완료를 저장하지 못했습니다 — ' : ''}${error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.'}`, 'error');
+        setMessage(`${note ? `${note.fail || '입고 완료를 저장하지 못했습니다'} — ` : ''}${error.message || '저장하지 못했습니다. 입력한 내용은 그대로 있습니다.'}`, 'error');
       }
     }
     let savedTimer = 0;
@@ -1276,6 +1282,7 @@
         /* SAND_FOLLOW_BASE_V1 · SAND_ANCHOR_V1: 0시 기준 시각을 바꾸면 유동사 입고 계획 시간도 같은 만큼 옮긴다(되돌리기 한 번에 같이).
            유동사 표가 맞춰진 0시(sand.anchorTime)와의 차이만큼 — 날짜 칸을 고치다 잠깐 비어도 다시 채울 때 맞춰짐. 기초 재고 줄·완료한 줄은 그대로. */
         state.plan.baseTime = input.value || '';
+        announceBase();
         const aligned = M.alignSand(state.plan);
         state.message = aligned.moved ? alignText(aligned, false) : '';
         state.messageKind = aligned.moved ? 'dirty' : '';
@@ -1318,6 +1325,7 @@
           setMessage(`${name}은 ${M.LIMITS.hourMin}~${M.LIMITS.hourMax} 사이 정수 hour로 적어 주세요.`, 'error'); renderMeta(); return;
         }
         state.plan[key] = value;
+        if (key === 'ignitionHour') announceBase();
         setMessage(value !== null && !M.hours(state.plan).includes(value) ? `${name} ${value}hr 칸이 표에 없어 그래프에만 표시됩니다. 칸 추가로 넣을 수 있습니다.` : '');
         renderGrid(); renderChart(); renderStatus();
       }
@@ -2344,6 +2352,16 @@
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });
+    /* 절차서(startup-procedure.js)가 CURVE 0시를 기준 시각으로 쓰도록(PROC_BASE_LINK_V1):
+       startupBase() = 지금 열린 기동 계획의 0시·보일러 점화 hr(없으면 null), ensureStartupPlan() = 열린 계획이 없으면 가장 최근 계획을 연다 */
+    root.GSStartupShutdown.startupBase = () => M.isBaseTime?.(state.plan.baseTime) ? Object.freeze({
+      baseTime: state.plan.baseTime, ignitionHour: finite(state.plan.ignitionHour) ? state.plan.ignitionHour : null,
+      title: state.plan.title || '', id: state.current?.id ?? null }) : null;
+    root.GSStartupShutdown.ensureStartupPlan = () => {
+      if (!signedIn() || state.current || state.planRequest || isDirty()) return;
+      state.autoOpen = true;
+      void loadList();
+    };
     root.dispatchEvent(new CustomEvent('gs-startup-shutdown-ready'));
     root.GSStartupShutdown.printHtml = printHtml; // 인쇄 화면 확인용
     controller = {
