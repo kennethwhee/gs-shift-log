@@ -15,6 +15,7 @@
   color: var(--spr-ink); font-family: Pretendard, 'Noto Sans KR', sans-serif; font-size: 14px; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .spr[data-spr-kind="hot"] { --spr-tone: #c2410c; --spr-tone-bg: #fff4ec; --spr-tone-line: #f2c4a2; }
 .spr[data-spr-kind="shutdown"] { --spr-tone: #b42318; --spr-tone-bg: #fdeeee; --spr-tone-line: #f2b8b5; }
+.spr[data-spr-kind="upset"] { --spr-tone: #6d28d9; --spr-tone-bg: #f3effe; --spr-tone-line: #cbbcf4; } /* 비정상 운전 */
 .spr *, .spr *::before, .spr *::after { box-sizing: border-box; }
 .spr [hidden] { display: none !important; }
 .spr h3, .spr p, .spr ul, .spr ol, .spr dl, .spr dd { margin: 0; }
@@ -37,6 +38,7 @@
 .spr-tabs button[data-spr-tab="cold"]:hover:not([aria-selected="true"]) { color: #1f56b8; }
 .spr-tabs button[data-spr-tab="hot"]:hover:not([aria-selected="true"]) { color: #c2410c; }
 .spr-tabs button[data-spr-tab="shutdown"]:hover:not([aria-selected="true"]) { color: #b42318; }
+.spr-tabs button[data-spr-tab="upset"]:hover:not([aria-selected="true"]) { color: #6d28d9; }
 .spr-source { margin-left: auto; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; color: var(--spr-muted); font-size: 12px; white-space: nowrap; }
 
 /* 출력 단추(PROC_PRINT_V1, PC만): 출력 미리보기 · 인쇄(파랑) · PDF 저장 — 기동/정지 CURVE와 같은 모양 */
@@ -73,6 +75,7 @@
 .spr-toc a { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 3px 6px; border-radius: 5px; color: #334155; font-size: 12.5px; line-height: 1.3; text-decoration: none; }
 .spr-toc a:hover { background: var(--spr-tone-bg); color: var(--spr-tone); }
 .spr-toc a.is-zero { background: #fff7d6; font-weight: 700; }
+.spr-toc a.is-group { font-weight: 700; }
 .spr-toc-min { color: var(--spr-muted); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
 .spr-toc-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .spr-toc-clock { color: var(--spr-tone); font-size: 11.5px; font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -157,6 +160,31 @@
 .spr-mini-table tbody th { background: #f8fafc; font-weight: 650; white-space: nowrap; }
 .spr-mini-table td { white-space: nowrap; }
 
+/* 비정상 운전(UPSETS_V1): 운전 매뉴얼 6장 운전 이상 번역 — 구분 | 증상 | 조치 사항(튜브 손상), 나머지는 두 칸을 합쳐 글 그대로 */
+.spr-table col.spr-up-col-name { width: 250px; }
+.spr-table col.spr-up-col-sym { width: 40%; }
+.spr-up-name { font-weight: 400; }
+.spr-up-no { display: inline-block; min-width: 40px; margin: 0 7px 4px 0; padding: 1px 6px; border-radius: 4px; background: var(--spr-tone); color: #fff; font-size: 12px; font-weight: 750; text-align: center; font-variant-numeric: tabular-nums; }
+.spr-up-title { display: block; color: #0f172a; font-size: 15px; font-weight: 750; line-height: 1.35; }
+.spr-up-title small { display: block; margin-top: 3px; color: var(--spr-muted); font-size: 12px; font-weight: 500; line-height: 1.3; }
+.spr-up-row.is-group > * { background: #f7f5fe; }
+.spr-up-lead { margin-bottom: 5px !important; color: var(--spr-muted); font-size: 13px; }
+.spr .spr-up-list { display: grid; gap: 4px; padding-left: 18px; list-style: disc; font-size: 13.5px; }
+.spr .spr-up-list li { padding-left: 2px; }
+.spr .spr-up-list li::marker { color: var(--spr-tone); }
+.spr .spr-up-sym .spr-up-list li::marker { color: #c2410c; } /* 증상은 주황 점, 조치는 보라 점 */
+.spr-up-p { font-size: 13.5px; }
+.spr-up-body > * + * { margin-top: 6px !important; }
+.spr .spr-up-h { margin: 12px 0 0 !important; color: #0f172a; font-size: 14px; font-weight: 750; } /* h4 기본 아래 여백 없앰 */
+.spr-up-h small { margin-left: 6px; color: var(--spr-muted); font-size: 12px; font-weight: 500; }
+.spr-up-lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; }
+.spr-up-lists section { padding: 7px 10px 8px; border: 1px solid var(--spr-line); border-radius: 6px; background: #fbfcfe; }
+.spr-up-lists h5 { margin: 0 0 5px; color: var(--spr-tone); font-size: 13px; font-weight: 750; }
+.spr-up-lists .spr-up-list { font-size: 13px; }
+.spr-foot .spr-notes { margin-top: 4px; }
+.spr-foot .spr-notes summary { color: var(--spr-tone); font-weight: 650; cursor: pointer; }
+.spr-foot .spr-notes p { margin-top: 2px; }
+
 .spr-empty { padding: 30px; color: var(--spr-muted); text-align: center; }
 .spr-foot { margin-top: 10px; color: var(--spr-muted); font-size: 12.5px; }
 .spr-foot p + p { margin-top: 2px; }
@@ -236,6 +264,16 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-mini-table { font-size: 11px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-mini-table :is(th, td) { padding: 2px 5px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-foot { font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step.spr-up-row { display: block; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step.spr-up-row > * { display: block; padding: 6px 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step.spr-up-row > * + * { border-top: 1px solid #eef1f5; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-row > [data-label]::before { content: attr(data-label); display: block; margin-bottom: 3px; color: var(--spr-tone); font-size: 11px; font-weight: 750; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-no { min-width: 34px; margin-bottom: 2px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-title { font-size: 13px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-title small { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView :is(.spr-up-list, .spr-up-p) { font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-lead { font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-lists { grid-template-columns: minmax(0, 1fr); gap: 6px; }
 }
 
 /* ---------------- 출력(PROC_PRINT_V1): A4 가로(여백 8mm → 내용 폭 1060px), 여러 장 ----------------
@@ -276,6 +314,22 @@
 .spr-report .spr-dt { font-size: 9.5px; line-height: 1.25; border-radius: 2px; }
 .spr-report .spr-dt :is(dt, dd) { padding: 1px 5px; }
 .spr-report .spr-none { font-size: 10px; }
+.spr-report-head h1 small { margin-left: 6px; color: #53627b; font-size: 13px; font-weight: 600; }
+.spr-report col.spr-up-col-name { width: 190px; }
+.spr-report col.spr-up-col-sym { width: 40%; }
+.spr-report .spr-up-no { min-width: 32px; margin-bottom: 2px; font-size: 9.5px; }
+.spr-report .spr-up-title { font-size: 11.5px; }
+.spr-report .spr-up-title small { font-size: 9.5px; }
+.spr-report .spr-up-lead { margin-bottom: 2px !important; font-size: 10px; }
+.spr-report.spr .spr-up-list { gap: 1px; font-size: 10.5px; }
+.spr-report .spr-up-p { font-size: 10.5px; }
+.spr-report .spr-up-body > * + * { margin-top: 3px !important; }
+.spr-report.spr .spr-up-h { margin: 6px 0 0 !important; font-size: 11px; }
+.spr-report .spr-up-lists { gap: 6px 10px; }
+.spr-report .spr-up-lists section { padding: 4px 7px 5px; }
+.spr-report .spr-up-lists h5 { margin-bottom: 2px; font-size: 10.5px; }
+.spr-report .spr-up-lists .spr-up-list { font-size: 10px; }
+.spr-report-foot .spr-report-notes-title { margin-top: 2px; color: #40516b; font-weight: 700; }
 .spr-report-foot { margin-top: 6px; color: #53627b; font-size: 10px; break-inside: avoid; }
 .spr-report-foot p + p { margin-top: 1px; }
 .spr-report-foot .spr-report-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 3px; border-top: 1px solid #d5dce6; color: #7b8799; font-size: 9.5px; }

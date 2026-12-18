@@ -4,7 +4,8 @@
    - 찾기: 글자가 든 단계만 보이고 그 글자에 표시한다.
    - 서버에 저장하지 않는다. 기준 시각·마지막 탭·단계 목록 숨김은 이 브라우저에만 기억(localStorage). PC·휴대폰 모두 보기.
    12-18 추가: 왼쪽 단계 목록 숨기기(TOC_TOGGLE_V1), 운전 데이터 작은 표(DATA_COMPACT_V1),
-   출력 미리보기·인쇄·PDF 저장(PROC_PRINT_V1 — A4 가로 여러 장, 원본 엑셀 인쇄와 같은 방향, PC만). */
+   출력 미리보기·인쇄·PDF 저장(PROC_PRINT_V1 — A4 가로 여러 장, 원본 엑셀 인쇄와 같은 방향, PC만).
+   12-18 '비정상 운전' 탭(UPSETS_V1): 운전 매뉴얼 6장 운전 이상(Operation Upsets) 번역 — startup-upsets-data.js. 구분 | 증상 | 조치 사항. */
 (function (root) {
   'use strict';
   const DATA = root.GSStartupProcedureData;
@@ -12,7 +13,11 @@
   if (!DATA || !document) return;
   const VIEW = 'startup-procedure';
   const STORE = 'gsShiftLog.startupProcedure.v1';
-  const KEYS = ['cold', 'hot', 'shutdown'];
+  const UPSET = root.GSStartupUpsetData; // '비정상 운전' 탭 내용(없으면 탭도 없음)
+  const PROC_KEYS = ['cold', 'hot', 'shutdown'];
+  const KEYS = UPSET ? [...PROC_KEYS, 'upset'] : PROC_KEYS;
+  const UPSET_TAB = '비정상 운전';
+  const tabName = key => key === 'upset' ? UPSET_TAB : DATA.procedures[key].tab;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -94,8 +99,8 @@
   }
 
   /* 운전 데이터(DATA_COMPACT_V1 → DATA_TABLE_V2): 두 칸 표 — 왼쪽 칸 이름 | 오른쪽 칸 수치(숫자 + 단위, 둘 다 왼쪽 정렬).
-     - 이름 끝 괄호 '(L/R)'·'(Lead / Lag)'는 괄호를 떼고 작은 회색 글자로(빈칸만 줄임). 이름은 남는 폭을 다 쓰고 길면 그 칸만 줄을 바꾼다.
-     - 값은 숫자(굵게)와 단위(작은 회색, 폭 고정)로 나눈다 → 단위 폭이 같아서 숫자 끝이 줄마다 같은 자리에 선다. 숫자 사이 '/'는 옅게.
+     - 이름 끝 괄호 '(L/R)'·'(Lead / Lag)'는 괄호를 떼고 작은 회색 글자로(빈칸만 줄임). 칸에 안 들어가면 글씨를 줄여 한 줄(fitDataRows).
+     - 값은 숫자(굵게)와 바로 뒤 단위(작은 회색)로 나눈다. 숫자 사이 '/'는 옅게. 수치 칸도 왼쪽 정렬(12-18 사용자 요청).
      - 둘로 나눌 수 없는 값(12.5%, Flow : 28000Nm3/h · 67 bar / 416 ℃)은 글자 그대로. 단위만 적힌 칸(bar)도 그대로. */
   function splitLabel(text) {
     const source = String(text ?? '').trim();
@@ -199,6 +204,45 @@
         </tr>`;
   }
 
+  /* ---------------- 비정상 운전(UPSETS_V1): 운전 매뉴얼 6장 운전 이상(Operation Upsets) 번역 ----------------
+     표 = 구분 | 증상 | 조치 사항. 튜브 손상(6.2.1 ~ 6.2.5)은 증상·조치 두 칸,
+     나머지(6.1 일반 사항, 6.2 머리말, 6.3 ~ 6.5)는 두 칸을 합쳐 번역본의 글·목록 그대로. */
+  function upsetText(section) {
+    const parts = [section.no, section.title, section.en];
+    (section.body || []).forEach(block => {
+      parts.push(block.t, block.en, ...(block.items || []));
+      (block.lists || []).forEach(list => parts.push(list.head, ...list.items));
+    });
+    if (section.symptoms) parts.push(section.symptoms.head, ...section.symptoms.items);
+    parts.push(...(section.actions || []));
+    return parts.filter(Boolean).join('\n').toLowerCase();
+  }
+  const upsetList = (items, hl) => `<ul class="spr-up-list">${items.map(item => `<li>${hl(item)}</li>`).join('')}</ul>`;
+  function upsetBody(body, hl) {
+    return body.map(block => {
+      if (block.k === 'p') return `<p class="spr-up-p">${hl(block.t)}</p>`;
+      if (block.k === 'ul') return upsetList(block.items, hl);
+      if (block.k === 'h') return `<h4 class="spr-up-h">${hl(block.t)}${block.en ? `<small>${hl(block.en)}</small>` : ''}</h4>`;
+      if (block.k === 'lists') return `<div class="spr-up-lists">${block.lists.map(list => `<section><h5>${hl(list.head)}</h5>${upsetList(list.items, hl)}</section>`).join('')}</div>`;
+      return '';
+    }).join('');
+  }
+  function upsetRow(section, index, hl, { report = false } = {}) {
+    const name = `<th scope="row" class="spr-up-name"><span class="spr-up-no">${escape(section.no)}</span><span class="spr-up-title">${hl(section.title)}${section.en ? `<small>${hl(section.en)}</small>` : ''}</span></th>`;
+    const attrs = `${report ? '' : ` id="spr-upset-${index}"`} class="spr-step spr-up-row${section.group ? ' is-group' : ''}"`;
+    if (!section.symptoms) return `<tr${attrs}>${name}<td class="spr-up-body" colspan="2">${upsetBody(section.body, hl)}</td></tr>`;
+    return `<tr${attrs}>${name}
+          <td class="spr-up-sym" data-label="증상">${section.symptoms.head ? `<p class="spr-up-lead">${hl(section.symptoms.head)}</p>` : ''}${upsetList(section.symptoms.items, hl)}</td>
+          <td class="spr-up-act" data-label="조치 사항">${upsetList(section.actions, hl)}</td>
+        </tr>`;
+  }
+  /* 표 머리(화면·출력 같이 씀) */
+  const UPSET_HEAD = `<colgroup><col class="spr-up-col-name"><col class="spr-up-col-sym"><col class="spr-up-col-act"></colgroup>
+          <thead><tr><th scope="col">구분</th><th scope="col">증상</th><th scope="col">조치 사항</th></tr></thead>`;
+  const procHead = base => `<colgroup><col class="spr-col-time"><col class="spr-col-step"><col class="spr-col-data"><col class="spr-col-items"></colgroup>
+          <thead><tr><th scope="col">시간(분)${base === null ? '' : '<small> · 예상 시점</small>'}</th><th scope="col">주요 운전 절차</th><th scope="col">운전 데이터 <small>(참고)</small></th><th scope="col">점검 및 조작 사항</th></tr></thead>`;
+  const upsetSourceText = () => `${UPSET.source.scope} · 번역 ${UPSET.source.translated} · ${UPSET.source.note}`;
+
   /* ---------------- 출력(PROC_PRINT_V1): A4 가로 여러 장 — 인쇄, 미리보기, PDF 저장 ----------------
      원본 엑셀 절차 시트도 A4 가로로 인쇄한다. 표 머리글은 장마다 다시(인쇄는 브라우저가, PDF는 직접),
      단계(표 한 줄)는 될 수 있으면 장 사이에서 끊지 않는다. 기동/정지 CURVE의 출력과 같은 그림·PDF 도구(같은 사이트 vendor)를 쓴다. */
@@ -214,33 +258,56 @@
     const c = clockAt(base, 0);
     return `${text.slice(0, 10)} (${c.day}) ${c.time}`;
   }
-  function reportHtml(key, baseValue) {
-    const proc = DATA.procedures[key];
-    const base = parseBase(baseValue);
-    const hl = marker('');
+  function reportShell(key, { title, kicker, h1, sub, source, head, rows, foot }) {
     const css = document.querySelector('link[href*="/efficiency/startup-procedure.css"]')?.href || '/efficiency/startup-procedure.css';
-    const rows = proc.steps.map((step, index) => stepRow(step, index, base, hl, { report: true })).join('');
-    const notes = proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('');
-    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(`기동/정지 절차서 - ${proc.tab}`)}</title>
+    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(title)}</title>
       <link rel="stylesheet" href="${escape(css)}">
       <style>@page { size: A4 landscape; margin: ${PAGE.margin}mm; } html, body { margin: 0; background: #fff; }
         * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
       <body><div class="spr spr-report" data-spr-kind="${escape(key)}">
         <header class="spr-report-head">
-          <div><p class="spr-report-kicker">기동/정지 절차서 · ${escape(proc.tab)}</p><h1>${escape(proc.title)}</h1>
-            <p>0분 = ${escape(proc.baseLabel)}${base === null ? '' : ` · 기준 시각 <b>${escape(baseLongText(baseValue))}</b> · 시간 아래 날짜·시각은 예상 시점`}</p></div>
-          <p class="spr-report-source">원본 ${escape(DATA.source.file)}<br>${escape(DATA.source.date)} · ${escape(DATA.source.version)}</p>
+          <div><p class="spr-report-kicker">${kicker}</p><h1>${h1}</h1>
+            <p>${sub}</p></div>
+          <p class="spr-report-source">${source}</p>
         </header>
-        <table class="spr-table">
-          <colgroup><col class="spr-col-time"><col class="spr-col-step"><col class="spr-col-data"><col class="spr-col-items"></colgroup>
-          <thead><tr><th scope="col">시간(분)${base === null ? '' : '<small> · 예상 시점</small>'}</th><th scope="col">주요 운전 절차</th><th scope="col">운전 데이터 <small>(참고)</small></th><th scope="col">점검 및 조작 사항</th></tr></thead>
+        <table class="spr-table"${key === 'upset' ? ' data-kind="upset"' : ''}>
+          ${head}
           <tbody>${rows}</tbody>
         </table>
-        <footer class="spr-report-foot">${notes}<p class="spr-report-meta"><span>운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p></footer>
+        <footer class="spr-report-foot">${foot}</footer>
       </div></body></html>`;
+  }
+  function reportHtml(key, baseValue) {
+    const hl = marker('');
+    const meta = note => `<p class="spr-report-meta"><span>${escape(note)}</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p>`;
+    if (key === 'upset') {
+      return reportShell(key, {
+        title: `기동/정지 절차서 - ${UPSET_TAB}`,
+        kicker: `기동/정지 절차서 · ${UPSET_TAB}`,
+        h1: `${escape(UPSET.source.title)} <small>${escape(UPSET.source.en)}</small>`,
+        sub: escape(upsetSourceText()),
+        source: `원본 ${escape(UPSET.source.file)}`,
+        head: UPSET_HEAD,
+        rows: UPSET.sections.map((section, index) => upsetRow(section, index, hl, { report: true })).join(''),
+        foot: `<p class="spr-report-notes-title">번역 메모</p>${UPSET.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}${meta('운전 매뉴얼 6장 운전 이상(Operation Upsets) 한국어 번역 — 참고용')}`
+      });
+    }
+    const proc = DATA.procedures[key];
+    const base = parseBase(baseValue);
+    return reportShell(key, {
+      title: `기동/정지 절차서 - ${proc.tab}`,
+      kicker: `기동/정지 절차서 · ${escape(proc.tab)}`,
+      h1: escape(proc.title),
+      sub: `0분 = ${escape(proc.baseLabel)}${base === null ? '' : ` · 기준 시각 <b>${escape(baseLongText(baseValue))}</b> · 시간 아래 날짜·시각은 예상 시점`}`,
+      source: `원본 ${escape(DATA.source.file)}<br>${escape(DATA.source.date)} · ${escape(DATA.source.version)}`,
+      head: procHead(base),
+      rows: proc.steps.map((step, index) => stepRow(step, index, base, hl, { report: true })).join(''),
+      foot: `${proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('')}${meta('운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.')}`
+    });
   }
   /* 파일 이름: '기동정지 절차서 - Cold Start'(+ 기준 날짜). Windows에서 못 쓰는 '/'는 뺀다. */
   function pdfName(key, baseValue) {
+    if (key === 'upset') return `기동정지 절차서 - ${UPSET_TAB}.pdf`;
     const date = parseBase(baseValue) === null ? '' : ` ${baseValue.slice(0, 10)}`;
     return `기동정지 절차서 - ${DATA.procedures[key].tab}${date}.pdf`;
   }
@@ -418,20 +485,20 @@
       query: ''
     };
     const remember = () => writeStore({ tab: state.key, base: state.base, toc: state.toc });
-    const texts = Object.fromEntries(KEYS.map(key => [key, DATA.procedures[key].steps.map(stepText)]));
+    const texts = Object.fromEntries(KEYS.map(key => [key, key === 'upset' ? UPSET.sections.map(upsetText) : DATA.procedures[key].steps.map(stepText)]));
     const chevron = dir => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${dir === 'left' ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
     panel.innerHTML = `<div class="spr">
       <header class="spr-heading"><h3>기동/정지 절차서</h3>
         <div class="spr-tabs" role="tablist" aria-label="절차 구분">
-          ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${escape(DATA.procedures[key].tab)}</button>`).join('')}
+          ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${escape(tabName(key))}</button>`).join('')}
         </div>
         <div class="spr-print" role="group" aria-label="출력">
           <button type="button" data-spr-preview>출력 미리보기</button>
           <button type="button" class="spr-primary" data-spr-print>인쇄</button>
           <button type="button" data-spr-pdf>PDF 저장</button>
         </div>
-        <span class="spr-source" title="원본 파일: ${escape(DATA.source.file)}">원본 엑셀 ${escape(DATA.source.date)} · ${escape(DATA.source.version)}</span>
+        <span class="spr-source" data-spr-source></span>
       </header>
       <div class="spr-toolbar">
         <div class="spr-base">
@@ -445,19 +512,14 @@
         <span class="spr-find-count" data-spr-find-count role="status" aria-live="polite"></span>
       </div>
       <div class="spr-body" data-spr-body>
-        <button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 보이기">${chevron('right')}<span>단계 목록</span></button>
+        <button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 보이기">${chevron('right')}<span data-spr-toc-label>단계 목록</span></button>
         <nav class="spr-toc" id="sprToc" aria-label="단계 목록">
-          <div class="spr-toc-head"><span>단계 목록</span><button type="button" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 숨기기 — 표를 넓게">${chevron('left')}숨기기</button></div>
+          <div class="spr-toc-head"><span data-spr-toc-label>단계 목록</span><button type="button" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 숨기기 — 표를 넓게">${chevron('left')}숨기기</button></div>
           <div data-spr-toc></div>
         </nav>
         <div class="spr-main">
-          <table class="spr-table" data-spr-table>
-            <caption class="spr-sr-only" data-spr-caption></caption>
-            <colgroup><col class="spr-col-time"><col class="spr-col-step"><col class="spr-col-data"><col class="spr-col-items"></colgroup>
-            <thead><tr><th scope="col">시간(분)<small data-spr-time-head></small></th><th scope="col">주요 운전 절차</th><th scope="col">운전 데이터 <small>(참고)</small></th><th scope="col">점검 및 조작 사항</th></tr></thead>
-            <tbody data-spr-steps></tbody>
-          </table>
-          <p class="spr-empty" data-spr-empty hidden>찾는 글자가 든 단계가 없습니다.</p>
+          <table class="spr-table" data-spr-table></table>
+          <p class="spr-empty" data-spr-empty hidden></p>
           <footer class="spr-foot" data-spr-foot></footer>
         </div>
       </div>
@@ -473,12 +535,26 @@
         button.tabIndex = on ? 0 : -1;
       });
       panel.querySelector('.spr').dataset.sprKind = state.key;
+      const upset = state.key === 'upset';
+      const source = $('[data-spr-source]');
+      source.textContent = upset ? `매뉴얼 6장 번역 ${UPSET.source.translated}` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version}`;
+      source.title = `원본 파일: ${upset ? UPSET.source.file : DATA.source.file}`;
+      // 목록 이름: 절차 탭은 '단계 목록', 비정상 운전은 '항목 목록'(펼친 목록 머리·접힌 세로 막대·버튼 설명 모두)
+      const listName = upset ? '항목 목록' : '단계 목록';
+      panel.querySelectorAll('[data-spr-toc-label]').forEach(label => { label.textContent = listName; });
+      $('#sprToc').setAttribute('aria-label', listName);
+      $('.spr-toc-rail').title = `${listName} 보이기`;
+      $('.spr-toc-head [data-spr-toc-toggle]').title = `${listName} 숨기기 — 표를 넓게`;
+      findInput.placeholder = upset ? '찾기 (예: Drum 수위)' : '찾기 (예: Spiess)';
     }
     function renderToc() {
       $('[data-spr-body]').classList.toggle('is-toc-hidden', !state.toc);
       panel.querySelectorAll('[data-spr-toc-toggle]').forEach(button => button.setAttribute('aria-expanded', String(state.toc)));
     }
     function renderBase() {
+      // 비정상 운전은 시간 순서가 없는 내용이라 기준 시각 칸을 숨긴다
+      $('.spr-base').hidden = state.key === 'upset';
+      if (state.key === 'upset') return;
       const proc = DATA.procedures[state.key];
       $('[data-spr-base-label]').textContent = `기준 시각 (0분 = ${proc.baseLabel})`;
       if (document.activeElement !== baseInput) baseInput.value = state.base[state.key];
@@ -486,21 +562,45 @@
       const c = clockAt(base, 0);
       $('[data-spr-base-text]').textContent = c ? `${c.date}(${c.day}) ${c.time}` : '날짜·시각 선택';
       $('[data-spr-base-text]').classList.toggle('is-empty', !c);
-      $('[data-spr-time-head]').textContent = base === null ? '' : ' · 예상 시점';
       $('[data-spr-clear]').disabled = base === null;
     }
+    function renderUpsets(query, hl) {
+      let shown = 0;
+      const rows = UPSET.sections.map((section, index) => {
+        if (query && !texts.upset[index].includes(query)) return '';
+        shown += 1;
+        return upsetRow(section, index, hl);
+      }).join('');
+      const table = $('[data-spr-table]');
+      table.dataset.kind = 'upset';
+      table.innerHTML = `<caption class="spr-sr-only">${UPSET_TAB}(운전 이상) — 증상과 조치 사항</caption>${UPSET_HEAD}<tbody data-spr-steps>${rows}</tbody>`;
+      $('[data-spr-empty]').textContent = '찾는 글자가 든 항목이 없습니다.';
+      $('[data-spr-empty]').hidden = shown > 0;
+      $('[data-spr-find-count]').textContent = query ? `${shown}개 항목` : '';
+      $('[data-spr-toc]').innerHTML = `<ol>${UPSET.sections.map((section, index) => {
+        const hide = query && !texts.upset[index].includes(query);
+        return `<li${hide ? ' class="is-dim"' : ''}><a href="#spr-upset-${index}" data-spr-jump="${index}"${section.group ? ' class="is-group"' : ''}>
+          <span class="spr-toc-min">${escape(section.no)}</span><span class="spr-toc-name" title="${escape(`${section.no} ${section.title}`)}">${escape(section.title)}</span></a></li>`;
+      }).join('')}</ol>`;
+      $('[data-spr-foot]').innerHTML = `<p>원본: ${escape(UPSET.source.file)} · ${escape(upsetSourceText())}</p>
+        <details class="spr-notes"><summary>번역 메모 ${UPSET.notes.length}개</summary>${UPSET.notes.map(line => `<p>· ${escape(line)}</p>`).join('')}</details>`;
+    }
     function renderSteps() {
-      const proc = DATA.procedures[state.key];
-      const base = parseBase(state.base[state.key]);
       const query = state.query.trim().toLowerCase();
       const hl = marker(state.query);
+      if (state.key === 'upset') { renderUpsets(query, hl); refit(); return; }
+      const proc = DATA.procedures[state.key];
+      const base = parseBase(state.base[state.key]);
       let shown = 0;
-      $('[data-spr-caption]').textContent = `${proc.title} 단계별 절차`;
-      $('[data-spr-steps]').innerHTML = proc.steps.map((step, index) => {
+      const rows = proc.steps.map((step, index) => {
         if (query && !texts[state.key][index].includes(query)) return '';
         shown += 1;
         return stepRow(step, index, base, hl, { key: state.key });
       }).join('');
+      const table = $('[data-spr-table]');
+      delete table.dataset.kind;
+      table.innerHTML = `<caption class="spr-sr-only">${escape(proc.title)} 단계별 절차</caption>${procHead(base)}<tbody data-spr-steps>${rows}</tbody>`;
+      $('[data-spr-empty]').textContent = '찾는 글자가 든 단계가 없습니다.';
       // 찾는 중에는 휴대폰에서도 운전 데이터를 펼쳐 둔다(찾은 글자가 접힌 칸에 숨지 않게)
       if (query) panel.querySelectorAll('.spr-data-fold').forEach(fold => { fold.open = true; });
       $('[data-spr-empty]').hidden = shown > 0;

@@ -13,8 +13,10 @@ function load() {
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(read('efficiency/startup-procedure-data.js'), sandbox);
+  vm.runInContext(read('efficiency/startup-upsets-data.js'), sandbox);
   vm.runInContext(read('efficiency/startup-procedure.js'), sandbox);
-  return { data: plain(sandbox.GSStartupProcedureData), view: sandbox.GSStartupProcedure, frozen: Object.isFrozen(sandbox.GSStartupProcedureData.procedures.cold.steps[0]) };
+  return { data: plain(sandbox.GSStartupProcedureData), upset: plain(sandbox.GSStartupUpsetData), view: sandbox.GSStartupProcedure,
+    frozen: Object.isFrozen(sandbox.GSStartupProcedureData.procedures.cold.steps[0]), upsetFrozen: Object.isFrozen(sandbox.GSStartupUpsetData.sections[2].symptoms.items) };
 }
 
 test('the three procedures from the Excel workbook are all there, in Excel order', () => {
@@ -180,7 +182,7 @@ test('operating data is a two-column table: name on the left, value on the right
 
 test('the step list on the left can be hidden and comes back from a slim rail, remembered in this browser', () => {
   const view = read('efficiency/startup-procedure.js');
-  assert.match(view, /<div class="spr-toc-head"><span>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
+  assert.match(view, /<div class="spr-toc-head"><span data-spr-toc-label>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /toc: saved\.toc !== false/, 'shown unless the user hid it');
   assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, toc: state\.toc \}\)/);
@@ -218,8 +220,8 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v2"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v2"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v3"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v3"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
@@ -241,4 +243,44 @@ test('each operating-data row stays on one line: the label font shrinks to fit (
   assert.match(view, /panel\.addEventListener\('toggle', event => \{ if \(event\.target\.matches\?\.\('\.spr-data-fold'\) && event\.target\.open\) fitDataRows\(event\.target\); \}, true\);/);
   assert.equal((view.match(/fitReport\(/g) || []).length, 4, 'print, PDF and preview all fit the rows before laying out pages');
   assert.match(view, /fitDataRows\(doc\.querySelector\('\.spr-report'\), \{ min: 7 \}\)/);
+});
+
+test("'비정상 운전' tab: manual chapter 6 Operation Upsets (Korean translation) word for word, as 구분 | 증상 | 조치 사항", () => {
+  const { upset, upsetFrozen, view } = load();
+  assert.deepEqual(upset.sections.map(section => section.no), ['6.1', '6.2', '6.2.1', '6.2.2', '6.2.3', '6.2.4', '6.2.5', '6.3', '6.4', '6.5']);
+  const tubes = upset.sections.filter(section => section.symptoms);
+  assert.deepEqual(tubes.map(section => section.no), ['6.2.1', '6.2.2', '6.2.3', '6.2.4', '6.2.5'], 'tube damage = symptoms and actions');
+  assert.deepEqual(tubes.map(section => section.symptoms.items.length), [8, 8, 2, 2, 3]);
+  assert.deepEqual(tubes.map(section => section.actions.length), [6, 7, 1, 3, 5]);
+  const all = JSON.stringify(upset);
+  for (const text of ['주증기와 보일러 급수의 질량유량 차이 10 t/h가 5분 넘게 기록되면 튜브 손상으로 볼 수 있다.', 'Spiess Valve를 즉시 닫는다.',
+    'HP Bypass Valve로 보일러 압력을 낮춘다(2 bar/min).', '보일러 급수 펌프가 트립되면 예비 급수 펌프가 늦어도 60초 안에 전체 운전을 넘겨받아야 한다.',
+    '운전 이상 시 운전원이 현재 운전 상태를 명확히 파악하지 못한 경우에는 어떠한 위험도 감수하지 말고 발전소를 트립시켜야 한다.',
+    "'장기 정지(Shut-Down for a longer Period)' 절에 따라 정지 운전을 계속한 뒤 냉각 운전을 한다."]) assert.ok(all.includes(text), text);
+  const station = upset.sections.find(section => section.no === '6.5').body.find(block => block.k === 'lists').lists;
+  assert.deepEqual(station.map(list => [list.head, list.items.length]), [['UPS(무정전 전원) 연결', 9], ['EPS(비상 전원) 연결', 5], ['계기용 공기(Instrument Air) 연결 (1회 소비분)', 1]]);
+  assert.equal(upset.notes.length, 5, 'translator notes kept');
+  assert.equal(upsetFrozen, true);
+  // 탭·화면
+  const js = read('efficiency/startup-procedure.js');
+  assert.match(js, /const KEYS = UPSET \? \[\.\.\.PROC_KEYS, 'upset'\] : PROC_KEYS;/, 'fourth tab after Shut Down');
+  assert.match(js, /const UPSET_TAB = '비정상 운전';/);
+  assert.match(js, /\$\('\.spr-base'\)\.hidden = state\.key === 'upset';/, 'no base time for a list without times');
+  assert.match(js, /const listName = upset \? '항목 목록' : '단계 목록';\n\s+panel\.querySelectorAll\('\[data-spr-toc-label\]'\)\.forEach/, 'list name follows the tab, open or folded');
+  assert.match(js, /class="spr-toc-rail"[^>]*>\$\{chevron\('right'\)\}<span data-spr-toc-label>단계 목록<\/span>/);
+  // 출력: 같은 A4 가로, 구분 | 증상 | 조치 사항
+  const html = view.calc.reportHtml('upset', '');
+  assert.match(html, /<thead><tr><th scope="col">구분<\/th><th scope="col">증상<\/th><th scope="col">조치 사항<\/th><\/tr><\/thead>/);
+  assert.equal((html.match(/class="spr-step spr-up-row/g) || []).length, 10);
+  assert.match(html, /<td class="spr-up-body" colspan="2">/, 'sections without symptoms span both columns');
+  assert.match(html, /<p class="spr-report-kicker">기동\/정지 절차서 · 비정상 운전<\/p>/);
+  assert.equal(view.calc.pdfName('upset', ''), '기동정지 절차서 - 비정상 운전.pdf');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const text = read(page);
+    const data = text.indexOf('/efficiency/startup-upsets-data.js?v=20261218-v1'), viewFile = text.indexOf('/efficiency/startup-procedure.js');
+    assert.ok(data > 0 && viewFile > data, `${page}: upset data loads before the view`);
+  }
+  const css = read('efficiency/startup-procedure.css');
+  assert.match(css, /\.spr\[data-spr-kind="upset"\] \{ --spr-tone: #6d28d9;/);
+  assert.match(css, /\.spr-up-row > \[data-label\]::before \{ content: attr\(data-label\);/, 'phone cards label 증상 · 조치 사항');
 });
