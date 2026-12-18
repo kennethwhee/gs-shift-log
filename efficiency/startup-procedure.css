@@ -39,6 +39,12 @@
 .spr-tabs button[data-spr-tab="shutdown"]:hover:not([aria-selected="true"]) { color: #b42318; }
 .spr-source { margin-left: auto; padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 4px; background: #f8fafc; color: var(--spr-muted); font-size: 12px; white-space: nowrap; }
 
+/* 출력 단추(PROC_PRINT_V1, PC만): 출력 미리보기 · 인쇄(파랑) · PDF 저장 — 기동/정지 CURVE와 같은 모양 */
+.spr-print { display: flex; gap: 6px; margin-left: auto; }
+.spr-heading .spr-print + .spr-source { margin-left: 4px; }
+.spr button.spr-primary { background: #3d56c6; border-color: #3d56c6; color: #fff; }
+.spr button.spr-primary:hover:not(:disabled) { background: #3449ad; border-color: #3449ad; }
+
 /* 기준 시각 · 찾기 */
 .spr-toolbar { display: flex; align-items: flex-end; gap: 10px 16px; flex-wrap: wrap; margin-bottom: 12px; }
 .spr-base { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; flex: 1 1 560px; }
@@ -54,6 +60,15 @@
 /* 왼쪽 단계 목록 + 오른쪽 절차 표 */
 .spr-body { display: grid; grid-template-columns: 228px minmax(0, 1fr); gap: 14px; align-items: start; }
 .spr-toc { position: sticky; top: 8px; max-height: calc(100dvh - 250px); overflow: auto; padding: 6px; border: 1px solid var(--spr-line); border-radius: 8px; background: #fbfcfe; }
+/* 단계 목록 숨기기(TOC_TOGGLE_V1): 목록 맨 위 [〈 숨기기], 숨기면 왼쪽에 좁은 [〉 단계 목록] 띠(누르면 다시 보임). 이 브라우저에 기억 */
+.spr-toc-head { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: -6px -6px 4px; padding: 5px 5px 5px 10px; border-bottom: 1px solid var(--spr-line); border-radius: 8px 8px 0 0; background: #f3f6fa; color: #40516b; font-size: 12px; font-weight: 750; }
+.spr .spr-toc-head button { display: inline-flex; align-items: center; gap: 1px; min-height: 24px; padding: 0 8px 0 4px; border-color: #d6deea; font-size: 12px; font-weight: 600; color: #53627b; }
+.spr-toc-rail { display: none; }
+.spr-body.is-toc-hidden { grid-template-columns: 30px minmax(0, 1fr); }
+.spr-body.is-toc-hidden .spr-toc { display: none; }
+.spr .spr-body.is-toc-hidden .spr-toc-rail { position: sticky; top: 8px; display: flex; flex-direction: column; align-items: center; gap: 6px; min-height: 140px; padding: 8px 0; border: 1px solid var(--spr-line); border-radius: 8px; background: #f3f6fa; color: #40516b; font-size: 12.5px; font-weight: 700; }
+.spr .spr-body.is-toc-hidden .spr-toc-rail:hover { background: var(--spr-tone-bg); border-color: var(--spr-tone-line); color: var(--spr-tone); }
+.spr-toc-rail span { writing-mode: vertical-rl; letter-spacing: .12em; }
 .spr-toc li.is-dim { opacity: .35; }
 .spr-toc a { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: baseline; gap: 6px; padding: 3px 6px; border-radius: 5px; color: #334155; font-size: 12.5px; line-height: 1.3; text-decoration: none; }
 .spr-toc a:hover { background: var(--spr-tone-bg); color: var(--spr-tone); }
@@ -65,8 +80,12 @@
 
 .spr-table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid #cfd8e3; border-radius: 8px; background: #fff; table-layout: fixed; }
 .spr-col-time { width: 100px; }
-.spr-col-step { width: 224px; }
-.spr-col-data { width: 236px; }
+.spr-col-step { width: 212px; }
+.spr-col-data { width: 268px; }
+/* 단계 목록을 숨기면 늘어난 폭을 절차·운전 데이터 칸에도 조금 나눠 준다(이름이 덜 접힘) */
+.spr-body.is-toc-hidden .spr-col-step { width: 232px; }
+.spr-body.is-toc-hidden .spr-col-data { width: 300px; }
+@media screen and (min-width: 1700px) { .spr-col-step { width: 232px; } .spr-col-data { width: 300px; } } /* 큰 화면은 단계 목록이 있어도 넉넉히 */
 .spr-table thead th { position: sticky; top: 0; z-index: 2; padding: 8px 10px; border-bottom: 1px solid #cfd8e3; background: #e8f1fb; color: #1e3a5f; font-size: 13px; font-weight: 750; text-align: left; }
 .spr-table thead th:first-child { border-top-left-radius: 8px; }
 .spr-table thead th:last-child { border-top-right-radius: 8px; }
@@ -97,15 +116,27 @@
 .spr-name:not(:has(.spr-no)) .spr-step-sub { padding-left: 0 !important; }
 
 .spr-data-fold { display: none; }
-.spr-data { display: grid; gap: 0; }
-.spr-data > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 2px 0; border-bottom: 1px dotted #e2e8f0; font-size: 12.5px; }
-.spr-data > div:last-child { border-bottom: 0; }
-.spr-data > div.is-text { grid-template-columns: 1fr; }
-.spr-data dt { color: var(--spr-muted); }
-.spr-data dd { color: #0f172a; font-weight: 650; text-align: right; font-variant-numeric: tabular-nums; }
-/* 값은 글자만큼(최대 62%), 이름은 나머지. 긴 값(12.5%, Flow : 28000Nm3/h)이 이름을 밀어내지 않게 */
-.spr-data > div:not(.is-text) { grid-template-columns: minmax(0, 1fr) fit-content(62%); }
-.spr-data > div.is-text dd { text-align: left; font-weight: 500; }
+/* 운전 데이터(DATA_TABLE_V2, 12-18 사용자 요청 "왼쪽 칸 이름, 오른쪽 칸 수치 따로" · "오른쪽 칸도 왼쪽 정렬"): 엑셀처럼 두 칸 표.
+   왼쪽 = 이름(옅은 회색 바탕, L/R 같은 구분은 작은 회색), 오른쪽 = 수치(숫자 굵게 + 단위 작은 회색, 왼쪽 정렬).
+   칸 사이 세로줄, 줄 사이 가로줄. 수치 칸 폭은 그 단계에서 가장 긴 수치만큼(최대 절반), 이름 칸은 나머지 — 단계 안에서는 칸 경계가 곧게 선다. */
+.spr-dt { display: grid; grid-template-columns: minmax(0, 1fr) fit-content(50%); overflow: hidden; border: 1px solid #d3dbe6; border-radius: 4px; background: #fff; font-size: 12px; line-height: 1.3; overflow-wrap: normal; }
+.spr-dt > div { display: contents; }
+.spr-dt :is(dt, dd) { min-width: 0; padding: 3px 8px; border-bottom: 1px solid #e6ebf2; }
+.spr-dt > div:last-child > :is(dt, dd) { border-bottom: 0; }
+.spr-dt dt { display: flex; align-items: center; border-right: 1px solid #d3dbe6; background: #f4f6f9; color: #3f4f68; }
+.spr-dt dt small { margin-left: .35em; color: #8b98ab; font-size: .875em; }
+.spr-dt dd { display: grid; grid-auto-flow: column; justify-content: start; align-items: baseline; align-content: center; column-gap: 3px; }
+.spr-dt dd b { color: #0f172a; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.spr-dt dd b i { padding: 0 1px; color: #a0abbd; font-style: normal; font-weight: 400; }
+.spr-dt dd span { color: #7b8799; font-size: .875em; white-space: nowrap; }
+.spr-dt > div.is-text dd b { font-size: .96em; font-weight: 650; }
+.spr-dt > div.is-note dd { grid-column: 1 / -1; display: block; }
+/* 한 줄 맞춤(DATA_FIT_V1): 스크립트가 잰 다음(.is-fit)에만 한 줄로 고정하고 넘치는 칸은 글씨를 줄인다. 최소로도 안 되는 줄(.is-wrap)만 두 줄 */
+.spr-dt.is-fit dt > span { white-space: nowrap; }
+.spr-dt:not(.is-fit) dt small { overflow-wrap: anywhere; } /* 맞춤 전(스크립트 없음)에는 긴 구분 SH1-2/SH2-2/Empty도 칸 안에서 줄바꿈 */
+.spr-dt:not(.is-fit) dd, .spr-dt.is-fit > div.is-wrap dd { display: block; }
+.spr-dt:not(.is-fit) dd span, .spr-dt.is-fit > div.is-wrap dd span { margin-left: 3px; }
+.spr-dt:not(.is-fit) dd b, .spr-dt.is-fit > div.is-wrap :is(dt > span, dd b) { white-space: normal; }
 .spr-none { color: #94a3b8; font-size: 12.5px; }
 
 .spr-items { font-size: 13.5px; }
@@ -132,9 +163,9 @@
 
 /* 창이 좁으면(넓힌 창이 아닐 때) 단계 목록을 숨기고 표만 */
 @media screen and (min-width: 769px) and (max-width: 1280px) {
-  .spr-body { grid-template-columns: minmax(0, 1fr); }
-  .spr-toc { display: none; }
-  .spr-col-data { width: 240px; }
+  .spr-body, .spr-body.is-toc-hidden { grid-template-columns: minmax(0, 1fr); }
+  .spr-toc, .spr .spr-body.is-toc-hidden .spr-toc-rail { display: none; }
+  .spr-col-data { width: 268px; }
 }
 
 /* 휴대폰: 보기 전용, 단계마다 카드 한 장. 운전 데이터는 접어 둔다 */
@@ -149,7 +180,9 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-heading h3,
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-source,
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-hint,
-  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-toc { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-print,
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-toc,
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-body .spr-toc-rail { display: none; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs { flex: 1 1 auto; padding: 2px; gap: 2px; border-radius: 6px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs button { flex: 1 1 0; min-width: 0; min-height: 28px; padding: 1px 4px; font-size: 12.5px; }
 
@@ -191,7 +224,8 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold { display: block; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold summary { color: #3d56c6; font-size: 11.5px; font-weight: 650; cursor: pointer; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data-fold[open] summary { margin-bottom: 3px; }
-  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-data > div { font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-dt { font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-dt :is(dt, dd) { padding: 3px 7px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-datacell:has(.spr-none) { display: none; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-items { font-size: 12px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-items > * + * { margin-top: 4px; }
@@ -203,3 +237,61 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-mini-table :is(th, td) { padding: 2px 5px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-foot { font-size: 11px; }
 }
+
+/* ---------------- 출력(PROC_PRINT_V1): A4 가로(여백 8mm → 내용 폭 1060px), 여러 장 ----------------
+   표 머리글은 장마다 다시(인쇄는 브라우저가 thead를, PDF는 직접 붙임). 단계(표 한 줄)는 될 수 있으면 장 사이에서 끊지 않는다. */
+.spr.spr-report { position: relative; width: 1060px; margin: 0; color: #1e293b; font-family: Pretendard, 'Noto Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: 10.5px; line-height: 1.42; }
+.spr-report-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 6px; margin-bottom: 6px; border-bottom: 2px solid #1e293b; }
+.spr-report-kicker { color: var(--spr-tone); font-size: 10.5px; font-weight: 750; letter-spacing: .06em; }
+.spr-report-head h1 { margin: 1px 0 0; font-size: 18px; font-weight: 750; letter-spacing: -.02em; line-height: 1.3; }
+.spr-report-head p:not(.spr-report-kicker) { margin-top: 2px; color: #53627b; font-size: 11px; }
+.spr-report-head p b { color: var(--spr-tone); }
+.spr-report-head .spr-report-source { flex: none; margin: 0; color: #7b8799; font-size: 9.5px; line-height: 1.35; text-align: right; }
+.spr-report .spr-table { border-collapse: collapse; border: 1px solid #cfd8e3; border-radius: 0; }
+.spr-report .spr-table thead th { position: static; padding: 4px 6px; border: 1px solid #cfd8e3; font-size: 10.5px; }
+.spr-report .spr-table thead th:is(:first-child, :last-child) { border-radius: 0; }
+.spr-report .spr-table thead small { font-size: 9.5px; }
+.spr-report col.spr-col-time { width: 72px; }
+.spr-report col.spr-col-step { width: 186px; }
+.spr-report col.spr-col-data { width: 236px; }
+.spr-report .spr-step { break-inside: avoid; page-break-inside: avoid; }
+.spr-report .spr-step > * { padding: 4px 6px; border-bottom: 1px solid #dfe5ee; }
+.spr-report .spr-step > * + * { border-left: 1px solid #e6ebf2; }
+.spr-report .spr-min { font-size: 13px; }
+.spr-report .spr-min small, .spr-report .spr-hr { font-size: 9.5px; }
+.spr-report :is(.spr-zero-tag, .spr-pre-tag) { font-size: 9px; }
+.spr-report .spr-clock { margin-top: 3px; padding: 1px 4px; font-size: 9px; }
+.spr-report .spr-clock b { font-size: 11.5px; }
+.spr-report .spr-name-line { gap: 5px; font-size: 11.5px; }
+.spr-report .spr-no { min-width: 18px; height: 18px; padding: 0 4px; font-size: 10px; }
+.spr-report .spr-step-sub { margin-top: 2px !important; padding-left: 23px !important; font-size: 10px; }
+.spr-report .spr-items { font-size: 10.5px; }
+.spr-report .spr-items > * + * { margin-top: 2px; }
+.spr-report .spr-line > .spr-mark { min-width: 16px; }
+.spr-report .spr-sub { margin: 1px 0 0 22px; font-size: 10px; }
+.spr-report .spr-note { padding: 2px 7px; font-size: 10px; }
+.spr-report .spr-note .spr-sub { margin-left: 18px; }
+.spr-report .spr-mini-table { font-size: 9.5px; }
+.spr-report .spr-mini-table :is(th, td) { padding: 1px 4px; }
+.spr-report .spr-dt { font-size: 9.5px; line-height: 1.25; border-radius: 2px; }
+.spr-report .spr-dt :is(dt, dd) { padding: 1px 5px; }
+.spr-report .spr-none { font-size: 10px; }
+.spr-report-foot { margin-top: 6px; color: #53627b; font-size: 10px; break-inside: avoid; }
+.spr-report-foot p + p { margin-top: 1px; }
+.spr-report-foot .spr-report-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 3px; border-top: 1px solid #d5dce6; color: #7b8799; font-size: 9.5px; }
+/* 미리보기에서만: 장이 나뉘는 곳(PDF와 같은 자리) */
+.spr-page-cut { position: absolute; left: -30px; right: -30px; height: 0; border-top: 1.5px dashed #94a3b8; pointer-events: none; }
+.spr-page-cut span { position: absolute; right: 30px; top: -9px; padding: 0 6px; border-radius: 3px; background: #eef2f7; color: #64748b; font-size: 10px; line-height: 16px; }
+@media print { .spr-page-cut { display: none; } }
+
+.spr-preview { position: fixed; inset: 0; z-index: 100000; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgba(15, 23, 42, .62); font-family: Pretendard, 'Noto Sans KR', sans-serif; }
+.spr-preview-bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px; background: #fff; border-bottom: 1px solid #dfe5ee; color: #1e293b; }
+.spr-preview-bar strong { font-size: 16px; }
+.spr-preview-bar span { flex: 1; color: #53627b; font-size: 13px; }
+.spr-preview-bar button { min-height: 34px; padding: 4px 14px; border: 1px solid #d6deea; border-radius: 6px; background: #fff; color: #40516c; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.spr-preview-bar button.spr-primary { background: #3d56c6; border-color: #3d56c6; color: #fff; }
+.spr-preview-bar button:disabled { cursor: default; opacity: .55; }
+.spr-preview-bar button:focus-visible { outline: 3px solid #92a5ef; outline-offset: 1px; }
+.spr-preview-stage { display: grid; place-items: start center; overflow: auto; padding: 16px; }
+.spr-preview-paper { position: relative; overflow: hidden; background: #fff; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); }
+.spr-preview-paper iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; background: #fff; }

@@ -9,7 +9,7 @@ const read = path => fs.readFileSync(new URL(path, root), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value)); // vm 안에서 만든 배열·객체를 이 테스트의 것으로
 
 function load() {
-  const sandbox = { document: { readyState: 'complete', getElementById: () => null } };
+  const sandbox = { document: { readyState: 'complete', getElementById: () => null, querySelector: () => null } };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(read('efficiency/startup-procedure-data.js'), sandbox);
@@ -134,4 +134,111 @@ test('the procedure screen saves nothing to the server and widens the window lik
   assert.match(view, /if \(view === VIEW\) modal\.dataset\.sprWide = 'true'; else delete modal\.dataset\.sprWide;/);
   assert.match(read('efficiency/startup-procedure.css'), /\[data-spr-wide="true"\] \.efficiency-team-panel \{[^}]*width: calc\(100vw - 16px\) !important;/);
   assert.match(view, /try \{ root\.localStorage\?\.setItem\(STORE/, 'storage failures are ignored');
+});
+
+test('operating data is a two-column table: name on the left, value on the right, both left-aligned (numbers bold, units and L/R small)', () => {
+  const { data, view } = load();
+  const { splitLabel, splitValue, dataHtml, marker } = view.calc;
+  assert.deepEqual(plain(splitLabel('Seal Pot Air Pr.(L/R)')), { name: 'Seal Pot Air Pr.', qual: 'L/R' });
+  assert.deepEqual(plain(splitLabel('Main Steam Flow (Lead / Lag)')), { name: 'Main Steam Flow', qual: 'Lead/Lag' });
+  assert.deepEqual(plain(splitLabel('BLR Load (Lead )')), { name: 'BLR Load', qual: 'Lead' });
+  assert.deepEqual(plain(splitLabel('PA / Bottom Press.')), { name: 'PA / Bottom Press.', qual: '' });
+  assert.deepEqual(plain(splitValue('1570/1690mmH2O')), { nums: ['1570', '1690'], unit: 'mmH2O' });
+  assert.deepEqual(plain(splitValue('28.5 / 29.8%')), { nums: ['28.5', '29.8'], unit: '%' });
+  assert.deepEqual(plain(splitValue('6,000 N㎥/h')), { nums: ['6,000'], unit: 'N㎥/h' });
+  assert.deepEqual(plain(splitValue('-40 mmH2O')), { nums: ['-40'], unit: 'mmH2O' });
+  assert.deepEqual(plain(splitValue('4631/4177/1762')), { nums: ['4631', '4177', '1762'], unit: '' });
+  assert.deepEqual(plain(splitValue('3.1 / 0.28㎲/cm')), { nums: ['3.1', '0.28'], unit: '㎲/cm' });
+  assert.deepEqual(plain(splitValue('12.5%, Flow : 28000Nm3/h')), { text: '12.5%, Flow : 28000Nm3/h' }, 'mixed values stay as written');
+  assert.deepEqual(plain(splitValue('67 bar / 416 ℃')), { text: '67 bar / 416 ℃' });
+  assert.deepEqual(plain(splitValue('bar')), { nums: [], unit: 'bar' }, 'a cell with only the unit (no value in the Excel) stays as it is');
+  // 모든 값: 숫자+단위로 나누거나 글자 그대로 — 어느 쪽이든 원래 글자가 빠지지 않는다
+  let split = 0;
+  for (const proc of Object.values(data.procedures)) for (const step of proc.steps) for (const [label, value] of step.data || []) {
+    const v = splitValue(value), l = splitLabel(label);
+    const back = v.text !== undefined ? v.text : `${v.nums.join('/')}${v.unit}`;
+    assert.equal(back.replace(/\s+/g, ''), value.replace(/\s+/g, ''), `${proc.tab} ${step.no}: ${label} = ${value}`);
+    assert.equal(`${l.name}${l.qual ? `(${l.qual})` : ''}`.replace(/\s+/g, ''), label.replace(/\s+/g, ''), label);
+    if (v.text === undefined) split += 1;
+  }
+  assert.ok(split >= 380, `almost every value splits into number and unit (${split})`);
+  const html = dataHtml([['Seal Pot Air Pr.(L/R)', '1570/1690mmH2O'], ['Upper SA Position', '12.5%, Flow : 28000Nm3/h'], ['X<y>', '1 <b>']], marker(''));
+  assert.match(html, /^<dl class="spr-dt">/);
+  assert.match(html, /<dt><span>Seal Pot Air Pr\.<small>L\/R<\/small><\/span><\/dt><dd><b>1570<i>\/<\/i>1690<\/b><span>mmH2O<\/span><\/dd>/);
+  assert.match(html, /<div class="is-text"><dt><span>Upper SA Position<\/span><\/dt><dd><b>12\.5%, Flow : 28000Nm3\/h<\/b><\/dd><\/div>/, 'mixed values stay as written, in the value column');
+  assert.match(html, /<dt><span>X&lt;y&gt;<\/span><\/dt><dd><b>1<\/b><span>&lt;b&gt;<\/span><\/dd>/, 'data text cannot inject HTML');
+  assert.match(dataHtml([['Flow(SH1-2/SH2-2/Empty)', '4631/4177/1762']], marker('')), /<dd><b>4631<i>\/<\/i>4177<i>\/<\/i>1762<\/b><\/dd>/, 'no empty unit when there is none');
+  assert.match(dataHtml([['NG Flow', '600 N㎥/h']], marker('ng')), /<dt><span><mark>NG<\/mark> Flow<\/span><\/dt>/, 'search marks still work');
+  const css = read('efficiency/startup-procedure.css');
+  assert.match(css, /\.spr-dt \{[^}]*display: grid; grid-template-columns: minmax\(0, 1fr\) fit-content\(50%\);/, 'left column = names, right column = values (at most half)');
+  assert.match(css, /\.spr-dt > div \{ display: contents; \}/, 'one grid for the whole step, so the column line is straight');
+  assert.match(css, /\.spr-dt dt \{[^}]*border-right: 1px solid #d3dbe6; background: #f4f6f9;/, 'name column shaded and separated by a line');
+  assert.match(css, /\.spr-dt :is\(dt, dd\) \{[^}]*border-bottom: 1px solid #e6ebf2; \}/, 'a line between rows');
+  assert.match(css, /\.spr-dt dd \{ display: grid; grid-auto-flow: column; justify-content: start;/, 'values are left-aligned: number, then its unit');
+  assert.doesNotMatch(css, /\.spr-dt[^{]*\{[^}]*text-align: right/, 'nothing in the data table is right-aligned');
+});
+
+test('the step list on the left can be hidden and comes back from a slim rail, remembered in this browser', () => {
+  const view = read('efficiency/startup-procedure.js');
+  assert.match(view, /<div class="spr-toc-head"><span>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
+  assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
+  assert.match(view, /toc: saved\.toc !== false/, 'shown unless the user hid it');
+  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, toc: state\.toc \}\)/);
+  assert.match(view, /\$\('\[data-spr-body\]'\)\.classList\.toggle\('is-toc-hidden', !state\.toc\)/);
+  const css = read('efficiency/startup-procedure.css');
+  assert.match(css, /\.spr-body\.is-toc-hidden \{ grid-template-columns: 30px minmax\(0, 1fr\); \}/);
+  assert.match(css, /\.spr-body\.is-toc-hidden \.spr-toc \{ display: none; \}/);
+  assert.match(css, /\.spr-toc-rail span \{ writing-mode: vertical-rl;/);
+  assert.match(css, /\.spr-body\.is-toc-hidden \.spr-col-data \{ width: 300px; \}/, 'the freed width goes partly to the data column');
+});
+
+test('print / PDF: the current tab as an A4 landscape report on several pages, header repeated, PC only', () => {
+  const { data, view } = load();
+  const { reportHtml, pdfName } = view.calc;
+  const html = reportHtml('cold', '2026-12-19T20:00');
+  assert.match(html, /@page \{ size: A4 landscape; margin: 8mm; \}/, 'landscape like the original Excel print setup');
+  assert.match(html, /<div class="spr spr-report" data-spr-kind="cold">/);
+  assert.match(html, /<h1>Cold Start-up Procedure<\/h1>/);
+  assert.match(html, /기준 시각 <b>2026-12-19 \(토\) 20:00<\/b>/);
+  assert.match(html, /<thead><tr><th scope="col">시간\(분\)<small> · 예상 시점<\/small><\/th>/, 'one table head (the browser repeats it on every printed page)');
+  assert.equal((html.match(/<tr class="spr-step/g) || []).length, data.procedures.cold.steps.length, 'every step, whatever is searched on screen');
+  assert.doesNotMatch(html, /spr-data-fold|id="spr-/, 'no phone fold or jump ids in the printout');
+  assert.match(html, /<time class="spr-clock"><span>12\/19\(토\)<\/span><b>13:00<\/b><\/time>/, 'expected times are printed when a base time is set');
+  assert.doesNotMatch(reportHtml('hot', ''), /spr-clock|기준 시각 <b>/, 'no base time, no expected times');
+  assert.equal(pdfName('cold', '2026-12-19T20:00'), '기동정지 절차서 - Cold Start 2026-12-19.pdf');
+  assert.equal(pdfName('shutdown', ''), '기동정지 절차서 - Shut Down.pdf');
+  assert.match(read('efficiency/startup-procedure.js'), /<h3>기동\/정지 절차서<\/h3>/, 'page title matches the 절차서 sub-menu');
+  const viewJs = read('efficiency/startup-procedure.js');
+  assert.match(viewJs, /<button type="button" data-spr-preview>출력 미리보기<\/button>\s*<button type="button" class="spr-primary" data-spr-print>인쇄<\/button>\s*<button type="button" data-spr-pdf>PDF 저장<\/button>/);
+  assert.match(viewJs, /const PDF_TOOLS = \{ canvas: '\/efficiency\/vendor\/html2canvas\.min\.js', pdf: '\/efficiency\/vendor\/jspdf\.umd\.min\.js' \};/, 'same-site PDF tools, loaded only when pressed');
+  assert.match(viewJs, /new root\.jspdf\.jsPDF\(\{ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true \}\)/);
+  assert.match(viewJs, /repeat = head && end > head\[1\] \+ 0\.5 && end < tableBottom - 0\.5 \? head : null;/, 'PDF pages after the first start with the table head again');
+  const css = read('efficiency/startup-procedure.css');
+  assert.match(css, /\.spr-report \.spr-step \{ break-inside: avoid; page-break-inside: avoid; \}/, 'a step is not split between printed pages');
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const html = read(page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v2"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v2"/, page);
+  }
+  for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
+});
+
+test('each operating-data row stays on one line: the label font shrinks to fit (screen, preview, print and PDF)', () => {
+  const view = read('efficiency/startup-procedure.js');
+  const css = read('efficiency/startup-procedure.css');
+  // 스크립트가 잰 다음(.is-fit)에만 한 줄로 — 스크립트가 없으면 예전처럼 줄을 바꿔 다 보인다
+  assert.match(css, /\.spr-dt\.is-fit dt > span \{ white-space: nowrap; \}/);
+  assert.match(css, /\.spr-dt:not\(\.is-fit\) dd b, \.spr-dt\.is-fit > div\.is-wrap :is\(dt > span, dd b\) \{ white-space: normal; \}/, 'only a row that cannot fit even at the smallest size wraps');
+  assert.match(css, /\.spr-dt dt small \{[^}]*font-size: \.875em; \}/, 'L/R shrinks together with its name');
+  assert.match(css, /\.spr-dt dd span \{[^}]*font-size: \.875em;/);
+  assert.match(view, /function fitDataRows\(scope, \{ min = 8 \} = \{\}\)/);
+  assert.match(view, /const stuckValues = shrink\('value'\);[^\n]*\n\s+const stuckNames = shrink\('name'\);/, 'value column first, then names');
+  assert.match(view, /new Set\(\[\.\.\.stuckValues, \.\.\.stuckNames\]\)\.forEach\(row => row\.classList\.add\('is-wrap'\)\);/, 'only then two lines');
+  assert.doesNotMatch(view, /<wbr>/, 'no forced break points inside a row');
+  // 다시 맞추는 때: 표를 그린 뒤, 표 폭이 바뀔 때(창 크기·단계 목록 숨김), 휴대폰에서 운전 데이터를 펼칠 때, 출력 문서를 만들 때
+  assert.match(view, /new root\.ResizeObserver\(/);
+  assert.match(view, /panel\.addEventListener\('toggle', event => \{ if \(event\.target\.matches\?\.\('\.spr-data-fold'\) && event\.target\.open\) fitDataRows\(event\.target\); \}, true\);/);
+  assert.equal((view.match(/fitReport\(/g) || []).length, 4, 'print, PDF and preview all fit the rows before laying out pages');
+  assert.match(view, /fitDataRows\(doc\.querySelector\('\.spr-report'\), \{ min: 7 \}\)/);
 });

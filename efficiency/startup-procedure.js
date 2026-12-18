@@ -1,8 +1,10 @@
-/* STARTUP_PROCEDURE_V1: 효율팀 > 기동/정지 절차
+/* STARTUP_PROCEDURE_V1: 효율팀 > 기동/정지 > 절차서(12-18 메뉴 묶기 뒤 화면 제목도 '기동/정지 절차서')
    - 탭: Cold Start · Hot Start · Shut Down. 내용은 startup-procedure-data.js(원본 엑셀 그대로)
    - 기준 시각(0분)을 넣으면 단계마다 예상 시점을 보여 준다(엑셀 '예상시점' 열과 같은 계산: 기준 시각 + 시간(분)).
    - 찾기: 글자가 든 단계만 보이고 그 글자에 표시한다.
-   - 서버에 저장하지 않는다. 기준 시각·마지막 탭은 이 브라우저에만 기억(localStorage). PC·휴대폰 모두 보기. */
+   - 서버에 저장하지 않는다. 기준 시각·마지막 탭·단계 목록 숨김은 이 브라우저에만 기억(localStorage). PC·휴대폰 모두 보기.
+   12-18 추가: 왼쪽 단계 목록 숨기기(TOC_TOGGLE_V1), 운전 데이터 작은 표(DATA_COMPACT_V1),
+   출력 미리보기·인쇄·PDF 저장(PROC_PRINT_V1 — A4 가로 여러 장, 원본 엑셀 인쇄와 같은 방향, PC만). */
 (function (root) {
   'use strict';
   const DATA = root.GSStartupProcedureData;
@@ -90,17 +92,317 @@
       return `<div class="spr-item">${numbered(block.t, hl, 'spr-line')}${subs}</div>`;
     }).join('');
   }
+
+  /* 운전 데이터(DATA_COMPACT_V1 → DATA_TABLE_V2): 두 칸 표 — 왼쪽 칸 이름 | 오른쪽 칸 수치(숫자 + 단위, 둘 다 왼쪽 정렬).
+     - 이름 끝 괄호 '(L/R)'·'(Lead / Lag)'는 괄호를 떼고 작은 회색 글자로(빈칸만 줄임). 이름은 남는 폭을 다 쓰고 길면 그 칸만 줄을 바꾼다.
+     - 값은 숫자(굵게)와 단위(작은 회색, 폭 고정)로 나눈다 → 단위 폭이 같아서 숫자 끝이 줄마다 같은 자리에 선다. 숫자 사이 '/'는 옅게.
+     - 둘로 나눌 수 없는 값(12.5%, Flow : 28000Nm3/h · 67 bar / 416 ℃)은 글자 그대로. 단위만 적힌 칸(bar)도 그대로. */
+  function splitLabel(text) {
+    const source = String(text ?? '').trim();
+    const m = /^(.*?\S)\s*\(([^()]*)\)$/.exec(source);
+    return m ? { name: m[1], qual: m[2].trim().replace(/\s*\/\s*/g, '/') } : { name: source, qual: '' };
+  }
+  const NUMBER = '[-+]?\\d[\\d,]*(?:\\.\\d+)?';
+  const VALUE_RE = new RegExp(`^(${NUMBER}(?:\\s*/\\s*${NUMBER})*)\\s*([^\\d\\s,:/][^\\s,:]{0,9})?$`);
+  const UNIT_RE = /^[^\d\s,:/][^\s,:]{0,9}$/;
+  function splitValue(text) {
+    const source = String(text ?? '').trim();
+    const m = VALUE_RE.exec(source);
+    if (m) return { nums: m[1].split(/\s*\/\s*/), unit: m[2] || '' };
+    if (UNIT_RE.test(source)) return { nums: [], unit: source };
+    return { text: source };
+  }
   function dataHtml(data, hl) {
     if (!data?.length) return '<p class="spr-none">N/A</p>';
-    return `<dl class="spr-data">${data.map(item => item.length > 1
-      ? `<div><dt>${hl(item[0])}</dt><dd>${hl(item[1])}</dd></div>`
-      : `<div class="is-text"><dd>${hl(item[0])}</dd></div>`).join('')}</dl>`;
+    const rows = data.map(item => {
+      if (item.length < 2) return `<div class="is-note"><dd>${hl(item[0])}</dd></div>`;
+      const label = splitLabel(item[0]), value = splitValue(item[1]);
+      const name = `<dt><span>${hl(label.name)}${label.qual ? `<small>${hl(label.qual)}</small>` : ''}</span></dt>`;
+      if (value.text !== undefined) return `<div class="is-text">${name}<dd><b>${hl(value.text)}</b></dd></div>`;
+      return `<div>${name}<dd><b>${value.nums.map(num => hl(num)).join('<i>/</i>')}</b>${value.unit ? `<span>${hl(value.unit)}</span>` : ''}</dd></div>`;
+    }).join('');
+    return `<dl class="spr-dt">${rows}</dl>`;
+  }
+  /* 운전 데이터 한 줄 맞춤(DATA_FIT_V1, 12-18 사용자 요청 "두 줄로 넘어가지 않게 글씨 조정"):
+     칸마다 한 줄에 안 들어가면 그 칸 글씨만 줄인다 — 먼저 오른쪽 수치 칸, 다음 왼쪽 이름 칸(L/R 같은 구분도 같이).
+     최소 크기(min)로도 안 되는 줄만 두 줄(글자를 자르지 않음).
+     안 보이는 칸(접힌 휴대폰 칸 등)은 건너뛰고, 화면이 그려지거나 칸 폭이 바뀔 때·출력 문서를 만들 때 다시 잰다.
+     스크립트가 돌지 않으면(.is-fit 없음) 예전처럼 줄을 바꿔 다 보인다. */
+  function fitDataRows(scope, { min = 8 } = {}) {
+    if (!scope) return;
+    const doc = scope.ownerDocument, view = doc.defaultView;
+    const range = doc.createRange();
+    const textWidth = element => { range.selectNodeContents(element); return range.getBoundingClientRect().width; };
+    const inner = element => { const cs = view.getComputedStyle(element); return element.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
+    const rows = [];
+    scope.querySelectorAll('.spr-dt').forEach(list => {
+      if (!list.getClientRects().length) return;
+      list.classList.add('is-fit');
+      list.querySelectorAll(':scope > div:not(.is-note)').forEach(row => {
+        row.classList.remove('is-wrap');
+        [...row.children].forEach(cell => cell.style.removeProperty('font-size'));
+        rows.push(row);
+      });
+    });
+    // 칸: 이름 = <dt>(글자는 안쪽 span), 수치 = <dd>(숫자 + 단위)
+    const cell = (row, kind) => {
+      const box = kind === 'name' ? row.firstElementChild : row.lastElementChild;
+      const text = kind === 'name' ? box.firstElementChild : box;
+      return { box, text, over: () => textWidth(text) - inner(box) };
+    };
+    const shrink = kind => {
+      const left = [];
+      let pending = rows;
+      for (let round = 0; round < 8 && pending.length; round += 1) {
+        // 모두 잰 다음 한꺼번에 바꾼다(줄마다 다시 그리지 않게)
+        const plan = pending.map(row => {
+          const { box, text, over } = cell(row, kind);
+          const excess = over();
+          if (excess <= 0.5) return null;
+          const width = textWidth(text), size = parseFloat(view.getComputedStyle(box).fontSize);
+          const next = Math.max(min, Math.floor(size * Math.min((width - excess) / width, round ? 0.97 : 1) * 4) / 4);
+          return { row, box, next, stuck: next >= size };
+        }).filter(Boolean);
+        plan.forEach(({ box, next, stuck }) => { if (!stuck) box.style.fontSize = `${next}px`; });
+        left.push(...plan.filter(item => item.stuck).map(item => item.row));
+        pending = plan.filter(item => !item.stuck).map(item => item.row);
+      }
+      return left.concat(pending);
+    };
+    const stuckValues = shrink('value'); // 1) 오른쪽 수치 칸
+    const stuckNames = shrink('name'); // 2) 왼쪽 이름 칸(수치 칸 폭이 정해진 다음)
+    new Set([...stuckValues, ...stuckNames]).forEach(row => row.classList.add('is-wrap'));
+  }
+  /* 출력 문서(iframe)를 그리기 전에: 글꼴이 준비되면 운전 데이터를 한 줄로 맞춘다 */
+  async function fitReport(doc) {
+    try { if (doc.fonts?.ready) await doc.fonts.ready; } catch (_) { /* 글꼴을 못 기다려도 그대로 */ }
+    fitDataRows(doc.querySelector('.spr-report'), { min: 7 });
+  }
+
+  /* 표 한 줄(화면·출력 같이 씀). 화면은 휴대폰에서 접는 운전 데이터 칸과 단계 목록 이동용 id를 더한다. */
+  function stepRow(step, index, base, hl, { key = '', report = false } = {}) {
+    const c = clockAt(base, step.min);
+    const hr = hourText(step.min);
+    const time = step.pre
+      ? '<span class="spr-pre-tag">시작 전</span>'
+      : `<strong class="spr-min">${step.min}<small>분</small></strong>${hr ? `<span class="spr-hr">(${hr})</span>` : ''}${step.min === 0 ? '<span class="spr-zero-tag">기준</span>' : ''}`;
+    const clock = c ? `<time class="spr-clock"><span>${c.date}(${c.day})</span><b>${c.time}</b></time>` : '';
+    const sub = (step.sub || []).map(line => `<li>${hl(line)}</li>`).join('');
+    const data = step.data?.length && !report
+      ? `<details class="spr-data-fold"><summary>운전 데이터 ${step.data.length}개</summary>${dataHtml(step.data, hl)}</details><div class="spr-data-full">${dataHtml(step.data, hl)}</div>`
+      : dataHtml(step.data, hl);
+    return `<tr${report ? '' : ` id="spr-${key}-${index}"`} class="spr-step${step.min === 0 ? ' is-zero' : ''}${step.pre ? ' is-pre' : ''}">
+          <td class="spr-time">${time}${clock}</td>
+          <th scope="row" class="spr-name"><span class="spr-name-line">${step.no ? `<span class="spr-no">${escape(step.no)}</span>` : ''}<span>${hl(step.name)}</span></span>${sub ? `<ul class="spr-step-sub">${sub}</ul>` : ''}</th>
+          <td class="spr-datacell">${data}</td>
+          <td class="spr-items">${blocksHtml(step.blocks, hl)}</td>
+        </tr>`;
+  }
+
+  /* ---------------- 출력(PROC_PRINT_V1): A4 가로 여러 장 — 인쇄, 미리보기, PDF 저장 ----------------
+     원본 엑셀 절차 시트도 A4 가로로 인쇄한다. 표 머리글은 장마다 다시(인쇄는 브라우저가, PDF는 직접),
+     단계(표 한 줄)는 될 수 있으면 장 사이에서 끊지 않는다. 기동/정지 CURVE의 출력과 같은 그림·PDF 도구(같은 사이트 vendor)를 쓴다. */
+  const PAGE = { w: 297, h: 210, margin: 8 }; // mm, 인쇄(@page)와 PDF가 같은 여백
+  const PX_MM = 25.4 / 96;
+  const BOX_W = (PAGE.w - PAGE.margin * 2) / PX_MM, BOX_H = (PAGE.h - PAGE.margin * 2) / PX_MM; // 내용 칸(px): 약 1062 × 733
+  const PDF_SCALE = 2.5, PDF_QUALITY = 0.9; // 한 장씩 2.5배(약 240dpi)로 그린다 — 작은 글씨도 선명하고, 9장짜리 Cold Start도 파일이 너무 커지지 않게
+  const PDF_TOOLS = { canvas: '/efficiency/vendor/html2canvas.min.js', pdf: '/efficiency/vendor/jspdf.umd.min.js' };
+  const kstNow = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+  function baseLongText(text) {
+    const base = parseBase(text);
+    if (base === null) return '';
+    const c = clockAt(base, 0);
+    return `${text.slice(0, 10)} (${c.day}) ${c.time}`;
+  }
+  function reportHtml(key, baseValue) {
+    const proc = DATA.procedures[key];
+    const base = parseBase(baseValue);
+    const hl = marker('');
+    const css = document.querySelector('link[href*="/efficiency/startup-procedure.css"]')?.href || '/efficiency/startup-procedure.css';
+    const rows = proc.steps.map((step, index) => stepRow(step, index, base, hl, { report: true })).join('');
+    const notes = proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('');
+    return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>${escape(`기동/정지 절차서 - ${proc.tab}`)}</title>
+      <link rel="stylesheet" href="${escape(css)}">
+      <style>@page { size: A4 landscape; margin: ${PAGE.margin}mm; } html, body { margin: 0; background: #fff; }
+        * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style></head>
+      <body><div class="spr spr-report" data-spr-kind="${escape(key)}">
+        <header class="spr-report-head">
+          <div><p class="spr-report-kicker">기동/정지 절차서 · ${escape(proc.tab)}</p><h1>${escape(proc.title)}</h1>
+            <p>0분 = ${escape(proc.baseLabel)}${base === null ? '' : ` · 기준 시각 <b>${escape(baseLongText(baseValue))}</b> · 시간 아래 날짜·시각은 예상 시점`}</p></div>
+          <p class="spr-report-source">원본 ${escape(DATA.source.file)}<br>${escape(DATA.source.date)} · ${escape(DATA.source.version)}</p>
+        </header>
+        <table class="spr-table">
+          <colgroup><col class="spr-col-time"><col class="spr-col-step"><col class="spr-col-data"><col class="spr-col-items"></colgroup>
+          <thead><tr><th scope="col">시간(분)${base === null ? '' : '<small> · 예상 시점</small>'}</th><th scope="col">주요 운전 절차</th><th scope="col">운전 데이터 <small>(참고)</small></th><th scope="col">점검 및 조작 사항</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <footer class="spr-report-foot">${notes}<p class="spr-report-meta"><span>운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p></footer>
+      </div></body></html>`;
+  }
+  /* 파일 이름: '기동정지 절차서 - Cold Start'(+ 기준 날짜). Windows에서 못 쓰는 '/'는 뺀다. */
+  function pdfName(key, baseValue) {
+    const date = parseBase(baseValue) === null ? '' : ` ${baseValue.slice(0, 10)}`;
+    return `기동정지 절차서 - ${DATA.procedures[key].tab}${date}.pdf`;
+  }
+  /* 쪽 나누기: 표 줄(단계)·머리·꼬리가 끝나는 곳에서만 끊는다. 한 단계가 한 장보다 길면 그 자리에서 자른다.
+     표 중간에서 넘어가면 다음 장 맨 위에 표 머리글을 다시 놓는다(head). 결과는 출력 내용 맨 위에서 잰 px. */
+  function pageBreaks(report, pageH) {
+    const top0 = report.getBoundingClientRect().top, total = report.getBoundingClientRect().height;
+    const bottom = element => element.getBoundingClientRect().bottom - top0;
+    const points = new Set([total]);
+    report.querySelectorAll('.spr-table > tbody > tr, .spr-report-foot > *').forEach(element => points.add(bottom(element)));
+    [...report.children].forEach(element => { if (!element.matches('.spr-report-head')) points.add(bottom(element)); });
+    const sorted = [...points].filter(value => value > 0).sort((a, b) => a - b);
+    const table = report.querySelector('.spr-table');
+    const headBox = table?.tHead?.getBoundingClientRect();
+    const head = headBox ? [headBox.top - top0, headBox.bottom - top0] : null;
+    const tableBottom = table ? bottom(table) : 0;
+    const pages = [];
+    let top = 0, repeat = null;
+    while (top < total - 0.5 && pages.length < 100) {
+      const room = pageH - (repeat ? repeat[1] - repeat[0] : 0);
+      if (top + room >= total - 0.5) { pages.push({ top, bottom: total, head: repeat }); break; }
+      const fits = sorted.filter(value => value > top + 8 && value <= top + room);
+      const end = fits.length ? fits[fits.length - 1] : top + room;
+      pages.push({ top, bottom: end, head: repeat });
+      repeat = head && end > head[1] + 0.5 && end < tableBottom - 0.5 ? head : null;
+      top = end;
+    }
+    return pages;
+  }
+  function printDoc(html) {
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    frame.onload = () => {
+      const win = frame.contentWindow;
+      win.addEventListener('afterprint', () => root.setTimeout(() => frame.remove(), 1000), { once: true });
+      fitReport(frame.contentDocument).catch(() => null).then(() => root.setTimeout(() => { win.focus(); win.print(); }, 300)); // 스타일·글꼴이 적용될 시간
+    };
+    frame.srcdoc = html;
+    document.body.appendChild(frame);
+  }
+  const toolLoads = new Map();
+  function loadTool(src, doc = document) {
+    if (doc === document && toolLoads.has(src)) return toolLoads.get(src);
+    const promise = new Promise((resolve, reject) => {
+      const script = doc.createElement('script');
+      script.src = src;
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error("PDF 도구를 불러오지 못했습니다. 잠시 뒤 다시 누르거나 [인쇄]에서 'PDF로 저장'을 골라 주세요."));
+      doc.head.appendChild(script);
+    });
+    if (doc === document) { toolLoads.set(src, promise); promise.catch(() => toolLoads.delete(src)); }
+    return promise;
+  }
+  let pdfBusy = false;
+  async function savePdf(html, { filename, button = null } = {}) {
+    if (pdfBusy) return;
+    pdfBusy = true;
+    const label = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = 'PDF 만드는 중…'; }
+    const frame = document.createElement('iframe');
+    frame.setAttribute('aria-hidden', 'true'); frame.tabIndex = -1;
+    frame.style.cssText = `position:fixed;left:-${Math.ceil(BOX_W) + 400}px;top:0;width:${Math.ceil(BOX_W) + 40}px;height:${Math.ceil(BOX_H)}px;border:0;opacity:0;pointer-events:none;`;
+    try {
+      if (!root.jspdf?.jsPDF) await loadTool(PDF_TOOLS.pdf);
+      const loaded = new Promise(resolve => frame.addEventListener('load', resolve, { once: true }));
+      frame.srcdoc = html;
+      document.body.appendChild(frame);
+      await loaded;
+      const doc = frame.contentDocument, win = frame.contentWindow;
+      await fitReport(doc);
+      const report = doc.querySelector('.spr-report');
+      if (!report) throw new Error('출력할 내용이 없습니다.');
+      frame.style.height = `${Math.ceil(doc.documentElement.scrollHeight) + 20}px`; // 전체가 펼쳐진 채로 그리게
+      await loadTool(PDF_TOOLS.canvas, doc);
+      const rect = report.getBoundingClientRect();
+      const pages = pageBreaks(report, BOX_H);
+      // 한 장씩 그린다(내용 맨 위에서 y px, 높이 h px). 출력 내용은 문서 왼쪽 위(0, 0)에 있다.
+      const shot = (y, h) => win.html2canvas(report, { scale: PDF_SCALE, backgroundColor: '#ffffff', logging: false, useCORS: true,
+        x: 0, y: Math.round(y), width: Math.ceil(rect.width), height: Math.max(1, Math.round(h)),
+        windowWidth: doc.documentElement.scrollWidth, windowHeight: doc.documentElement.scrollHeight });
+      const pdf = new root.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
+      pdf.setProperties({ title: doc.title, creator: 'GS Shift Log' });
+      let headShot = null;
+      for (const [index, part] of pages.entries()) {
+        if (part.head && !headShot) headShot = await shot(part.head[0], part.head[1] - part.head[0]);
+        const body = await shot(part.top, part.bottom - part.top);
+        const top = part.head ? headShot : null;
+        const sheet = document.createElement('canvas');
+        sheet.width = body.width; sheet.height = body.height + (top ? top.height : 0);
+        const ctx = sheet.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, sheet.width, sheet.height);
+        if (top) ctx.drawImage(top, 0, 0);
+        ctx.drawImage(body, 0, top ? top.height : 0);
+        if (index) pdf.addPage('a4', 'landscape');
+        const wMm = sheet.width / PDF_SCALE * PX_MM, hMm = sheet.height / PDF_SCALE * PX_MM;
+        pdf.addImage(sheet.toDataURL('image/jpeg', PDF_QUALITY), 'JPEG', (PAGE.w - wMm) / 2, PAGE.margin, wMm, hMm);
+        if (pages.length > 1) {
+          pdf.setFontSize(8); pdf.setTextColor(123, 135, 153);
+          pdf.text(`${index + 1} / ${pages.length}`, PAGE.w - PAGE.margin, PAGE.h - 3.5, { align: 'right' });
+        }
+      }
+      pdf.save(filename);
+    } catch (error) {
+      root.alert(error?.message || 'PDF를 만들지 못했습니다.');
+    } finally {
+      frame.remove();
+      if (button) { button.disabled = false; button.textContent = label; }
+      pdfBusy = false;
+    }
+  }
+  /* 출력 미리보기: A4 가로 종이를 화면에 띄운다(긴 절차는 아래로 이어지고, 장이 나뉘는 곳에 점선과 쪽 번호). [인쇄] [PDF 저장] [닫기] */
+  function previewDoc(html, { filename, returnFocus = null } = {}) {
+    document.getElementById('sprPreview')?.remove();
+    const PAGE_W = Math.round(PAGE.w / PX_MM), PAD = Math.round(PAGE.margin / PX_MM); // 1123px, 30px
+    const layer = document.createElement('div');
+    layer.id = 'sprPreview'; layer.className = 'spr-preview';
+    layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-label', '출력 미리보기');
+    layer.innerHTML = `<div class="spr-preview-bar"><strong>출력 미리보기</strong><span data-preview-info>A4 가로 · 인쇄·PDF와 같은 모양</span>
+        <button type="button" class="spr-primary" data-preview-print>인쇄</button><button type="button" data-preview-pdf>PDF 저장</button><button type="button" data-preview-close>닫기</button></div>
+      <div class="spr-preview-stage"><div class="spr-preview-paper"><iframe title="출력 미리보기" tabindex="-1"></iframe></div></div>`;
+    const frame = layer.querySelector('iframe'), paper = layer.querySelector('.spr-preview-paper'), stage = layer.querySelector('.spr-preview-stage');
+    let contentH = Math.round(PAGE.h / PX_MM);
+    frame.style.width = `${PAGE_W}px`; frame.style.height = `${contentH}px`;
+    frame.srcdoc = html.replace('</style>', ` body { padding: ${PAD}px; box-sizing: border-box; }</style>`); // 용지 여백도 그린다
+    const fit = () => {
+      const scale = Math.min(1, (stage.clientWidth - 32) / PAGE_W);
+      frame.style.transform = `scale(${scale})`;
+      paper.style.width = `${Math.round(PAGE_W * scale)}px`; paper.style.height = `${Math.round(contentH * scale)}px`;
+    };
+    frame.addEventListener('load', async () => {
+      try {
+        const doc = frame.contentDocument, report = doc.querySelector('.spr-report');
+        await fitReport(doc);
+        const pages = pageBreaks(report, BOX_H);
+        pages.slice(0, -1).forEach((part, index) => {
+          const cut = doc.createElement('div');
+          cut.className = 'spr-page-cut'; cut.style.top = `${part.bottom}px`;
+          cut.innerHTML = `<span>${index + 1}쪽 끝 · ${index + 2}쪽은 표 머리글부터</span>`;
+          report.appendChild(cut);
+        });
+        layer.querySelector('[data-preview-info]').textContent = `A4 가로 ${pages.length}장 · 점선 = 장 나뉨(PDF 그대로, 인쇄는 브라우저에 따라 조금 다를 수 있음)`;
+        contentH = Math.max(contentH, doc.documentElement.scrollHeight); frame.style.height = `${contentH}px`;
+      } catch (_) { /* 못 재면 한 장 크기 */ }
+      fit();
+    });
+    const close = () => { root.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey, true); layer.remove(); returnFocus?.focus(); };
+    const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    layer.addEventListener('click', event => {
+      if (event.target === layer || event.target.closest('[data-preview-close]')) close();
+      else if (event.target.closest('[data-preview-print]')) printDoc(html);
+      else if (event.target.closest('[data-preview-pdf]')) void savePdf(html, { filename, button: event.target.closest('[data-preview-pdf]') });
+    });
+    root.addEventListener('resize', fit); document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(layer); fit();
+    layer.querySelector('[data-preview-close]').focus();
   }
 
   let controller = null;
   root.GSStartupProcedure = {
     selectView: view => controller?.selectView(view),
-    calc: Object.freeze({ parseBase, clockAt, hourText, stepText, marker }) // 계산 확인용(테스트)
+    calc: Object.freeze({ parseBase, clockAt, hourText, stepText, marker, splitLabel, splitValue, dataHtml, fitDataRows, reportHtml, pdfName }) // 계산 확인용(테스트)
   };
 
   function init() {
@@ -112,15 +414,22 @@
     const state = {
       key: KEYS.includes(saved.tab) ? saved.tab : 'cold',
       base: Object.fromEntries(KEYS.map(key => [key, typeof saved.base?.[key] === 'string' && parseBase(saved.base[key]) !== null ? saved.base[key] : ''])),
+      toc: saved.toc !== false, // 단계 목록 보이기(처음엔 보임)
       query: ''
     };
-    const remember = () => writeStore({ tab: state.key, base: state.base });
+    const remember = () => writeStore({ tab: state.key, base: state.base, toc: state.toc });
     const texts = Object.fromEntries(KEYS.map(key => [key, DATA.procedures[key].steps.map(stepText)]));
+    const chevron = dir => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="${dir === 'left' ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
     panel.innerHTML = `<div class="spr">
-      <header class="spr-heading"><h3>기동/정지 절차</h3>
+      <header class="spr-heading"><h3>기동/정지 절차서</h3>
         <div class="spr-tabs" role="tablist" aria-label="절차 구분">
           ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${escape(DATA.procedures[key].tab)}</button>`).join('')}
+        </div>
+        <div class="spr-print" role="group" aria-label="출력">
+          <button type="button" data-spr-preview>출력 미리보기</button>
+          <button type="button" class="spr-primary" data-spr-print>인쇄</button>
+          <button type="button" data-spr-pdf>PDF 저장</button>
         </div>
         <span class="spr-source" title="원본 파일: ${escape(DATA.source.file)}">원본 엑셀 ${escape(DATA.source.date)} · ${escape(DATA.source.version)}</span>
       </header>
@@ -135,8 +444,12 @@
         <label class="spr-find"><span class="spr-sr-only">절차에서 찾기</span><input type="search" data-spr-find placeholder="찾기 (예: Spiess)" autocomplete="off"></label>
         <span class="spr-find-count" data-spr-find-count role="status" aria-live="polite"></span>
       </div>
-      <div class="spr-body">
-        <nav class="spr-toc" aria-label="단계 목록" data-spr-toc></nav>
+      <div class="spr-body" data-spr-body>
+        <button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 보이기">${chevron('right')}<span>단계 목록</span></button>
+        <nav class="spr-toc" id="sprToc" aria-label="단계 목록">
+          <div class="spr-toc-head"><span>단계 목록</span><button type="button" data-spr-toc-toggle aria-controls="sprToc" aria-expanded="true" title="단계 목록 숨기기 — 표를 넓게">${chevron('left')}숨기기</button></div>
+          <div data-spr-toc></div>
+        </nav>
         <div class="spr-main">
           <table class="spr-table" data-spr-table>
             <caption class="spr-sr-only" data-spr-caption></caption>
@@ -161,6 +474,10 @@
       });
       panel.querySelector('.spr').dataset.sprKind = state.key;
     }
+    function renderToc() {
+      $('[data-spr-body]').classList.toggle('is-toc-hidden', !state.toc);
+      panel.querySelectorAll('[data-spr-toc-toggle]').forEach(button => button.setAttribute('aria-expanded', String(state.toc)));
+    }
     function renderBase() {
       const proc = DATA.procedures[state.key];
       $('[data-spr-base-label]').textContent = `기준 시각 (0분 = ${proc.baseLabel})`;
@@ -182,19 +499,7 @@
       $('[data-spr-steps]').innerHTML = proc.steps.map((step, index) => {
         if (query && !texts[state.key][index].includes(query)) return '';
         shown += 1;
-        const c = clockAt(base, step.min);
-        const hr = hourText(step.min);
-        const time = step.pre
-          ? '<span class="spr-pre-tag">시작 전</span>'
-          : `<strong class="spr-min">${step.min}<small>분</small></strong>${hr ? `<span class="spr-hr">(${hr})</span>` : ''}${step.min === 0 ? '<span class="spr-zero-tag">기준</span>' : ''}`;
-        const clock = c ? `<time class="spr-clock"><span>${c.date}(${c.day})</span><b>${c.time}</b></time>` : '';
-        const sub = (step.sub || []).map(line => `<li>${hl(line)}</li>`).join('');
-        return `<tr id="spr-${state.key}-${index}" class="spr-step${step.min === 0 ? ' is-zero' : ''}${step.pre ? ' is-pre' : ''}">
-          <td class="spr-time">${time}${clock}</td>
-          <th scope="row" class="spr-name"><span class="spr-name-line">${step.no ? `<span class="spr-no">${escape(step.no)}</span>` : ''}<span>${hl(step.name)}</span></span>${sub ? `<ul class="spr-step-sub">${sub}</ul>` : ''}</th>
-          <td class="spr-datacell">${step.data?.length ? `<details class="spr-data-fold"><summary>운전 데이터 ${step.data.length}개</summary>${dataHtml(step.data, hl)}</details><div class="spr-data-full">${dataHtml(step.data, hl)}</div>` : dataHtml(step.data, hl)}</td>
-          <td class="spr-items">${blocksHtml(step.blocks, hl)}</td>
-        </tr>`;
+        return stepRow(step, index, base, hl, { key: state.key });
       }).join('');
       // 찾는 중에는 휴대폰에서도 운전 데이터를 펼쳐 둔다(찾은 글자가 접힌 칸에 숨지 않게)
       if (query) panel.querySelectorAll('.spr-data-fold').forEach(fold => { fold.open = true; });
@@ -211,8 +516,24 @@
       }).join('')}</ol>`;
       $('[data-spr-foot]').innerHTML = `${proc.note.map(line => `<p>※ Note · ${escape(line)}</p>`).join('')}
         <p>원본: ${escape(DATA.source.file)} · ${escape(proc.title)} 시트. 운전 데이터는 원본 작성 당시 실제 운전 값(참고용)입니다.</p>`;
+      refit();
     }
-    function render() { renderTabs(); renderBase(); renderSteps(); }
+    function render() { renderTabs(); renderToc(); renderBase(); renderSteps(); }
+    // 운전 데이터 한 줄 맞춤(DATA_FIT_V1): 표를 새로 그리면 다음 그리기 때, 표 폭이 바뀌면(창 크기·단계 목록 숨김·화면 열림) 다시
+    let fitFrame = 0;
+    function refit() {
+      root.cancelAnimationFrame?.(fitFrame);
+      fitFrame = (root.requestAnimationFrame || (fn => root.setTimeout(fn, 16)))(() => fitDataRows($('[data-spr-table]')));
+    }
+    if (root.ResizeObserver) {
+      let lastWidth = -1;
+      new root.ResizeObserver(entries => {
+        const width = Math.round(entries[entries.length - 1].contentRect.width);
+        if (width !== lastWidth) { lastWidth = width; refit(); }
+      }).observe($('[data-spr-table]'));
+    }
+    panel.addEventListener('toggle', event => { if (event.target.matches?.('.spr-data-fold') && event.target.open) fitDataRows(event.target); }, true);
+    document.fonts?.ready?.then(refit).catch?.(() => null);
 
     panel.addEventListener('click', event => {
       const tab = event.target.closest('[data-spr-tab]');
@@ -220,6 +541,28 @@
         state.key = tab.dataset.sprTab;
         remember(); render();
         panel.scrollTop = 0;
+        return;
+      }
+      if (event.target.closest('[data-spr-toc-toggle]')) {
+        state.toc = !state.toc;
+        remember(); renderToc();
+        // 누른 단추는 사라지므로 반대쪽 단추로 초점을 옮긴다
+        (state.toc ? $('.spr-toc-head [data-spr-toc-toggle]') : $('.spr-toc-rail'))?.focus();
+        return;
+      }
+      // 출력: 지금 탭(Cold·Hot·Shut Down)의 모든 단계를 찾기와 상관없이, 기준 시각이 있으면 예상 시점도
+      const previewButton = event.target.closest('[data-spr-preview]');
+      if (previewButton) {
+        previewDoc(reportHtml(state.key, state.base[state.key]), { filename: pdfName(state.key, state.base[state.key]), returnFocus: previewButton });
+        return;
+      }
+      if (event.target.closest('[data-spr-print]')) {
+        printDoc(reportHtml(state.key, state.base[state.key]));
+        return;
+      }
+      const pdfButton = event.target.closest('[data-spr-pdf]');
+      if (pdfButton) {
+        void savePdf(reportHtml(state.key, state.base[state.key]), { filename: pdfName(state.key, state.base[state.key]), button: pdfButton });
         return;
       }
       if (event.target.closest('[data-spr-now]')) {
