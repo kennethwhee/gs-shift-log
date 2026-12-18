@@ -28,6 +28,10 @@
     // 편집 도구(EDIT_TOOLS_V1): 되돌리기·다시 하기·복사해서 새로·Ctrl+S, 그래프 누르면 그 칸으로. 예전 기동 파일이면 없이 동작.
     const edit = shared.editTools && M.createHistory ? shared : null;
     const seriesLabel = (item, plan) => item.unitPrefix ? `#${unitNo(plan.unit)} ${item.label}` : item.label;
+    // 값 글자 겹치지 않게 놓기(기동 파일의 공통 도구). 예전 기동 파일이면 원래 자리 그대로.
+    const valueText = (labels, markers, Y0, Y1) => shared.placeValueLabels
+      ? shared.valueLabelSvg(shared.placeValueLabels(labels, { top: Y0 + 1, bottom: Y1 - 1, markers }))
+      : labels.map(label => `<text x="${label.x.toFixed(1)}" y="${(label.ay + (label.below ? 16 : label.up)).toFixed(1)}" class="${label.cls}" fill="${label.fill}">${escape(label.text)}</text>`).join('');
     pane.innerHTML = `
       <div class="ssp-toprow"><div class="ssp-planbar">
         <label class="ssp-plan-select">정지 계획<select data-ssd-list aria-label="저장된 정지 계획"></select></label>
@@ -159,6 +163,7 @@
       if (state.current && !state.list.some(item => item.id === state.current.id)) options.push(option(state.current));
       $('list').innerHTML = options.join('');
       $('list').value = state.current ? String(state.current.id) : '';
+      shared.fitPlanSelect?.($('list')); // 고른 계획은 제목만(잘리지 않게), 마우스를 올리면 전체 이름
       picker.sync();
     }
     async function loadList() {
@@ -457,6 +462,8 @@
         : shape === 'diamond' ? `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`
         : shape === 'triangle' ? `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 8h-9.2z" fill="${color}"/>`
         : `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.8" fill="${color}"/>`;
+      // 값 글자는 모아 두었다가 마지막에 겹치지 않게 놓는다(VALUE_LABELS_V1, 기동과 같은 방식). 온도 → 발전량 → Silo → #2 → #1 Load 순서.
+      const valueLabels = [], markers = [], rank = { temp: 0, output: 1, silo: 2, load2: 3, load1: 4 };
       const lines = M.SHUTDOWN_SERIES.map(item => {
         const y = item.axis === 'left' ? yLeft : yRight;
         // 빈칸은 건너뛰고 입력한 점끼리 잇는다(정지 커브는 2시간 간격 등으로 적는 경우가 많음).
@@ -465,8 +472,15 @@
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
         // 화면: 점을 누르면 그 표 칸으로(넓은 투명 원으로 누르기 쉽게). 출력은 예전 그대로.
         const open = (px, py, hour) => forPrint || !edit ? '<g>' : `<g class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`;
-        const dots = points.map(([px, py, value, hour], pointIndex) => `${open(px, py, hour)}${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint || !edit ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>
-          ${showLabels && value !== 0 && (!forPrint || pointIndex === 0 || value !== points[pointIndex - 1][2]) ? `<text x="${px.toFixed(1)}" y="${(py + offsets[item.key] < Y0 + 4 ? py + 16 : py + offsets[item.key]).toFixed(1)}" class="ssp-value" fill="${item.color}">${escape(M.format(value))}</text>` : ''}`).join('');
+        const dots = points.map(([px, py, value, hour], pointIndex) => {
+          const repeat = pointIndex > 0 && value === points[pointIndex - 1][2];
+          markers.push([px, py]);
+          if (showLabels && value !== 0 && (!forPrint || !repeat)) {
+            valueLabels.push({ x: px, ay: py, text: M.format(value), cls: 'ssp-value', fill: item.color,
+              up: offsets[item.key] < 0 ? offsets[item.key] : -10, below: offsets[item.key] > 0, rank: rank[item.key] ?? 5, repeat });
+          }
+          return `${open(px, py, hour)}${marker(shapes[item.key], px, py, item.color)}<title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint || !edit ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>`;
+        }).join('');
         return `<g class="ssd-series-${item.key}">${path}${dots}</g>`;
       }).join('');
       const levels = [], rowGap = forPrint ? 23 : 26; // 출력은 작업 상자 줄 간격을 조금 좁게(A4 한 장)
@@ -495,7 +509,7 @@
           <text x="4" y="14" class="ssp-axis-title-left" style="text-anchor:start">Temp(℃) / ton</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}
+          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}${valueText(valueLabels, markers, Y0, Y1)}
         </svg>`;
       if (forPrint) return svg;
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>

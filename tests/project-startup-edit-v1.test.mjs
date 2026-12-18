@@ -360,3 +360,68 @@ test('a history write failure never blocks saving', async () => {
     assert.equal(saved.payload.item.revision, 2);
   } finally { console.error = original; }
 });
+
+/* ---------------- 12-18 오전: 그래프 값 글자 겹침, 계획 목록 글자 ---------------- */
+function loadLabelPlacer() {
+  const view = read('efficiency/startup-shutdown.js');
+  const start = view.indexOf('function placeValueLabels(');
+  const end = view.indexOf('const valueLabelSvg');
+  const context = {};
+  vm.createContext(context);
+  vm.runInContext(view.slice(start, end) + '; this.place = placeValueLabels;', context);
+  return context.place;
+}
+const glyph = label => ({ l: label.x - String(label.text).length * 3.2, r: label.x + String(label.text).length * 3.2, t: label.y - 9, b: label.y + 1.5 });
+const clash = (a, b) => Math.min(a.r, b.r) - Math.max(a.l, b.l) > 0.5 && Math.min(a.b, b.b) - Math.max(a.t, b.t) > 0.5;
+
+test('value labels on the chart never overlap each other or a point (the 270 / 100 / 85 case at 3hr)', () => {
+  const place = loadLabelPlacer();
+  // 3hr: #1 Load 100 점(y 300), 온도 270 점(y 314), 발전량 85 막대 위(y 321) — 화면에서 서로 덮였던 자리
+  const markers = [[400, 300], [400, 314]];
+  const labels = [
+    { x: 400, ay: 300, text: '100', rank: 3, repeat: false },
+    { x: 400, ay: 314, text: '270', rank: 0, up: -11, repeat: false },
+    { x: 400, ay: 321, text: '85', rank: 1, bar: true, repeat: false }
+  ];
+  const placed = place(labels, { top: 27, bottom: 439, markers });
+  assert.equal(placed.length, 3, 'values that change are always shown');
+  const boxes = placed.map(glyph);
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) assert.equal(clash(boxes[i], boxes[j]), false, `${placed[i].text} / ${placed[j].text}`);
+    for (const [mx, my] of markers) assert.equal(clash(boxes[i], { l: mx - 4, r: mx + 4, t: my - 4, b: my + 4 }), false, `${placed[i].text} on a point`);
+  }
+  assert.equal(placed.find(label => label.text === '270').y > 314, true, 'temperature moves below its point when the load point sits above it');
+});
+
+test('a repeated value (same as the point before) is dropped only when there is no room; labels stay inside the plot', () => {
+  const place = loadLabelPlacer();
+  const busy = place([
+    { x: 400, ay: 314, text: '270', rank: 0, up: -11, repeat: false },
+    { x: 400, ay: 300, text: '100', rank: 3, repeat: true },
+    { x: 400, ay: 304, text: '85', rank: 1, bar: true, repeat: true }
+  ], { top: 27, bottom: 439, markers: [[400, 300], [400, 314]] });
+  assert.deepEqual([...busy.map(label => label.text)].sort(), ['100', '270'], 'the repeated bar value gives way');
+  const free = place([{ x: 100, ay: 300, text: '100', rank: 3, repeat: true }], { top: 27, bottom: 439, markers: [[100, 300]] });
+  assert.equal(free.length, 1, 'with room, repeated values still show on screen');
+  const edge = place([{ x: 100, ay: 30, text: '900', rank: 0, repeat: false }, { x: 300, ay: 438, text: '5', rank: 2, below: true, repeat: false }], { top: 27, bottom: 439, markers: [] });
+  assert.ok(edge.every(label => label.y - 9 >= 27 && label.y + 1.5 <= 439), 'a value at the top goes below, one at the bottom goes above');
+});
+
+test('both charts collect value labels and draw them last, on top of lines and bars', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const stop = read('efficiency/shutdown-plan.js');
+  assert.match(view, /\$\{lines\}\$\{valueLabelSvg\(placeValueLabels\(valueLabels, \{ top: Y0 \+ 1, bottom: Y1 - 1, markers \}\)\)\}/);
+  assert.match(stop, /\$\{lines\}\$\{valueText\(valueLabels, markers, Y0, Y1\)\}/);
+  assert.match(view, /rank = \{ temp: 0, output: 1, load2: 2, load1: 3 \}/, 'temperature keeps its place first');
+});
+
+test('the plan list shows the chosen plan by title only, in smaller letters, so it is not cut off', () => {
+  const view = read('efficiency/startup-shutdown.js');
+  const stop = read('efficiency/shutdown-plan.js');
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(css, /\.ssp \.ssp-plan-select select \{ font-size: 12\.5px; \}/);
+  assert.match(css, /#efficiencyTeamModal\[data-ssp-wide="true"\] \.ssp-plan-select \{ flex: 1 1 360px; max-width: 440px; \}/);
+  assert.match(view, /const label = option\.selected \? option\.dataset\.title : \[option\.dataset\.title, option\.dataset\.meta\]\.filter\(Boolean\)\.join\(' · '\);/);
+  assert.match(view, /fitPlanSelect\(select\); \/\/ 고른 계획은 제목만/);
+  assert.match(stop, /shared\.fitPlanSelect\?\.\(\$\('list'\)\);/);
+});

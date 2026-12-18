@@ -125,6 +125,39 @@
     };
   }
 
+  /* 그래프 값 글자 놓기(VALUE_LABELS_V1, 기동·정지 공통): 값 글자끼리, 그리고 점과 겹치지 않게 위·아래로 번갈아 비켜 놓는다.
+     - 값이 바뀌는 글자(처음 값·바뀐 값)를 먼저, 온도 → 그다음 순서(rank)로 놓고, 자리가 없으면 더 멀리라도 놓는다.
+     - 앞 점과 같은 값이 이어지는 글자(repeat)는 원래 자리나 바로 반대쪽이 비어 있을 때만 보인다(옆 점에 같은 숫자가 있으므로).
+     labels [{ x, ay(점 또는 막대 위 y), text, cls, fill, up?(위쪽 기본 거리, 음수), bar?, below?, rank, repeat }], markers [[x, y]]
+     → 놓은 글자만 { …, y(글자 기준선) }. 글자 상자는 11px 숫자 기준(폭 = 글자 수 × 6.4, 높이 10.5). */
+  function placeValueLabels(labels, { top, bottom, markers = [] }) {
+    const taken = markers.map(([mx, my]) => ({ l: mx - 4.5, r: mx + 4.5, t: my - 4.5, b: my + 4.5 }));
+    const overlap = (a, b) => Math.max(0, Math.min(a.r, b.r) - Math.max(a.l, b.l)) * Math.max(0, Math.min(a.b, b.b) - Math.max(a.t, b.t));
+    const order = labels.map((label, index) => ({ label, index }))
+      .sort((a, b) => (Number(a.label.repeat) - Number(b.label.repeat)) || (a.label.rank - b.label.rank) || (a.index - b.index));
+    const placed = [];
+    for (const { label } of order) {
+      const half = [...String(label.text)].length * 3.2 + 1.5, up = label.up ?? -10;
+      // 막대 글자는 막대 위 → 막대 윗부분 안쪽 → 더 위 순서(막대와 떨어져 다른 점 글자처럼 보이지 않게)
+      const steps = label.bar ? [-4, 14, -16, 26, -28, -40] : label.below ? [16, up, 28, up - 12, 40, up - 24] : [up, 18, up - 12, 30, up - 24, 42];
+      let best = null;
+      for (const step of label.repeat ? steps.slice(0, 2) : steps) {
+        const y = label.ay + step;
+        const box = { l: label.x - half, r: label.x + half, t: y - 9, b: y + 1.5 };
+        if (box.t < top || box.b > bottom) continue;
+        const cost = taken.reduce((sum, other) => sum + overlap(box, other), 0);
+        if (!best || cost < best.cost) best = { y, box, cost };
+        if (cost === 0) break;
+      }
+      if (label.repeat && (!best || best.cost > 0)) continue; // 같은 값이 이어지는 글자는 자리가 없으면 뺀다
+      if (!best) { const y = Math.min(Math.max(label.ay + up, top + 9), bottom - 1.5); best = { y, box: { l: label.x - half, r: label.x + half, t: y - 9, b: y + 1.5 } }; }
+      taken.push(best.box);
+      placed.push({ ...label, y: best.y });
+    }
+    return placed;
+  }
+  const valueLabelSvg = labels => labels.map(label => `<text x="${label.x.toFixed(1)}" y="${label.y.toFixed(1)}" class="${label.cls}" fill="${label.fill}">${escape(label.text)}</text>`).join('');
+
   /* 그래프 노란 상자(notePlacement.anchored 순서) → 참고 사항 상자 번호(plan.noteBoxes). 같은 hour·글이면 앞에서부터. */
   function refLookup(plan, anchored) {
     const used = new Set();
@@ -460,6 +493,17 @@
     const title = String(item.title || '').trim() || '제목 없음';
     const meta = [item.unit && unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · '); // 막 저장한 계획(목록에 아직 없음)은 제목만
     return `<option value="${escape(item.id)}" data-title="${escape(title)}" data-meta="${escape(meta)}">${escape([title, meta].filter(Boolean).join(' · '))}</option>`;
+  }
+  /* PC 계획 목록 칸(PLAN_SELECT_SMALL_V1): 고른 계획은 제목만 보인다(호기·작성일은 바로 옆 칸에 있으므로 잘리지 않게).
+     펼친 목록의 다른 계획은 '제목 · 호기 · 작성일' 그대로, 마우스를 올리면 전체 이름. 휴대폰 목록(planPicker)은 data-로 따로 그린다. */
+  function fitPlanSelect(select) {
+    for (const option of select.options) {
+      if (!option.dataset.title) continue;
+      const label = option.selected ? option.dataset.title : [option.dataset.title, option.dataset.meta].filter(Boolean).join(' · ');
+      if (option.textContent !== label) option.textContent = label;
+    }
+    const chosen = select.selectedOptions[0];
+    select.title = chosen?.dataset.title ? [chosen.dataset.title, chosen.dataset.meta].filter(Boolean).join(' · ') : '';
   }
   const plotBottom = () => isPhone() ? 360 : 440;
 
@@ -944,6 +988,7 @@
       if (state.current && !state.list.some(item => item.id === state.current.id)) options.push(planOption(state.current));
       select.innerHTML = options.join('');
       select.value = state.current ? String(state.current.id) : '';
+      fitPlanSelect(select); // 고른 계획은 제목만(잘리지 않게), 마우스를 올리면 전체 이름
       picker.sync();
     }
     async function loadList() {
@@ -1398,13 +1443,15 @@
       // 발전량: 오른쪽 축 막대
       const barWidth = Math.max(4, Math.min(28, step * 0.6));
       // 출력(보고용)에서는 같은 값이 이어지면 숫자를 처음과 값이 바뀌는 곳에만 쓴다(85·100이 줄줄이 겹치지 않게).
+      // 값 글자는 모아 두었다가 마지막에 겹치지 않게 놓는다(VALUE_LABELS_V1). 온도 → 발전량 → #2 Load → #1 Load 순서로 자리를 잡는다.
+      const valueLabels = [], markers = [], rank = { temp: 0, output: 1, load2: 2, load1: 3 };
       const bars = M.SERIES.filter(item => item.bar).map(item => { let previous = null; return list.map((hour, index) => {
         const value = plan.series[item.key][String(hour)];
         if (!finite(value)) return '';
-        const changed = !forPrint || value !== previous; previous = value;
+        const repeat = previous !== null && value === previous; previous = value;
         const top = yRight(Math.max(value, 0)), base = yRight(0);
-        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></rect>
-          ${showLabels && value !== 0 && changed ? `<text x="${x(index).toFixed(1)}" y="${(top - 4).toFixed(1)}" class="ssp-value ssp-bar-value" fill="#2e75b6">${escape(M.format(value))}</text>` : ''}`;
+        if (showLabels && value !== 0 && (!forPrint || !repeat)) valueLabels.push({ x: x(index), ay: top, text: M.format(value), cls: 'ssp-value ssp-bar-value', fill: '#2e75b6', bar: true, rank: rank[item.key] ?? 5, repeat });
+        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></rect>`;
       }).join(''); }).join('');
       // 선: 빈칸은 건너뛰고 적은 값끼리 잇는다(1:00 → 8:00 → 12:00 → 매시간).
       const lines = M.SERIES.filter(item => !item.bar).map(item => {
@@ -1414,11 +1461,15 @@
         const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
         const dots = points.map(([px, py, value, hour], pointIndex) => {
           const over = item.key === 'temp' && checks[String(hour)]?.over;
-          const changed = !forPrint || over || pointIndex === 0 || value !== points[pointIndex - 1][2];
+          const repeat = !over && pointIndex > 0 && value === points[pointIndex - 1][2];
+          markers.push([px, py]);
+          if (showLabels && value !== 0 && (!forPrint || !repeat)) {
+            valueLabels.push({ x: px, ay: py, text: M.format(value), cls: `ssp-value${over ? ' is-over' : ''}`, fill: over ? '#b42318' : item.color,
+              up: labelOffset[item.key] < 0 ? labelOffset[item.key] : -10, below: labelOffset[item.key] > 0, rank: rank[item.key] ?? 5, repeat });
+          }
           const hit = forPrint ? '' : `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`; // 화면: 누르기 쉽게 넓은 투명 원
           return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
-            <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>
-            ${showLabels && value !== 0 && changed ? `<text x="${px.toFixed(1)}" y="${(py + labelOffset[item.key] > Y1 - 4 ? py - 10 : py + labelOffset[item.key]).toFixed(1)}" class="ssp-value${over ? ' is-over' : ''}" fill="${over ? '#b42318' : item.color}">${escape(M.format(value))}</text>` : ''}`;
+            <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>`;
         }).join('');
         return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
       }).join('');
@@ -1466,7 +1517,7 @@
           <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers }))}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
@@ -2063,7 +2114,8 @@
       reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError,
-      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag });
+      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag,
+      placeValueLabels, valueLabelSvg, fitPlanSelect });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });

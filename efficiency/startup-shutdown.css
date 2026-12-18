@@ -627,3 +627,10 @@
 .ssp-history-who { color: var(--ssp-muted); }
 .ssp-history-list em { color: #087566; font-size: 12px; font-style: normal; font-weight: 650; }
 .ssp .ssp-history-list button { min-height: 26px; padding: 1px 9px; font-size: 12.5px; }
+
+/* PLAN_SELECT_SMALL_V1: 계획 목록 칸 — 긴 제목이 잘리지 않게 글자를 작게(15 → 12.5px), 넓은 창에서는 칸도 조금 넓게(최대 440px).
+   고른 계획은 제목만 보인다(fitPlanSelect). */
+.ssp .ssp-plan-select select { font-size: 12.5px; }
+@media screen and (min-width: 1500px) {
+  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { flex: 1 1 360px; max-width: 440px; }
+}

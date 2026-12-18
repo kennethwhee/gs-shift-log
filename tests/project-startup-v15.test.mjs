@@ -891,8 +891,10 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(view, /function reportFoot\(current\)[\s\S]*?GS Shift Log · 출력/);
   assert.match(view, /if \(forPrint\) return svg;/, 'the printout draws its own title and legend above the chart');
   // 출력에서는 같은 값이 이어지면 숫자를 한 번만(#1 Load 100 100 100 … 반복 없음)
-  assert.match(view, /const changed = !forPrint \|\| value !== previous; previous = value;/);
-  assert.match(view, /const changed = !forPrint \|\| over \|\| pointIndex === 0 \|\| value !== points\[pointIndex - 1\]\[2\];/);
+  // (12-18부터 값 글자는 모아서 겹치지 않게 놓는다 — VALUE_LABELS_V1. 출력은 반복 값을 빼는 규칙 그대로)
+  assert.match(view, /const repeat = previous !== null && value === previous; previous = value;/);
+  assert.match(view, /if \(showLabels && value !== 0 && \(!forPrint \|\| !repeat\)\) valueLabels\.push\(\{ x: x\(index\), ay: top,/);
+  assert.match(view, /const repeat = !over && pointIndex > 0 && value === points\[pointIndex - 1\]\[2\];/, 'an over-rate point is always labelled');
   // A4 가로 한 장: 넘치면 조금 줄인다(최소 80%)
   assert.match(view, /const ONE_PAGE_H = 730;/);
   assert.match(view, /report\.style\.zoom = String\(Math\.max\(0\.8, /);
@@ -909,8 +911,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v32/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v30/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v33/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v31/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v21/);
   }
 });
@@ -939,7 +941,7 @@ test('phones pick a plan from a compact list; plan labels have no author name', 
   assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
   assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
   assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261218-v13/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261218-v14/);
 });
 
 test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, sand plan, shutdown curve and Bed Ash', () => {
@@ -985,7 +987,7 @@ test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, 
   assert.match(view, /shared = Object\.freeze\(\{[^}]*reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,/);
   assert.match(shutdown, /function curvePrintHtml\(\)[\s\S]*?chartMarkup\(1060, bottom \? 296 : 370, true\)[\s\S]*?class="ssp-report-kicker is-shutdown">정지 커브<[\s\S]*?return reportDoc\(title, 'landscape', body\);/);
   assert.match(shutdown, /function ashPrintHtml\(\)[\s\S]*?Bed Ash 배출 기록<\/h1>[\s\S]*?class="ssp-report-cards"[\s\S]*?class="ssp-report-table ssp-report-ash"[\s\S]*?최종 잔량 <small>[\s\S]*?class="ssp-report-table ssp-report-final"[\s\S]*?return reportDoc\(`#\$\{unitNo\(plan\.unit\)\}호기 Bed Ash 배출 기록`, 'portrait', body\);/);
-  assert.match(shutdown, /function chartMarkup\(width, bottom, forPrint = false\)[\s\S]*?\(!forPrint \|\| pointIndex === 0 \|\| value !== points\[pointIndex - 1\]\[2\]\)[\s\S]*?if \(forPrint\) return svg;/, 'printed shutdown chart writes a repeated value once');
+  assert.match(shutdown, /function chartMarkup\(width, bottom, forPrint = false\)[\s\S]*?const repeat = pointIndex > 0 && value === points\[pointIndex - 1\]\[2\];[\s\S]*?\(!forPrint \|\| !repeat\)[\s\S]*?if \(forPrint\) return svg;/, 'printed shutdown chart writes a repeated value once');
   assert.match(css, /\.ssp-report-kicker\.is-shutdown \{ color: #b91c1c; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp :is\(\[data-ssp-pdf\], \[data-ssd-preview\], \[data-ssd-print\], \[data-ssd-pdf\]\) \{ display: none !important; \}/, 'printing and PDF are on the PC');
 });
