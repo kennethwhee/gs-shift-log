@@ -8841,6 +8841,175 @@ async function retireSelectedIncompleteBlowerGroups(database, rows, user) {
 }
 
 
+/* =========================================================
+  MORNING_STEAM_COAL_ZERO_V1 (2026-12-18)
+  A boiler that burned no coal on the date produced no steam.
+  - OIS MAIN STM FLOW of a stopped unit still reads 0.7~1.0 t/h (PIT false
+    indication, 2호기 12-13~12-17), so the 01~24 sum became ~20 t/day.
+  - Coal per unit and date: the closed 혼소율 day (cofiring_closed_snapshots)
+    first, otherwise the latest complete one-day cofiring_period result.
+  - Applied whenever steam results are read (?id=, status_batch,
+    completed_history), so earlier dates follow as well. The stored OIS result
+    and its hourly values are never rewritten.
+  - No coal figure for the date yet: values unchanged, status "pending".
+  - Safety: coal 0 but 1,000 t or more of steam is treated as a data problem
+    and left unchanged with status "check" instead of being zeroed.
+========================================================= */
+const STEAM_COAL_ZERO_MAX_COAL_TONS = 0.05;
+const STEAM_COAL_ZERO_CHECK_STEAM_TONS = 1000;
+const STEAM_COAL_LOOKUP_CHUNK = 90;
+
+function readSteamCoalNumber(value) {
+  if (value === null || value === undefined || String(value).trim() === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function nextIsoDateForSteamCoal(targetDate) {
+  const next = new Date(`${targetDate}T00:00:00.000Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+async function loadSteamCoalUsageByDates(database, dates) {
+  const usage = new Map();
+  const uniqueDates = [...new Set(dates.map(normalizeText).filter(isValidIsoDate))];
+  for (let index = 0; index < uniqueDates.length; index += STEAM_COAL_LOOKUP_CHUNK) {
+    const chunk = uniqueDates.slice(index, index + STEAM_COAL_LOOKUP_CHUNK);
+    const marks = chunk.map(() => "?").join(",");
+    let closedRows = [];
+    try {
+      closedRows = (await database.prepare(`
+        SELECT target_date,
+          json_extract(summary_json, '$.unit1.coal') AS unit1_coal,
+          json_extract(summary_json, '$.unit2.coal') AS unit2_coal,
+          updated_at
+        FROM cofiring_closed_snapshots
+        WHERE target_date IN (${marks})
+      `).bind(...chunk).all()).results || [];
+    } catch (error) {
+      // A database without any closed 혼소율 day yet has no such table.
+      if (!/no such table/i.test(String(error?.message || error))) throw error;
+    }
+    for (const row of closedRows) {
+      const unit1 = readSteamCoalNumber(row.unit1_coal);
+      const unit2 = readSteamCoalNumber(row.unit2_coal);
+      if (unit1 === null || unit2 === null) continue;
+      usage.set(normalizeText(row.target_date), {
+        source: "closed", unit1, unit2, at: normalizeText(row.updated_at)
+      });
+    }
+    const missing = chunk.filter(date => !usage.has(date));
+    if (!missing.length) continue;
+    const liveRows = (await database.prepare(`
+      SELECT id, target_date, completed_at,
+        json_extract(result_json, '$.request.startLocal') AS start_local,
+        json_extract(result_json, '$.request.endLocal') AS end_local,
+        json_extract(result_json, '$.report.unitUsage.unit1.coal') AS unit1_coal,
+        json_extract(result_json, '$.report.unitUsage.unit2.coal') AS unit2_coal
+      FROM ois_data_requests
+      WHERE request_type = 'cofiring_period'
+        AND status = 'complete'
+        AND target_date IN (${missing.map(() => "?").join(",")})
+      ORDER BY target_date, completed_at DESC, requested_at DESC
+    `).bind(...missing).all()).results || [];
+    for (const row of liveRows) {
+      const date = normalizeText(row.target_date);
+      if (usage.has(date)) continue;
+      // Only a full 00:00~24:00 day of that date; partial-day runs do not count.
+      if (normalizeText(row.start_local) !== `${date}T00:00` ||
+          normalizeText(row.end_local) !== `${nextIsoDateForSteamCoal(date)}T00:00`) continue;
+      const unit1 = readSteamCoalNumber(row.unit1_coal);
+      const unit2 = readSteamCoalNumber(row.unit2_coal);
+      if (unit1 === null || unit2 === null) continue;
+      usage.set(date, {
+        source: "period", unit1, unit2, at: normalizeText(row.completed_at), requestId: normalizeText(row.id)
+      });
+    }
+  }
+  return usage;
+}
+
+function applySteamCoalZeroRule(result, coal) {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return result;
+  const output = { ...result };
+  delete output.steamCoalRule;
+  const raw = {
+    unitOneProduction: readSteamCoalNumber(result.unitOneProduction),
+    unitTwoProduction: readSteamCoalNumber(result.unitTwoProduction),
+    totalProduction: readSteamCoalNumber(result.totalProduction)
+  };
+  if (result.productionComplete !== true ||
+      raw.unitOneProduction === null || raw.unitTwoProduction === null) return output;
+  if (!coal) {
+    output.steamCoalRule = {
+      version: 1,
+      status: "pending",
+      message: "혼소율(석탄 사용량)을 아직 확인하지 못해 OIS 값을 그대로 표시합니다."
+    };
+    return output;
+  }
+  const round3 = value => Math.round(Number(value) * 1000) / 1000;
+  const units = {};
+  let changed = false;
+  let check = false;
+  for (const [unitKey, field] of [["unit1", "unitOneProduction"], ["unit2", "unitTwoProduction"]]) {
+    const coalTons = coal[unitKey];
+    const rawProduction = raw[field];
+    const noCoal = coalTons <= STEAM_COAL_ZERO_MAX_COAL_TONS;
+    const unitCheck = noCoal && rawProduction >= STEAM_COAL_ZERO_CHECK_STEAM_TONS;
+    const zeroed = noCoal && !unitCheck && rawProduction !== 0;
+    units[unitKey] = {
+      coal: round3(coalTons),
+      rawProduction,
+      production: zeroed ? 0 : rawProduction,
+      zeroed,
+      check: unitCheck
+    };
+    if (zeroed) {
+      output[field] = 0;
+      changed = true;
+    }
+    if (unitCheck) check = true;
+  }
+  if (changed) {
+    const total = round3(Number(output.unitOneProduction) + Number(output.unitTwoProduction));
+    const steamSales = readSteamCoalNumber(result.steamSales);
+    output.totalProduction = total;
+    output.salesRate = result.salesComplete === true && steamSales !== null && total > 0
+      ? round3(steamSales / total * 100)
+      : null;
+  }
+  output.steamCoalRule = {
+    version: 1,
+    status: check ? "check" : "applied",
+    source: coal.source,
+    sourceAt: coal.at || "",
+    sourceRequestId: coal.requestId || "",
+    rawTotalProduction: raw.totalProduction,
+    units
+  };
+  return output;
+}
+
+async function applySteamCoalRuleToItems(database, items) {
+  const steamItems = (Array.isArray(items) ? items : []).filter(item =>
+    item && normalizeText(item.requestType) === "steam_status" &&
+    item.result && typeof item.result === "object" && !Array.isArray(item.result));
+  if (!steamItems.length) return items;
+  let usage = null;
+  try {
+    usage = await loadSteamCoalUsageByDates(database, steamItems.map(item => item.targetDate));
+  } catch (error) {
+    // Steam values stay readable even if the coal lookup fails.
+    console.error("증기 석탄 기준 확인 실패:", error);
+  }
+  for (const item of steamItems) {
+    item.result = applySteamCoalZeroRule(item.result, usage?.get(normalizeText(item.targetDate)) || null);
+  }
+  return items;
+}
+
 async function handleStatusBatchGet(
   context,
   requestUrl
@@ -8956,6 +9125,7 @@ async function handleStatusBatchGet(
             : convertRequestRow(row);
         }
       );
+  if (!compact) await applySteamCoalRuleToItems(context.env.DB, items);
 
 
   const missingIds =
@@ -9056,6 +9226,7 @@ async function handleUserGet(
   }
 
 
+  await applySteamCoalRuleToItems(context.env.DB, [requestItem]);
   return jsonResponse({
     ok:
       true,
@@ -16002,6 +16173,7 @@ async function handleCompletedHistoryGet(
   */
   const overrides =
     await overridesPromise;
+  await applySteamCoalRuleToItems(context.env.DB, items);
 
   return jsonResponse({
     ok:
@@ -21634,6 +21806,9 @@ async function createUserRequest(
     if (
       completedRow
     ) {
+      // MORNING_STEAM_COAL_ZERO_V1: a reused steam result reads like every other read.
+      const reusedItem = convertRequestRow(completedRow);
+      await applySteamCoalRuleToItems(context.env.DB, [reusedItem]);
       return jsonResponse({
         ok:
           true,
@@ -21642,9 +21817,7 @@ async function createUserRequest(
           true,
 
         item:
-          convertRequestRow(
-            completedRow
-          ),
+          reusedItem,
 
         message:
           "저장된 OIS 조회 결과를 불러왔습니다."

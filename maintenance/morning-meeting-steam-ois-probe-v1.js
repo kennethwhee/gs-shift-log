@@ -234,6 +234,163 @@
   }
 
 
+  /* MORNING_STEAM_COAL_ZERO_V1
+   * The server sets a unit's steam to 0 when that unit burned no coal on the
+   * date (혼소율). Show it with a small chip in the row (the card keeps its
+   * height), and while 혼소율 is not computed yet ask the server again so the
+   * card switches without a manual reload.
+   */
+  const COAL_CHIP_CLASS = "morning-steam-coal-chip";
+  const COAL_REFRESH_MS = 60 * 1000;
+  const COAL_REFRESH_LIMIT = 120;
+  const COAL_REFRESH_RECENT_DAYS = 7;
+  let coalRefreshTimer = 0;
+  let coalRefreshDate = "";
+  let coalRefreshCount = 0;
+  let coalRefreshing = false;
+
+  function coalRuleOf(source) {
+    const rule = source?.steamCoalRule;
+    return rule && typeof rule === "object" && !Array.isArray(rule) ? rule : null;
+  }
+
+  function isCoalPending(result) {
+    return result?.productionComplete === true && coalRuleOf(result)?.status === "pending";
+  }
+
+  function isRecentSteamDate(targetDate) {
+    const today = new Date(Date.now() + 9 * 60 * 60 * 1000);
+    today.setUTCDate(today.getUTCDate() - COAL_REFRESH_RECENT_DAYS);
+    return isDate(targetDate) && targetDate >= today.toISOString().slice(0, 10);
+  }
+
+  function coalChipState(result) {
+    if (result?.productionComplete !== true) return null;
+    const rule = coalRuleOf(result);
+    if (!rule) return null;
+    const chips = {};
+    if (rule.status === "pending") {
+      if (!isRecentSteamDate(text(result.sourceDate || result.targetDate))) {
+        return { chips, title: "석탄 사용량 자료가 없어 OIS 증기 합계를 그대로 표시합니다." };
+      }
+      chips.totalProduction = {
+        kind: "pending",
+        text: "석탄 확인 전",
+        title: "혼소율 계산 전입니다. 계산되면 석탄을 쓰지 않은 호기의 증기 생산량은 0으로 바뀝니다."
+      };
+      return { chips, title: chips.totalProduction.title };
+    }
+    const titles = [];
+    for (const [key, unitKey, label] of [
+      ["unitOneProduction", "unit1", "1호기"],
+      ["unitTwoProduction", "unit2", "2호기"]
+    ]) {
+      const unit = rule.units?.[unitKey];
+      const raw = Number(unit?.rawProduction);
+      const rawText = Number.isFinite(raw) ? formatTon(raw) : "-";
+      if (unit?.zeroed === true) {
+        const title = `${label} 혼소율 석탄 0 → 증기 0 (OIS 합계 ${rawText})`;
+        chips[key] = { kind: "applied", text: "석탄 0", title };
+        titles.push(title);
+      } else if (unit?.check === true) {
+        const title = `${label} 혼소율 석탄 0인데 OIS 증기 ${rawText} · 0으로 바꾸지 않음, 혼소율 확인 필요`;
+        chips[key] = { kind: "check", text: "석탄 0 확인", title };
+        titles.push(title);
+      }
+    }
+    return titles.length ? { chips, title: titles.join(" / ") } : null;
+  }
+
+  function ensureCoalChipStyle() {
+    if (document.getElementById(COAL_CHIP_CLASS + "-style")) return;
+    const style = document.createElement("style");
+    style.id = COAL_CHIP_CLASS + "-style";
+    style.textContent =
+      `.${COAL_CHIP_CLASS}{flex:0 0 auto;padding:1px 6px;border-radius:9px;background:#eef2f7;` +
+      `color:#52637a;font-size:9px;font-style:normal;font-weight:800;line-height:1.5;white-space:nowrap;}` +
+      `.${COAL_CHIP_CLASS}[data-kind="pending"]{background:#fef3c7;color:#a16207;}` +
+      `.${COAL_CHIP_CLASS}[data-kind="check"]{background:#fee2e2;color:#b91c1c;}` +
+      `.${COAL_CHIP_CLASS}[hidden]{display:none;}`;
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  function renderCoalChips(state) {
+    for (const key of ["unitOneProduction", "unitTwoProduction", "totalProduction"]) {
+      const value = document.getElementById(VALUE_IDS[key]);
+      const row = value?.parentElement;
+      if (!row) continue;
+      let chip = Array.from(row.children).find(child => child.classList?.contains(COAL_CHIP_CLASS)) || null;
+      // A saved manual value owns the field; the coal chip describes OIS values only.
+      const wanted = value.dataset?.morningCardOverride === "true" ? null : (state?.chips?.[key] || null);
+      if (!wanted) {
+        if (chip && !chip.hidden) chip.hidden = true;
+        continue;
+      }
+      if (!chip) {
+        ensureCoalChipStyle();
+        chip = document.createElement("em");
+        chip.className = COAL_CHIP_CLASS;
+        value.insertAdjacentElement("beforebegin", chip);
+      }
+      if (chip.hidden) chip.hidden = false;
+      if (chip.dataset.kind !== wanted.kind) chip.dataset.kind = wanted.kind;
+      if (chip.title !== wanted.title) chip.title = wanted.title;
+      setTextIfDifferent(chip, wanted.text);
+    }
+  }
+
+  function clearCoalRefresh() {
+    if (coalRefreshTimer) window.clearTimeout(coalRefreshTimer);
+    coalRefreshTimer = 0;
+  }
+
+  function scheduleCoalRefresh() {
+    const targetDate = resolveTargetDate();
+    if (!isCoalPending(lastResult) || !targetDate || lastResult.sourceDate !== targetDate ||
+        !isRecentSteamDate(targetDate)) {
+      clearCoalRefresh();
+      return;
+    }
+    if (coalRefreshDate !== targetDate) {
+      clearCoalRefresh();
+      coalRefreshDate = targetDate;
+      coalRefreshCount = 0;
+    }
+    if (coalRefreshTimer || coalRefreshCount >= COAL_REFRESH_LIMIT) return;
+    coalRefreshTimer = window.setTimeout(() => {
+      coalRefreshTimer = 0;
+      void refreshCoalRule("timer");
+    }, COAL_REFRESH_MS);
+  }
+
+  async function refreshCoalRule(reason) {
+    const targetDate = resolveTargetDate();
+    if (coalRefreshing || activePromise || !isCoalPending(lastResult) ||
+        !targetDate || lastResult.sourceDate !== targetDate) return;
+    if (reason === "timer" && document.visibilityState === "hidden") {
+      scheduleCoalRefresh();
+      return;
+    }
+    coalRefreshing = true;
+    coalRefreshCount += 1;
+    try {
+      const history = await loadStoredSteamResult(targetDate);
+      if (activePromise || resolveTargetDate() !== targetDate || !isCoalPending(lastResult)) return;
+      if (history?.productionComplete === true && !isCoalPending(history)) {
+        const merged = mergeSteamResults(history, lastResult, targetDate) || history;
+        commitOisState(merged, isCompleteSteamResult(merged) ? "complete" : "partial");
+        dispatchSteamLoaded(lastResult);
+        console.log("오전회의 증기 석탄 기준 반영:", coalRuleOf(lastResult));
+      }
+    } catch (error) {
+      console.warn("오전회의 증기 석탄 기준 재확인 실패:", error);
+    } finally {
+      coalRefreshing = false;
+      scheduleCoalRefresh();
+    }
+  }
+
+
 function normalizeResult(item, expectedDate) {
     /* MORNING_MEETING_STEAM_SPLIT_NORMALIZE_V14 */
     const raw =
@@ -328,7 +485,8 @@ function normalizeResult(item, expectedDate) {
       productionSource: text(raw.productionSource || raw.production_source),
       salesSource: text(raw.salesSource || raw.sales_source),
       source: text(raw.source) || "OIS",
-      requestId: text(item.id)
+      requestId: text(item.id),
+      steamCoalRule: coalRuleOf(raw)
     };
   }
 
@@ -393,7 +551,8 @@ function normalizeResult(item, expectedDate) {
       source: complete ? "저장 기록 + OIS" : text(preferred?.source || fallback?.source) || "저장 기록 / OIS",
       requestId: text(preferred?.requestId || fallback?.requestId),
       restoredProduction: Boolean(!preferredProduction && fallbackProduction),
-      restoredSales: Boolean(!preferredSales && fallbackSales)
+      restoredSales: Boolean(!preferredSales && fallbackSales),
+      steamCoalRule: coalRuleOf(production)
     };
   }
 
@@ -600,12 +759,14 @@ function applySourceOwnership() {
           button.setAttribute("aria-label", button.title);
         }
         card.title = targetDate + " 자료삭제 상태 · OIS 원본은 삭제되지 않았습니다.";
+        renderCoalChips(null);
         return;
       }
 
       const currentOisOwns = Boolean(
         lastResult && (!targetDate || lastResult.sourceDate === targetDate)
       );
+      if (!currentOisOwns) renderCoalChips(null);
       if (!currentOisOwns && preserveLegacySavedSteamFallback(targetDate)) return;
 
       card.dataset.steamSource = "ois";
@@ -675,9 +836,12 @@ function applySourceOwnership() {
         setTextIfDifferent(element, numeric === null ? "-" : formatTon(numeric));
       }
 
+      const coalState = coalChipState(lastResult);
+      renderCoalChips(coalState);
       const errors = [
         text(lastResult?.productionError),
-        text(lastResult?.salesError)
+        text(lastResult?.salesError),
+        text(coalState?.title)
       ].filter(Boolean);
       card.title = errors.length
         ? errors.join(" / ")
@@ -717,6 +881,7 @@ function applySourceOwnership() {
       if (lastResult?.requestId) panel.dataset.steamStatusRequestId = lastResult.requestId;
     }
     applySourceOwnership();
+    scheduleCoalRefresh();
   }
 
 
@@ -780,11 +945,13 @@ async function run(button, options = {}) {
           }
         }
 
-        if (!isCompleteSteamResult(stored)) {
+        if (!isCompleteSteamResult(stored) || isCoalPending(stored)) {
           try {
             const history = await loadStoredSteamResult(targetDate);
             assertCurrent();
-            stored = mergeSteamResults(stored, history, targetDate) || stored || history;
+            stored = isCoalPending(stored) && history?.productionComplete === true && !isCoalPending(history)
+              ? (mergeSteamResults(history, stored, targetDate) || history)
+              : (mergeSteamResults(stored, history, targetDate) || stored || history);
           } catch (error) {
             console.warn("저장된 증기 조회 기록 확인 실패:", error);
           }
@@ -893,6 +1060,21 @@ async function run(button, options = {}) {
   }
   /* GS_SELECTED_DATE_DELETE_V8_RESET_REPAINT */
   document.addEventListener("morningMeetingResetStateChanged", applySourceOwnership);
+  // 혼소율 modules send these on window (cofiring:*) or on document; listen on both.
+  const onCofiringChanged = event => {
+    const eventDate = text(event?.detail?.targetDate);
+    if (eventDate && eventDate !== resolveTargetDate()) return;
+    void refreshCoalRule("cofiring");
+  };
+  for (const eventName of [
+    "morningMeetingClosedCofiringChanged",
+    "cofiring:closed-history-changed",
+    "cofiring:estimate-calculated",
+    "cofiring:provisional-inline-updated"
+  ]) {
+    window.addEventListener(eventName, onCofiringChanged);
+    document.addEventListener(eventName, onCofiringChanged);
+  }
   document.addEventListener(
     "efficiencyMorningMeetingSteamStatusLoaded",
     event => {
