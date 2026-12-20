@@ -174,12 +174,13 @@ export function validateClosedSnapshot(body, source, now = Date.now(), canonical
       adjusted = adjustment.replayAutoMax(result, settings, meta.maxBioTpd,
         shown.units?.unit1?.bio?.quantity, shown.units?.unit2?.bio?.quantity);
     } else if (meta.mode === 'manual_table') {
+      // COFIRING_BIO_OVER_CONFIRM_V1: 예를 눌러 실제 Bio보다 많게 한 수치 수정만 그 표시로 허용
       adjusted = adjustment.adjustTable(result, settings, {
         finalCoalUnit1: shown.units?.unit1?.coal?.quantity,
         finalCoalUnit2: shown.units?.unit2?.coal?.quantity,
         finalBioUnit1: shown.units?.unit1?.bio?.quantity,
         finalBioUnit2: shown.units?.unit2?.bio?.quantity
-      });
+      }, { allowBioIncrease: meta.bioIncreaseConfirmed === true });
     } else if (meta.mode === 'manual_final') {
       adjusted = adjustment.adjustFinal(result, settings, shown.units?.unit1?.bio?.quantity,
         shown.units?.unit2?.bio?.quantity, { mode: 'manual_final' });
