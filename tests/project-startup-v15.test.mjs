@@ -696,8 +696,8 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.equal(M.SERIES[0].bar, true, '발전량(MW) is a light-blue bar rising from the bottom');
   assert.equal(M.SERIES[0].color, '#9dc3e6');
   assert.match(view, /class="ssp-zone"/);
-  assert.match(view, /class="ssp-sand-arrow"/);
-  assert.match(view, /class="ssp-sand-edge"/, 'dotted vertical lines mark where the sand arrows start and end');
+  assert.match(view, /class="ssp-sand-arrow\$\{tone\}"/);
+  assert.match(view, /class="ssp-sand-edge\$\{tone\}"/, 'dotted vertical lines mark where the sand arrows start and end');
   assert.match(view, /function reportBottom\(plan\) \{[\s\S]*?<h2>※ 개요<\/h2>[\s\S]*?<h2>※ 참고 사항<\/h2>[\s\S]*?class="ssp-report-note"/, 'yellow notes and the overview appear only on the printout');
   assert.match(view, /function printHtml\(\)[\s\S]*?const bottom = reportBottom\(plan\);[\s\S]*?class="ssp ssp-report"[\s\S]*?\$\{bottom\}/);
   assert.match(view, /@page \{ size: A4 \$\{orientation\};/);
@@ -734,17 +734,74 @@ test('graph arrows typed on the PC are saved and drawn between their hours', () 
   assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 500, text: 'x' }] }), null, 'hour out of range');
   assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, text: 'x'.repeat(61) }] }).arrows[0].text.length, 60, 'text is cut at 60 characters');
   assert.equal(normalizePlan({ ...plan, arrows: Array.from({ length: 13 }, () => ({ from: 0, to: 1, text: '' })) }), null, 'at most 12 arrows');
-  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, color: 'red' }] }), null, 'unknown fields');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, width: 2 }] }), null, 'unknown fields');
   const M = loadModel();
   const plain = value => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(M.customArrows({ arrows: [{ from: 9, to: 0, text: ' a ' }, { from: 1, to: 1, text: 'same hour' }, { from: null, to: 2, text: 'blank' }] })),
-    [{ from: 0, to: 9, text: 'a' }]);
+    [{ from: 0, to: 9, text: 'a', color: '', fill: false }]);
   const base = M.newPlan('unit2', '2026-12-17');
   assert.deepEqual(plain(base.arrows), []);
   assert.equal(M.same(base, { ...base, arrows: [{ from: 0, to: 9, text: 'a' }] }), false, 'adding an arrow is an unsaved change');
   const view = read('efficiency/startup-shutdown.js');
   assert.match(view, /\.\.\.M\.customArrows\(plan\)/, 'typed arrows are drawn after the sand arrows');
   assert.match(view, /data-ssp-arrow-add/);
+});
+
+test('화살표 색 (ARROW_COLOR_V1): each graph arrow can take a color and shade its hour range, saved in the same shape on both sides', () => {
+  const plan = samplePlan(), M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const rows = [{ from: 0, to: 14, text: '총 투입량', color: 'blue' }, { from: 0, to: 9, text: '연료 전환 전', color: 'orange', fill: true },
+    { from: 14, to: 15, text: 'Steam Blowing', color: '', fill: false }, { from: 3, to: 5, text: '칠하기만', fill: true }];
+  const saved = normalizePlan({ ...plan, arrows: rows }).arrows;
+  assert.deepEqual(saved, [{ from: 0, to: 14, text: '총 투입량', color: 'blue' }, { from: 0, to: 9, text: '연료 전환 전', color: 'orange', fill: true },
+    { from: 14, to: 15, text: 'Steam Blowing' }, { from: 3, to: 5, text: '칠하기만', fill: true }], 'default color and no shading keep the old saved shape');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, color: 'pink' }] }), null, 'only the six colors');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, color: '#ff0000' }] }), null, 'no free CSS colors');
+  assert.equal(normalizePlan({ ...plan, arrows: [{ from: 0, to: 1, fill: 'yes' }] }), null);
+  assert.deepEqual(normalizeShutdownPlan({ ...shutdownSample(), arrows: [{ from: -2, to: 6, text: 'Bed Ash', color: 'red', fill: true }] }).arrows, [{ from: -2, to: 6, text: 'Bed Ash', color: 'red', fill: true }]);
+  // 화면 모델의 저장 모양 = 서버 저장 모양(저장 뒤 '저장 전'으로 잘못 보이지 않게)
+  const base = M.withDefaults({ ...M.newPlan('unit2', '2026-12-20'), arrows: rows });
+  assert.equal(JSON.stringify(M.canonical(base).arrows), JSON.stringify(saved));
+  assert.equal(M.same(base, { ...base, arrows: plain(saved) }), true, 'a saved plan reopened is not an unsaved change');
+  assert.equal(M.same(base, { ...base, arrows: plain(saved).map((row, i) => i ? row : { ...row, color: 'green' }) }), false, 'changing a color is an unsaved change');
+  const sd = M.newShutdownPlan('unit1', '2026-12-20');
+  assert.equal(M.sameShutdown({ ...sd, arrows: [{ from: 0, to: 4, text: 'a' }] }, { ...sd, arrows: [{ from: 0, to: 4, text: 'a', fill: true }] }), false);
+  assert.deepEqual(plain(M.customArrows({ arrows: [{ from: 9, to: 0, text: 'a', color: 'purple', fill: true }, { from: 1, to: 2, text: 'b', color: 'pink' }] })),
+    [{ from: 0, to: 9, text: 'a', color: 'purple', fill: true }, { from: 1, to: 2, text: 'b', color: '', fill: false }], 'unknown colors draw in the default color');
+  assert.deepEqual(plain(M.ARROW_COLORS.map(item => item.key)), ['', 'red', 'orange', 'green', 'blue', 'purple']);
+  assert.deepEqual(plain(M.ARROW_COLORS.map(item => item.name)), ['기본', '빨강', '주황', '초록', '파랑', '보라']);
+  assert.match(read('functions/api/startup-plans.js'), /const ARROW_COLOR_KEYS = \['red', 'orange', 'green', 'blue', 'purple'\];/, 'the server accepts the same colors');
+
+  const view = read('efficiency/startup-shutdown.js'), shut = read('efficiency/shutdown-plan.js'), css = read('efficiency/startup-shutdown.css');
+  // 표: 눌러서 아래로 펼치는 색 목록(사용자 12-20 21:53 — 점을 한 줄로 늘어놓지 말고) + [칠하기], 줄 왼쪽 색 띠, 빈 표는 5칸
+  assert.match(view, /<th scope="col">색 <small>· 구간 칠하기<\/small><\/th>/);
+  assert.match(view, /\$\{arrowStyleCell\(row, index, prefix\)\}/);
+  assert.match(view, /<select class="ssp-arrow-color\$\{tone\}" data-\$\{prefix\}-arrow-color="\$\{index\}" aria-label="\$\{index \+ 1\}번 화살표 색"/);
+  assert.match(view, /`<option value="\$\{item\.key\}"\$\{item\.key \? ` class="is-\$\{item\.key\}"` : ''\}\$\{item\.key === color \? ' selected' : ''\}>● \$\{escape\(item\.name\)\}<\/option>`/);
+  assert.doesNotMatch(view, /ssp-swatch/, 'no row of color dots');
+  assert.match(view, /class="ssp-arrow-fill\$\{tone\}" data-\$\{prefix\}-arrow-fill="\$\{index\}" aria-pressed="\$\{fill\}"/);
+  assert.match(view, /<tr class="ssp-arrow-row\$\{M\.arrowColor\(row\.color\)/);
+  assert.match(view, /'<tr><td colspan="5" class="ssp-empty-row">그래프에 표시할 구간이 있으면 화살표를 추가하세요\.<\/td><\/tr>'/);
+  // 고르기(change)·[칠하기](click): 기동·정지 같은 함수, 한 번 = 되돌리기 한 단계, 기본·칠하기 끔은 칸을 지움
+  assert.match(view, /const color = M\.arrowColor\(el\.value\);\n      if \(color\) row\.color = color; else delete row\.color;/);
+  assert.match(view, /if \(input\.matches\('select\[data-ssp-arrow-color\]'\) && pickArrowStyle\(state\.plan, input, 'ssp'\)\) \{[^\n]*\n        renderArrows\(\); renderChart\(\); renderStatus\(\); arrowStyleFocus\(panel, input, 'ssp'\); return;/);
+  assert.match(shut, /if \(input\.matches\('select\[data-ssd-arrow-color\]'\) && pickArrowStyle\(state\.plan, input, 'ssd'\)\) \{[^\n]*\n        renderArrows\(\); renderChart\(\); renderStatus\(\); arrowStyleFocus\(pane, input, 'ssd'\); return;/);
+  assert.match(view, /\} else if \(row\.fill === true\) delete row\.fill;\n    else row\.fill = true;/);
+  assert.match(view, /\} else if \(pickArrowStyle\(state\.plan, button, 'ssp'\)\) \{[^\n]*\n        renderArrows\(\); renderChart\(\); renderStatus\(\); arrowStyleFocus\(panel, button, 'ssp'\);/);
+  assert.match(shut, /\} else if \(pickArrowStyle\(state\.plan, button, 'ssd'\)\) \{[^\n]*\n        renderArrows\(\); renderChart\(\); renderStatus\(\); arrowStyleFocus\(pane, button, 'ssd'\);/);
+  // 그래프: 색 class, 색마다 화살촉, 양 끝 점선 색, 칠하기는 승온 구간 바로 뒤(눈금선 아래) — 기동·정지·출력·PDF 같음
+  assert.match(view, /class="ssp-sand-arrow\$\{tone\}" marker-start="url\(#\$\{id\}-start\$\{sfx\}\)" marker-end="url\(#\$\{id\}-end\$\{sfx\}\)"/);
+  assert.match(view, /class="ssp-sand-label\$\{tone\}"/);
+  assert.match(view, /const arrowMarkers = id => `<defs>\$\{M\.ARROW_COLORS\.map\(/);
+  assert.match(view, /\$\{zones\}\$\{arrowZones\}\$\{grid\}/);
+  assert.match(shut, /\$\{arrowZones\}\$\{grid\}/);
+  assert.match(view, /class="ssp-arrow-zone\$\{mark\.color \? ' is-' \+ mark\.color : ''\}"/);
+  // 색은 CSS 한 곳(여섯 줄), 휴대폰은 색 칸 숨김
+  for (const key of ['red', 'orange', 'green', 'blue', 'purple']) assert.match(css, new RegExp(`\\.is-${key}:is\\(\\.ssp-arrow-row, \\.ssp-arrow-fill, \\.ssp-arrow-color, \\.ssp-sand-arrow, \\.ssp-sand-label, \\.ssp-sand-edge, \\.ssp-arrow-head, \\.ssp-arrow-zone, option\\) \\{ --arrow: #`));
+  assert.match(css, /\.ssp-arrow-color option \{ color: var\(--arrow-text\); background: #fff; font-weight: 700; \}/, 'each choice in the list is written in its own color');
+  assert.match(css, /\.ssp-chart \.ssp-arrow-zone \{ fill: var\(--arrow-zone\); fill-opacity: \.13; \}/);
+  assert.match(css, /\.ssp-arrow-table :is\(th, td\):nth-child\(4\) \{ display: none; \}/);
+  assert.match(css, /\.ssp-arrow-table thead th:nth-child\(5\) \{ width: 0; padding: 0; \}/);
 });
 
 test('shutdown plans keep graph arrows too and draw them on the shutdown curve', () => {
@@ -1169,9 +1226,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v44/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v45/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v29/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v45/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v46/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v30/);
   }
 });
 
@@ -1199,7 +1256,7 @@ test('phones pick a plan from a compact list; plan labels have no author name', 
   assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
   assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
   assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261218-v15/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261220-v16/);
 });
 
 test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, sand plan, shutdown curve and Bed Ash', () => {
