@@ -1887,7 +1887,7 @@
         <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="3" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
         <td class="ssp-stock" data-ssp-stock="${index}" data-c="4">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
         <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="5" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
-        <td class="ssp-row-action"><button type="button" class="ssp-delay-btn" data-ssp-sand-delay="${index}" aria-label="${index + 1}행 입고 미루기" title="입고가 늦어지면(일찍 오면) 몇 시간 옮깁니다 — 사용은 그 시간에 그대로"${delayable(row) ? '' : ' hidden'}>미루기</button><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
+        <td class="ssp-row-action"><button type="button" class="ssp-delay-btn" data-ssp-sand-delay="${index}" aria-label="${index + 1}행 입고 미루기" title="입고가 늦어지면 이 줄부터 뒤의 입고·사용을 모두 몇 시간 뒤로 미룹니다"${delayable(row) ? '' : ' hidden'}>미루기</button><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
         <thead><tr><th scope="col" title="입고 완료 — 누르면 바로 저장">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
@@ -1906,10 +1906,11 @@
       badge.textContent = `완료 ${done}/${rows.length}`;
       badge.classList.toggle('is-all', rows.length > 0 && done === rows.length);
     }
-    /* ---------------- 입고 미루기(SAND_DELAY_V1) ----------------
-       입고가 늦어지면(일찍 오면) 그 줄 [미루기] → 줄 아래에 '[2]시간 뒤로 → 12/20(일) 20:30 · ☐ 뒤의 신사 입고 n건도 같이 · [미루기][취소]'.
-       사용은 그 시간 줄에 그대로, 입고 톤과 비고만 옮긴다(M.delaySandDelivery). 비고 끝에 '18:30→20:30 지연'.
-       저장된 계획 + PC + 로그인이면 완료 체크처럼 바로 저장, 아니면 '저장 전'. 되돌리기 한 번에 취소. */
+    /* ---------------- 입고 미루기(SAND_DELAY_V2) ----------------
+       입고가 늦어지면 그 줄 [미루기] → 줄 아래에 '12/20(일) 18:30 신사 30톤부터 7줄 모두 [2]시간 뒤로 → 20:30부터 · [미루기][취소]'.
+       그 줄과 뒤의 줄이 입고·사용 모두 같은 시간만큼 밀린다(M.delaySandFrom — 앞 줄·완료 줄은 그대로). 비고 끝에 '18:30→20:30 지연'.
+       저장된 계획 + PC + 로그인이면 완료 체크처럼 바로 저장, 아니면 '저장 전'. 되돌리기 한 번에 취소.
+       (V1은 그 입고만 옮기고 사용은 제자리에 둬서 재고가 꼬였음 — 사용자 12-20 21:01 '미루기하면 전체가 미뤄져야') */
     const delayable = row => Boolean(row) && finite(row.in) && row.in > 0 && !row.done && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') && /^\d{2}:\d{2}$/.test(row.clock || '');
     function delayMinutes(text) {
       const value = String(text || '').trim().replace(/\s*(시간|h|hr)$/i, '');
@@ -1931,16 +1932,15 @@
       closeDelay();
       const row = state.plan.sand.rows[index], tr = $('sand').querySelector(`tbody tr[data-index="${index}"]`);
       if (!delayable(row) || !tr) return;
-      const later = M.sandDelayTargets(state.plan.sand, index, true).length - 1, kind = M.sandKind(row.note);
+      const count = M.sandDelayRows(state.plan.sand, index).length;
       const box = document.createElement('tr');
       box.className = 'ssp-delay-row'; box.dataset.sspDelayRow = String(index);
       box.innerHTML = `<td colspan="8"><div class="ssp-delay" role="group" aria-label="입고 미루기">
-          <b>${escape(delayLabel(row))}</b><span>입고를</span>
-          <input type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-ssp-delay-hours value="1" aria-label="옮길 시간" title="2 → 2시간 뒤 · 1.5 또는 1:30 → 1시간 30분 · -1 → 1시간 앞으로">
+          <b>${escape(delayLabel(row))}</b><span>부터 ${count}줄 모두</span>
+          <input type="text" inputmode="decimal" autocomplete="off" maxlength="6" data-ssp-delay-hours value="1" aria-label="미룰 시간" title="2 → 2시간 뒤 · 1.5 또는 1:30 → 1시간 30분 · -1 → 1시간 앞으로">
           <span>시간 뒤로</span><span class="ssp-delay-to" data-ssp-delay-to></span>
-          ${later ? `<label class="ssp-delay-follow"><input type="checkbox" data-ssp-delay-follow> 뒤의 ${escape(kind || '같은 종류')} 입고 ${later}건도 같이 <span data-ssp-delay-later></span></label>` : ''}
           <button type="button" class="is-primary" data-ssp-delay-apply>미루기</button><button type="button" data-ssp-delay-cancel>취소</button>
-          <small>사용은 그 시간 줄에 그대로 두고 입고 톤·비고만 옮깁니다. 비고 끝에 '${escape(row.clock)}→새 시각 지연'이 남고, 시간 글자가 주황으로 보입니다.</small>
+          <small>이 줄부터 아래 줄이 입고·사용 모두 같은 시간만큼 밀립니다. 위 줄·완료한 줄은 그대로이고, 비고 끝에 '${escape(row.clock)}→새 시각 지연'이 남습니다.</small>
         </div></td>`;
       tr.after(box);
       updateDelayPreview();
@@ -1950,41 +1950,35 @@
     function updateDelayPreview() {
       const box = $('sand').querySelector('.ssp-delay-row');
       if (!box) return;
-      const index = Number(box.dataset.sspDelayRow), row = state.plan.sand.rows[index];
+      const row = state.plan.sand.rows[Number(box.dataset.sspDelayRow)];
       const minutes = delayMinutes(box.querySelector('[data-ssp-delay-hours]').value);
       box.querySelector('.ssp-delay').classList.toggle('is-invalid', !Number.isFinite(minutes));
       const to = box.querySelector('[data-ssp-delay-to]');
       if (!row || !Number.isFinite(minutes)) { to.textContent = '— 예: 2, 1.5, 1:30, -1'; return; }
-      to.textContent = `→ ${wallLabel(rowWall(row) + minutes * 60000)} (${spanLabel(minutes)} ${minutes > 0 ? '지연' : '앞당김'})`;
-      const later = box.querySelector('[data-ssp-delay-later]');
-      if (later) {
-        const items = M.sandDelayTargets(state.plan.sand, index, true).slice(1);
-        later.textContent = `(${items.map(item => `${item.clock}→${new Date(rowWall(item) + minutes * 60000).toISOString().slice(11, 16)}`).join(', ')})`;
-      }
+      const next = wallLabel(rowWall(row) + minutes * 60000), same = next.slice(0, -6) === wallLabel(rowWall(row)).slice(0, -6); // 같은 날이면 시각만
+      to.textContent = `→ ${same ? next.slice(-5) : next}부터 (${spanLabel(minutes)} ${minutes > 0 ? '지연' : '앞당김'})`;
     }
     function applyDelay() {
       const box = $('sand').querySelector('.ssp-delay-row');
       if (!box) return;
       const index = Number(box.dataset.sspDelayRow), row = state.plan.sand.rows[index];
       const input = box.querySelector('[data-ssp-delay-hours]'), minutes = delayMinutes(input.value);
-      const followers = Boolean(box.querySelector('[data-ssp-delay-follow]')?.checked);
-      if (!delayable(row)) { closeDelay(); setMessage('입고가 있는(완료 안 한) 줄만 옮길 수 있습니다.', 'error'); return; }
-      if (!Number.isFinite(minutes)) { setMessage('옮길 시간을 적어 주세요(예: 2 → 2시간 뒤, 1.5 또는 1:30, -1 → 1시간 앞 · 최대 72시간).', 'error'); input.focus(); input.select(); return; }
-      const label = delayLabel(row), from = rowWall(row);
+      if (!delayable(row)) { closeDelay(); setMessage('입고가 있는(완료 안 한) 줄에서만 미룰 수 있습니다.', 'error'); return; }
+      if (!Number.isFinite(minutes)) { setMessage('미룰 시간을 적어 주세요(예: 2 → 2시간 뒤, 1.5 또는 1:30, -1 → 1시간 앞 · 최대 72시간).', 'error'); input.focus(); input.select(); return; }
+      const label = delayLabel(row), moving = M.sandDelayRows(state.plan.sand, index);
       editGroup = 'delay:' + (++editSeq); history.cut(); // 되돌리기 한 번에 취소되게
-      const result = M.delaySandDelivery(state.plan.sand, index, minutes, { followers });
-      if (result.error) { setMessage(result.error, 'error'); return; }
+      const result = M.delaySandFrom(state.plan.sand, index, minutes);
+      if (result.error) { setMessage(result.error, 'error'); input.focus(); input.select(); return; }
       clearInvalid(key => key.startsWith('sand:')); state.pending.clear();
       renderSand();
-      const rows = state.plan.sand.rows, landed = rows.indexOf(result.moved[0]), toWall = from + minutes * 60000;
-      const toText = new Date(toWall).toISOString().slice(0, 10) === new Date(from).toISOString().slice(0, 10) ? new Date(toWall).toISOString().slice(11, 16) : wallLabel(toWall);
-      const text = `${label} 입고 → ${toText}(${spanLabel(minutes)} ${minutes > 0 ? '지연' : '앞당김'})${result.moved.length > 1 ? ` · 뒤 ${M.sandKind(result.moved[0].note) || '같은 종류'} ${result.moved.length - 1}건도 같이` : ''}`;
-      result.moved.forEach(item => flashSandRow(rows.indexOf(item)));
-      $('sand').querySelector(`tbody tr[data-index="${landed}"]`)?.scrollIntoView({ block: 'nearest' });
+      const rows = state.plan.sand.rows;
+      moving.forEach(item => flashSandRow(rows.indexOf(item)));
+      $('sand').querySelector(`tbody tr[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' });
+      const text = `${label}부터 ${result.moved}줄을 ${spanLabel(minutes)} ${minutes > 0 ? '미뤄' : '당겨'}`;
       if (state.current && signedIn() && !isPhone()) {
-        const note = { index: landed, text: `${text} 저장했습니다`, fail: '입고 미루기를 저장하지 못했습니다' };
+        const note = { index, text: `${text} 저장했습니다`, fail: '입고 미루기를 저장하지 못했습니다' };
         if (state.saving) state.saveAgain = note; else void save({ note });
-      } else setMessage(`${text} · 저장 전`, 'dirty');
+      } else setMessage(`${text} 두었습니다 · 저장 전`, 'dirty');
     }
     function renderMemo() {
       panel.querySelectorAll('[data-ssp-memo]').forEach(area => {
@@ -2019,7 +2013,7 @@
         const hasIn = finite(row.in) && row.in > 0;
         tr.classList.toggle('has-in', hasIn);
         tr.classList.toggle('is-reuse', hasIn && /재이용|재사용/.test(row.note || '')); // 비고가 재이용이면 주황(신사 등 그 밖의 입고는 파랑)
-        // 입고 미루기(SAND_DELAY_V1): 미룰 수 있는 줄에만 [미루기], 비고에 '18:30→20:30 지연'이 있으면 시간 글자 주황
+        // 입고 미루기(SAND_DELAY_V1·V2): 미룰 수 있는 줄에만 [미루기], 비고에 '18:30→20:30 지연'이 있으면 시간 글자 주황
         const delay = tr.querySelector('[data-ssp-sand-delay]');
         if (delay) delay.hidden = !delayable(row);
         const delayed = /\d{2}:\d{2} (지연|앞당김)$/.test(row.note || '');

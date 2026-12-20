@@ -270,7 +270,7 @@
 .ssp-reuse td:first-child { min-width: 150px; }
 .ssp-row-action button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; color: #8592a8; font-size: 16px; line-height: 1; }
 .ssp-row-action button:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
-/* 입고 미루기(SAND_DELAY_V1): 줄 끝 [미루기] — 입고가 있는(완료 안 한) 줄만, 그 아래 한 줄짜리 입력 */
+/* 입고 미루기(SAND_DELAY_V1·V2): 줄 끝 [미루기] — 입고가 있는(완료 안 한) 줄만, 그 아래 한 줄짜리 입력(그 줄부터 뒤 전부를 미룸) */
 .ssp-sand td.ssp-row-action { text-align: right; white-space: nowrap; }
 .ssp-row-action .ssp-delay-btn { width: auto; min-height: 26px; margin-right: 4px; padding: 0 8px; border-color: #c7d4f2; background: #f4f7ff; color: #3157c9; font-size: 12px; font-weight: 700; vertical-align: middle; }
 .ssp-row-action .ssp-delay-btn:hover:not(:disabled) { color: #fff; background: #3157c9; border-color: #3157c9; }
@@ -282,9 +282,6 @@
 .ssp-delay.is-invalid input[data-ssp-delay-hours] { border-color: #d92d20; background: #fef3f2; }
 .ssp-delay-to { color: #3157c9; font-weight: 800; }
 .ssp-delay.is-invalid .ssp-delay-to { color: #b42318; font-weight: 600; }
-.ssp-delay-follow { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; color: #344054; font-weight: 650; white-space: nowrap; cursor: pointer; }
-.ssp .ssp-delay-follow input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: #3157c9; }
-.ssp-delay-follow [data-ssp-delay-later] { color: #667085; font-weight: 500; }
 .ssp-delay > button { min-height: 30px; padding: 0 12px; }
 .ssp-delay > button.is-primary { border-color: #3157c9; background: #3157c9; color: #fff; font-weight: 700; }
 .ssp-delay small { flex: 1 1 100%; color: #667085; font-size: 12px; }
