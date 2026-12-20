@@ -1483,6 +1483,14 @@ small {
   .cfv56-adjust-modal .cfv56-zero-bio-confirm-card h4{font-size:17px}
   .cfv56-adjust-modal .cfv56-zero-bio-confirm-card [data-cfv56-zero-confirm-message]{font-size:14px}
 }
+/* COFIRING_BIO_OVER_CONFIRM_V1 - 실제 Bio 합계보다 많게 고칠 때 예/아니오(같은 카드 모양, 주의 색) */
+.cfv56-adjust-modal .cfv56-bio-over-confirm .cfv56-zero-bio-confirm-card{width:min(440px,100%)}
+.cfv56-adjust-modal .cfv56-bio-over-confirm .cfv56-zero-bio-confirm-icon{border-color:#f6c9b6;background:#fff1ea;color:#c2410c}
+.cfv56-adjust-modal .cfv56-bio-over-message{margin:0;color:#213e51;font-size:15px;font-weight:700;line-height:1.6;word-break:keep-all}
+.cfv56-adjust-modal .cfv56-bio-over-note{white-space:pre-line}
+@media(max-width:480px){
+  .cfv56-adjust-modal .cfv56-bio-over-message{font-size:14px}
+}
 
 .cofiring-period-v5 .cfv52-card .cfv52-fuel-grid.cfv10-fuel-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .cofiring-period-v5 .cfv10-fuel-grid > [data-cfv10-fuel="bio"] { grid-column-start: 1; }

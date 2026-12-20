@@ -84,7 +84,10 @@
     finalBioUnit1:result?.units?.unit1?.bio?.quantity,
     finalBioUnit2:result?.units?.unit2?.bio?.quantity
   });
-  function adjustTable(base,settings,values){
+  // COFIRING_BIO_OVER_CONFIRM_V1 (사용자 12-21 03:40 '361.4톤으로 맞추고 싶은데 — 변경하시겠습니까? 예/아니오'):
+  // 수치 수정 표만, 예를 누른 경우(options.allowBioIncrease)에만 최종 Bio 합계가 실제 Bio 합계를 넘을 수 있다.
+  // 넘긴 결과는 adjustment.bioIncreaseConfirmed=true · addedBioTons(넘긴 양)로 남고, 저장·다시 읽기·마감 검증도 그 표시로만 허용한다.
+  function adjustTable(base,settings,values,options={}){
     if(!base?.units?.unit1||!base?.units?.unit2)return {ok:false,message:'먼저 기간 계산을 완료해 주세요.'};
     if(!UNITS.every(unit=>['coal','bio','organic','manure'].every(fuel=>finite(base.units[unit]?.[fuel]?.quantity)&&base.units[unit][fuel].quantity>=0)))return {ok:false,message:'누락된 연료 사용량이 있습니다. 조회 결과와 입력값을 확인해 주세요.'};
     const fields=['finalCoalUnit1','finalCoalUnit2','finalBioUnit1','finalBioUnit2'];
@@ -93,7 +96,8 @@
     const finals=Object.fromEntries(fields.map(key=>[key,round(values[key],6)]));
     const originalBio=base.units.unit1.bio.quantity+base.units.unit2.bio.quantity;
     const finalBio=finals.finalBioUnit1+finals.finalBioUnit2;
-    if(finalBio>originalBio+0.011+1e-9)return {ok:false,message:'최종 Bio 합계는 실제 Bio 사용량 합계를 초과할 수 없습니다.'};
+    const overActual=finalBio>originalBio+0.011+1e-9;
+    if(overActual&&options?.allowBioIncrease!==true)return {ok:false,code:'BIO_OVER_ACTUAL',message:'최종 Bio 합계는 실제 Bio 사용량 합계를 초과할 수 없습니다.',originalBio,finalBio};
     const result=clone(base),hours=Number(result.period?.durationHours)||0,deltas={};
     for(const [unit,index] of [['unit1',1],['unit2',2]]){
       const value=result.units[unit],raw=base.units[unit];
@@ -105,16 +109,18 @@
     }
     recalcCombined(result);
     result.adjustment={mode:'manual_table',fromUnit:null,bioTransferTons:0,maxBioTpd:null,periodCapTons:null,
-      excludedBioTons:round(Math.max(0,originalBio-finalBio),3),deltas,applied:true};
+      excludedBioTons:round(Math.max(0,originalBio-finalBio),3),...(overActual?{bioIncreaseConfirmed:true,addedBioTons:round(finalBio-originalBio,3)}:{}),deltas,applied:true};
     return {ok:true,result,adjustment:result.adjustment};
   }
-  function editTableValue(base,settings,currentResult,unit,key,value){
+  // 이미 예를 누른(실제보다 많은) 값은 그대로 다시 계산되고, Bio를 더 늘릴 때만 다시 options.allowBioIncrease가 필요하다.
+  function editTableValue(base,settings,currentResult,unit,key,value,options={}){
     const labels={bioRatio:'바이오 혼소율',organicRatio:'유기성 및 축분 혼소율',totalRatio:'종합 혼소율'};
     if(!UNITS.includes(unit)||!['coal','bio',...Object.keys(labels)].includes(key))return {ok:false,message:'수정할 호기와 항목을 확인해 주세요.'};
     if(!finite(value)||value<0||(key==='coal'||key==='bio'?value>TABLE_MAX_TONS:value>100))return {ok:false,message:key==='coal'||key==='bio'?'사용량을 0 이상 1,000,000 t 이하로 입력해 주세요.':'혼소율을 0 이상 100% 이하로 입력해 주세요.'};
-    const current=adjustTable(base,settings,tableValues(currentResult));
+    const allowCurrent=currentResult?.adjustment?.bioIncreaseConfirmed===true;
+    const current=adjustTable(base,settings,tableValues(currentResult),{allowBioIncrease:allowCurrent});
     if(!current.ok)return current;
-    const values=tableValues(current.result),number=unit==='unit1'?1:2;
+    const values=tableValues(current.result),number=unit==='unit1'?1:2,currentBio=values.finalBioUnit1+values.finalBioUnit2;
     const one=current.result.units[unit],cals=settings[unit];
     const coalHv=Number(cals.coal.calorific),bioHv=Number(cals.bio.calorific);
     if(key==='coal')values['finalCoalUnit'+number]=value;
@@ -138,12 +144,13 @@
       if(coalHeat < -tolerance)return {ok:false,message:`${labels[key]}은 현재 연료 사용량에서 최대 ${fmt(numerator/nonCoalHeat*100)}%까지 가능합니다. 목표 혼소율을 낮춰 주세요.`};
       values['finalCoalUnit'+number]=Math.max(0,coalHeat)*1000/coalHv;
     }
-    return adjustTable(base,settings,values);
+    const nextBio=values.finalBioUnit1+values.finalBioUnit2;
+    return adjustTable(base,settings,values,{allowBioIncrease:options?.allowBioIncrease===true||(allowCurrent&&nextBio<=currentBio+1e-9)});
   }
   function resolveAdjustment(base,settings,saved){
     if(!saved||typeof saved!=='object')return {ok:false,message:'저장된 혼소 조정값을 확인해 주세요.'};
     const meta=saved.meta||saved;
-    if(meta.mode==='manual_table')return adjustTable(base,settings,saved);
+    if(meta.mode==='manual_table')return adjustTable(base,settings,saved,{allowBioIncrease:meta.bioIncreaseConfirmed===true});
     if(meta.mode&&!['manual_transfer','max_auto','manual_final'].includes(meta.mode))return {ok:false,message:'저장된 혼소 조정 방식을 확인해 주세요.'};
     if(meta.mode==='max_auto')return replayAutoMax(base,settings,meta.maxBioTpd,saved.finalBioUnit1,saved.finalBioUnit2);
     return adjustFinal(base,settings,saved.finalBioUnit1,saved.finalBioUnit2,meta);
@@ -211,7 +218,7 @@
     try{const q=new URLSearchParams({start:spec.startLocal,end:spec.endLocal}),r=await root.fetch(API+'?'+q.toString(),{headers:getHeaders?.()||{},cache:'no-store',credentials:'same-origin',...(ctrl?{signal:ctrl.signal}:{})}),p=await r.json();if(!r.ok||p?.ok!==true)throw new Error(p?.message||'조회 실패');if(p.start!==spec.startLocal||p.end!==spec.endLocal||!Number.isSafeInteger(p.revision)||p.revision<0)throw new Error('공용 혼소조정 조회 기간·버전이 다릅니다.');return {loaded:true,adjustment:p.adjustment||null,revision:Number(p.revision)||0,setting:{maxBioTpd:Number(p.setting?.maxBioTpd)||storedMax()}};}catch(e){return {loaded:false,error:e.name==='AbortError'?'저장 상태 확인 시간이 초과됐습니다. 창을 닫고 다시 시도해 주세요.':e.message,adjustment:null,revision:0,setting:{maxBioTpd:storedMax()}};}finally{root.clearTimeout?.(timer);}
   }
   async function saveSharedMax(value,getHeaders){const n=Number(value);if(!Number.isFinite(n)||n<=0||n>2000)throw new Error('호기당 Bio 최대량을 확인해 주세요.');try{root.localStorage?.setItem(MAX_SETTING_KEY,String(n));}catch(_){}try{const r=await root.fetch(API,{method:'POST',headers:{...(getHeaders?.()||{}),'Content-Type':'application/json','X-ShiftLog-Client':'desktop'},cache:'no-store',credentials:'same-origin',body:JSON.stringify({action:'save_setting',maxBioTpd:n})}),p=await r.json();if(!r.ok||p?.ok!==true)throw new Error(p?.message||'설정 저장 실패');return {shared:true,value:Number(p?.setting?.maxBioTpd)||n};}catch(_){return {shared:false,value:n};}}
-  async function saveServerAdjustment(spec,adjustment,expectedRevision,getHeaders){const body={action:'save',start:spec.startLocal,end:spec.endLocal,adjustment:{mode:adjustment.adjustment.mode,fromUnit:adjustment.adjustment.fromUnit,bioTransferTons:adjustment.adjustment.bioTransferTons,finalBioUnit1:adjustment.result.units.unit1.bio.quantity,finalBioUnit2:adjustment.result.units.unit2.bio.quantity,...(adjustment.adjustment.mode==='manual_table'?{finalCoalUnit1:adjustment.result.units.unit1.coal.quantity,finalCoalUnit2:adjustment.result.units.unit2.coal.quantity}:{}),maxBioTpd:adjustment.adjustment.maxBioTpd,excludedBioTons:adjustment.adjustment.excludedBioTons,note:''},expectedRevision,requestId:requestId()};const r=await root.fetch(API,{method:'POST',headers:{...(getHeaders?.()||{}),'Content-Type':'application/json','X-ShiftLog-Client':'desktop'},cache:'no-store',credentials:'same-origin',body:JSON.stringify(body)}),p=await r.json();if(!r.ok||p?.ok!==true)throw new Error(p?.message||'혼소 조정 저장 실패');return p;}
+  async function saveServerAdjustment(spec,adjustment,expectedRevision,getHeaders){const body={action:'save',start:spec.startLocal,end:spec.endLocal,adjustment:{mode:adjustment.adjustment.mode,fromUnit:adjustment.adjustment.fromUnit,bioTransferTons:adjustment.adjustment.bioTransferTons,finalBioUnit1:adjustment.result.units.unit1.bio.quantity,finalBioUnit2:adjustment.result.units.unit2.bio.quantity,...(adjustment.adjustment.mode==='manual_table'?{finalCoalUnit1:adjustment.result.units.unit1.coal.quantity,finalCoalUnit2:adjustment.result.units.unit2.coal.quantity,...(adjustment.adjustment.bioIncreaseConfirmed===true?{bioIncreaseConfirmed:true}:{})}:{}),maxBioTpd:adjustment.adjustment.maxBioTpd,excludedBioTons:adjustment.adjustment.excludedBioTons,note:''},expectedRevision,requestId:requestId()};const r=await root.fetch(API,{method:'POST',headers:{...(getHeaders?.()||{}),'Content-Type':'application/json','X-ShiftLog-Client':'desktop'},cache:'no-store',credentials:'same-origin',body:JSON.stringify(body)}),p=await r.json();if(!r.ok||p?.ok!==true)throw new Error(p?.message||'혼소 조정 저장 실패');return p;}
   async function clearServerAdjustment(spec,expectedRevision,getHeaders){const r=await root.fetch(API,{method:'POST',headers:{...(getHeaders?.()||{}),'Content-Type':'application/json','X-ShiftLog-Client':'desktop'},cache:'no-store',credentials:'same-origin',body:JSON.stringify({action:'clear',start:spec.startLocal,end:spec.endLocal,expectedRevision,requestId:requestId()})}),p=await r.json();if(!r.ok||p?.ok!==true)throw new Error(p?.message||'혼소 조정 원복 저장 실패');return p;}
   function resolveStored(base,settings,spec){const saved=readStored(spec,base);if(!saved)return null;const r=resolveAdjustment(base,settings,saved);return r.ok?r:null;}
   // COFIRING_SERVER_ADJUSTMENT_RESOLVER_V2
@@ -290,6 +297,15 @@
           <div class="cfv56-zero-bio-confirm-actions"><button type="button" data-cfv56-zero-no>아니오</button><button type="button" class="is-primary" data-cfv56-zero-yes>예</button></div>
         </div>
       </div>
+      <div class="cfv56-zero-bio-confirm cfv56-bio-over-confirm" data-cfv56-over-confirm hidden>
+        <div class="cfv56-zero-bio-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="${prefix}-bio-over-title" aria-describedby="${prefix}-bio-over-message">
+          <div class="cfv56-zero-bio-confirm-icon" aria-hidden="true">!</div>
+          <h4 id="${prefix}-bio-over-title">Bio 사용량 확인</h4>
+          <p id="${prefix}-bio-over-message" class="cfv56-bio-over-message" data-cfv56-over-confirm-message>최종 Bio 합계가 실제 Bio 사용량 합계보다 많습니다. 변경하시겠습니까?</p>
+          <p class="cfv56-zero-bio-confirm-note cfv56-bio-over-note" data-cfv56-over-confirm-note></p>
+          <div class="cfv56-zero-bio-confirm-actions"><button type="button" data-cfv56-over-no>아니오</button><button type="button" class="is-primary" data-cfv56-over-yes>예</button></div>
+        </div>
+      </div>
     </div>`;
   }
   // COFIRING_ADJUSTMENT_MANUAL_AUTO_COMPACT_V8
@@ -322,6 +338,32 @@
     }
     q('[data-cfv56-zero-no]').addEventListener('click',()=>dismissZeroConfirm(false));
     q('[data-cfv56-zero-yes]').addEventListener('click',()=>dismissZeroConfirm(true));
+    // COFIRING_BIO_OVER_CONFIRM_V1: 실제 Bio 합계보다 많게 고치면 바꾸기 전에 예/아니오로 묻는다(아니오 = 입력 되돌림).
+    const overConfirm=q('[data-cfv56-over-confirm]');
+    let overConfirmYes=null,overConfirmNo=null,overConfirmReturnFocus=null;
+    function dismissOverConfirm(accepted=false,silent=false){
+      if(overConfirm.hidden)return;
+      const callback=silent?null:accepted?overConfirmYes:overConfirmNo,focusTarget=overConfirmReturnFocus;
+      overConfirmYes=null;overConfirmNo=null;overConfirmReturnFocus=null;overConfirm.hidden=true;
+      mainDialog.inert=false;mainDialog.removeAttribute('aria-hidden');
+      if(!silent&&!modal.hidden&&focusTarget?.isConnected)focusTarget.focus();
+      if(callback&&validAction())callback();
+    }
+    function requireBioOverConfirm(candidate,yes,no,trigger){
+      if(!ready||busy||!overConfirm.hidden||!zeroConfirm.hidden)return;
+      const total=bioTotal(candidate),actual=bioTotal(base);
+      q('[data-cfv56-over-confirm-message]').textContent=`최종 Bio 합계 ${fmt(total)}\u00a0t가 실제 Bio 사용량 합계 ${fmt(actual)}\u00a0t보다 ${fmt(round(total-actual,2))}\u00a0t 많습니다. 변경하시겠습니까?`;
+      const lines=UNITS.filter(unit=>round(candidate.units[unit].bio.quantity,6)!==round(tableDraft.units[unit].bio.quantity,6)).map(unit=>{
+        const before=tableDraft.units[unit],after=candidate.units[unit];
+        return `${unit==='unit1'?'1':'2'}호기 Bio ${fmt(before.bio.quantity)} → ${fmt(after.bio.quantity)} t`+(round(after.coal.quantity,6)!==round(before.coal.quantity,6)?` · Coal ${fmt(before.coal.quantity)} → ${fmt(after.coal.quantity)} t`:'');
+      });
+      q('[data-cfv56-over-confirm-note]').textContent=[...lines,'예를 누르면 실측보다 많은 조정값으로 계산합니다. 아니오는 입력을 되돌립니다.'].join('\n');
+      overConfirmYes=yes;overConfirmNo=no;overConfirmReturnFocus=trigger||root.document.activeElement;
+      mainDialog.inert=true;mainDialog.setAttribute('aria-hidden','true');
+      overConfirm.hidden=false;q('[data-cfv56-over-no]').focus();
+    }
+    q('[data-cfv56-over-no]').addEventListener('click',()=>dismissOverConfirm(false));
+    q('[data-cfv56-over-yes]').addEventListener('click',()=>dismissOverConfirm(true));
     // Tabs change the visible controls only; calculation drafts and previews are retained.
     function selectAdjustmentTab(name,focus=false){
       if(busy||!['auto','manual'].includes(name))return;
@@ -358,6 +400,9 @@
       return key==='coal'?u?.coal?.quantity:key==='bio'?u?.bio?.quantity:key==='bioRatio'?ratioBio(u):key==='organicRatio'?u?.fuelRatios?.organicGroup:u?.fuelRatios?.total;
     };
     const tableValues=result=>({finalCoalUnit1:result.units.unit1.coal.quantity,finalCoalUnit2:result.units.unit2.coal.quantity,finalBioUnit1:result.units.unit1.bio.quantity,finalBioUnit2:result.units.unit2.bio.quantity});
+    const bioTotal=result=>result.units.unit1.bio.quantity+result.units.unit2.bio.quantity;
+    // 실제 합계를 넘고, 지금 확정된 표보다 Bio를 더 늘린 수정만 묻는다(이미 예를 누른 값에서 줄이거나 Coal·혼소율만 고치면 묻지 않음).
+    const needsBioOverConfirm=candidate=>bioTotal(candidate)>bioTotal(base)+0.011+1e-9&&bioTotal(candidate)>bioTotal(tableDraft)+1e-9;
     // COFIRING_EDIT_COMPARISON_V1: update labels without replacing input nodes.
     function renderTableComparisons(result,pending=false){
       for(const comparison of tableComparisons){
@@ -397,9 +442,9 @@
           values['finalBioUnit'+i]=n;
           values['finalCoalUnit'+i]=explicitCoal?Number(explicitCoal.value):u.coal.quantity+(u.bio.quantity-n)*Number(cal.bio.calorific)/Number(cal.coal.calorific);
         }
-        const r=adjustTable(base,settings,values);if(!r.ok)return r;next=r.result;
+        const r=adjustTable(base,settings,values,{allowBioIncrease:true});if(!r.ok)return r;next=r.result;
       }
-      for(const field of pending){const key=field.dataset.cfv56TableField;if(key==='bio')continue;const r=editTableValue(base,settings,next,field.dataset.cfv56TableUnit,key,Number(field.value));if(!r.ok)return r;next=r.result;}
+      for(const field of pending){const key=field.dataset.cfv56TableField;if(key==='bio')continue;const r=editTableValue(base,settings,next,field.dataset.cfv56TableUnit,key,Number(field.value),{allowBioIncrease:true});if(!r.ok)return r;next=r.result;}
       return {ok:true,result:next};
     }
     function showTableCandidate(candidate){
@@ -409,13 +454,23 @@
       for(const field of tableFields){if(candidate.ok)field.removeAttribute('aria-invalid');if(pending.has(field))continue;const value=tableMetric(shown,field.dataset.cfv56TableUnit,field.dataset.cfv56TableField);field.value=finite(value)?String(round(value,2)):'';}
       renderTableComparisons(candidate.ok?candidate.result:null,!candidate.ok);
     }
-    function commitTableDraft(){
+    function commitTableDraft(afterConfirm){
       if(!tableEditing||!tableDraft)return false;
+      if(!overConfirm.hidden)return false;
       if(!tablePending.size)return true;
       const pending=Array.from(tablePending.values()),candidate=calculateTableEdits(pending);
       if(!candidate.ok){for(const field of pending)field.setAttribute('aria-invalid','true');showTableCandidate(candidate);msg(candidate.message,true);controls();return false;}
-      tableCustom=tableCustom||pending.some(field=>field.dataset.cfv56TableField!=='bio');
-      tableDraft=candidate.result;tablePending.clear();fillTable(tableDraft);msg('');controls();return true;
+      const accept=()=>{
+        tableCustom=tableCustom||pending.some(field=>field.dataset.cfv56TableField!=='bio');
+        tableDraft=candidate.result;tablePending.clear();fillTable(tableDraft);
+        const added=candidate.result.adjustment?.addedBioTons||0;
+        msg(added>0?`실제 Bio 사용량보다 ${fmt(added)} t 많게 수정했습니다. 미리보기로 결과를 확인하세요.`:'');controls();
+      };
+      if(needsBioOverConfirm(candidate.result)){
+        requireBioOverConfirm(candidate.result,()=>{accept();afterConfirm?.();},()=>{tablePending.clear();fillTable(tableDraft);msg('Bio 수정을 취소했습니다. 실제 Bio 사용량 이하로 유지합니다.');controls();},pending.find(field=>field.dataset.cfv56TableField==='bio')||pending[0]);
+        return false;
+      }
+      accept();return true;
     }
     function cancelTableEdit(){if(!validAction())return;const before=tableBefore;stopTableEdit();preview=before;render(preview);msg('수치 수정을 취소했습니다.');}
     // COFIRING_ADJUSTMENT_CALORIFIC_LINK_V1
@@ -489,8 +544,8 @@
       if(resultNote){
         resultNote.hidden=!hasPreview;
         if(hasPreview){
-          const excluded=r.adjustment?.excludedBioTons||0;
-          resultNote.textContent='원본 대비 변경량을 확인한 뒤 적용해 주세요.'+(excluded>0?` Bio ${fmt(excluded)} t를 혼소 계산에서 제외합니다.`:'');
+          const excluded=r.adjustment?.excludedBioTons||0,added=r.adjustment?.addedBioTons||0;
+          resultNote.textContent='원본 대비 변경량을 확인한 뒤 적용해 주세요.'+(excluded>0?` Bio ${fmt(excluded)} t를 혼소 계산에서 제외합니다.`:'')+(added>0?` 실제 Bio 사용량보다 ${fmt(added)} t 많게 조정한 값입니다.`:'');
         }
       }
       if(!tableEditing)fillTable(result);controls();
@@ -522,7 +577,7 @@
       ready=true;q('[data-cfv56-max]').value=maxInputText(Number(bundle.setting?.maxBioTpd)||storedMax());cap();render(preview);
       msg('');
     }
-    function close(){if(busy)return;dismissZeroConfirm(false);++epoch;modal.hidden=true;modal.setAttribute('aria-hidden','true');if(returnFocus?.isConnected)returnFocus.focus();}
+    function close(){if(busy)return;dismissZeroConfirm(false);dismissOverConfirm(false,true);++epoch;modal.hidden=true;modal.setAttribute('aria-hidden','true');if(returnFocus?.isConnected)returnFocus.focus();}
     function validAction(){if(!ready||busy)return false;if(!currentContext()){ready=false;controls();msg('계산값이 변경되었습니다. 창을 닫고 다시 열어 주세요.',true);return false;}return true;}
     function showPreview(r){stopTableEdit();preview=r;render(preview);msg(preview.ok?'':preview.message,!preview.ok);}
     for(const b of modal.querySelectorAll('[data-cfv56-dir]'))b.addEventListener('click',()=>{if(!validAction())return;stopTableEdit();manualPreviewActive=false;direction=Number(b.dataset.cfv56Dir);for(const x of modal.querySelectorAll('[data-cfv56-dir]')){x.classList.toggle('is-selected',x===b);x.setAttribute('aria-pressed',String(x===b));}preview=null;render(null);msg('선택한 방향의 이동량을 입력하고 미리보기를 눌러 주세요.');});
@@ -562,10 +617,13 @@
     q('[data-cfv56-preview-final]').addEventListener('click',()=>{
       manualPreviewActive=false;if(!validAction())return;
       if(tableEditing){
-        if(!commitTableDraft())return;
-        const values=tableValues(tableDraft);
-        const r=tableCustom?adjustTable(base,settings,values):adjustFinal(base,settings,values.finalBioUnit1,values.finalBioUnit2,{mode:'manual_final'});
-        if(!r.ok){msg(r.message,true);return;}showPreview(r);return;
+        const previewTable=()=>{
+          const values=tableValues(tableDraft),over=tableDraft.adjustment?.bioIncreaseConfirmed===true;
+          const r=tableCustom||over?adjustTable(base,settings,values,{allowBioIncrease:over}):adjustFinal(base,settings,values.finalBioUnit1,values.finalBioUnit2,{mode:'manual_final'});
+          if(!r.ok){msg(r.message,true);return;}showPreview(r);
+        };
+        if(!commitTableDraft(previewTable))return;
+        previewTable();return;
       }
       // Retain the established Bio-only direct-preview entry contract.
       const v1=q('[data-cfv56-final1]').value,v2=q('[data-cfv56-final2]').value;
@@ -602,6 +660,15 @@
     q('[data-cfv56-reset]').addEventListener('click',async()=>{if(!validAction())return;busy=true;controls();try{await clearServerAdjustment(spec,serverRevision,options.getHeaders);serverRevision+=1;clearStored(spec);preview=null;options.onReset?.();busy=false;close();}catch(e){msg(e.message||'원복을 저장하지 못했습니다. 기존 조정값을 유지합니다.',true);}finally{busy=false;controls();}});
     for(const sel of ['[data-cfv56-close]','[data-cfv56-cancel]'])q(sel).addEventListener('click',close);
     modal.addEventListener('keydown',e=>{
+      if(!overConfirm.hidden){
+        if(e.key==='Escape'){e.preventDefault();dismissOverConfirm(false);return;}
+        if(e.key==='Tab'){
+          const nodes=[q('[data-cfv56-over-no]'),q('[data-cfv56-over-yes]')];
+          if(e.shiftKey&&root.document.activeElement===nodes[0]){e.preventDefault();nodes[1].focus();}
+          else if(!e.shiftKey&&root.document.activeElement===nodes[1]){e.preventDefault();nodes[0].focus();}
+        }
+        return;
+      }
       if(!zeroConfirm.hidden){
         if(e.key==='Escape'){e.preventDefault();dismissZeroConfirm(false);return;}
         if(e.key==='Tab'){
@@ -619,7 +686,7 @@
         else if(!e.shiftKey&&root.document.activeElement===last){e.preventDefault();first.focus();}
       }
     });
-    return {open,close,isOpen:()=>!modal.hidden,isBusy:()=>busy,resetApplied,resolve:(result,currentSettings,currentSpec)=>resolveStored(result,currentSettings,currentSpec),clear:()=>spec&&clearStored(spec),dispose(){root.removeEventListener?.('cofiring:calorific-settings-saved',calorificSavedHandler);dismissZeroConfirm(false);disposed=true;++epoch;modal.remove();}};
+    return {open,close,isOpen:()=>!modal.hidden,isBusy:()=>busy,resetApplied,resolve:(result,currentSettings,currentSpec)=>resolveStored(result,currentSettings,currentSpec),clear:()=>spec&&clearStored(spec),dispose(){root.removeEventListener?.('cofiring:calorific-settings-saved',calorificSavedHandler);dismissZeroConfirm(false);dismissOverConfirm(false,true);disposed=true;++epoch;modal.remove();}};
   }
   root.CofiringPeriodAdjustmentV56={periodCap,adjustFinal,adjustTable,editTableValue,resolveAdjustment,manualTransfer,autoMax,replayAutoMax,resolveStored,resolveServer,create,modalHtml,DEFAULT_MAX_TPD,API};
   if(typeof module==='object'&&module.exports)module.exports=root.CofiringPeriodAdjustmentV56;
