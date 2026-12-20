@@ -1523,9 +1523,15 @@
     const REF_MODES = { print: { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 }, screen: { font: 11, line: 14.5, min: 170, pref: 230, max: 340 }, phone: { font: 16, line: 21, min: 250, pref: 330, max: 440 } };
     /* maxHeight(출력): 그래프 전체 높이 한도. 작업 상자·노란 상자가 많으면 그래프(축) 높이를 줄여 A4 한 장에 맞춘다. */
     let dragAxes = null; // 그래프 점을 끄는 동안 축 눈금 고정(POINT_DRAG_V1)
+    /* 지금 글자 줄(NOW_LANE_V1): 지금이 그래프 안에 있으면 맨 위에 이 높이만큼 줄을 더 두고 '지금 12/20 16:24'는 그 줄에만 쓴다.
+       바로 아래 줄의 보일러 점화·연료 전환·Tie-in 글자와 줄이 달라 지나가도 가리지 않는다. 그래프(축) 높이는 그대로, 그림만 그만큼 길어진다. */
+    const NOW_LANE = 18;
     function chartMarkup(width, plotBottom = 440, forPrint = false, maxHeight = 0) {
       const plan = state.plan, list = M.hours(plan), axes = (!forPrint && dragAxes) || M.axes(plan), showLabels = $('labels').checked;
-      const W = width, X0 = 64, X1 = W - 88, Y0 = 26;
+      // 지금 시각(NOW_MARKER_V1, 화면만 — 출력·PDF에는 없음): 그래프 범위 안이면 지금 글자 줄만큼 그래프를 내린다
+      const now = forPrint ? null : M.nowColumn(plan, M.nowWall(), list);
+      const lane = now ? NOW_LANE : 0;
+      const W = width, X0 = 64, X1 = W - 88, Y0 = 26 + lane;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
@@ -1553,7 +1559,7 @@
       const refs = layoutRefs(M.notePlacement(plan).anchored, xHour, W, REF_MODES[forPrint ? 'print' : isPhone() ? 'phone' : 'screen']);
       const refRows = refs.rows.length ? refs.rows.reduce((sum, height) => sum + height, 0) + (refs.rows.length - 1) * 10 : 0;
       const below = refs.rows.length ? 74 + levels.length * rowGap + refRows : 58 + levels.length * rowGap; // x축 아래(시간 글자·작업 상자·노란 상자)
-      const Y1 = maxHeight ? Math.min(plotBottom, Math.max(230, Math.floor(maxHeight - below))) : plotBottom;
+      const Y1 = (maxHeight ? Math.min(plotBottom, Math.max(230, Math.floor(maxHeight - below))) : plotBottom) + lane; // 지금 줄이 있으면 그래프를 통째로 그만큼 아래로
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
       const checks = marksOn() ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
@@ -1566,28 +1572,32 @@
       const zeroLine = zeroIndex >= 0 ? `<line x1="${x(zeroIndex)}" x2="${x(zeroIndex)}" y1="${Y0}" y2="${Y1}" class="ssp-zero-line"/>` : '';
       // 주요 시점 세로 점선 + 글자(그래프 위 여백): 위쪽 칸에 적은 hour — 보일러 점화 빨강, 연료 전환 주황, Tie-in 파랑.
       // 이웃 글자와 가까우면 글자를 그래프 안쪽 한 줄 아래로 내린다.
+      // 점선은 막대 아래, 글자는 지금 보라 선 위에 따로 그린다(NOW_LANE_V1). 맨 위 줄 글자는 흰 바탕을 깔아 보라 선이 글자 자리에서 끊긴다.
       let lastMarkX = -Infinity, lastMarkY = 0;
-      const markXs = []; // 위쪽 시점 글자 자리(지금 표시가 피해 감)
+      const markLabels = [];
       const milestoneLines = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
         .map(([key, label, kind]) => ({ key, hour: plan[key], label, kind }))
         .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
         .sort((a, b) => a.hour - b.hour)
         .map(mark => {
           const fx = xHour(mark.hour), ly = fx - lastMarkX < 66 && lastMarkY === Y0 - 8 ? Y0 + 10 : Y0 - 8;
-          lastMarkX = fx; lastMarkY = ly; markXs.push(fx);
-          const line = `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/><text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
+          lastMarkX = fx; lastMarkY = ly;
+          const back = ly === Y0 - 8 ? (w => `<rect x="${(fx - w / 2).toFixed(1)}" y="${Y0 - 19}" width="${w.toFixed(1)}" height="15" fill="#fff"/>`)(textWidth(mark.label) + 4) : '';
+          const label = `${back}<text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
+          markLabels.push(forPrint ? label : `<g class="ssp-goto" data-goto="meta:${mark.key}">${label}</g>`);
+          const line = `<line x1="${fx.toFixed(1)}" x2="${fx.toFixed(1)}" y1="${Y0 - 4}" y2="${Y1}" class="ssp-mark-line is-${mark.kind}"/>`;
           return forPrint ? line : `<g class="ssp-goto" data-goto="meta:${mark.key}">${line}</g>`; // 화면: 누르면 위쪽 주요 시점 칸으로
         }).join('');
-      // 지금 시각(NOW_MARKER_V1, 화면만 — 출력·PDF에는 없음): 표 칸 날짜·시각 사이를 시간 비례로 나눈 자리에 보라 세로선 + '지금 12/19 22:20'.
-      // 글자는 그래프 위 여백에, 위쪽 시점 글자(보일러 점화 등)와 가까우면 그래프 안 맨 위로. 1분마다 다시 그린다(startNowClock).
-      const now = forPrint ? null : M.nowColumn(plan, M.nowWall(), list);
-      const nowMark = now ? (() => {
-        const nx = x(now.index), label = `지금 ${now.text}`, width = textWidth(label) + 10;
-        const inside = markXs.some(mx => Math.abs(mx - nx) < width / 2 + 34);
-        const top = inside ? Y0 + 3 : Y0 - 22, cx = Math.min(Math.max(nx, X0 + width / 2), X1 - width / 2);
-        return `<g class="ssp-now"><line x1="${nx.toFixed(1)}" x2="${nx.toFixed(1)}" y1="${top + 17}" y2="${Y1}" class="ssp-now-line"/>
-          <rect x="${(cx - width / 2).toFixed(1)}" y="${top}" width="${width.toFixed(1)}" height="17" rx="8.5" class="ssp-now-pill"/>
-          <text x="${cx.toFixed(1)}" y="${top + 12.5}" class="ssp-now-text">${escape(label)}</text><title>지금 ${escape(now.text)} (${escape(M.format(now.hour, 1))}hr)</title></g>`;
+      // 지금 시각(NOW_MARKER_V1 · NOW_LANE_V1): 표 칸 날짜·시각 사이를 시간 비례로 나눈 자리에 보라 세로선 + '지금 12/20 16:24'.
+      // 글자는 맨 위 자기 줄(NOW_LANE)에만 — 보일러 점화·연료 전환·Tie-in 글자 줄과 겹치지 않고, 그래프 안으로 내려가지도 않는다.
+      // 선은 막대 위·글자 아래(값 숫자·화살표 글자·구간 글자·주요 시점 글자가 선 위에 보임), 글자 알약은 맨 위. 1분마다 다시 그린다(startNowClock).
+      const nowX = now ? x(now.index) : 0, nowTop = 4;
+      const nowLine = now ? `<line x1="${nowX.toFixed(1)}" x2="${nowX.toFixed(1)}" y1="${nowTop + 17}" y2="${Y1}" class="ssp-now-line"/>` : '';
+      const nowPill = now ? (() => {
+        const label = `지금 ${now.text}`, width = textWidth(label) + 10;
+        const cx = Math.min(Math.max(nowX, X0 + width / 2), X1 - width / 2);
+        return `<g class="ssp-now"><rect x="${(cx - width / 2).toFixed(1)}" y="${nowTop}" width="${width.toFixed(1)}" height="17" rx="8.5" class="ssp-now-pill"/>
+          <text x="${cx.toFixed(1)}" y="${nowTop + 12.5}" class="ssp-now-text">${escape(label)}</text><title>지금 ${escape(now.text)} (${escape(M.format(now.hour, 1))}hr)</title></g>`;
       })() : '';
       // 칸이 좁으면 hour·시각 글자를 건너뛰어 쓴다. 날짜가 바뀌는 곳은 날짜도 쓴다(출력물처럼).
       const every = [1, 2, 3, 6, 12].find(n => step * n >= 34) || 12;
@@ -1606,10 +1616,11 @@
       }).join('');
       // 승온 구간(HEATING_ZONE_V2): 구간 시작 온도(비우면 처음) 이상에서 오르기 시작한 점부터 끝 온도(550℃)에 닿은 점까지 — 점에서 점까지만 음영 + "승온: 40℃/h 구간"
       const heat = M.heatingZone(plan);
+      let zoneLabel = ''; // 구간 글자는 지금 보라 선 위에 따로 그린다(NOW_LANE_V1)
       const zones = heat ? (() => {
         const left = xHour(heat.from), right = xHour(heat.to);
-        return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-zone"/>
-          <text x="${((left + right) / 2).toFixed(1)}" y="${Y0 + 16}" class="ssp-zone-label">승온: ${escape(M.format(heat.rate))}℃/h 구간</text>`;
+        zoneLabel = `<text x="${((left + right) / 2).toFixed(1)}" y="${Y0 + 16}" class="ssp-zone-label">승온: ${escape(M.format(heat.rate))}℃/h 구간</text>`;
+        return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-zone"/>`;
       })() : '';
       // 유동사 투입량 화살표(유동사 입고 계획의 '사용' 합계) — 지금은 그리지 않음(SHOW_SAND_MARKS = false, 12-18)
       // 화살표 양 끝에는 위에서 아래까지 수직 점선을 그어 어디서 어디까지인지 보이게 한다(같은 자리는 한 번만).
@@ -1704,12 +1715,13 @@
       const H = Y1 + below;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:10px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
-      const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브">
+      // 그리는 순서(NOW_LANE_V1): 구간·눈금·점선 → 막대 → 지금 보라 선 → 구간 글자·주요 시점 글자 → 화살표·작업 상자 → 선·값 숫자 → 지금 글자 알약(맨 위)
+      const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브" data-y0="${Y0}" data-y1="${Y1}">
           ${arrowMarkers('ssp-arrow')}
-          <text x="${X0 - 8}" y="14" class="ssp-axis-title-left">Temp(℃)</text>
-          <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
+          <text x="${X0 - 8}" y="${Y0 - 12}" class="ssp-axis-title-left">Temp(℃)</text>
+          <text x="${W - 4}" y="${Y0 - 12}" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowMark}
+          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
@@ -2238,7 +2250,8 @@
         const item = M.SERIES.find(entry => entry.key === key);
         if (!item || !$(`cell="${key}"][data-hour="${hour}"`)) return null; // 표에 칸이 있을 때만
         const axes = M.axes(state.plan); // 누른 때 눈금(끄는 동안 고정)
-        return { axes, axis: axes[item.axis], Y0: 26, Y1: plotBottom(), step: key === 'temp' ? 5 : 1, item, from: state.plan.series[key][String(hour)], group: 'drag:' + (++editSeq) };
+        const svg = $('chart').querySelector('svg'); // 지금 줄(NOW_LANE_V1)이 있으면 그래프가 그만큼 아래 — 그린 그대로의 위·아래를 쓴다
+        return { axes, axis: axes[item.axis], Y0: Number(svg?.dataset.y0) || 26, Y1: Number(svg?.dataset.y1) || plotBottom(), step: key === 'temp' ? 5 : 1, item, from: state.plan.series[key][String(hour)], group: 'drag:' + (++editSeq) };
       },
       move(drag, value) {
         dragAxes = drag.axes;

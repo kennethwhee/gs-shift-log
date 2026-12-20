@@ -328,7 +328,7 @@
 
 /* STARTUP_PRINT_V1: 출력물 양식(승온 구간 음영·유동사 투입량·두 줄 작업 상자·참고사항·개요) */
 .ssp-chart .ssp-zone { fill: #fbe3ea; opacity: .75; }
-.ssp-chart .ssp-zone-label { text-anchor: middle; font-size: 13px; font-weight: 700; fill: #9f1239; }
+.ssp-chart .ssp-zone-label { text-anchor: middle; font-size: 13px; font-weight: 700; fill: #9f1239; paint-order: stroke; stroke: #fceaef; stroke-width: 3px; } /* 구간 바탕색 테두리: 지금 보라 선·눈금선이 글자에서 끊김(NOW_LANE_V1) */
 .ssp-chart .ssp-sand-arrow { stroke: #475467; stroke-width: 1.4; stroke-dasharray: 3 3; }
 .ssp-chart .ssp-sand-label { text-anchor: middle; font-size: 12.5px; font-weight: 700; fill: #1e293b; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .ssp-chart .ssp-event-head { text-anchor: middle; font-size: 10.5px; fill: #53627b; }
