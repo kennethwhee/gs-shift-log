@@ -25,20 +25,51 @@
   const MEMO_PLACEHOLDERS = { special: '예: Bio 하역 지연 가능', issue: '예: #2 Sand Silo 레벨계 이상', handover: '예: 야간조 신사 차량 2대 추가 입고 예정', drivers: '예: 김기사 (신사 운송, 12가3456) 010-1234-5678 / 오전만 가능' };
   /* 그래프 화살표(직접 입력, 기동·정지 공통). prefix: 'ssp'(기동) / 'ssd'(정지) */
   const arrowTable = (rows, prefix) => `<caption class="ssp-sr-only">그래프 화살표</caption>
-        <thead><tr><th scope="col">시작 <small>hr</small></th><th scope="col">끝 <small>hr</small></th><th scope="col">내용</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
-        <tbody>${rows.map((row, index) => `<tr>
+        <thead><tr><th scope="col">시작 <small>hr</small></th><th scope="col">끝 <small>hr</small></th><th scope="col">내용</th><th scope="col">색 <small>· 구간 칠하기</small></th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <tbody>${rows.map((row, index) => `<tr class="ssp-arrow-row${M.arrowColor(row.color) ? ' is-' + M.arrowColor(row.color) : ''}">
           <td><input type="text" inputmode="decimal" data-${prefix}-arrow-field="from" data-index="${index}" value="${finite(row.from) ? String(row.from) : ''}" placeholder="예: 0" aria-label="${index + 1}번 화살표 시작 hour"></td>
           <td><input type="text" inputmode="decimal" data-${prefix}-arrow-field="to" data-index="${index}" value="${finite(row.to) ? String(row.to) : ''}" placeholder="예: 9" aria-label="${index + 1}번 화살표 끝 hour"></td>
           <td><input type="text" maxlength="${M.LIMITS.arrowChars}" data-${prefix}-arrow-field="text" data-index="${index}" value="${escape(row.text || '')}" placeholder="${prefix === 'ssd' ? '예: Bed Ash 배출' : '예: 연료 전환 전 Bed 형성'}" aria-label="${index + 1}번 화살표 내용"></td>
+          ${arrowStyleCell(row, index, prefix)}
           <td class="ssp-row-action"><button type="button" data-${prefix}-arrow-remove="${index}" aria-label="${index + 1}번 화살표 삭제" title="삭제">×</button></td></tr>`).join('') ||
-          '<tr><td colspan="4" class="ssp-empty-row">그래프에 표시할 구간이 있으면 화살표를 추가하세요.</td></tr>'}</tbody>`;
+          '<tr><td colspan="5" class="ssp-empty-row">그래프에 표시할 구간이 있으면 화살표를 추가하세요.</td></tr>'}</tbody>`;
+  /* 화살표 색(ARROW_COLOR_V1): 색 칸(눌러서 아래로 펼치는 목록 ● 기본·빨강·주황·초록·파랑·보라)에서 고르면 그래프 화살표·글자·양 끝 점선이 그 색,
+     [칠하기]는 시작~끝 hr 구간을 연한 같은 색으로(다시 누르면 지움). 저장은 다른 칸처럼 [저장]으로. 휴대폰은 이 칸을 숨김(보기 전용 — 그래프에 색은 보임) */
+  function arrowStyleCell(row, index, prefix) {
+    const color = M.arrowColor(row.color), fill = row.fill === true, tone = color ? ' is-' + color : '';
+    return `<td class="ssp-arrow-style"><div class="ssp-arrow-pick">
+            <select class="ssp-arrow-color${tone}" data-${prefix}-arrow-color="${index}" aria-label="${index + 1}번 화살표 색" title="화살표 색">${M.ARROW_COLORS.map(item =>
+              `<option value="${item.key}"${item.key ? ` class="is-${item.key}"` : ''}${item.key === color ? ' selected' : ''}>● ${escape(item.name)}</option>`).join('')}</select>
+            <button type="button" class="ssp-arrow-fill${tone}" data-${prefix}-arrow-fill="${index}" aria-pressed="${fill}" title="시작~끝 hr 구간을 연한 색으로 칠합니다(다시 누르면 지움)"><i aria-hidden="true"></i>칠하기</button></div></td>`;
+  }
+  /* 색 목록을 고르거나(change) [칠하기]를 누르면(click) 그 줄에 적는다(기동·정지 공통). 처리했으면 true. 기본·칠하기 끔은 칸을 지워 예전 저장 모양 그대로 */
+  function pickArrowStyle(plan, el, prefix) {
+    const colorAt = el.getAttribute(`data-${prefix}-arrow-color`), fillAt = el.getAttribute(`data-${prefix}-arrow-fill`);
+    if (colorAt === null && fillAt === null) return false;
+    const row = (plan.arrows || [])[Number(colorAt ?? fillAt)];
+    if (!row) return true;
+    if (colorAt !== null) {
+      const color = M.arrowColor(el.value);
+      if (color) row.color = color; else delete row.color;
+    } else if (row.fill === true) delete row.fill;
+    else row.fill = true;
+    return true;
+  }
+  /* 다시 그린 표에서 방금 쓴 색 목록·[칠하기]에 초점을 돌려준다(키보드로 고를 때) */
+  const arrowStyleFocus = (scope, el, prefix) => {
+    const colorAt = el.getAttribute(`data-${prefix}-arrow-color`);
+    scope.querySelector(colorAt !== null ? `[data-${prefix}-arrow-color="${colorAt}"]` : `[data-${prefix}-arrow-fill="${el.getAttribute(`data-${prefix}-arrow-fill`)}"]`)?.focus();
+  };
   const arrowSection = prefix => `<section class="ssp-arrows" aria-label="그래프 화살표">
             <div class="ssp-section-heading"><h4>그래프 화살표 <small>시작·끝 hour와 내용을 적으면 그래프에 &lt;--- 내용 ---&gt; 로 그려집니다</small></h4>
               <button type="button" data-${prefix}-arrow-add>화살표 추가</button></div>
             <div class="ssp-grid-scroll"><table class="ssp-reuse ssp-arrow-table" data-${prefix}-arrows></table></div>
           </section>`;
-  const arrowMarkers = id => `<defs><marker id="${id}-end" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475467"/></marker>
-            <marker id="${id}-start" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" fill="#475467"/></marker></defs>`;
+  const arrowMarkers = id => `<defs>${M.ARROW_COLORS.map(({ key }) => { // 색마다 화살촉(기본은 예전 id 그대로)
+    const sfx = key ? '-' + key : '', cls = `ssp-arrow-head${key ? ' is-' + key : ''}`;
+    return `<marker id="${id}-end${sfx}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" class="${cls}" fill="#475467"/></marker>
+            <marker id="${id}-start${sfx}" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M10 0L0 5L10 10z" class="${cls}" fill="#475467"/></marker>`;
+  }).join('')}</defs>`;
   /* 표 칸(hour) 지우기·더하기 도구(기동·정지 공통). 칸은 hour 머리글의 × 로 지우고, hour를 적어 더한다. */
   const colTools = prefix => `<div class="ssp-col-tools">
             <span class="ssp-col-count" data-${prefix}-col-count></span>
@@ -107,7 +138,7 @@
      boxes: 넘기면 놓은 글자 자리 { l, r, t, b }를 채워 준다(값 숫자가 비켜 가게). */
   const arrowTextWidth = text => [...String(text)].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/.test(char) ? 12.5 : /\s/.test(char) ? 3.6 : /[A-Z0-9#()]/.test(char) ? 8.3 : 7), 0);
   function arrowSvg(marks, { plan, xHour, Y0, Y1, id, goto = null, avoid = [], boxes = null }) {
-    const edges = new Set();
+    const edges = new Map(); // x → 색 class(ARROW_COLOR_V1)
     let level = -1;
     const arrows = marks.map(mark => {
       const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
@@ -120,13 +151,23 @@
       level = next;
       const y = Y0 + 46 + level * 30;
       if (boxes && half) boxes.push({ l: cx - half, r: cx + half, t: y - 19, b: y - 1 });
-      edges.add(left.toFixed(1)); edges.add(right.toFixed(1));
+      const tone = mark.color ? ' is-' + mark.color : '', sfx = mark.color ? '-' + mark.color : '';
+      for (const px of [left.toFixed(1), right.toFixed(1)]) if (!edges.has(px)) edges.set(px, tone);
       const spec = goto ? goto(mark) : '';
-      const svg = `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow" marker-start="url(#${id}-start)" marker-end="url(#${id}-end)"/>
-          ${mark.text ? `<text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label">${escape(mark.text)}</text>` : ''}`;
+      const svg = `<line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y}" y2="${y}" class="ssp-sand-arrow${tone}" marker-start="url(#${id}-start${sfx})" marker-end="url(#${id}-end${sfx})"/>
+          ${mark.text ? `<text x="${((left + right) / 2).toFixed(1)}" y="${y - 6}" class="ssp-sand-label${tone}">${escape(mark.text)}</text>` : ''}`;
       return spec ? `<g class="ssp-goto" data-goto="${spec}"><line x1="${left.toFixed(1)}" x2="${right.toFixed(1)}" y1="${y - 5}" y2="${y - 5}" class="ssp-hit-line"/>${svg}</g>` : svg;
     }).join('');
-    return [...edges].map(px => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge"/>`).join('') + arrows;
+    return [...edges].map(([px, tone]) => `<line x1="${px}" x2="${px}" y1="${Y0}" y2="${Y1}" class="ssp-sand-edge${tone}"/>`).join('') + arrows;
+  }
+  /* 화살표 구간 칠하기(ARROW_COLOR_V1): [칠하기]를 켠 화살표는 시작~끝 hr를 그래프 위에서 아래까지 연한 색으로(승온 구간처럼 맨 뒤에) */
+  function arrowFillSvg(marks, { plan, xHour, Y0, Y1 }) {
+    return marks.filter(mark => mark.fill).map(mark => {
+      const from = Math.max(mark.from, plan.hourFrom - 0.5), to = Math.min(mark.to, plan.hourTo + 0.5);
+      if (to <= from) return '';
+      const left = xHour(from), right = xHour(to);
+      return `<rect x="${left.toFixed(1)}" y="${Y0}" width="${(right - left).toFixed(1)}" height="${Y1 - Y0}" class="ssp-arrow-zone${mark.color ? ' is-' + mark.color : ''}"/>`;
+    }).join('');
   }
   /* 그래프 화살표 → 표의 몇 번째 줄인지(customArrows는 순서·모양을 정리해 돌려주므로 시작·끝·내용으로 찾는다). 유동사 화살표는 없음. */
   function arrowLookup(plan) {
@@ -1251,6 +1292,9 @@
     panel.addEventListener('change', event => {
       const input = event.target;
       if (input.matches('[data-ssp-clock]')) { commitClockCell(input); return; }
+      if (input.matches('select[data-ssp-arrow-color]') && pickArrowStyle(state.plan, input, 'ssp')) { // 화살표 색(ARROW_COLOR_V1)
+        renderArrows(); renderChart(); renderStatus(); arrowStyleFocus(panel, input, 'ssp'); return;
+      }
       if (input.closest('.ssp-delay')) { updateDelayPreview(); return; } // 입고 미루기 입력(SAND_DELAY_V1)
       if (input.matches('[data-ssp-sand-done]')) {
         const row = state.plan.sand.rows[Number(input.dataset.index)];
@@ -1635,6 +1679,7 @@
         .filter(([, value]) => finite(value)).map(([index, value]) => [x(index), (item.axis === 'left' ? yLeft : yRight)(value)]));
       const arrowBoxes = [];
       const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow', goto: forPrint ? null : arrowLookup(plan), avoid: linePoints, boxes: arrowBoxes });
+      const arrowZones = arrowFillSvg(arrowMarks, { plan, xHour, Y0, Y1 }); // 구간 칠하기(ARROW_COLOR_V1)
       const marker = (shape, cx, cy, color) => {
         if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
         if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
@@ -1722,7 +1767,7 @@
           <text x="${X0 - 8}" y="${Y0 - 12}" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="${Y0 - 12}" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
+          ${zones}${arrowZones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
@@ -2282,6 +2327,8 @@
       } else if (button.dataset.sspArrowRemove !== undefined) {
         state.plan.arrows.splice(Number(button.dataset.sspArrowRemove), 1); clearInvalid(key => key.startsWith('arrow:'));
         renderArrows(); renderChart(); renderStatus();
+      } else if (pickArrowStyle(state.plan, button, 'ssp')) { // 화살표 색·구간 칠하기(ARROW_COLOR_V1)
+        renderArrows(); renderChart(); renderStatus(); arrowStyleFocus(panel, button, 'ssp');
       } else if (button.hasAttribute('data-ssp-reuse-add')) {
         if (state.plan.sand.reuse.length >= M.LIMITS.reuseRows) { setMessage(`물량 계산은 최대 ${M.LIMITS.reuseRows}행입니다.`, 'error'); return; }
         state.plan.sand.reuse.push({ label: '', count: null, unitTon: null }); renderReuse(); renderStatus();
@@ -2452,7 +2499,7 @@
     // 정지 탭(shutdown-plan.js)이 같은 로그인·요청 방식을 쓰도록 넘겨준다.
     root.GSStartupShutdown.shared = Object.freeze({ panel, modal, request, authHeaders, signedIn, escape, timeLabel, todayKst, unitLabel, unitNo, requestId, planPicker, planOption,
       reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
-      arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
+      arrowTable, arrowSection, arrowMarkers, arrowSvg, arrowFillSvg, pickArrowStyle, arrowStyleFocus, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError,
       editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag,
       placeValueLabels, valueLabelSvg, fitPlanSelect });

@@ -391,7 +391,32 @@
 .ssp-chart .ssp-ref-arrow { fill: none; stroke: #475467; stroke-width: 1.2; stroke-dasharray: 2 3; }
 .ssp-arrow-table { table-layout: fixed; }
 .ssp-arrow-table thead th:nth-child(1), .ssp-arrow-table thead th:nth-child(2) { width: 92px; }
-.ssp-arrow-table thead th:nth-child(4) { width: 40px; }
+.ssp-arrow-table thead th:nth-child(4) { width: 200px; }
+.ssp-arrow-table thead th:nth-child(5) { width: 40px; }
+/* 화살표 색(ARROW_COLOR_V1): 표의 색 목록·[칠하기]와 그래프 화살표·글자·화살촉·양 끝 점선·구간 칠하기. 색은 아래 여섯 줄에서만 정함 */
+:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone), .ssp-arrow-color option { --arrow: #475467; --arrow-text: #1e293b; --arrow-zone: #98a2b3; --arrow-tint: #eef1f5; }
+.is-red:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone, option) { --arrow: #dc2626; --arrow-text: #b91c1c; --arrow-zone: #ef4444; --arrow-tint: #fee2e2; }
+.is-orange:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone, option) { --arrow: #ea580c; --arrow-text: #c2410c; --arrow-zone: #f97316; --arrow-tint: #ffedd5; }
+.is-green:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone, option) { --arrow: #16a34a; --arrow-text: #15803d; --arrow-zone: #22c55e; --arrow-tint: #dcfce7; }
+.is-blue:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone, option) { --arrow: #2563eb; --arrow-text: #1d4ed8; --arrow-zone: #3b82f6; --arrow-tint: #dbeafe; }
+.is-purple:is(.ssp-arrow-row, .ssp-arrow-fill, .ssp-arrow-color, .ssp-sand-arrow, .ssp-sand-label, .ssp-sand-edge, .ssp-arrow-head, .ssp-arrow-zone, option) { --arrow: #9333ea; --arrow-text: #7e22ce; --arrow-zone: #a855f7; --arrow-tint: #f3e8ff; }
+.ssp-arrow-table td.ssp-arrow-style { white-space: nowrap; }
+.ssp-arrow-pick { display: flex; align-items: center; gap: 7px; }
+.ssp .ssp-arrow-table select.ssp-arrow-color { flex: none; width: 92px; min-height: 30px; padding: 0 4px 0 8px; border-color: #d6deea; color: var(--arrow-text); font-size: 13px; font-weight: 700; cursor: pointer; }
+.ssp .ssp-arrow-table select.ssp-arrow-color:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { border-color: var(--arrow); background-color: var(--arrow-tint); }
+.ssp-arrow-color option { color: var(--arrow-text); background: #fff; font-weight: 700; }
+.ssp .ssp-arrow-table .ssp-arrow-fill { flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 9px; border-radius: 15px; font-size: 12px; font-weight: 650; color: #475467; }
+.ssp-arrow-fill i { flex: none; width: 10px; height: 10px; border: 1.5px solid var(--arrow); border-radius: 2px; background: #fff; }
+.ssp .ssp-arrow-table .ssp-arrow-fill[aria-pressed="true"] { background: var(--arrow-tint); border-color: var(--arrow); color: var(--arrow-text); }
+.ssp .ssp-arrow-table .ssp-arrow-fill[aria-pressed="true"]:hover:not(:disabled) { background: var(--arrow-tint); }
+.ssp-arrow-fill[aria-pressed="true"] i { background: var(--arrow); }
+.ssp-arrow-row:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) > td:first-child { box-shadow: inset 4px 0 0 var(--arrow); } /* 표 줄 왼쪽 색 띠 */
+.ssp-chart :is(.ssp-sand-arrow, .ssp-sand-edge):is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { stroke: var(--arrow); }
+.ssp-chart .ssp-sand-arrow:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { stroke-width: 1.8; }
+.ssp-chart .ssp-sand-edge:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { opacity: .7; }
+.ssp-chart .ssp-sand-label:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { fill: var(--arrow-text); }
+.ssp-chart .ssp-arrow-head:is(.is-red, .is-orange, .is-green, .is-blue, .is-purple) { fill: var(--arrow); }
+.ssp-chart .ssp-arrow-zone { fill: var(--arrow-zone); fill-opacity: .13; }
 .ssp-arrow-table :is([data-ssp-arrow-field="from"], [data-ssp-arrow-field="to"], [data-ssd-arrow-field="from"], [data-ssd-arrow-field="to"]) { text-align: center !important; }
 /* 출력 미리보기(인쇄하지 않고 A4 출력 모양 보기) */
 .ssp-preview { position: fixed; inset: 0; z-index: 100000; display: grid; grid-template-rows: auto minmax(0, 1fr); background: rgba(15, 23, 42, .62); font-family: Pretendard, 'Noto Sans KR', sans-serif; }
@@ -587,7 +612,8 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrows .ssp-section-heading { margin-bottom: 3px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrows .ssp-section-heading h4 small { display: none; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(1), html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(2) { width: 44px; }
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(4) { width: 0; padding: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table thead th:nth-child(5) { width: 0; padding: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-arrow-table :is(th, td):nth-child(4) { display: none; } /* 화살표 색 칸: 휴대폰은 보기만(그래프에 색은 보임, ARROW_COLOR_V1) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-notes, .ssp-memo-grid label, .ssp-memo-field, .ssd-surge-note):has(textarea:placeholder-shown) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-memo:not(:has(textarea:not(:placeholder-shown))) { display: none; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-extra-inputs, .ssp-memo-grid, .ssp-memo-field, .ssd-surge) textarea { height: auto !important; min-height: 0 !important; max-height: 7.6em; overflow: auto; font-size: 11.5px !important; line-height: 1.4; }

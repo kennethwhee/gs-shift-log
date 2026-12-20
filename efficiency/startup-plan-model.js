@@ -503,10 +503,17 @@
     }).filter(entry => entry.text);
   }
 
+  /* 그래프 화살표 색(ARROW_COLOR_V1, 기동·정지 공통): 줄마다 color(아래 key, 기본은 칸 없음)와 fill(true면 시작~끝 hr를 연한 색으로 칠함).
+     실제 색은 CSS(.is-red 등)에 있고, 서버도 같은 key만 받는다(functions/api/startup-plans.js ARROW_COLOR_KEYS). */
+  const ARROW_COLORS = Object.freeze([{ key: '', name: '기본' }, { key: 'red', name: '빨강' }, { key: 'orange', name: '주황' },
+    { key: 'green', name: '초록' }, { key: 'blue', name: '파랑' }, { key: 'purple', name: '보라' }]);
+  const arrowColor = value => typeof value === 'string' && value && ARROW_COLORS.some(item => item.key === value) ? value : '';
+  /* 저장 모양: 예전과 같게 from·to·text, 색을 고른 줄만 color, 칠한 줄만 fill: true */
+  const arrowRow = (from, to, text, row) => ({ from, to, text, ...(arrowColor(row.color) ? { color: row.color } : {}), ...(row.fill === true ? { fill: true } : {}) });
   /* 그래프 화살표(직접 입력): 시작·끝 hour가 모두 있고 서로 다른 줄만, 왼쪽→오른쪽 순서로. */
   function customArrows(plan) {
     return (plan.arrows || []).filter(row => isFiniteNumber(row.from) && isFiniteNumber(row.to) && row.from !== row.to)
-      .map(row => ({ from: Math.min(row.from, row.to), to: Math.max(row.from, row.to), text: String(row.text || '').trim() }));
+      .map(row => ({ from: Math.min(row.from, row.to), to: Math.max(row.from, row.to), text: String(row.text || '').trim(), color: arrowColor(row.color), fill: row.fill === true }));
   }
 
   /* 참고 사항 노란 상자(REF_BOXES_V1): [{ hour, text }]. hour를 적으면 그래프에서 그 시간 작업 상자 아래에 붙인다(출력물처럼).
@@ -582,7 +589,7 @@
       hourFrom: plan.hourFrom, hourTo: plan.hourTo, ...(Array.isArray(plan.hours) && plan.hours.length ? { hours: plan.hours.slice() } : {}), heating: { ...(zoneStart(plan.heating) === null ? {} : { from: plan.heating.from }), pivot: plan.heating.pivot, below: plan.heating.below, above: plan.heating.above },
       overview: String(plan.overview || '').trim(), fuelSwitchHour: isFiniteNumber(plan.fuelSwitchHour) ? plan.fuelSwitchHour : null,
       ignitionHour: isFiniteNumber(plan.ignitionHour) ? plan.ignitionHour : null, tieInHour: isFiniteNumber(plan.tieInHour) ? plan.tieInHour : null,
-      arrows: (plan.arrows || []).map(row => ({ from: isFiniteNumber(row.from) ? row.from : null, to: isFiniteNumber(row.to) ? row.to : null, text: String(row.text || '').trim() })),
+      arrows: (plan.arrows || []).map(row => arrowRow(isFiniteNumber(row.from) ? row.from : null, isFiniteNumber(row.to) ? row.to : null, String(row.text || '').trim(), row)),
       series: Object.fromEntries(SERIES.map(item => [item.key, sortHours(plan.series[item.key])])),
       events: Object.fromEntries(Object.entries(sortHours(plan.events)).map(([key, value]) => [key, String(value).trim()]).filter(([, value]) => value)),
       notes: String(plan.notes || '').trim(),
@@ -707,7 +714,7 @@
       series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(p.series[item.key])])),
       events: Object.fromEntries(Object.entries(inRange(p.events)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value)),
       notes: text(p.notes), overview: text(p.overview),
-      arrows: p.arrows.map(row => ({ from: num(row.from), to: num(row.to), text: text(row.text) })),
+      arrows: p.arrows.map(row => arrowRow(num(row.from), num(row.to), text(row.text), row)),
       bedAsh: {
         rows: p.bedAsh.rows.map(row => ({ date: row.date || '', clock: row.clock || '', materialBin: num(row.materialBin), ashSilo: num(row.ashSilo), discharged: num(row.discharged), note: text(row.note) })),
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
@@ -852,6 +859,6 @@
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
     columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
-    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

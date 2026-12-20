@@ -23,7 +23,7 @@
   if (!start()) root.addEventListener('gs-startup-shutdown-ready', start, { once: true });
 
   function build(shared, pane) {
-    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, readArrowCell, plotBottom, colTools, hourHead, colCount,
+    const { escape, timeLabel, todayKst, unitLabel, unitNo, arrowTable, arrowSection, arrowMarkers, arrowSvg, arrowFillSvg, pickArrowStyle, arrowStyleFocus, readArrowCell, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError, reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, shortDate } = shared;
     // 편집 도구(EDIT_TOOLS_V1): 되돌리기·다시 하기·복사해서 새로·Ctrl+S, 그래프 누르면 그 칸으로. 예전 기동 파일이면 없이 동작.
     const edit = shared.editTools && M.createHistory ? shared : null;
@@ -505,6 +505,7 @@
         .filter(([, value]) => finite(value)).map(([index, value]) => [x(index), (item.axis === 'left' ? yLeft : yRight)(value)]));
       const arrowBoxes = [];
       const arrowMarks = arrowSvg(M.customArrows(plan), { plan, xHour, Y0, Y1, id: 'ssd-arrow', goto: forPrint || !edit ? null : edit.arrowLookup(plan), avoid: linePoints, boxes: arrowBoxes });
+      const arrowZones = arrowFillSvg(M.customArrows(plan), { plan, xHour, Y0, Y1 }); // 구간 칠하기(ARROW_COLOR_V1, 기동과 같음)
       const H = Y1 + 56 + levels.length * rowGap + 10;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SHUTDOWN_SERIES.map(item => `<span><i style="background:${item.color}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
@@ -513,7 +514,7 @@
           <text x="4" y="14" class="ssp-axis-title-left" style="text-anchor:start">Temp(℃) / ton</text>
           <text x="${W - 4}" y="14" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}${valueText(valueLabels, markers, Y0, Y1, arrowBoxes)}
+          ${arrowZones}${grid}${zeroLine}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${xLabels}${arrowMarks}${events}${lines}${valueText(valueLabels, markers, Y0, Y1, arrowBoxes)}
         </svg>`;
       if (forPrint) return svg;
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
@@ -726,6 +727,9 @@
     pane.addEventListener('change', event => {
       const input = event.target;
       if (input.matches('[data-ssd-clock]')) { commitClockCell(input); return; }
+      if (input.matches('select[data-ssd-arrow-color]') && pickArrowStyle(state.plan, input, 'ssd')) { // 화살표 색(ARROW_COLOR_V1)
+        renderArrows(); renderChart(); renderStatus(); arrowStyleFocus(pane, input, 'ssd'); return;
+      }
       if (input.matches('[data-ssd-meta="hourFrom"], [data-ssd-meta="hourTo"]')) {
         const from = Math.trunc(Number($('meta="hourFrom"').value)), to = Math.trunc(Number($('meta="hourTo"').value));
         const next = Number.isFinite(from) && Number.isFinite(to) ? M.rangeHours(state.plan, from, to) : [];
@@ -788,6 +792,8 @@
       } else if (button.dataset.ssdArrowRemove !== undefined) {
         state.plan.arrows.splice(Number(button.dataset.ssdArrowRemove), 1); clearInvalid(key => key.startsWith('arrow:'));
         renderArrows(); renderChart(); renderStatus();
+      } else if (pickArrowStyle(state.plan, button, 'ssd')) { // 화살표 색·구간 칠하기(ARROW_COLOR_V1)
+        renderArrows(); renderChart(); renderStatus(); arrowStyleFocus(pane, button, 'ssd');
       } else if (button.dataset.ssdBedashRemove !== undefined) {
         state.plan.bedAsh.rows.splice(Number(button.dataset.ssdBedashRemove), 1);
         renderBedAsh(); renderStatus();
