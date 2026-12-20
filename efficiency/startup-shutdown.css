@@ -253,7 +253,7 @@
 .ssp-sand { table-layout: fixed; }
 .ssp-sand thead th:nth-child(1) { width: 52px; }
 .ssp-sand thead th:nth-child(n+2):nth-child(-n+6) { width: 14%; }
-.ssp-sand thead th:nth-child(8) { width: 40px; }
+.ssp-sand thead th:nth-child(8) { width: 92px; } /* [미루기][×](SAND_DELAY_V1) */
 /* 입고 완료 체크: 행을 연한 초록으로, 왼쪽에 초록 띠, 글자는 흐리게 */
 .ssp-done-cell { text-align: center !important; }
 .ssp-done-cell input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: #12b76a; cursor: pointer; vertical-align: middle; }
@@ -270,6 +270,25 @@
 .ssp-reuse td:first-child { min-width: 150px; }
 .ssp-row-action button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; color: #8592a8; font-size: 16px; line-height: 1; }
 .ssp-row-action button:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
+/* 입고 미루기(SAND_DELAY_V1): 줄 끝 [미루기] — 입고가 있는(완료 안 한) 줄만, 그 아래 한 줄짜리 입력 */
+.ssp-sand td.ssp-row-action { text-align: right; white-space: nowrap; }
+.ssp-row-action .ssp-delay-btn { width: auto; min-height: 26px; margin-right: 4px; padding: 0 8px; border-color: #c7d4f2; background: #f4f7ff; color: #3157c9; font-size: 12px; font-weight: 700; vertical-align: middle; }
+.ssp-row-action .ssp-delay-btn:hover:not(:disabled) { color: #fff; background: #3157c9; border-color: #3157c9; }
+.ssp-row-action .ssp-delay-btn[hidden] { display: none; }
+.ssp-sand tr.ssp-delay-row > td { padding: 8px 10px 10px !important; background: #f4f7ff; border-top: 1px dashed #b9c8ee; box-shadow: inset 4px 0 0 #3157c9; }
+.ssp-delay { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; color: #1f2d4a; font-size: 13.5px; text-align: left; }
+.ssp-delay b { color: #1d3b8f; }
+.ssp-delay input[data-ssp-delay-hours] { width: 64px; min-height: 30px; text-align: center; font-size: 15px; font-weight: 800; }
+.ssp-delay.is-invalid input[data-ssp-delay-hours] { border-color: #d92d20; background: #fef3f2; }
+.ssp-delay-to { color: #3157c9; font-weight: 800; }
+.ssp-delay.is-invalid .ssp-delay-to { color: #b42318; font-weight: 600; }
+.ssp-delay-follow { display: inline-flex; align-items: center; gap: 5px; margin-left: 6px; color: #344054; font-weight: 650; white-space: nowrap; cursor: pointer; }
+.ssp .ssp-delay-follow input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: #3157c9; }
+.ssp-delay-follow [data-ssp-delay-later] { color: #667085; font-weight: 500; }
+.ssp-delay > button { min-height: 30px; padding: 0 12px; }
+.ssp-delay > button.is-primary { border-color: #3157c9; background: #3157c9; color: #fff; font-weight: 700; }
+.ssp-delay small { flex: 1 1 100%; color: #667085; font-size: 12px; }
+.ssp .ssp-sand tbody tr.is-delayed input[data-ssp-sand-field="clock"] { color: #c2410c; font-weight: 800; } /* 처음 계획에서 옮긴 입고: 시간 글자 주황 */
 .ssp-empty-row { padding: 18px !important; color: var(--ssp-muted); }
 .ssp-row-buttons { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
 .ssp-row-buttons > button { flex: none; white-space: nowrap; }
@@ -627,6 +646,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-print { display: none !important; } /* 출력은 PC에서 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-shift { display: none !important; } /* 시간 옮기기는 PC에서 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-delay-btn, .ssp-delay-row) { display: none !important; } /* 입고 미루기도 PC에서(SAND_DELAY_V1) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-pdf], [data-ssd-preview], [data-ssd-print], [data-ssd-pdf]) { display: none !important; } /* PDF 저장·정지 출력도 PC에서 */
   /* 참고 사항 노란 상자: 휴대폰은 보기만(추가·삭제 숨김, 빈 상자 숨김, 작게) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-ref-add], [data-ssp-ref-remove], .ssp-ref-empty) { display: none !important; }

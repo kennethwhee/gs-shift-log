@@ -199,9 +199,81 @@
     const next = rows.find(item => item.at > wall) || null;
     const delivery = rows.find(item => item.at >= (index >= 0 ? rows.find(r => r.index === index).at : wall) && isFiniteNumber(item.row.in) && item.row.in > 0 && !item.row.done && item.index !== index) || null;
     const pick = item => item ? { index: item.index, at: item.at, wait: (item.at - wall) / 60000, tons: isFiniteNumber(item.row.in) ? item.row.in : null } : null;
-    if (index >= 0) return { state: 'now', index, at: rows.find(item => item.index === index).at, stock: balance.rows[index]?.stock ?? null, next: pick(next), delivery: pick(delivery) };
-    if (next) return { state: 'wait', next: pick(next), delivery: pick(delivery) };
+    // 다음 입고: 같은 시각의 입고(완료 안 한 것)는 합친다 — 미룬 입고가 다른 입고와 같은 시각에 따로 한 줄로 들어가므로(SAND_DELAY_V1)
+    const pickDelivery = item => {
+      if (!item) return null;
+      const same = rows.filter(other => other.at === item.at && isFiniteNumber(other.row.in) && other.row.in > 0 && !other.row.done && other.index !== index);
+      return { ...pick(item), tons: same.reduce((sum, other) => sum + other.row.in, 0), count: same.length };
+    };
+    if (index >= 0) return { state: 'now', index, at: rows.find(item => item.index === index).at, stock: balance.rows[index]?.stock ?? null, next: pick(next), delivery: pickDelivery(delivery) };
+    if (next) return { state: 'wait', next: pick(next), delivery: pickDelivery(delivery) };
     return { state: 'after', last: pick(rows[rows.length - 1]) };
+  }
+  /* 입고 미루기(SAND_DELAY_V1): 늦어진(또는 일찍 오는) 입고를 N분 옮긴다 — 사용은 그 시간 줄에 그대로 두고 입고 톤과 비고만 옮긴다.
+     옮길 시각에 입고·비고가 없는(완료 안 한) 줄이 있으면 그 줄에, 없으면 그 시각까지의 마지막 줄 뒤에 새 줄(사용 빈칸)을 넣는다.
+     비고 끝에 '18:30→20:30 지연'(처음 계획 시각 → 새 시각, 날이 다르면 '12/20 23:30→12/21 01:30', 당기면 '앞당김')을 남긴다 —
+     여러 번 미뤄도 처음 시각은 그대로, 제자리로 돌아오면 표시를 지운다. 비고는 60자 안으로(앞쪽 글을 줄임).
+     followers: 뒤의 같은 종류(비고의 신사·재이용, 둘 다 없으면 종류 없는) 입고 중 완료 안 한 것도 같이 옮긴다.
+     돌려줌 { moved: 옮겨 간 줄(객체) 목록, error } */
+  const SAND_DELAY_TAIL = /\s*(?:·\s*)?(?:(\d{1,2})\/(\d{1,2}) )?(\d{2}):(\d{2})→(?:\d{1,2}\/\d{1,2} )?\d{2}:\d{2} (?:지연|앞당김)$/;
+  const isDelivery = row => Boolean(row) && isFiniteNumber(row.in) && row.in > 0;
+  function sandKind(note) {
+    const match = String(note || '').replace(SAND_DELAY_TAIL, '').match(/신사|재이용|재사용/);
+    return match ? (match[0] === '재사용' ? '재이용' : match[0]) : '';
+  }
+  function sandDelayTargets(sand, index, followers = false) {
+    const rows = sand?.rows || [], row = rows[index], at = row ? wallMs(row.date, row.clock) : Number.NaN;
+    if (!isDelivery(row) || row.done || !Number.isFinite(at)) return [];
+    if (!followers) return [row];
+    const kind = sandKind(row.note);
+    const later = rows.filter(item => item !== row && isDelivery(item) && !item.done && sandKind(item.note) === kind && wallMs(item.date, item.clock) > at);
+    return [row, ...later.sort((a, b) => wallMs(a.date, a.clock) - wallMs(b.date, b.clock))];
+  }
+  function sandDelayNote(note, from, to) {
+    let base = String(note || '').trim(), first = from;
+    const match = base.match(SAND_DELAY_TAIL);
+    if (match) {
+      const day = new Date(from).toISOString();
+      const month = match[1] ? Number(match[1]) : Number(day.slice(5, 7)), date = match[2] ? Number(match[2]) : Number(day.slice(8, 10));
+      const pad = n => String(n).padStart(2, '0');
+      const guess = Date.parse(`${day.slice(0, 4)}-${pad(month)}-${pad(date)}T${match[3]}:${match[4]}:00Z`);
+      if (Number.isFinite(guess)) first = guess - from > 180 * 86400000 ? guess - 365 * 86400000 : guess; // 연말 → 연초로 넘어간 경우
+      base = base.slice(0, match.index).trim();
+    }
+    if (first === to) return base;
+    const a = new Date(first).toISOString(), b = new Date(to).toISOString(), same = a.slice(0, 10) === b.slice(0, 10);
+    const label = text => same ? text.slice(11, 16) : `${Number(text.slice(5, 7))}/${Number(text.slice(8, 10))} ${text.slice(11, 16)}`;
+    const tail = `${label(a)}→${label(b)} ${to > first ? '지연' : '앞당김'}`;
+    if (!base) return tail;
+    return `${base.slice(0, Math.max(0, 60 - tail.length - 3)).trim()} · ${tail}`;
+  }
+  function delaySandDelivery(sand, index, minutes, { followers = false } = {}) {
+    const rows = sand?.rows;
+    if (!Array.isArray(rows)) return { moved: [], error: '유동사 표가 없습니다.' };
+    if (!Number.isFinite(minutes) || Math.round(minutes) === 0) return { moved: [], error: '옮길 시간을 적어 주세요(예: 2, 1.5, -1).' };
+    const targets = sandDelayTargets(sand, index, followers);
+    if (!targets.length) return { moved: [], error: '입고가 있는 줄(완료 안 한 줄, 날짜·시간 있음)만 옮길 수 있습니다.' };
+    if (rows.length + targets.length > LIMITS.sandRows) return { moved: [], error: `유동사 표는 최대 ${LIMITS.sandRows}행입니다.` };
+    const items = targets.map(row => ({ at: wallMs(row.date, row.clock), tons: row.in, note: row.note || '' }));
+    targets.forEach(row => { row.in = null; row.note = ''; }); // 먼저 비워야 같이 옮기는 입고끼리 자리가 겹치지 않음
+    const moved = items.map(item => {
+      const to = item.at + Math.round(minutes) * 60000, note = sandDelayNote(item.note, item.at, to);
+      const free = rows.find(row => wallMs(row.date, row.clock) === to && !row.done && !isDelivery(row) && !String(row.note || '').trim());
+      if (free) { free.in = item.tons; free.note = note; return free; }
+      let position = 0;
+      rows.forEach((row, i) => { const at = wallMs(row.date, row.clock); if (Number.isFinite(at) && at <= to) position = i + 1; });
+      const iso = new Date(to).toISOString();
+      const added = { date: iso.slice(0, 10), clock: iso.slice(11, 16), in: item.tons, use: null, note, done: false };
+      rows.splice(position, 0, added);
+      return added;
+    });
+    // 입고를 옮겨 간 뒤 아무것도 없는 줄이 같은 시각 다른 줄과 겹치면(전에 미루며 넣은 줄) 지운다 — 시각마다 한 줄인 빈 칸은 그대로
+    targets.forEach(row => {
+      const at = wallMs(row.date, row.clock), position = rows.indexOf(row);
+      const empty = !row.done && !isDelivery(row) && !isFiniteNumber(row.use) && !String(row.note || '').trim() && !moved.includes(row);
+      if (empty && position >= 0 && rows.some(other => other !== row && wallMs(other.date, other.clock) === at)) rows.splice(position, 1);
+    });
+    return { moved, error: '' };
   }
   /* 유동사 입고 계획 시간 옮기기(SAND_FOLLOW_BASE_V1): 0시 기준 시각을 바꾸면 같은 만큼(분) 옮긴다. 유동사 탭 '시간 옮기기'도 같은 규칙.
      그대로 두는 줄: 맨 위 기초 재고 줄(입고·사용이 처음 나오는 줄보다 위), 입고 완료 체크한 줄, 날짜·시간이 없는 줄. 옮긴 줄 수를 돌려준다. */
@@ -794,7 +866,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, sandKind, sandDelayTargets, sandDelayNote, delaySandDelivery, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);
