@@ -1290,6 +1290,8 @@ const OIS_REQUEST_TYPES = [
   "auxiliary_materials",
   "silo_level",
   "bed_ash_level",
+  // BED_MATERIAL_AUTO_V1: 유동사 입고 계획의 Bed Material 재고(B/M M/U BIN WEIGHT 1시간 값)
+  "bed_material_level",
   "fbhe_vibration",
   "daily_data_excel",
   "organic_silo_dataparc",
@@ -1969,6 +1971,82 @@ function normalizeBedAshLevelResult(
   };
 }
 
+/* =========================================================
+  [BED_MATERIAL_AUTO_V1] Bed Material 재고(유동사 입고 계획)
+  - 회사 PC가 OIS LOG SHEET의 B/M M/U BIN WEIGHT 1시간 값(hd_01~hd_24)을 보낸다.
+    1시 ~ 24시(= 다음날 0시), 단위 ton, 정상 0~175.
+  - 1·2호기 TAG는 정해진 것만 받는다. 한 호기에 값이 없어도(그 TAG만 비었거나
+    오늘 이른 시각) 다른 호기 값은 쓸 수 있게 하고, 두 호기 모두 없으면 거절한다.
+  - 수집 시각 5분 전보다 뒤의 시각 값(아직 확정 안 된 시간)은 버린다.
+  - 화면은 계획의 호기 값만 읽고, 저장은 사용자가 [저장]으로 한다(여기서는 계획을 바꾸지 않음).
+========================================================= */
+const BED_MATERIAL_LEVEL_UNIT_DEFINITIONS = Object.freeze([
+  Object.freeze({ unitNo: 1, tagNumber: "103HDB01CW201XQ01", itemName: "#1 UNIT B/M M/U BIN WEIGHT" }),
+  Object.freeze({ unitNo: 2, tagNumber: "203HDB01CW201XQ01", itemName: "#2 UNIT B/M M/U BIN WEIGHT" })
+]);
+function normalizeBedMaterialLevelResult(rawResult, targetDate) {
+  if (!rawResult || typeof rawResult !== "object" || Array.isArray(rawResult)) {
+    return { error: "Bed Material 재고 결과가 올바른 객체 형식이 아닙니다." };
+  }
+  if (normalizeText(rawResult.targetDate || rawResult.target_date) !== targetDate) {
+    return { error: "Bed Material 재고 결과 날짜가 요청 날짜와 다릅니다." };
+  }
+  const rawUnits = Array.isArray(rawResult.units) ? rawResult.units : [];
+  const validationNow = Date.now();
+  const parsedCollectedAt = Date.parse(normalizeText(rawResult.collectedAt || rawResult.collected_at));
+  const collectedAtMilliseconds = Number.isFinite(parsedCollectedAt)
+    ? Math.min(parsedCollectedAt, validationNow)
+    : validationNow;
+  const maximumSampleTime = collectedAtMilliseconds - 5 * 60 * 1000;
+  const units = [];
+  let sampleTotal = 0;
+  for (const definition of BED_MATERIAL_LEVEL_UNIT_DEFINITIONS) {
+    const rawUnit = rawUnits.find(candidate => Number(candidate?.unitNo ?? candidate?.unit_no) === definition.unitNo);
+    const tagNumber = normalizeText(rawUnit?.tagNumber || rawUnit?.tag_number || rawUnit?.tag).toUpperCase();
+    if (!rawUnit || tagNumber !== definition.tagNumber) {
+      return { error: `${definition.unitNo}호기 Bed Material TAG 결과가 없거나 올바르지 않습니다.` };
+    }
+    const sampleMap = new Map();
+    for (const rawSample of Array.isArray(rawUnit.samples) ? rawUnit.samples : []) {
+      const expectedSample = getBedAshExpectedSampleAt(targetDate, rawSample?.hour);
+      const rawLevelTon = rawSample?.levelTon ?? rawSample?.level_ton;
+      if (!expectedSample || rawLevelTon === null || rawLevelTon === undefined || normalizeText(rawLevelTon) === "") continue;
+      const levelTon = normalizeOisNumber(rawLevelTon);
+      // 무게계 값: 아주 작은 음수(빈 Bin의 영점 흔들림)까지만 받고, 말이 안 되는 값은 버린다.
+      if (levelTon === null || levelTon < -50 || levelTon > 1000) continue;
+      const suppliedSampledAt = normalizeText(rawSample?.sampledAt || rawSample?.sampled_at);
+      if (suppliedSampledAt) {
+        const suppliedTime = Date.parse(suppliedSampledAt);
+        if (!Number.isFinite(suppliedTime) || Math.abs(suppliedTime - expectedSample.epochMilliseconds) > 60 * 1000) continue;
+      }
+      if (expectedSample.epochMilliseconds > maximumSampleTime) continue;
+      sampleMap.set(Number(rawSample.hour), { hour: Number(rawSample.hour), sampledAt: expectedSample.sampledAt, levelTon });
+    }
+    const samples = [...sampleMap.values()].sort((first, second) => first.hour - second.hour);
+    sampleTotal += samples.length;
+    units.push({
+      unitNo: definition.unitNo,
+      tag: definition.tagNumber,
+      tagNumber: definition.tagNumber,
+      itemName: normalizeText(rawUnit.itemName || rawUnit.item_name).slice(0, 200) || definition.itemName,
+      unit: "t",
+      samples,
+      sampleCount: samples.length
+    });
+  }
+  if (sampleTotal === 0) {
+    return { error: "OIS에 이 날짜의 Bed Material 재고 값이 아직 없습니다." };
+  }
+  return {
+    result: {
+      source: normalizeText(rawResult.source).slice(0, 200),
+      targetDate,
+      sampleIntervalSeconds: 3600,
+      units,
+      collectedAt: new Date(collectedAtMilliseconds).toISOString()
+    }
+  };
+}
 // Missing limestone inputs must stay missing, even though Number(null) is 0.
 function normalizeLimestoneOisNumber(value) {
   const number = limestoneNumber(value);
@@ -11379,6 +11457,7 @@ const OIS_AGENT_OIS_LANE_REQUEST_TYPES = [
   "turbine_gear_pinion",
   "silo_level",
   "bed_ash_level",
+  "bed_material_level",
   "auxiliary_materials",
   "logsheet_approval",
   "fbhe_vibration",
@@ -21692,6 +21771,13 @@ async function createUserRequest(
   }
 
 
+  // BED_MATERIAL_AUTO_V1: OIS 1시간 값은 지난 시간만 있으므로 미래 날짜는 받지 않는다.
+  if (requestType === "bed_material_level") {
+    const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (targetDate < "2020-01-01" || targetDate > todayKst) {
+      return jsonResponse({ ok: false, message: "Bed Material 재고는 오늘까지의 날짜만 조회할 수 있습니다." }, 400);
+    }
+  }
   if (requestType === "daily_operation_data") {
     const allowed = ["action", "requestType", "targetDate", "forceRefresh"];
     if (Object.keys(body).some(key => !allowed.includes(key)) ||
@@ -24045,6 +24131,12 @@ limestoneUsageRecords =
       }
     );
 
+} else if (existingRequest.requestType === "bed_material_level") {
+  const validation = normalizeBedMaterialLevelResult(body.result, existingRequest.targetDate);
+  if (validation.error) {
+    return jsonResponse({ ok: false, message: validation.error }, 400);
+  }
+  normalizedResult = validation.result;
 } else if (
   existingRequest.requestType ===
     "bed_ash_level"
@@ -24381,6 +24473,9 @@ return jsonResponse({
         : existingRequest.requestType ===
             "bed_ash_level"
           ? "OIS Bed Ash 시간별 Level을 D1에 저장했습니다."
+        : existingRequest.requestType ===
+            "bed_material_level"
+          ? "OIS Bed Material 시간별 재고를 저장했습니다."
         : existingRequest.requestType ===
             "logsheet_approval"
           ? "OIS 과거 업무일지를 D1에 저장했습니다."

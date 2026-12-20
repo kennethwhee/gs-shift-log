@@ -204,7 +204,7 @@ export function normalizePlan(input) {
   const rows = [];
   for (const row of rowsInput) {
     // 날짜(date)·시간(clock)을 따로 저장한다. 예전 형식의 일시(time)는 날짜·시간으로 나눠 받는다.
-    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'time', 'in', 'use', 'note', 'done', 'actual'].includes(key))) return null;
+    if (!isObject(row) || Object.keys(row).some(key => !['date', 'clock', 'time', 'in', 'use', 'note', 'done', 'actual', 'actualAt'].includes(key))) return null;
     // done: 입고 완료 체크(예전 행에는 없어서 false)
     if (row.done !== undefined && typeof row.done !== 'boolean') return null;
     let date = row.date ?? '', clock = row.clock ?? '';
@@ -221,7 +221,10 @@ export function normalizePlan(input) {
     // actual: 실측 재고(실제 Bed Material 재고, 0 이상). 적은 줄만 저장 — 예전 줄 모양 그대로(SAND_ACTUAL_V1)
     const actual = row.actual ?? null;
     if (actual !== null && !finiteIn(actual, 0, 100000)) return null;
-    rows.push({ date, clock, in: incoming, use, note, done: row.done === true, ...(actual !== null ? { actual } : {}) });
+    // actualAt: 운영정보(OIS B/M Bin 무게)에서 가져온 실측이면 그 정시(벽시계 'YYYY-MM-DDTHH:MM', BED_MATERIAL_AUTO_V1). 실측이 있을 때만
+    const actualAt = row.actualAt ?? null;
+    if (actualAt !== null && (actual === null || !validDateTime(actualAt))) return null;
+    rows.push({ date, clock, in: incoming, use, note, done: row.done === true, ...(actual !== null ? { actual, ...(actualAt !== null ? { actualAt } : {}) } : {}) });
   }
   const reuse = [];
   for (const row of reuseInput) {
