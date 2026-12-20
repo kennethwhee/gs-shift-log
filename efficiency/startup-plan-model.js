@@ -558,6 +558,60 @@
     }
     return { rows, totalIn, totalUse, closingStock: stock, actual };
   }
+  /* 운영정보 Bed Material 재고(BED_MATERIAL_AUTO_V1, 사용자 12-20 22:50 'Bed material 재고를 운영정보에서 자동으로'):
+     OIS LOG SHEET B/M M/U BIN WEIGHT(1호기 103HDB01CW201XQ01, 2호기 203HDB01CW201XQ01)의 1시간 값으로 지난 줄의 실측 재고(actual)를 채운다.
+     채우는 줄: 날짜·시간이 있고 실측이 비어 있는 줄. 입고(> 0) 줄은 완료 체크한 줄만 — 하역 중이면 무게가 덜 올라가 있다.
+       맨 위 기초 재고 줄(입고·사용이 처음 나오는 줄보다 위, 시간 옮기기와 같은 규칙)은 기초 재고 칸이 맡으므로 건너뛴다.
+     쓰는 정시: 입고 줄 = 줄 시각 다음 정시(13:00 입고 → 14:00, 12:30 → 13:00: 입고가 들어간 뒤 값),
+       입고 없는 줄 = 줄 시각 이후 첫 정시(12:00 → 12:00, 12:30 → 13:00).
+     정시 값은 약 15분 뒤 OIS에 들어오므로 '정시 + readyMinutes'가 지금(wall) 이전인 줄만.
+     OIS는 하루를 1~24시(24시 = 다음날 0시)로 주므로 조회 날짜 = 정시 1시간 전의 날짜(12/21 00:00 → 12/20의 24시).
+     돌려줌 [{ index, sampleAt(정시, wall ms), at('YYYY-MM-DDTHH:MM'), date(OIS 조회 날짜), hour(1~24), delivery }] */
+  const BED_MATERIAL_TAGS = Object.freeze({ unit1: '103HDB01CW201XQ01', unit2: '203HDB01CW201XQ01' });
+  function bedMaterialTargets(sand, wall, readyMinutes = 15) {
+    const HOUR = 3600000, list = [], rows = sand?.rows || [];
+    if (!Number.isFinite(wall)) return list;
+    const first = rows.findIndex(row => isFiniteNumber(row.in) || isFiniteNumber(row.use));
+    rows.forEach((row, index) => {
+      const at = wallMs(row.date, row.clock);
+      if (!Number.isFinite(at) || isFiniteNumber(row.actual) || (first > 0 && index < first)) return;
+      const delivery = isFiniteNumber(row.in) && row.in > 0;
+      if (delivery && !row.done) return;
+      const sampleAt = delivery ? Math.floor(at / HOUR) * HOUR + HOUR : Math.ceil(at / HOUR) * HOUR;
+      if (sampleAt + readyMinutes * 60000 > wall) return;
+      list.push({ index, sampleAt, at: new Date(sampleAt).toISOString().slice(0, 16), date: new Date(sampleAt - HOUR).toISOString().slice(0, 10),
+        hour: new Date(sampleAt).getUTCHours() || 24, delivery });
+    });
+    return list;
+  }
+  /* OIS 결과(서버가 확인한 { units: [{ unitNo, samples: [{ hour, levelTon }] }] }, 날짜별)에서 그 호기 값 표: 'YYYY-MM-DD|hour' → ton */
+  function bedMaterialValues(results, unit) {
+    const unitNo = unit === 'unit1' ? 1 : 2, values = new Map();
+    for (const result of results || []) {
+      const day = String(result?.targetDate || '');
+      const found = (Array.isArray(result?.units) ? result.units : []).find(item => Number(item?.unitNo) === unitNo);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !found || String(found.tagNumber || found.tag || '').toUpperCase() !== BED_MATERIAL_TAGS[unit === 'unit1' ? 'unit1' : 'unit2']) continue;
+      for (const sample of Array.isArray(found.samples) ? found.samples : []) {
+        const hour = Number(sample?.hour);
+        if (Number.isInteger(hour) && hour >= 1 && hour <= 24 && isFiniteNumber(sample.levelTon)) values.set(`${day}|${hour}`, sample.levelTon);
+      }
+    }
+    return values;
+  }
+  /* 채우기: 지금 다시 고른 대상 줄(그사이 적은 칸·바뀐 줄은 대상에서 빠짐)에 값이 있으면 actual = 소수 1자리(영점 흔들림 −5 ~ 0은 0), actualAt = 그 정시.
+     돌려줌 { filled: [{ index, value, at }], missing: [{ index, at }](그 정시 값이 OIS에 없음), pending: [{ index, at, date }](그 날짜를 아직 안 받음) } */
+  function fillBedMaterial(sand, wall, values, fetchedDates) {
+    const fetched = new Set(fetchedDates || []), filled = [], missing = [], pending = [];
+    for (const target of bedMaterialTargets(sand, wall)) {
+      if (!fetched.has(target.date)) { pending.push({ index: target.index, at: target.at, date: target.date }); continue; }
+      const raw = values.get(`${target.date}|${target.hour}`);
+      if (!isFiniteNumber(raw) || raw < -5) { missing.push({ index: target.index, at: target.at }); continue; }
+      const row = sand.rows[target.index], value = Math.max(0, Math.round(raw * 10) / 10);
+      row.actual = value; row.actualAt = target.at;
+      filled.push({ index: target.index, value, at: target.at });
+    }
+    return { filled, missing, pending };
+  }
   function reuseTotals(reuse) {
     let total = 0, counted = 0;
     const rows = (reuse || []).map(row => {
@@ -618,7 +672,7 @@
         ...(isBaseTime(plan.sand.anchorTime) ? { anchorTime: plan.sand.anchorTime } : {}),
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
         rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true,
-          ...(isFiniteNumber(row.actual) ? { actual: row.actual } : {}) })), // 실측 재고는 적은 줄만(SAND_ACTUAL_V1)
+          ...(isFiniteNumber(row.actual) ? { actual: row.actual, ...(isBaseTime(row.actualAt) ? { actualAt: row.actualAt } : {}) } : {}) })), // 실측 재고는 적은 줄만(SAND_ACTUAL_V1), 운영정보 값이면 그 정시(actualAt)
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       },
@@ -879,7 +933,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

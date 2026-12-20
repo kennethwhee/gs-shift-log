@@ -158,6 +158,17 @@
 /* 지금 한 줄(SAND_NOW_LINE_V1): 유동사 표 위·그래프 위 — 계획 시작 전에도 지금과 다음 줄·다음 입고까지 남은 시간 */
 .ssp-now-status { margin: 0 0 8px; padding: 6px 12px; border-radius: 8px; background: #f5f3ff; color: #4c1d95; font-size: 13.5px; line-height: 1.5; }
 .ssp-now-status[hidden] { display: none; }
+/* 운영정보 Bed Material 재고(BED_MATERIAL_AUTO_V1): [운영정보 재고] 단추와 진행·결과 한 줄 */
+.ssp .ssp-ois-fill { border-color: #8fd1c3; background: #f0f9f7; color: #0f766e; font-weight: 700; }
+.ssp .ssp-ois-fill:hover:not(:disabled) { background: #e3f4f0; border-color: #5fb8a6; }
+.ssp-ois-status { margin: 0 0 8px; padding: 6px 12px; border-radius: 8px; background: #f8fafc; color: #40516b; font-size: 13px; line-height: 1.5; }
+.ssp-ois-status[hidden] { display: none; }
+.ssp-ois-status[data-state="busy"] { background: #f0f9ff; color: #075985; }
+.ssp-ois-status[data-state="busy"]::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border: 2px solid #7dd3fc; border-top-color: #0369a1; border-radius: 50%; vertical-align: -1px; animation: ssp-ois-spin .9s linear infinite; }
+.ssp-ois-status[data-state="done"] { background: #e3f4f0; color: #0f5132; }
+.ssp-ois-status[data-state="warn"] { background: #fffaeb; color: #93370d; }
+.ssp-ois-status[data-state="error"] { background: #fef3f2; color: #b42318; }
+@keyframes ssp-ois-spin { to { transform: rotate(360deg); } }
 .ssp-now-status b { font-weight: 700; }
 .ssp-now-dot { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: #7c3aed; vertical-align: 0; animation: ssp-now-pulse 2s ease-in-out infinite; }
 @keyframes ssp-now-pulse { 50% { opacity: .3; } }
@@ -253,6 +264,9 @@
 .ssp-sand { table-layout: fixed; }
 .ssp-sand thead th:nth-child(1) { width: 52px; }
 .ssp-sand thead th:nth-child(n+2):nth-child(-n+6) { width: 14%; }
+/* 재고 칸에 '운영 14:00'(운영정보에서 가져온 정시) 표와 숫자가 함께 들어가게 날짜를 조금 줄이고 재고를 넓힘(BED_MATERIAL_AUTO_V1) */
+.ssp-sand thead th:nth-child(n+2):nth-child(-n+2) { width: 10%; }
+.ssp-sand thead th:nth-child(n+6):nth-child(-n+6) { width: 18%; }
 .ssp-sand thead th:nth-child(8) { width: 92px; } /* [미루기][×](SAND_DELAY_V1) */
 /* 입고 완료 체크: 행을 연한 초록으로, 왼쪽에 초록 띠, 글자는 흐리게 */
 .ssp-done-cell { text-align: center !important; }
@@ -274,6 +288,7 @@
 .ssp .ssp-sand tbody td.ssp-stock input:focus::placeholder { color: #98a2b3; } /* 적는 중: 계산값은 흐리게(지우면 계산값) */
 .ssp .ssp-sand tbody td.ssp-stock.is-actual { position: relative; background: #e3f4f0; box-shadow: inset 3px 0 0 #0f766e; }
 .ssp .ssp-sand tbody td.ssp-stock.is-actual input { color: #0f766e; font-weight: 800; }
+.ssp .ssp-sand tbody td.ssp-stock.is-actual.is-ois::before { content: attr(data-tag); } /* 운영정보 값: '운영 14:00'(그 정시) */
 .ssp .ssp-sand tbody td.ssp-stock.is-actual::before { content: '실측'; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); padding: 0 6px; border: 1px solid #8fd1c3; border-radius: 9px; background: #fff; color: #0f766e; font-size: 10.5px; font-weight: 800; line-height: 15px; pointer-events: none; }
 .ssp .ssp-sand tbody input.is-derived { background: #f0f9f7; color: #0f766e; font-style: italic; font-weight: 700; cursor: default; }
 .ssp .ssp-sand tbody input.is-derived.is-negative { color: #b42318; }
@@ -695,6 +710,7 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is([data-ssp-new], [data-ssp-delete], [data-ssp-save], [data-ssp-fill], [data-ssp-print], [data-ssp-sand-add], [data-ssp-sand-remove], [data-ssp-reuse-add], [data-ssp-reuse-remove], [data-ssd-new], [data-ssd-delete], [data-ssd-save], [data-ssd-bedash-add], [data-ssd-bedash-remove], [data-ssp-arrow-add], [data-ssp-arrow-remove], [data-ssd-arrow-add], [data-ssd-arrow-remove], [data-ssp-preview]) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-print { display: none !important; } /* 출력은 PC에서 */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand-shift { display: none !important; } /* 시간 옮기기는 PC에서 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-ois-fill { display: none !important; } /* 운영정보 재고도 PC에서(휴대폰은 보기만) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-delay-btn, .ssp-delay-row) { display: none !important; } /* 입고 미루기도 PC에서(SAND_DELAY_V1) */
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-pdf], [data-ssd-preview], [data-ssd-print], [data-ssd-pdf]) { display: none !important; } /* PDF 저장·정지 출력도 PC에서 */
   /* 참고 사항 노란 상자: 휴대폰은 보기만(추가·삭제 숨김, 빈 상자 숨김, 작게) */

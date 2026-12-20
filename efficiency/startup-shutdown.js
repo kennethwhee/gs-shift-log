@@ -570,7 +570,12 @@
   const shortDate = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} (${dayOfWeek(date)})` : '';
   /* 실측 기준 총 투입 식(SAND_ACTUAL_V1): '기초 재고 155 + 입고 137 − 실측 재고 60(12/20 (일) 22:30)' — 화면·출력 공통 */
   function sandActualFormula(info, sand) {
-    const at = index => { const row = sand.rows[index]; return row ? ([row.date && shortDate(row.date), row.clock].filter(Boolean).join(' ') || `${index + 1}행`) : ''; };
+    const at = index => {
+      const row = sand.rows[index];
+      if (!row) return '';
+      if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(row.actualAt || ''))) return `${shortDate(row.actualAt.slice(0, 10))} ${row.actualAt.slice(11, 16)} 운영정보`;
+      return [row.date && shortDate(row.date), row.clock].filter(Boolean).join(' ') || `${index + 1}행`;
+    };
     const head = info.from < 0 ? `기초 재고 ${M.format(info.opening, 2)}` : `첫 실측 재고 ${M.format(sand.rows[info.from]?.actual, 2)}(${at(info.from)})`;
     return `${head} + 입고 ${M.format(info.totalIn, 2)} − 실측 재고 ${M.format(info.stock, 2)}(${at(info.index)})`;
   }
@@ -965,8 +970,10 @@
               <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span> <span class="ssp-injected" data-ssp-injected hidden></span></h4>
                 <div class="ssp-sand-tools"><span class="ssp-sand-shift" title="입고·사용 시간을 한꺼번에 옮깁니다(앞당기면 -). 0시 기준 시각을 바꾸면 자동으로 옮겨집니다. 기초 재고 줄·완료한 줄은 그대로.">
                   <label>시간 옮기기<input type="text" inputmode="decimal" data-ssp-sand-shift placeholder="예: +15" maxlength="7" aria-label="유동사 입고 계획을 옮길 시간(앞당기면 -)"></label><span>시간</span><button type="button" data-ssp-sand-shift-apply>옮기기</button></span>
+                <button type="button" class="ssp-ois-fill" data-ssp-sand-ois>운영정보 재고</button>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div></div>
               <p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden></p>
+              <p class="ssp-ois-status" data-ssp-ois-status role="status" aria-live="polite" hidden></p>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
               <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">완료 체크는 누르면 바로 저장됩니다. 날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 재고 칸에 실제 Bed Material 재고를 적으면 그 값(실측)을 쓰고, 그 줄 사용(투입)은 '앞 줄 재고 + 입고 − 실측 재고'로 계산합니다. 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
               <section class="ssp-memo" aria-label="특이사항·문제사항·전달사항">
@@ -996,11 +1003,12 @@
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
       current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: '',
       saveAgain: null, // 입고 완료 바로 저장 중에 또 눌렀으면 끝난 뒤 한 번 더(DONE_AUTOSAVE_V1)
+      bm: null, // 운영정보 Bed Material 재고를 가져오는 중(BED_MATERIAL_AUTO_V1)
       savedNote: '' // 방금 저장한 내용(저장 막대에 4초)
     };
     state.saved = M.clone(state.plan);
     /* 되돌리기·다시 하기(EDIT_TOOLS_V1): 계획 전체를 단계별로 기억한다. 입력 묶음 이름(editGroup)은 아래 이벤트에서 정한다. */
-    let editGroup = '', editSeq = 0;
+    let editGroup = '', editSeq = 0, planGen = 0;
     const history = M.createHistory({
       read: () => JSON.stringify(state.plan),
       write: json => { state.plan = JSON.parse(json); state.invalid.clear(); state.pending.clear(); renderCurve(); renderSand(); },
@@ -1069,6 +1077,7 @@
       $('new').disabled = busy;
       $('list').disabled = busy;
       syncEditButtons();
+      syncOisButton();
       picker.sync();
       panel.toggleAttribute('aria-busy', busy);
     }
@@ -1120,6 +1129,7 @@
     /* keepHistory: 저장 직후처럼 같은 계획을 이어서 고칠 때는 되돌리기 단계를 남긴다(다른 계획·새 계획은 처음부터). */
     const currentOf = item => item ? { id: item.id, revision: item.revision, title: item.title, createdById: item.createdById, createdByName: item.createdByName, updatedByName: item.updatedByName, updatedAt: item.updatedAt } : null;
     function applyPlan(item, plan, { keepHistory = false } = {}) {
+      if (!keepHistory) planGen += 1; // 운영정보 재고 채우기가 끝났을 때 같은 계획인지 확인(BED_MATERIAL_AUTO_V1)
       state.current = currentOf(item);
       state.plan = M.withDefaults(plan);
       // 유동사 표를 0시 기준 시각에 맞춘다(SAND_ANCHOR_V1). 옮긴 줄이 있으면 '저장 전'으로(PC에서 저장), 기준만 적은 거면 저장된 것과 같게.
@@ -1255,7 +1265,7 @@
       const copy = M.clone(state.plan);
       copy.title = `${String(copy.title || '').trim()} (복사)`.trim().slice(0, 100);
       copy.documentDate = todayKst();
-      (copy.sand?.rows || []).forEach(row => { row.done = false; delete row.actual; }); // 입고 완료 표시·실측 재고는 새 계획에서 다시
+      (copy.sand?.rows || []).forEach(row => { row.done = false; delete row.actual; delete row.actualAt; }); // 입고 완료 표시·실측 재고(운영정보 시각 포함)는 새 계획에서 다시
       state.current = null;
       state.plan = M.withDefaults(copy);
       state.saved = M.withDefaults(M.newPlan(copy.unit, todayKst())); // 저장 전 새 계획
@@ -1836,7 +1846,7 @@
         ...REPORT_MARKS.filter(([key]) => key !== 'ignitionHour' && finite(plan[key])).map(([key, name]) => `${name} ${plan[key]}hr (${markTime(plan, plan[key])})`)].filter(Boolean).join(' · ');
       const rows = balance.rows.length ? balance.rows.map(row => {
         const hour = hourOf(row);
-        return `<tr${row.done ? ' class="is-done"' : ''}><td class="c">${row.done ? '✓' : ''}</td><td>${escape(shortDate(row.date))}</td><td class="c">${escape(row.clock || '')}</td>${showHr ? `<td class="c muted">${hour === null ? '' : escape(M.format(hour, 1))}</td>` : ''}<td class="n">${num(row.in)}</td><td class="n${row.measured ? ' is-derived' : ''}">${num(row.used)}</td><td class="n b${row.measured ? ' is-actual' : ''}">${row.measured ? '<small>실측</small>' : ''}${num(row.stock)}</td><td>${escape(row.note || '')}</td></tr>`;
+        return `<tr${row.done ? ' class="is-done"' : ''}><td class="c">${row.done ? '✓' : ''}</td><td>${escape(shortDate(row.date))}</td><td class="c">${escape(row.clock || '')}</td>${showHr ? `<td class="c muted">${hour === null ? '' : escape(M.format(hour, 1))}</td>` : ''}<td class="n">${num(row.in)}</td><td class="n${row.measured ? ' is-derived' : ''}">${num(row.used)}</td><td class="n b${row.measured ? ' is-actual' : ''}">${row.measured ? `<small>${/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(row.actualAt || '')) ? `운영 ${escape(row.actualAt.slice(11, 16))}` : '실측'}</small>` : ''}${num(row.stock)}</td><td>${escape(row.note || '')}</td></tr>`;
       }).join('') : `<tr><td colspan="${showHr ? 8 : 7}" class="c muted">입고 계획 행이 없습니다.</td></tr>`;
       const reuseRows = reuse.rows.filter(row => row.label || finite(row.count) || finite(row.unitTon));
       const memos = [...M.MEMO_FIELDS.map(field => [field.label, sand.memo?.[field.key]]), ['기사님 연락처', sand.memo?.drivers]].filter(([, text]) => String(text || '').trim());
@@ -2012,6 +2022,97 @@
       const next = wallLabel(rowWall(row) + minutes * 60000), same = next.slice(0, -6) === wallLabel(rowWall(row)).slice(0, -6); // 같은 날이면 시각만
       to.textContent = `→ ${same ? next.slice(-5) : next}부터 (${spanLabel(minutes)} ${minutes > 0 ? '지연' : '앞당김'})`;
     }
+    /* ---------------- 운영정보 Bed Material 재고(BED_MATERIAL_AUTO_V1, 사용자 12-20 22:50) ----------------
+       [운영정보 재고] → 채울 줄(M.bedMaterialTargets)의 OIS 조회 날짜마다 요청 → 서버에 그 시각까지 받은 결과가 있으면 바로 쓰고,
+       없으면 회사 PC Agent가 OIS LOG SHEET B/M M/U BIN WEIGHT 1시간 값을 가져올 때까지 4초마다 확인(최대 5분) →
+       빈 실측 칸을 채운다(그사이 적은 칸은 그대로, 되돌리기 한 번에 취소). 저장은 [저장]. PC·로그인만. */
+    const OIS_REQUEST_API = '/api/ois-data-requests';
+    const BM_POLL_MS = 4000, BM_WAIT_MS = 5 * 60000;
+    let bmSeq = 0;
+    const waitMs = ms => new Promise(resolve => root.setTimeout(resolve, ms));
+    const dayLabel = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+    const bmTag = () => M.BED_MATERIAL_TAGS[state.plan.unit === 'unit1' ? 'unit1' : 'unit2'];
+    const bmActive = item => item?.status === 'pending' || item?.status === 'processing';
+    function oisStatus(text, kind = '') {
+      const box = $('ois-status');
+      if (!box) return;
+      box.hidden = !text; box.textContent = text || ''; box.dataset.state = kind;
+    }
+    function syncOisButton() {
+      const button = $('sand-ois');
+      if (!button) return;
+      const busy = Boolean(state.bm);
+      button.disabled = busy || !signedIn() || isPhone();
+      button.textContent = busy ? '가져오는 중…' : '운영정보 재고';
+      button.title = `OIS LOG SHEET #${unitNo(state.plan.unit)} B/M M/U BIN WEIGHT(${bmTag()})의 1시간 값으로 지난 줄의 빈 재고 칸을 실측으로 채웁니다.\n`
+        + '입고 줄은 완료 체크한 줄만, 그 시각 다음 정시 값(13:00 입고 → 14:00, 12:30 → 13:00). 입고 없는 줄은 그 시각 정시 값(12:00 → 12:00).\n'
+        + '이미 적은 칸은 그대로 두고, 저장은 [저장]으로 합니다.';
+    }
+    // 완료된 결과가 이 표에 필요한 시각을 다 담았는지: 그 시각 값이 있거나, 그 시각 1시간 뒤에 받은 결과(그때도 없으면 OIS에 없는 값)
+    function bmCovers(item, need, unit) {
+      if (item?.status !== 'complete') return false;
+      const values = M.bedMaterialValues([item.result], unit), collected = Date.parse(item.result?.collectedAt || '');
+      return need.every(target => values.has(`${target.date}|${target.hour}`) || (Number.isFinite(collected) && collected >= target.sampleAt - 8 * 3600000));
+    }
+    async function bmCreate(date, forceRefresh) {
+      const payload = await request(OIS_REQUEST_API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestType: 'bed_material_level', targetDate: date, forceRefresh }) });
+      if (!payload.item?.id) throw new Error('OIS 요청 번호를 받지 못했습니다.');
+      return payload.item;
+    }
+    async function fillFromOis() {
+      if (state.bm || isPhone() || !signedIn()) return;
+      const unit = state.plan.unit, gen = planGen, seq = ++bmSeq;
+      const targets = M.bedMaterialTargets(state.plan.sand, M.nowWall());
+      if (!targets.length) {
+        oisStatus('채울 칸이 없습니다 — 지난 시각의 빈 재고 칸만 채웁니다(입고 줄은 완료 체크한 줄만, 정시 값은 15분 뒤부터).', 'info');
+        return;
+      }
+      const dates = [...new Set(targets.map(target => target.date))].sort();
+      state.bm = { seq }; syncOisButton();
+      const started = Date.now();
+      try {
+        oisStatus(`운영정보 Bed Material 재고 요청 · ${dates.map(dayLabel).join(', ')}`, 'busy');
+        const jobs = [];
+        for (const date of dates) { // 날짜마다 한 건(보통 1~3개). 서버는 같은 날짜의 진행 중 요청을 하나로 합친다
+          const need = targets.filter(target => target.date === date);
+          let item = await bmCreate(date, false);
+          if (item.status === 'complete' && !bmCovers(item, need, unit)) item = await bmCreate(date, true); // 그 뒤 시각이 필요하면 새로
+          jobs.push({ date, item });
+        }
+        while (jobs.some(job => bmActive(job.item)) && Date.now() - started < BM_WAIT_MS && seq === bmSeq && gen === planGen) {
+          const waiting = jobs.filter(job => bmActive(job.item));
+          const claimed = waiting.some(job => job.item.status === 'processing');
+          oisStatus(`운영정보 Bed Material 재고 ${claimed ? '조회 중' : '회사 PC 대기'} · ${waiting.map(job => dayLabel(job.date)).join(', ')} · ${Math.round((Date.now() - started) / 1000)}초`, 'busy');
+          await waitMs(BM_POLL_MS);
+          for (const job of waiting) {
+            try { job.item = (await request(`${OIS_REQUEST_API}?id=${encodeURIComponent(job.item.id)}`)).item || job.item; }
+            catch (error) { if (error.status === 401) throw error; } // 잠깐 끊긴 것은 다음 확인에서 다시
+          }
+        }
+        if (seq !== bmSeq) return;
+        if (gen !== planGen) { oisStatus('다른 계획을 열어서 운영정보 재고를 채우지 않았습니다.', 'error'); return; }
+        const done = jobs.filter(job => job.item?.status === 'complete');
+        const values = M.bedMaterialValues(done.map(job => job.item.result), state.plan.unit);
+        editGroup = 'ois:' + (++editSeq); history.cut(); // 되돌리기 한 번에 취소되게
+        const outcome = M.fillBedMaterial(state.plan.sand, M.nowWall(), values, done.map(job => job.date));
+        if (outcome.filled.length) { renderSand(); outcome.filled.forEach(item => flashSandRow(item.index)); }
+        const late = jobs.filter(job => bmActive(job.item)), failed = jobs.filter(job => !bmActive(job.item) && job.item?.status !== 'complete');
+        const parts = [];
+        if (outcome.filled.length) parts.push(`재고 ${outcome.filled.length}칸을 채웠습니다(#${unitNo(state.plan.unit)} B/M Bin 정시 값)`);
+        if (outcome.missing.length) parts.push(`OIS에 값이 없는 시각 ${outcome.missing.length}개(${outcome.missing.map(item => `${dayLabel(item.at)} ${item.at.slice(11, 16)}`).join(', ')})`);
+        if (late.length) parts.push(`${late.map(job => dayLabel(job.date)).join(', ')}은 회사 PC가 5분 안에 처리하지 못했습니다 — 회사 PC Agent가 켜져 있는지 확인 후 다시 눌러 주세요`);
+        if (failed.length) parts.push(failed.map(job => `${dayLabel(job.date)} ${job.item?.errorMessage || job.item?.status || '실패'}`).join(' · '));
+        oisStatus(parts.join(' · ') || '채울 칸이 없습니다.', outcome.filled.length ? (late.length || failed.length || outcome.missing.length ? 'warn' : 'done') : 'error');
+        if (outcome.filled.length) setMessage(`운영정보 재고 ${outcome.filled.length}칸을 채웠습니다 · 저장 전`, 'dirty');
+        else renderStatus();
+      } catch (error) {
+        if (seq === bmSeq) oisStatus(`운영정보 재고를 가져오지 못했습니다: ${error.message}`, 'error');
+      } finally {
+        if (seq === bmSeq) { state.bm = null; syncOisButton(); }
+      }
+    }
+
     function applyDelay() {
       const box = $('sand').querySelector('.ssp-delay-row');
       if (!box) return;
@@ -2095,6 +2196,12 @@
       if (!cell || !input) return;
       cell.classList.toggle('is-negative', finite(row.stock) && row.stock < 0);
       cell.classList.toggle('is-actual', row.measured);
+      // 운영정보에서 가져온 실측(BED_MATERIAL_AUTO_V1): 표에 그 정시('운영 14:00'), 마우스를 올리면 TAG·날짜
+      const ois = row.measured && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(String(row.actualAt || ''));
+      cell.classList.toggle('is-ois', ois);
+      if (ois) cell.dataset.tag = `운영 ${row.actualAt.slice(11, 16)}`; else delete cell.dataset.tag;
+      input.title = ois ? `운영정보 #${unitNo(state.plan.unit)} B/M M/U BIN WEIGHT ${shortDate(row.actualAt.slice(0, 10))} ${row.actualAt.slice(11, 16)} 값 (${M.BED_MATERIAL_TAGS[state.plan.unit === 'unit1' ? 'unit1' : 'unit2']}) — 고쳐 적으면 직접 잰 실측으로 바뀝니다`
+        : '비우면 계산값(앞 줄 재고 + 입고 − 사용). 실제 Bed Material 재고를 적으면 그 값(실측)을 쓰고, 이 줄 사용(투입)은 자동 계산';
       input.placeholder = row.measured ? '' : finite(row.stock) ? M.format(row.stock, 2) : '—';
       const use = panel.querySelector(`[data-ssp-sand-field="use"][data-index="${index}"]`);
       if (!use) return;
@@ -2146,7 +2253,7 @@
       else if (key === 'actual') { // 실측 재고: 0 이상 숫자, 비우면 계산값으로
         const value = M.parseNumber(input.value), bad = Number.isNaN(value) || (value !== null && value < 0);
         markInvalid(`sand:${index}:actual`, input, bad);
-        if (!bad) { if (value === null) delete row.actual; else row.actual = value; }
+        if (!bad) { delete row.actualAt; if (value === null) delete row.actual; else row.actual = value; } // 직접 적으면 운영정보 시각은 지움
       } else {
         const value = M.parseNumber(input.value);
         markInvalid(`sand:${index}:${key}`, input, Number.isNaN(value));
@@ -2275,7 +2382,7 @@
             } else if (column === 4) {
               if (c0 !== 4) { if (text) stockSkipped = true; return; }
               const number = M.parseNumber(text);
-              if (Number.isNaN(number) || (number !== null && number < 0)) rejected++; else if (number === null) delete row.actual; else row.actual = number;
+              if (Number.isNaN(number) || (number !== null && number < 0)) rejected++; else { delete row.actualAt; if (number === null) delete row.actual; else row.actual = number; }
             } else if (column === 5) row.note = text.slice(0, 60);
           });
         });
@@ -2344,6 +2451,8 @@
           const last = state.plan.sand.rows.length - 1;
           panel.querySelector(`[data-ssp-sand-field="${state.plan.sand.rows[last].date ? 'in' : 'date'}"][data-index="${last}"]`)?.focus();
         }
+      } else if (button.hasAttribute('data-ssp-sand-ois')) {
+        void fillFromOis();
       } else if (button.dataset.sspSandDelay !== undefined) {
         openDelay(Number(button.dataset.sspSandDelay));
       } else if (button.hasAttribute('data-ssp-delay-apply')) {
