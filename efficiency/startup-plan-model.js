@@ -556,7 +556,18 @@
       const sum = key => Math.round(part.reduce((total, row) => total + (isFiniteNumber(row[key]) ? row[key] : 0), 0) * 1000) / 1000;
       actual = { index: last, stock: rows[last].stock, injected: sum('used'), totalIn: sum('in'), opening, from: opening !== null ? -1 : first };
     }
-    return { rows, totalIn, totalUse, closingStock: stock, actual };
+    return { rows, totalIn, totalUse, closingStock: stock, actual, lastMeasured: last };
+  }
+  /* 실측 뒤 줄 비우기(SAND_FUTURE_BLANK_V1, 사용자 12-21 02:23 '완료·지나간 시간 이후의 사용·재고 값은 미리 넣어 두지 않아도 됨 — 오히려 헷갈림'):
+     실측 줄이 하나라도 있으면 마지막 실측 줄 아래 줄은 사용·재고를 보여 주지 않는다(입고·비고·완료 체크는 그대로, 재고 칸에 실측을 적는 것은 됨).
+     적어 둔 계획 사용(use)은 지우지 않고 보관 — 실측을 지우거나 복사해서 새로 하면(실측이 지워짐) 다시 보이고 계산에 쓰인다(다음 기동 계획 틀).
+     합계: 사용 = 마지막 실측 줄까지 보이는 사용 합, 재고 = 마지막 실측 재고. 실측이 없으면 예전 그대로(계획 사용·예상 재고).
+     돌려줌 { cut(이 줄 번호까지 보임, 실측 없으면 null), use, stock, row(마지막 실측 줄) } */
+  function sandShown(balance) {
+    const last = Number.isInteger(balance?.lastMeasured) ? balance.lastMeasured : -1;
+    if (last < 0) return { cut: null, use: balance?.totalUse ?? 0, stock: balance?.closingStock ?? null, row: null };
+    const use = Math.round(balance.rows.slice(0, last + 1).reduce((sum, row) => sum + (isFiniteNumber(row.used) ? row.used : 0), 0) * 1000) / 1000;
+    return { cut: last, use, stock: balance.rows[last].stock, row: balance.rows[last] };
   }
   /* 운영정보 Bed Material 재고(BED_MATERIAL_AUTO_V1, 사용자 12-20 22:50 'Bed material 재고를 운영정보에서 자동으로'):
      OIS LOG SHEET B/M M/U BIN WEIGHT(1호기 103HDB01CW201XQ01, 2호기 203HDB01CW201XQ01)의 1시간 값으로 지난 줄의 실측 재고(actual)를 채운다.
@@ -933,7 +944,7 @@
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
-    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
+    columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, sandShown, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
   });
 })(typeof globalThis === 'object' ? globalThis : this);

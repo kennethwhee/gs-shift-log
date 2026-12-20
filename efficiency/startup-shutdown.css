@@ -293,6 +293,9 @@
 .ssp .ssp-sand tbody input.is-derived { background: #f0f9f7; color: #0f766e; font-style: italic; font-weight: 700; cursor: default; }
 .ssp .ssp-sand tbody input.is-derived.is-negative { color: #b42318; }
 .ssp .ssp-sand tbody input.is-derived:focus { outline-color: #0f766e; background: #f0f9f7; }
+/* 실측 뒤 줄(SAND_FUTURE_BLANK_V1): 사용은 비운 읽기 전용, 재고는 비워 두고 실측만 적을 수 있게 */
+.ssp .ssp-sand tbody input.is-later { background: transparent; cursor: default; }
+.ssp .ssp-sand tbody input.is-later:focus { outline: none; }
 .ssp-injected { display: inline-block; margin-left: 4px; padding: 1px 9px; border: 1px solid #8fd1c3; border-radius: 999px; background: #e3f4f0; color: #0f766e; font-size: 12px; font-weight: 750; vertical-align: 2px; cursor: help; }
 .ssp-sand tfoot tr.ssp-actual-row > :is(th, td) { background: #e3f4f0; color: #0f766e; border-top: 1px dashed #8fd1c3; }
 .ssp-sand tfoot tr.ssp-actual-row td { padding: 6px 10px !important; text-align: left !important; font-size: 13px; font-weight: 600; }
