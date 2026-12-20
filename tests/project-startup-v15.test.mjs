@@ -253,7 +253,7 @@ test('the efficiency window widens only while the startup/shutdown view is open'
   assert.match(view, /new root\.ResizeObserver/, 'the chart is redrawn at the new width');
   assert.match(view, /chartMarkup\(measured >= 700 \? measured : 1100, plotBottom\(\)\)/, 'the plot area is about 410px tall');
   assert.match(view, /const plotBottom = \(\) => isPhone\(\) \? 360 : 440;/, 'phones draw a lower chart');
-  assert.match(read('index.html'), /startup-shutdown\.js\?v=20261218-v\d+/);
+  assert.match(read('index.html'), /startup-shutdown\.js\?v=\d{8}-v\d+/);
 });
 
 test('bed sand rows keep date and time separately and accept the old combined format', () => {
@@ -564,7 +564,7 @@ test('now marker (NOW_MARKER_V1): the curve chart, the table time cell and the s
     [-1, 1, 2, 3, 5, -1, 0], 'the row whose hour holds now; a long gap or the last row counts one hour; blank rows are skipped');
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
   assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);/, 'screen only — never on the printout or PDF');
-  assert.match(view, /\$\{nowMark\}\n        <\/svg>`;/, 'drawn last, on top');
+  assert.match(view, /\$\{nowPill\}\n        <\/svg>`;/, 'the pill is drawn last, on top (the line goes under the labels: NOW_LANE_V1)');
   assert.match(view, /function paintNowGrid\(\)[\s\S]*?input\[data-ssp-clock="time"\]\[data-c="\$\{now\.column\}"\]/);
   assert.match(view, /function paintNowSand\(\)[\s\S]*?M\.sandNowIndex\(state\.plan\.sand, (?:M\.nowWall\(\)|wall)\)/);
   assert.match(view, /function startNowClock\(\)[\s\S]*?if \(document\.hidden \|\| !visible\(\)\) return;[\s\S]*?if \(!dragAxes && state\.top === 'startup' && state\.sub === 'curve'\) renderChart\(\);[\s\S]*?root\.setInterval\(tick, 15000\);/, 'every minute while shown, not while a point is dragged');
@@ -1019,12 +1019,28 @@ test('the SMP view is compact on phones', () => {
 test('보일러 점화 (red), 연료 전환 (orange) and Tie-in (blue) draw dashed lines on the startup chart', () => {
   const view = read('efficiency/startup-shutdown.js');
   assert.match(view, /\[\['ignitionHour', '보일러 점화', 'ignition'\], \['fuelSwitchHour', '연료 전환', 'fuel'\], \['tieInHour', 'Tie-in', 'tiein'\]\]/);
-  assert.match(view, /class="ssp-mark-line is-\$\{mark\.kind\}"\/><text x="\$\{fx\.toFixed\(1\)\}" y="\$\{ly\}" class="ssp-mark-label is-\$\{mark\.kind\}">/);
+  assert.match(view, /class="ssp-mark-line is-\$\{mark\.kind\}"\/>`;/);
+  assert.match(view, /<text x="\$\{fx\.toFixed\(1\)\}" y="\$\{ly\}" class="ssp-mark-label is-\$\{mark\.kind\}">/);
   assert.match(view, /\$\{zeroLine\}\$\{milestoneLines\}/, 'drawn on screen and in the print');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-ignition \{ stroke: #dc2626; \}/);
   assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-fuel \{ stroke: #b45309; \}/);
   assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-tiein \{ stroke: #2563eb; \}/);
+});
+
+test('지금 (NOW_LANE_V1): the now pill has its own top lane, so it never covers 보일러 점화·연료 전환·Tie-in, and the line runs under the labels', () => {
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /const NOW_LANE = 18;/);
+  assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);\n      const lane = now \? NOW_LANE : 0;\n      const W = width, X0 = 64, X1 = W - 88, Y0 = 26 \+ lane;/, 'the lane is added only while now is on the chart (never on the printout)');
+  assert.match(view, /const Y1 = \(maxHeight \? [^\n]*: plotBottom\) \+ lane;/, 'the plot keeps its height; the whole chart moves down by the lane');
+  assert.match(view, /const nowX = now \? x\(now\.index\) : 0, nowTop = 4;/, 'the pill always sits in the top lane');
+  assert.doesNotMatch(view, /const inside = markXs/, 'no more dropping into the plot near a milestone');
+  assert.match(view, /y="\$\{Y0 - 12\}" class="ssp-axis-title-left">Temp\(℃\)<\/text>/, 'axis titles stay right above the plot');
+  assert.match(view, /\$\{bars\}\$\{nowLine\}\$\{zoneLabel\}\$\{markLabels\.join\(''\)\}\$\{xLabels\}/, 'line over the bars, under the zone and milestone labels');
+  assert.match(view, /const back = ly === Y0 - 8 \? \(w => `<rect x="\$\{\(fx - w \/ 2\)\.toFixed\(1\)\}" y="\$\{Y0 - 19\}" width="\$\{w\.toFixed\(1\)\}" height="15" fill="#fff"\/>`\)\(textWidth\(mark\.label\) \+ 4\) : '';/, 'a white box behind top-row milestone labels cuts the purple line there');
+  assert.match(view, /data-y0="\$\{Y0\}" data-y1="\$\{Y1\}"/);
+  assert.match(view, /Y0: Number\(svg\?\.dataset\.y0\) \|\| 26, Y1: Number\(svg\?\.dataset\.y1\) \|\| plotBottom\(\)/, 'dragging a point uses the plot as drawn');
+  assert.match(css, /\.ssp-chart \.ssp-zone-label \{[^}]*paint-order: stroke; stroke: #fceaef; stroke-width: 3px; \}/);
 });
 
 test('보일러 점화·연료 전환·Tie-in hours fill the 주요 작업 메모 without typing them twice', () => {
@@ -1100,8 +1116,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261218-v41/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261218-v42/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v42/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v43/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v27/);
   }
 });
@@ -1217,7 +1233,7 @@ test('참고 사항 yellow boxes sit under the work box at their hour (like the 
   assert.match(view, /class="ssp-ref-box"[\s\S]*?class="ssp-ref-edge"[\s\S]*?class="ssp-ref-text"/);
   // 출력: 그래프(노란 상자 포함)를 A4 한 장에 맞추고, 아래칸은 개요 + hour 없는 참고 사항만
   assert.match(view, /chartMarkup\(1060, bottom \? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight\(plan\)\)/);
-  assert.match(view, /const Y1 = maxHeight \? Math\.min\(plotBottom, Math\.max\(230, Math\.floor\(maxHeight - below\)\)\) : plotBottom;/);
+  assert.match(view, /const Y1 = \(maxHeight \? Math\.min\(plotBottom, Math\.max\(230, Math\.floor\(maxHeight - below\)\)\) : plotBottom\) \+ lane;/);
   assert.match(view, /const notes = Array\.isArray\(plan\.noteBoxes\) \? M\.notePlacement\(plan\)\.loose\.map\(box => box\.text\)/);
   assert.match(css, /\.ssp-chart \.ssp-ref-box \{ fill: #fff8d6;/);
   // 입력 칸은 은은하게: 흰 카드 + 왼쪽 연한 노란 띠·작은 노란 표시만(그래프·출력의 상자만 노랗게)
