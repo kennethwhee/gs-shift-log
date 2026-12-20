@@ -1135,11 +1135,82 @@ test('실측 재고 (SAND_ACTUAL_V1): the actual Bed Material stock typed in a r
   assert.match(view, /\} else if \(column === 4\) \{\n              if \(c0 !== 4\) \{ if \(text\) stockSkipped = true; return; \}/);
   assert.match(view, /const delayable = row => Boolean\(row\) && finite\(row\.in\) && row\.in > 0 && !row\.done && !finite\(row\.actual\) && /);
   // 출력: 사용은 계산에 쓴 값, 실측 표시, 카드·표 아래 식
-  assert.match(view, /<td class="n\$\{row\.measured \? ' is-derived' : ''\}">\$\{num\(row\.used\)\}<\/td><td class="n b\$\{row\.measured \? ' is-actual' : ''\}">\$\{row\.measured \? '<small>실측<\/small>' : ''\}\$\{num\(row\.stock\)\}<\/td>/);
+  assert.match(view, /<td class="n\$\{row\.measured \? ' is-derived' : ''\}">\$\{num\(row\.used\)\}<\/td><td class="n b\$\{row\.measured \? ' is-actual' : ''\}">\$\{row\.measured \? `<small>\$\{[^`]*\? `운영 \$\{escape\(row\.actualAt\.slice\(11, 16\)\)\}` : '실측'\}<\/small>` : ''\}\$\{num\(row\.stock\)\}<\/td>/);
   assert.match(view, /\.\.\.\(balance\.actual \? \[\['실측 총 투입', num\(balance\.actual\.injected\), 'ton'\]\] : \[\]\)/);
   assert.match(view, /<tr class="ssp-report-actual"><th colspan="\$\{showHr \? 4 : 3\}">실측 기준 총 투입<\/th>/);
   assert.match(css, /\.ssp \.ssp-sand tbody td\.ssp-stock input::placeholder \{ color: #0f5132; opacity: 1; font-weight: 650; \}/, 'computed stock still looks like before');
   assert.match(css, /\.ssp \.ssp-sand tbody td\.ssp-stock\.is-actual::before \{ content: '실측';/);
+});
+
+test('운영정보 재고 (BED_MATERIAL_AUTO_V1): past empty stock cells are filled from the OIS B/M M/U BIN WEIGHT hourly value — deliveries only once done, at the next full hour', () => {
+  const M = loadModel(), plan = samplePlan();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const r = (date, clock, value, use, extra = {}) => ({ date, clock, in: value, use, note: '', done: false, ...extra });
+  assert.deepEqual(plain(M.BED_MATERIAL_TAGS), { unit1: '103HDB01CW201XQ01', unit2: '203HDB01CW201XQ01' });
+  const sand = { openingStock: 155, rows: [
+    r('2026-12-14', '00:00', null, null), // 맨 위 기초 재고 줄: 건너뜀(기초 재고 칸이 맡음)
+    r('2026-12-20', '12:00', null, 0), // 입고 없는 줄: 그 정시
+    r('2026-12-20', '13:00', 25, 10, { done: true }), // 입고 완료: 다음 정시 14:00
+    r('2026-12-20', '14:30', 25, 10, { done: true }), // 15:00
+    r('2026-12-20', '16:00', 25, 10), // 완료 안 한 입고: 하역 중일 수 있어 건너뜀
+    r('2026-12-20', '17:30', null, 12), // 18:00
+    r('2026-12-20', '23:30', 25, 12, { done: true }), // 다음날 0시 = OIS 12/20의 24시
+    r('2026-12-21', '00:00', null, 12), // 0시 값이 들어온 지 15분이 안 됨(지금 00:10)
+    r('2026-12-20', '18:30', null, 12, { actual: 50 }), // 적은 칸은 그대로
+    r('', '19:00', null, 12) ] };
+  const wall = Date.parse('2026-12-21T00:16:00Z');
+  assert.deepEqual(plain(M.bedMaterialTargets(sand, wall).map(t => [t.index, t.at, t.date, t.hour])),
+    [[1, '2026-12-20T12:00', '2026-12-20', 12], [2, '2026-12-20T14:00', '2026-12-20', 14], [3, '2026-12-20T15:00', '2026-12-20', 15],
+      [5, '2026-12-20T18:00', '2026-12-20', 18], [6, '2026-12-21T00:00', '2026-12-20', 24], [7, '2026-12-21T00:00', '2026-12-20', 24]]);
+  assert.equal(M.bedMaterialTargets(sand, Date.parse('2026-12-21T00:10:00Z')).length, 4, 'the 0시 value counts only 15 minutes after the hour');
+  // 서버 결과(날짜별) → 계획 호기 값만, TAG가 다르면 쓰지 않음
+  const result = { targetDate: '2026-12-20', collectedAt: '2026-12-20T15:20:00.000Z', units: [
+    { unitNo: 1, tagNumber: '103HDB01CW201XQ01', samples: [{ hour: 12, levelTon: 1 }] },
+    { unitNo: 2, tagNumber: '203HDB01CW201XQ01', samples: [{ hour: 12, levelTon: 150.04 }, { hour: 14, levelTon: 171.26 }, { hour: 15, levelTon: -0.3 }, { hour: 24, levelTon: 99.95 }] }] };
+  const values = M.bedMaterialValues([result], 'unit2');
+  assert.deepEqual(plain([...values]), [['2026-12-20|12', 150.04], ['2026-12-20|14', 171.26], ['2026-12-20|15', -0.3], ['2026-12-20|24', 99.95]]);
+  assert.equal(M.bedMaterialValues([{ ...result, units: [{ ...result.units[1], tagNumber: '104HDC01CW101XQ01' }] }], 'unit2').size, 0);
+  const outcome = M.fillBedMaterial(sand, wall, values, ['2026-12-20']);
+  assert.deepEqual(plain(outcome), { filled: [{ index: 1, value: 150, at: '2026-12-20T12:00' }, { index: 2, value: 171.3, at: '2026-12-20T14:00' },
+    { index: 3, value: 0, at: '2026-12-20T15:00' }, { index: 6, value: 100, at: '2026-12-21T00:00' }, { index: 7, value: 100, at: '2026-12-21T00:00' }],
+    missing: [{ index: 5, at: '2026-12-20T18:00' }], pending: [] },
+    'one decimal, the empty-bin zero wobble becomes 0, an hour OIS lacks is reported');
+  assert.deepEqual(plain(sand.rows.map(row => [row.actual ?? null, row.actualAt ?? null])), [[null, null], [150, '2026-12-20T12:00'], [171.3, '2026-12-20T14:00'], [0, '2026-12-20T15:00'],
+    [null, null], [null, null], [100, '2026-12-21T00:00'], [100, '2026-12-21T00:00'], [50, null], [null, null]]);
+  assert.equal(M.fillBedMaterial({ rows: [r('2026-12-20', '12:00', null, null)] }, wall, values, []).pending.length, 1, 'a date not fetched yet is left for later');
+  // 계산은 SAND_ACTUAL_V1 그대로: 13:00 입고 줄 사용 = 150 + 25 − 171.3
+  assert.equal(M.sandBalance(sand).rows[2].used, 3.7);
+  // 저장 모양: actualAt은 실측이 있을 때만, 화면·서버 같음
+  const rows = [{ date: '2026-12-20', clock: '13:00', in: 25, use: 10, note: '', done: true, actual: 171.3, actualAt: '2026-12-20T14:00' },
+    { date: '2026-12-20', clock: '18:30', in: null, use: 12, note: '', done: false, actual: 50 }];
+  const saved = normalizePlan({ ...plan, sand: { openingStock: 155, rows, reuse: [] } }).sand.rows;
+  assert.deepEqual(saved, rows);
+  for (const bad of [{ actualAt: '2026-12-20T14:00' }, { actual: 5, actualAt: '2026-12-20 14:00' }, { actual: 5, actualAt: '2026-02-30T14:00' }]) {
+    assert.equal(normalizePlan({ ...plan, sand: { openingStock: 155, rows: [bad], reuse: [] } }), null, JSON.stringify(bad));
+  }
+  const shaped = M.withDefaults({ ...M.newPlan('unit2', '2026-12-20'), sand: { openingStock: 155, rows: saved, reuse: [] } });
+  assert.equal(JSON.stringify(M.canonical(shaped).sand.rows), JSON.stringify(saved));
+
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css'), api = read('functions/api/ois-data-requests.js');
+  // [운영정보 재고]: PC만, 날짜마다 bed_material_level 요청 → 4초마다 확인(최대 5분) → 빈 칸만 채움, 되돌리기 한 번, 저장은 [저장]
+  assert.match(view, /<button type="button" class="ssp-ois-fill" data-ssp-sand-ois>운영정보 재고<\/button>/);
+  assert.match(view, /<p class="ssp-ois-status" data-ssp-ois-status role="status" aria-live="polite" hidden><\/p>/);
+  assert.match(view, /body: JSON\.stringify\(\{ requestType: 'bed_material_level', targetDate: date, forceRefresh \}\)/);
+  assert.match(view, /const BM_POLL_MS = 4000, BM_WAIT_MS = 5 \* 60000;/);
+  assert.match(view, /editGroup = 'ois:' \+ \(\+\+editSeq\); history\.cut\(\);/);
+  assert.match(view, /const outcome = M\.fillBedMaterial\(state\.plan\.sand, M\.nowWall\(\), values, done\.map\(job => job\.date\)\);/);
+  assert.match(view, /if \(gen !== planGen\) \{ oisStatus\('다른 계획을 열어서 운영정보 재고를 채우지 않았습니다\.', 'error'\); return; \}/);
+  assert.match(view, /button\.disabled = busy \|\| !signedIn\(\) \|\| isPhone\(\);/);
+  // 직접 적거나 붙여 넣으면 운영정보 시각을 지운다, 표에는 '운영 14:00'
+  assert.match(view, /if \(!bad\) \{ delete row\.actualAt; if \(value === null\) delete row\.actual; else row\.actual = value; \}/);
+  assert.match(view, /else \{ delete row\.actualAt; if \(number === null\) delete row\.actual; else row\.actual = number; \}/);
+  assert.match(view, /if \(ois\) cell\.dataset\.tag = `운영 \$\{row\.actualAt\.slice\(11, 16\)\}`; else delete cell\.dataset\.tag;/);
+  assert.match(css, /\.ssp \.ssp-sand tbody td\.ssp-stock\.is-actual\.is-ois::before \{ content: attr\(data-tag\); \}/);
+  assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-ois-fill \{ display: none !important; \}/, 'phones only view');
+  // 서버: 새 요청 유형, OIS 차선, 미래 날짜 거절
+  assert.match(api, /"bed_ash_level",\n  \/\/ BED_MATERIAL_AUTO_V1[^\n]*\n  "bed_material_level",/);
+  assert.match(api, /"bed_ash_level",\n  "bed_material_level",\n  "auxiliary_materials",/);
+  assert.match(api, /tagNumber: "103HDB01CW201XQ01"[\s\S]{0,200}tagNumber: "203HDB01CW201XQ01"/);
 });
 
 test('입고 미루기 (SAND_DELAY_V2): a late delivery pushes its row and every later row (deliveries and usage) by the same time, so the balance never tangles', () => {
@@ -1283,9 +1354,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v46/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v47/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v31/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v47/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v48/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v32/);
   }
 });
 

@@ -116,7 +116,7 @@ test('복사해서 새로 opens an unsaved copy: (복사) title, today, done mar
     assert.match(source, /state\.current = null;/);
     assert.match(source, /history\.reset\(\);\s*renderAll\(\);/);
   }
-  assert.match(view, /\(copy\.sand\?\.rows \|\| \[\]\)\.forEach\(row => \{ row\.done = false; delete row\.actual; \}\);/, '입고 완료 marks and measured stock (SAND_ACTUAL_V1) start over');
+  assert.match(view, /\(copy\.sand\?\.rows \|\| \[\]\)\.forEach\(row => \{ row\.done = false; delete row\.actual; delete row\.actualAt; \}\);/, '입고 완료 marks and measured stock (SAND_ACTUAL_V1, with its 운영정보 hour) start over');
   assert.match(view, /state\.saved = M\.withDefaults\(M\.newPlan\(copy\.unit, todayKst\(\)\)\);/, 'the copy shows as a new unsaved plan');
 });
 
