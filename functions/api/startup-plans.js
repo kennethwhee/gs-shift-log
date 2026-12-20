@@ -101,19 +101,26 @@ function normalizeClockEdits(input, hourFrom, hourTo, hours) {
 }
 
 /* 그래프 화살표(직접 입력, 기동·정지 공통): 시작 hr ~ 끝 hr 사이에 <--- 내용 ---> 를 그린다.
-   예전 계획에는 없어서 빈 목록. 형식이 틀리면 null. */
+   예전 계획에는 없어서 빈 목록. 형식이 틀리면 null.
+   색(ARROW_COLOR_V1): color = 아래 key 중 하나(없거나 ''면 기본 검정), fill = true면 그 구간을 연한 색으로 칠함.
+   저장 모양은 예전과 같게 from·to·text, 색을 고른 줄만 color, 칠한 줄만 fill: true(화면 모델 arrowRow와 같음). */
+const ARROW_COLOR_KEYS = ['red', 'orange', 'green', 'blue', 'purple'];
 function normalizeArrows(value) {
   const input = value ?? [];
   if (!Array.isArray(input) || input.length > MAX_ARROWS) return null;
   const arrows = [];
   for (const row of input) {
-    if (!isObject(row) || Object.keys(row).some(key => !['from', 'to', 'text'].includes(key))) return null;
+    if (!isObject(row) || Object.keys(row).some(key => !['from', 'to', 'text', 'color', 'fill'].includes(key))) return null;
     const from = row.from ?? null, to = row.to ?? null;
     if (from !== null && !finiteIn(from, HOUR_MIN, HOUR_MAX)) return null;
     if (to !== null && !finiteIn(to, HOUR_MIN, HOUR_MAX)) return null;
     const text = row.text === undefined ? '' : cleanText(row.text, 60);
     if (text === null) return null;
-    arrows.push({ from: from === null ? null : Math.round(from * 100) / 100, to: to === null ? null : Math.round(to * 100) / 100, text });
+    const color = row.color ?? '', fill = row.fill ?? false;
+    if (color !== '' && !ARROW_COLOR_KEYS.includes(color)) return null;
+    if (typeof fill !== 'boolean') return null;
+    arrows.push({ from: from === null ? null : Math.round(from * 100) / 100, to: to === null ? null : Math.round(to * 100) / 100, text,
+      ...(color ? { color } : {}), ...(fill ? { fill: true } : {}) });
   }
   return arrows;
 }
