@@ -1123,14 +1123,14 @@ test('실측 재고 (SAND_ACTUAL_V1): the actual Bed Material stock typed in a r
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
   // 재고 칸 = 입력(비우면 계산값), 실측 줄의 사용 칸은 계산한 투입(읽기 전용), 총 투입은 제목 옆 배지·합계 아래 줄
   assert.match(view, /<td class="ssp-stock" data-ssp-stock="\$\{index\}"><input type="text" inputmode="decimal" autocomplete="off" data-ssp-sand-field="actual" data-index="\$\{index\}" data-r="\$\{index\}" data-c="4" value="\$\{row\.measured \? String\(row\.actual\) : ''\}"/);
-  assert.match(view, /input\.placeholder = row\.measured \? '' : finite\(row\.stock\) \? M\.format\(row\.stock, 2\) : '—';/);
-  assert.match(view, /use\.readOnly = row\.measured;\n      use\.classList\.toggle\('is-derived', row\.measured\);/);
-  assert.match(view, /else if \(wasDerived\) \{ use\.value = finite\(row\.use\) \? String\(row\.use\) : ''; use\.title = ''; \}/, 'clearing the measurement brings the planned usage back');
+  assert.match(view, /input\.placeholder = row\.measured \|\| later \? '' : finite\(row\.stock\) \? M\.format\(row\.stock, 2\) : '—';/);
+  assert.match(view, /use\.readOnly = row\.measured \|\| later;\n      use\.classList\.toggle\('is-derived', row\.measured\);/);
+  assert.match(view, /else if \(wasDerived \|\| wasLater\) \{ use\.value = finite\(row\.use\) \? String\(row\.use\) : ''; use\.title = ''; \}/, 'clearing the measurement brings the planned usage back');
   assert.match(view, /else if \(key === 'actual'\) \{ \/\/ 실측 재고: 0 이상 숫자, 비우면 계산값으로\n        const value = M\.parseNumber\(input\.value\), bad = Number\.isNaN\(value\) \|\| \(value !== null && value < 0\);/);
   assert.match(view, /badge\.textContent = info \? `실측 총 투입 \$\{M\.format\(info\.injected, 1\)\}톤` : '';/);
   assert.match(view, /<tr class="ssp-actual-row" data-ssp-actual-row hidden><th scope="row" colspan="3">실측 기준 총 투입<\/th><td colspan="5" data-ssp-actual-total><\/td><\/tr>/);
   assert.match(view, /paintActualTotal\(balance\);\n      paintNowSand\(\);/, 'the now line updates while typing');
-  assert.match(view, /\$\{current && finite\(current\.actual\) \? '\(실측\)' : ''\}/);
+  assert.match(view, /\$\{info\.measuredAt \? `\(\$\{escape\(info\.measuredAt\)\}\)` : current && finite\(current\.actual\) \? '\(실측\)' : ''\}/);
   // 붙여넣기: 재고 칸부터면 실측, 앞 칸부터 여러 열이면 엑셀 계산값이라 무시
   assert.match(view, /\} else if \(column === 4\) \{\n              if \(c0 !== 4\) \{ if \(text\) stockSkipped = true; return; \}/);
   assert.match(view, /const delayable = row => Boolean\(row\) && finite\(row\.in\) && row\.in > 0 && !row\.done && !finite\(row\.actual\) && /);
@@ -1211,6 +1211,39 @@ test('운영정보 재고 (BED_MATERIAL_AUTO_V1): past empty stock cells are fil
   assert.match(api, /"bed_ash_level",\n  \/\/ BED_MATERIAL_AUTO_V1[^\n]*\n  "bed_material_level",/);
   assert.match(api, /"bed_ash_level",\n  "bed_material_level",\n  "auxiliary_materials",/);
   assert.match(api, /tagNumber: "103HDB01CW201XQ01"[\s\S]{0,200}tagNumber: "203HDB01CW201XQ01"/);
+});
+
+test('실측 뒤 줄 비우기 (SAND_FUTURE_BLANK_V1): once a stock is measured, rows below the last measurement show no planned use or projected stock; totals follow the measurement', () => {
+  const M = loadModel();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const r = (date, clock, value, use, extra = {}) => ({ date, clock, in: value, use, note: '', done: false, ...extra });
+  const sand = { openingStock: 155, rows: [
+    r('2026-12-20', '12:00', null, 0, { actual: 152, actualAt: '2026-12-20T12:00' }),
+    r('2026-12-20', '13:00', 25, 10, { done: true, actual: 131.6, actualAt: '2026-12-20T14:00' }),
+    r('2026-12-20', '14:30', 25, 30),
+    r('2026-12-20', '16:00', 30, 10),
+    r('2026-12-20', '17:30', null, 20) ] };
+  // 계획 단계(실측 없음): 예전 그대로 계획 사용 합·마지막 예상 재고
+  const planOnly = { ...sand, rows: sand.rows.map(({ actual, actualAt, ...row }) => row) };
+  assert.deepEqual(plain(M.sandShown(M.sandBalance(planOnly))), { cut: null, use: 70, stock: 165, row: null });
+  // 실측 2줄: 셋째 줄부터 비움, 사용 합 = 실측까지 투입(155 + 25 − 131.6), 재고 = 마지막 실측
+  const balance = M.sandBalance(sand), shown = M.sandShown(balance);
+  assert.equal(balance.lastMeasured, 1);
+  assert.deepEqual(plain([shown.cut, shown.use, shown.stock, shown.row.actualAt]), [1, 48.4, 131.6, '2026-12-20T14:00']);
+  assert.equal(balance.totalUse, 108.4, 'the model still keeps the planned use below (for copies and charts)');
+  assert.deepEqual(plain(sand.rows.slice(2).map(row => row.use)), [30, 10, 20], 'planned use stays in the data');
+  // 화면: 실측 뒤 줄은 사용 칸 비운 읽기 전용, 재고 칸은 계산값 없이(실측은 적을 수 있음), 합계는 '현재'
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /paintStockCell\(row, index, index \? balance\.rows\[index - 1\]\.stock : state\.plan\.sand\.openingStock, shown\.cut !== null && index > shown\.cut\)\);/);
+  assert.match(view, /input\.placeholder = row\.measured \|\| later \? '' : finite\(row\.stock\) \? M\.format\(row\.stock, 2\) : '—';/);
+  assert.match(view, /use\.readOnly = row\.measured \|\| later;/);
+  assert.match(view, /\} else if \(later\) \{\n\s+use\.value = '';/);
+  assert.match(view, /\} else if \(wasDerived \|\| wasLater\) \{ use\.value = finite\(row\.use\) \? String\(row\.use\) : ''; use\.title = ''; \}/, 'the planned use comes back when the measurement is removed');
+  assert.match(view, /set\('use', balance\.rows\.length \? shown\.use : null\);\n\s+set\('stock', shown\.stock, shown\.cut !== null \? '현재 ' : '최종 '\);/);
+  // 인쇄도 같은 규칙
+  assert.match(view, /if \(cut !== null && index > cut\) row = \{ \.\.\.row, used: null, stock: null \};/);
+  assert.match(view, /\[cut !== null \? '현재 재고' : '최종 재고', num\(shown\.stock\), 'ton'\]/);
+  assert.match(css, /\.ssp \.ssp-sand tbody input\.is-later \{ background: transparent; cursor: default; \}/);
 });
 
 test('입고 미루기 (SAND_DELAY_V2): a late delivery pushes its row and every later row (deliveries and usage) by the same time, so the balance never tangles', () => {
@@ -1354,9 +1387,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v47/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v48/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v32/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261221-v48/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261221-v49/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261221-v33/);
   }
 });
 
