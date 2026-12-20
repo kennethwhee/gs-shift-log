@@ -594,9 +594,9 @@
   }
   /* 노란 참고 사항 상자 배치(REF_BOXES_V1): 각 상자를 그 시간 화살표 근처(상자 왼쪽 = 화살표 − 24)에 두고,
      다음 상자 자리까지 폭을 쓰며 줄을 바꾼다(최소~최대 폭). 앞 상자와 겹치면 오른쪽으로 밀고, 그래프 끝을 넘으면 다음 줄로. */
-  function layoutRefs(notes, xHour, W, mode) {
-    const em = char => /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u203b]/.test(char) ? 1 : /[A-Z0-9#%&@]/.test(char) ? 0.64 : /[a-z]/.test(char) ? 0.54 : /\s/.test(char) ? 0.3 : 0.45;
-    const width = text => [...text].reduce((sum, char) => sum + em(char) * mode.font, 0);
+  const refEm = char => /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff\u203b]/.test(char) ? 1 : /[A-Z0-9#%&@]/.test(char) ? 0.64 : /[a-z]/.test(char) ? 0.54 : /\s/.test(char) ? 0.3 : 0.45;
+  function refMeasure(mode) {
+    const width = text => [...text].reduce((sum, char) => sum + refEm(char) * mode.font, 0);
     const wrap = (text, max) => text.split('\n').flatMap(paragraph => {
       const lines = [];
       let line = '';
@@ -613,6 +613,10 @@
       if (line.trim() || !lines.length) lines.push(line.trimEnd());
       return lines;
     });
+    return { width, wrap };
+  }
+  function layoutRefs(notes, xHour, W, mode) {
+    const { width, wrap } = refMeasure(mode);
     const PAD = 19; // 왼쪽 띠·안쪽 여백
     const boxes = [], rows = [];
     let row = 0, right = -Infinity;
@@ -633,6 +637,40 @@
     });
     return { boxes, rows, mode };
   }
+  /* 출력(CURVE_PRINT_FOCUS_V1): 노란 상자를 되도록 한 줄에 놓는다 — 시간 순서대로 왼쪽부터, 짧은 글은 한 줄 폭 그대로,
+     긴 글끼리 남는 폭을 고르게 나눠(같은 상한) 가장 긴 상자의 줄 수를 줄인다. 상자 왼쪽은 되도록 그 시간 화살표 − 24.
+     가장 좁은 폭(rowMin)으로도 한 줄에 다 안 들어가면 시간 순서대로 번갈아(1·3·5… / 2·4·6…) 줄을 나눠, 줄마다 같은 방식으로 놓는다. */
+  function packRefsRow(notes, xHour, W, mode) {
+    if (!notes.length) return { boxes: [], rows: [], mode };
+    const { width, wrap } = refMeasure(mode);
+    const PAD = 19, GAP = 8, MIN = mode.rowMin;
+    const count = Math.ceil(notes.length / Math.max(1, Math.floor((W - 8 + GAP) / (MIN + GAP))));
+    const boxes = [], rows = [];
+    for (let row = 0; row < count; row++) {
+      const items = notes.filter((note, index) => index % count === row);
+      const avail = W - 8 - GAP * (items.length - 1);
+      const natural = items.map(note => Math.min(mode.max, Math.max(96, ...note.text.split('\n').map(line => width(line) + PAD))));
+      const total = cap => natural.reduce((sum, value) => sum + Math.max(MIN, Math.min(value, cap)), 0);
+      let cap = mode.max;
+      if (total(cap) > avail) {
+        let lo = MIN, hi = mode.max;
+        for (let step = 0; step < 30; step++) { const mid = (lo + hi) / 2; if (total(mid) <= avail) lo = mid; else hi = mid; }
+        cap = lo;
+      }
+      const widths = natural.map(value => Math.floor(Math.max(MIN, Math.min(value, cap))));
+      let right = 4 - GAP;
+      const placed = items.map((note, index) => {
+        const rest = widths.slice(index).reduce((sum, value) => sum + value, 0) + GAP * (items.length - 1 - index);
+        const ax = xHour(note.hour), left = Math.max(right + GAP, Math.min(ax - 24, W - 4 - rest));
+        const lines = wrap(note.text, widths[index] - PAD);
+        right = left + widths[index];
+        return { hour: note.hour, ax, left, width: widths[index], lines, height: Math.round(lines.length * mode.line + 10), row };
+      });
+      boxes.push(...placed);
+      rows.push(Math.max(...placed.map(box => box.height)));
+    }
+    return { boxes, rows, mode };
+  }
   /* 커브 보고서 아래칸: 개요(줄마다 번호) | 참고 사항(hour를 적지 않은 노란 상자). 둘 다 비면 없음.
      기동은 hour를 적은 노란 상자를 그래프의 그 시간 아래에 그리므로 여기에는 나머지만. 정지는 예전처럼 빈 줄로 나눈 글. */
   function reportBottomParts(plan) {
@@ -642,11 +680,18 @@
     return { notes, overview };
   }
   /* 아래칸 높이 어림(px): 출력에서 그래프 높이를 정할 때 쓴다(실제로 넘치면 인쇄·PDF가 조금 줄여 한 장에 맞춤) */
-  function reportBottomHeight(plan) {
+  function reportBottomHeight(plan, compact = false) {
     const { notes, overview } = reportBottomParts(plan);
     if (!notes.length && !overview.length) return 0;
     const wide = !notes.length || !overview.length;
     const lines = (text, chars) => text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0);
+    if (compact) { // 기동 커브 출력(CURVE_PRINT_FOCUS_V1): 글자 9.5px·줄 13.3, 개요만 있으면 두 단
+      const rows = (text, px) => text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil([...line].reduce((w, char) => w + refEm(char) * 9.5, 0) / px)), 0);
+      const overviewCol = wide ? 480 : 380, noteCol = wide ? 1020 / Math.min(notes.length, 3) - 26 : 590 / Math.min(notes.length, 3) - 26;
+      const overviewH = overview.length ? 22 + Math.ceil(overview.reduce((sum, line) => sum + rows(line, overviewCol), 0) / (wide ? 2 : 1)) * 13.3 : 0;
+      const notesH = notes.length ? 30 + Math.max(...notes.map(text => rows(text, noteCol))) * 13.3 : 0;
+      return Math.ceil(Math.max(overviewH, notesH)) + 4;
+    }
     const overviewH = overview.length ? 30 + overview.reduce((sum, line) => sum + lines(line, wide ? 150 : 58), 0) * 15.5 : 0;
     const notesH = notes.length ? 42 + Math.max(...notes.map(text => lines(text, wide ? 48 : 30))) * 15.5 : 0;
     return Math.max(overviewH, notesH) + 6;
@@ -1586,7 +1631,8 @@
     /* ---------------- 그래프 ----------------
        화면과 인쇄가 같은 그림을 쓴다. width: 그릴 폭(px), plotBottom: 그래프 아래쪽 y(높이). */
     /* 노란 참고 사항 상자 글자 크기·폭: 출력(A4), PC 화면, 휴대폰(그래프를 줄여 보여 주므로 크게 그림) */
-    const REF_MODES = { print: { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 }, screen: { font: 11, line: 14.5, min: 170, pref: 230, max: 340 }, phone: { font: 16, line: 21, min: 250, pref: 330, max: 440 } };
+    // CURVE_PRINT_FOCUS_V1(사용자 12-21 05:50 '그래프가 중심, 글씨는 컴팩트하게'): 출력은 글자를 줄이고 상자를 넓혀 줄 수를 줄인다
+    const REF_MODES = { print: { font: 8.5, line: 10.6, min: 150, pref: 270, max: 400, rowMin: 110 }, screen: { font: 11, line: 14.5, min: 170, pref: 230, max: 340 }, phone: { font: 16, line: 21, min: 250, pref: 330, max: 440 } };
     /* maxHeight(출력): 그래프 전체 높이 한도. 작업 상자·노란 상자가 많으면 그래프(축) 높이를 줄여 A4 한 장에 맞춘다. */
     let dragAxes = null; // 그래프 점을 끄는 동안 축 눈금 고정(POINT_DRAG_V1)
     /* 지금 글자 줄(NOW_LANE_V1): 지금이 그래프 안에 있으면 맨 위에 이 높이만큼 줄을 더 두고 '지금 12/20 16:24'는 그 줄에만 쓴다.
@@ -1603,29 +1649,34 @@
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
       const clocks = M.columnClocks(plan, list); // 표에서 고친 날짜·시각 그대로
       // ---- 그래프 아래를 먼저 배치한다(주요 작업 상자 줄 수, 노란 참고 사항 상자): 출력은 이 높이를 빼고 그래프 높이를 정한다 ----
-      const rowGap = forPrint ? 23 : 26; // 출력은 작업 상자 줄 간격을 조금 좁게(A4 한 장)
+      // 작업 상자 모양: 화면 그대로(글자 11px·상자 20·줄 26), 출력은 그래프 중심으로 작게(CURVE_PRINT_FOCUS_V1 — 글자 9.5px·상자 16·줄 18)
+      const EV = forPrint ? { top: 56, gap: 18, h: 16, up: 9, base: 2.2, font: 9.5, pad: 12 } : { top: 62, gap: 26, h: 20, up: 12, base: 2, font: 11, pad: 14 };
+      const rowGap = EV.gap;
       const levels = [];
-      const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0);
+      const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0) * EV.font / 11;
+      const fitMax = 230 * EV.font / 11;
       const fit = text => {
-        if (textWidth(text) <= 230) return text;
+        if (textWidth(text) <= fitMax) return text;
         let short = text;
-        while (short.length > 1 && textWidth(short + '…') > 230) short = short.slice(0, -1);
+        while (short.length > 1 && textWidth(short + '…') > fitMax) short = short.slice(0, -1);
         return short + '…';
       };
       // 주요 작업: 직접 적은 메모 + 위쪽 칸의 보일러 점화·연료 전환·Tie-in(자동). 표에 없는 hour도 칸 사이에 그린다
       const events = M.eventEntries(plan).filter(entry => entry.hour >= list[0] && entry.hour <= list[list.length - 1]).map(({ hour, text }) => {
         const index = list.indexOf(hour), c = index >= 0 ? clocks[index] : M.clock(plan.baseTime, hour);
-        const label = fit(text), px = xHour(hour), width = textWidth(label) + 14;
+        const label = fit(text), px = xHour(hour), width = textWidth(label) + EV.pad;
         const cx = Math.min(Math.max(px, width / 2 + 4), W - width / 2 - 4);
         let level = levels.findIndex(right => right < cx - width / 2 - 4);
         if (level < 0) { level = levels.length; levels.push(0); }
         levels[level] = cx + width / 2;
         return { hour, text, c, label, px, width, cx, level };
       });
-      const refs = layoutRefs(M.notePlacement(plan).anchored, xHour, W, REF_MODES[forPrint ? 'print' : isPhone() ? 'phone' : 'screen']);
+      const refs = forPrint ? packRefsRow(M.notePlacement(plan).anchored, xHour, W, REF_MODES.print)
+        : layoutRefs(M.notePlacement(plan).anchored, xHour, W, REF_MODES[isPhone() ? 'phone' : 'screen']);
       const refRows = refs.rows.length ? refs.rows.reduce((sum, height) => sum + height, 0) + (refs.rows.length - 1) * 10 : 0;
-      const below = refs.rows.length ? 74 + levels.length * rowGap + refRows : 58 + levels.length * rowGap; // x축 아래(시간 글자·작업 상자·노란 상자)
-      const Y1 = (maxHeight ? Math.min(plotBottom, Math.max(230, Math.floor(maxHeight - below))) : plotBottom) + lane; // 지금 줄이 있으면 그래프를 통째로 그만큼 아래로
+      const below = refs.rows.length ? EV.top + 12 + levels.length * rowGap + refRows : EV.top - 4 + levels.length * rowGap; // x축 아래(시간 글자·작업 상자·노란 상자)
+      // 출력: 그래프(축)가 먼저 — 글자가 많아도 축 높이는 290 아래로 줄이지 않는다(넘치면 보고서 전체를 조금 줄여 한 장에)
+      const Y1 = (maxHeight ? Math.min(plotBottom, Math.max(forPrint ? 290 : 230, Math.floor(maxHeight - below))) : plotBottom) + lane; // 지금 줄이 있으면 그래프를 통째로 그만큼 아래로
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
       const checks = marksOn() ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
@@ -1744,12 +1795,12 @@
         return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
       }).join('');
       // 주요 작업 상자: 예전 모양 그대로(그래프 아래 한 줄 상자, 겹치면 아래 줄로). 날짜·시각·hour는 마우스를 올리면 보인다.
-      const eventTop = Y1 + 62;
+      const eventTop = Y1 + EV.top;
       const eventMarks = events.map(({ hour, text, c, label, px, width, cx, level }) => {
         const ty = eventTop + level * rowGap;
-        return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - 12}" class="ssp-event-line"/>
-          ${forPrint ? '' : `<g class="ssp-goto" data-goto="event:${hour}">`}<rect x="${(cx - width / 2).toFixed(1)}" y="${ty - 12}" width="${width.toFixed(1)}" height="20" rx="3" class="ssp-event-box"/>
-          <text x="${cx.toFixed(1)}" y="${ty + 2}" class="ssp-event-text">${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>${forPrint ? '' : '</g>'}`;
+        return `<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${ty - EV.up}" class="ssp-event-line"/>
+          ${forPrint ? '' : `<g class="ssp-goto" data-goto="event:${hour}">`}<rect x="${(cx - width / 2).toFixed(1)}" y="${ty - EV.up}" width="${width.toFixed(1)}" height="${EV.h}" rx="3" class="ssp-event-box"/>
+          <text x="${cx.toFixed(1)}" y="${ty + EV.base}" class="ssp-event-text"${forPrint ? ` style="font-size:${EV.font}px"` : ''}>${escape(label)}<title>${escape([c.day, c.time].filter(Boolean).join(' '))} (${hour}hr) ${escape(text)}</title></text>${forPrint ? '' : '</g>'}`;
       }).join('');
       // 노란 참고 사항 상자(REF_BOXES_V1): 작업 상자 아래 줄에 두고, 점선 화살표로 그 시간 작업 상자를 가리킨다(출력물처럼).
       // 화살표를 작업 상자보다 먼저 그려, 다른 상자와 겹치는 부분은 상자 뒤로 지나가게 한다.
@@ -1758,10 +1809,10 @@
       const eventRects = events.map(event => ({ hour: event.hour, left: event.cx - event.width / 2, right: event.cx + event.width / 2, level: event.level }));
       const refArrows = refs.boxes.map(box => {
         const top = rowTops[box.row], rect = eventRects.find(item => item.hour === box.hour);
-        let tx = box.ax, ty = Y1 + 51;
+        let tx = box.ax, ty = Y1 + (forPrint ? 47 : 51);
         if (rect) {
           // 그 시간 작업 상자 아래 가운데 쪽을 가리키되, 더 아래 줄에 있는 다른 작업 상자 뒤를 지나지 않는 자리를 고른다
-          ty = eventTop + rect.level * rowGap + 11;
+          ty = eventTop + rect.level * rowGap + EV.h - EV.up + 3;
           const blockers = eventRects.filter(item => item.level > rect.level);
           const free = value => !blockers.some(item => value > item.left - 4 && value < item.right + 4);
           const lo = rect.left + 6, hi = rect.right - 6, want = Math.min(Math.max(box.ax, lo), hi);
@@ -1824,9 +1875,10 @@
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:9px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
       const rule = `승온 기준 ${escape(M.heatingText(plan.heating))}`;
       const bottom = reportBottom(plan);
-      // A4 가로 한 장(내용 약 730px): 제목·범례(약 92)·작성 정보(약 30)·아래칸(개요 등)을 빼고 그래프(노란 상자 포함)를 맞춘다
-      const svg = chartMarkup(1060, bottom ? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight(plan));
-      const body = `<div class="ssp ssp-report">
+      // A4 가로 한 장(내용 약 730px): 제목·범례(약 74)·작성 정보(약 22)·아래칸(개요 등)을 빼고 그래프(노란 상자 포함)를 맞춘다.
+      // CURVE_PRINT_FOCUS_V1: 그래프 축 높이 한도 296/370 → 520(글자는 작게, 남는 자리는 그래프로)
+      const svg = chartMarkup(1060, 520, true, 730 - 74 - 22 - reportBottomHeight(plan, true));
+      const body = `<div class="ssp ssp-report ssp-report-curve">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
         <div class="ssp-report-legend">${legend}<span class="ssp-report-rule">${rule}</span></div>
         <figure class="ssp-chart ssp-report-chart">${svg}</figure>
