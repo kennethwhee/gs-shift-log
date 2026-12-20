@@ -454,7 +454,9 @@
       for(const field of tableFields){if(candidate.ok)field.removeAttribute('aria-invalid');if(pending.has(field))continue;const value=tableMetric(shown,field.dataset.cfv56TableUnit,field.dataset.cfv56TableField);field.value=finite(value)?String(round(value,2)):'';}
       renderTableComparisons(candidate.ok?candidate.result:null,!candidate.ok);
     }
-    function commitTableDraft(afterConfirm){
+    // ask=false(칸을 벗어날 때 change): 실제보다 많은 Bio는 확인 창을 띄우지 않고 입력을 그대로 둔다 — 바로 이어지는
+    // [조정값 적용]·[수정값 미리보기] 누르기가 확인 창을 띄우고 예 다음 동작(저장·미리보기)까지 이어 가게(창을 먼저 뺏기지 않게)
+    function commitTableDraft(afterConfirm,{ask=true}={}){
       if(!tableEditing||!tableDraft)return false;
       if(!overConfirm.hidden)return false;
       if(!tablePending.size)return true;
@@ -464,13 +466,19 @@
         tableCustom=tableCustom||pending.some(field=>field.dataset.cfv56TableField!=='bio');
         tableDraft=candidate.result;tablePending.clear();fillTable(tableDraft);
         const added=candidate.result.adjustment?.addedBioTons||0;
-        msg(added>0?`실제 Bio 사용량보다 ${fmt(added)} t 많게 수정했습니다. 미리보기로 결과를 확인하세요.`:'');controls();
+        msg(added>0?`실제 Bio 사용량보다 ${fmt(added)} t 많게 수정했습니다. [조정값 적용]을 누르면 저장합니다.`:'');controls();
       };
       if(needsBioOverConfirm(candidate.result)){
+        if(!ask){msg(`실제 Bio 사용량보다 ${fmt(round(bioTotal(candidate.result)-bioTotal(base),2))} t 많습니다. [조정값 적용]이나 [수정값 미리보기]를 누르면 변경할지 묻습니다.`);return false;}
         requireBioOverConfirm(candidate.result,()=>{accept();afterConfirm?.();},()=>{tablePending.clear();fillTable(tableDraft);msg('Bio 수정을 취소했습니다. 실제 Bio 사용량 이하로 유지합니다.');controls();},pending.find(field=>field.dataset.cfv56TableField==='bio')||pending[0]);
         return false;
       }
       accept();return true;
+    }
+    // 확정된 수치 수정 표 → 조정 결과(Bio만 고쳤고 실제 이하이면 예전처럼 manual_final)
+    function tableResult(){
+      const values=tableValues(tableDraft),over=tableDraft.adjustment?.bioIncreaseConfirmed===true;
+      return tableCustom||over?adjustTable(base,settings,values,{allowBioIncrease:over}):adjustFinal(base,settings,values.finalBioUnit1,values.finalBioUnit2,{mode:'manual_final'});
     }
     function cancelTableEdit(){if(!validAction())return;const before=tableBefore;stopTableEdit();preview=before;render(preview);msg('수치 수정을 취소했습니다.');}
     // COFIRING_ADJUSTMENT_CALORIFIC_LINK_V1
@@ -511,13 +519,15 @@
       if(manualCopy)manualCopy.textContent=zeroNotice||'호기 간 Bio 배분 조정';
       const autoCopy=q('.cfv56-auto-copy-line');
       if(autoCopy)autoCopy.textContent=zeroBioUnits.length===2?'두 호기 Bio 0톤 · 조정할 사용량이 없습니다.':zeroNotice||'호기별 Bio 최대량 초과 시 조정';
-      q('[data-cfv56-apply]').disabled=!ready||busy||tableEditing||!preview?.ok;
+      // COFIRING_TABLE_DIRECT_APPLY_V1 (사용자 12-21 04:33 '조정이 막혀있어'): 수치 수정 중에도 [조정값 적용]을 누를 수 있다
+      // — 누르면 고친 값을 확정(실제 Bio보다 많으면 예/아니오)하고 그 결과를 바로 저장. 입력만으로는 저장하지 않는다.
+      q('[data-cfv56-apply]').disabled=!ready||busy||(!tableEditing&&!preview?.ok);
       q('[data-cfv56-edit]').disabled=!ready||busy||tableEditing;
       q('[data-cfv56-edit]').textContent=tableEditing?'수정 중':'직접 수정';
       q('[data-cfv56-edit]').setAttribute('aria-pressed',String(tableEditing));
       const zeroNotices=q('[data-cfv56-zero-notices]'),zeroHtml=ready?zeroUsageHtml(base):'';
       zeroNotices.innerHTML=zeroHtml;zeroNotices.hidden=!zeroHtml;
-      q('[data-cfv56-footer-hint]').textContent=tableEditing?'미리보기 후 적용해 주세요.':hasPreview?'아직 적용되지 않았습니다.':'조정 전 원본 수치입니다.';
+      q('[data-cfv56-footer-hint]').textContent=tableEditing?'바로 적용하거나 미리보기로 확인하세요.':hasPreview?'아직 적용되지 않았습니다.':'조정 전 원본 수치입니다.';
       if(tableEditing){q('[data-cfv56-result-title]').textContent='수치 수정';q('[data-cfv56-result-note]').hidden=true;}
       for(const sel of ['[data-cfv56-close]','[data-cfv56-cancel]'])q(sel).disabled=busy;
       const calorificButton=q('[data-cfv56-calorific]');
@@ -607,21 +617,19 @@
       field.addEventListener('input',()=>{
         if(!tableEditing||!validAction())return;
         tablePending.set(field.dataset.cfv56TableUnit+':'+field.dataset.cfv56TableField,field);
-        showTableCandidate(calculateTableEdits(Array.from(tablePending.values())));
-        manualPreviewActive=false;preview=null;controls();msg('입력한 항목에 맞춰 관련 수치가 함께 계산됩니다. 미리보기로 결과를 확인하세요.');
+        const candidate=calculateTableEdits(Array.from(tablePending.values()));showTableCandidate(candidate);
+        manualPreviewActive=false;preview=null;controls();
+        if(candidate.ok&&needsBioOverConfirm(candidate.result))msg(`실제 Bio 사용량보다 ${fmt(round(bioTotal(candidate.result)-bioTotal(base),2))} t 많습니다. [조정값 적용]이나 [수정값 미리보기]를 누르면 변경할지 묻습니다.`);
+        else msg('입력한 항목에 맞춰 관련 수치가 함께 계산됩니다. 미리보기로 확인하거나 바로 적용하세요.');
       });
-      field.addEventListener('change',()=>{if(validAction())commitTableDraft();});
+      field.addEventListener('change',()=>{if(validAction())commitTableDraft(undefined,{ask:false});});
       field.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();if(validAction())commitTableDraft();}});
     }
     q('[data-cfv56-cancel-edit]').addEventListener('click',cancelTableEdit);
     q('[data-cfv56-preview-final]').addEventListener('click',()=>{
       manualPreviewActive=false;if(!validAction())return;
       if(tableEditing){
-        const previewTable=()=>{
-          const values=tableValues(tableDraft),over=tableDraft.adjustment?.bioIncreaseConfirmed===true;
-          const r=tableCustom||over?adjustTable(base,settings,values,{allowBioIncrease:over}):adjustFinal(base,settings,values.finalBioUnit1,values.finalBioUnit2,{mode:'manual_final'});
-          if(!r.ok){msg(r.message,true);return;}showPreview(r);
-        };
+        const previewTable=()=>{const r=tableResult();if(!r.ok){msg(r.message,true);return;}showPreview(r);};
         if(!commitTableDraft(previewTable))return;
         previewTable();return;
       }
@@ -656,7 +664,17 @@
             busy=false;controls();
           }
         }
-    q('[data-cfv56-apply]').addEventListener('click',async()=>{if(!validAction()||!preview?.ok)return;busy=true;controls();try{msg('혼소 조정값을 저장하고 있습니다.');const saved=await saveServerAdjustment(spec,preview,serverRevision,options.getHeaders);serverRevision=Number(saved?.entry?.revision)||serverRevision+1;saveStored(spec,base,preview);options.onApply?.(preview.result,preview.adjustment);busy=false;close();}catch(e){msg(e.message||'혼소 조정 저장을 완료하지 못했습니다.',true);}finally{busy=false;controls();}});
+    async function saveApplied(){busy=true;controls();try{msg('혼소 조정값을 저장하고 있습니다.');const saved=await saveServerAdjustment(spec,preview,serverRevision,options.getHeaders);serverRevision=Number(saved?.entry?.revision)||serverRevision+1;saveStored(spec,base,preview);options.onApply?.(preview.result,preview.adjustment);busy=false;close();}catch(e){msg(e.message||'혼소 조정 저장을 완료하지 못했습니다.',true);}finally{busy=false;controls();}}
+    q('[data-cfv56-apply]').addEventListener('click',()=>{
+      if(!validAction())return;
+      if(tableEditing){
+        const applyTable=()=>{const r=tableResult();if(!r.ok){msg(r.message,true);return;}showPreview(r);void saveApplied();};
+        if(!commitTableDraft(applyTable))return;
+        applyTable();return;
+      }
+      if(!preview?.ok)return;
+      void saveApplied();
+    });
     q('[data-cfv56-reset]').addEventListener('click',async()=>{if(!validAction())return;busy=true;controls();try{await clearServerAdjustment(spec,serverRevision,options.getHeaders);serverRevision+=1;clearStored(spec);preview=null;options.onReset?.();busy=false;close();}catch(e){msg(e.message||'원복을 저장하지 못했습니다. 기존 조정값을 유지합니다.',true);}finally{busy=false;controls();}});
     for(const sel of ['[data-cfv56-close]','[data-cfv56-cancel]'])q(sel).addEventListener('click',close);
     modal.addEventListener('keydown',e=>{
