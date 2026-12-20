@@ -297,7 +297,7 @@ test('the sand table shows a date column before a typed time column', () => {
   assert.match(view, /data-ssp-sand-field="date"[^>]*data-c="0"/);
   assert.match(view, /data-ssp-sand-field="clock"[^>]*data-c="1"/);
   assert.doesNotMatch(view, /datetime-local[^`]*data-ssp-sand-field/, 'no date-time picker in the sand table');
-  assert.match(read('index.html'), /startup-plan-model\.js\?v=20261218-v\d+/);
+  assert.match(read('index.html'), /startup-plan-model\.js\?v=\d{8}-v\d+/);
 });
 
 test('bed sand plans keep memos, including the driver contacts memo, and older plans get empty ones', () => {
@@ -1028,6 +1028,62 @@ test('보일러 점화 (red), 연료 전환 (orange) and Tie-in (blue) draw dash
   assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-tiein \{ stroke: #2563eb; \}/);
 });
 
+test('입고 미루기 (SAND_DELAY_V1): a late delivery moves its tons and note only, usage stays, later deliveries of the same kind can follow', () => {
+  const M = loadModel();
+  const r = (date, clock, value, use, note = '') => ({ date, clock, in: value, use, note, done: false });
+  const base = () => ({ openingStock: 155, rows: [r('2026-12-14', '00:00', null, null), r('2026-12-20', '18:30', 30, 30, '신사'), r('2026-12-20', '19:30', null, 10), r('2026-12-20', '20:30', 30, 10, '신사'), r('2026-12-20', '21:30', null, 10), r('2026-12-20', '22:30', 30, 10, '재이용'), r('2026-12-21', '00:30', 30, null, '재이용'), r('2026-12-21', '01:30', null, null)] });
+  const view = sand => sand.rows.map(row => `${row.date.slice(5)} ${row.clock}|${row.in ?? ''}|${row.use ?? ''}|${row.note}`);
+  // 3번째 신사(18:30) 2시간 지연: 18:30 줄은 사용 30만 남고, 20:30에 따로 한 줄(그 시각 신사와 별개로 완료 체크)
+  const one = base(), first = M.delaySandDelivery(one, 1, 120);
+  assert.equal(first.error, '');
+  assert.deepEqual(view(one).slice(1, 6), ['12-20 18:30||30|', '12-20 19:30||10|', '12-20 20:30|30|10|신사', '12-20 20:30|30||신사 · 18:30→20:30 지연', '12-20 21:30||10|']);
+  assert.equal(M.sandBalance(one).closingStock, M.sandBalance(base()).closingStock, 'only the timing moves, totals stay');
+  assert.deepEqual(JSON.parse(JSON.stringify(M.sandNowInfo(one, Date.parse('2026-12-20T20:03:00Z')).delivery)), { index: 3, at: Date.parse('2026-12-20T20:30:00Z'), wait: 27, tons: 60, count: 2 }, 'next delivery adds up both trucks at 20:30');
+  // 뒤의 신사도 같이: 3번째 → 비운 20:30 줄, 4번째 → 22:30(재이용 줄과 따로). 재이용은 그대로
+  const all = base(), second = M.delaySandDelivery(all, 1, 120, { followers: true });
+  assert.equal(second.moved.length, 2);
+  assert.deepEqual(view(all).slice(3, 7), ['12-20 20:30|30|10|신사 · 18:30→20:30 지연', '12-20 21:30||10|', '12-20 22:30|30|10|재이용', '12-20 22:30|30||신사 · 20:30→22:30 지연']);
+  // 또 미루면 처음 계획 시각은 그대로, 남은 빈 겹침 줄은 지움 / 제자리로 오면 표시도 지움
+  const again = base(); M.delaySandDelivery(again, 1, 120);
+  M.delaySandDelivery(again, again.rows.findIndex(row => /18:30→20:30/.test(row.note)), 40);
+  assert.ok(view(again).includes('12-20 21:10|30||신사 · 18:30→21:10 지연'));
+  assert.equal(again.rows.filter(row => row.date === '2026-12-20' && row.clock === '20:30').length, 1, 'leftover empty duplicate row removed');
+  const back = base(); M.delaySandDelivery(back, 1, 120);
+  M.delaySandDelivery(back, back.rows.findIndex(row => /지연/.test(row.note)), -120);
+  assert.deepEqual(view(back).slice(1, 2), ['12-20 18:30|30|30|신사']);
+  // 자정 넘김·긴 비고·안 되는 줄
+  const night = base(); M.delaySandDelivery(night, 3, 240);
+  assert.ok(night.rows.some(row => row.date === '2026-12-21' && row.clock === '00:30' && row.note === '신사 · 12/20 20:30→12/21 00:30 지연'));
+  const long = base(); long.rows[1].note = '신사 (절반 넣고 Leak 되어 1호기 이동) 아주 긴 메모를 끝까지 적어 본 경우';
+  M.delaySandDelivery(long, 1, 90);
+  const moved = long.rows.find(row => /지연$/.test(row.note));
+  assert.ok(moved.note.length <= 60 && moved.note.endsWith('18:30→20:00 지연'), 'note stays within the 60 characters the server keeps');
+  assert.match(M.delaySandDelivery(base(), 2, 60).error, /입고가 있는/, 'usage-only rows cannot be delayed');
+  const done = base(); done.rows[1].done = true;
+  assert.match(M.delaySandDelivery(done, 1, 60).error, /입고가 있는/, 'delivered rows stay');
+  assert.equal(M.sandKind('재사용 · 00:30→03:00 지연'), '재이용');
+});
+
+test('입고 미루기 (SAND_DELAY_V1): [미루기] on open delivery rows, a one-line editor under the row, saved at once like the done check, PC only', () => {
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  assert.match(view, /data-ssp-sand-delay="\$\{index\}"[^>]*\$\{delayable\(row\) \? '' : ' hidden'\}>미루기<\/button><button type="button" data-ssp-sand-remove=/);
+  assert.match(view, /const delayable = row => Boolean\(row\) && finite\(row\.in\) && row\.in > 0 && !row\.done/);
+  assert.match(view, /if \(delay\) delay\.hidden = !delayable\(row\);/, 'the button follows typing and the done check');
+  assert.match(view, /row\.done = input\.checked; input\.closest\('tr'\)\.classList\.toggle\('is-done', row\.done\); paintSandRows\(\);/);
+  assert.match(view, /box\.className = 'ssp-delay-row'; box\.dataset\.sspDelayRow = String\(index\);/);
+  assert.match(view, /data-ssp-delay-hours value="1"/);
+  assert.match(view, /<input type="checkbox" data-ssp-delay-follow> 뒤의 \$\{escape\(kind \|\| '같은 종류'\)\} 입고 \$\{later\}건도 같이/);
+  assert.match(view, /editGroup = 'delay:' \+ \(\+\+editSeq\); history\.cut\(\);/, 'one undo step');
+  assert.match(view, /const result = M\.delaySandDelivery\(state\.plan\.sand, index, minutes, \{ followers \}\);/);
+  assert.match(view, /const note = \{ index: landed, text: `\$\{text\} 저장했습니다`, fail: '입고 미루기를 저장하지 못했습니다' \};/);
+  assert.match(view, /if \(event\.key === 'Enter'\) \{ event\.preventDefault\(\); event\.stopPropagation\(\); applyDelay\(\); \}/);
+  assert.match(view, /tr\.classList\.toggle\('is-delayed', delayed\);/);
+  assert.match(css, /\.ssp-sand thead th:nth-child\(8\) \{ width: 92px; \}/);
+  assert.match(css, /\.ssp :is\(\.ssp-delay-btn, \.ssp-delay-row\) \{ display: none !important; \}/, 'phones only look');
+  assert.match(css, /tr\.is-delayed input\[data-ssp-sand-field="clock"\] \{ color: #c2410c;/);
+  assert.match(view, /\$\{info\.delivery\.count > 1 \? `\(\$\{info\.delivery\.count\}건\)` : ''\}/, 'next delivery shows 60톤(2건)');
+});
+
 test('지금 (NOW_LANE_V1): the now pill has its own top lane, so it never covers 보일러 점화·연료 전환·Tie-in, and the line runs under the labels', () => {
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
   assert.match(view, /const NOW_LANE = 18;/);
@@ -1116,9 +1172,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v42/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v43/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261218-v27/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v43/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v44/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v28/);
   }
 });
 
