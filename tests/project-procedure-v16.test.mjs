@@ -194,6 +194,29 @@ test('the step list on the left starts hidden (12-18), opens from a slim rail an
   assert.match(css, /\.spr-body\.is-toc-hidden \.spr-col-data \{ width: 300px; \}/, 'the freed width goes partly to the data column');
 });
 
+test('toolbar (TOOLBAR_TIDY_V1): two tidy rows on PC, a top-to-bottom stack on phones, six tabs as 3 x 2 on phones', () => {
+  const js = read('efficiency/startup-procedure.js'), css = read('efficiency/startup-procedure.css');
+  const bar = js.slice(js.indexOf('<div class="spr-toolbar" data-spr-toolbar>'), js.indexOf('<div class="spr-body" data-spr-body>'));
+  assert.ok(bar.indexOf('<div class="spr-base">') < bar.indexOf('<div class="spr-status">') && bar.indexOf('<div class="spr-status">') < bar.indexOf('<div class="spr-find-box">') && bar.indexOf('<div class="spr-find-box">') < bar.indexOf('data-spr-source'), 'base · status · find · source');
+  assert.match(bar, /<div class="spr-status">\s*<span class="spr-now" data-spr-now-box hidden>[\s\S]*?<\/span>\s*<span class="spr-hint" id="sprBaseHint">/, 'the now line and the hint share the second row');
+  assert.doesNotMatch(bar.slice(bar.indexOf('<div class="spr-base">'), bar.indexOf('<div class="spr-status">')), /data-spr-now-box|data-spr-now-text|id="sprBaseHint"/, 'nothing but the base controls in the first row');
+  assert.match(bar, /<div class="spr-find-box">\s*<span class="spr-find-count"[^>]*><\/span>\s*<label class="spr-find">/, 'count sits left of the search box so its right edge lines up');
+  assert.match(js, /\$\('\[data-spr-toolbar\]'\)\.classList\.toggle\('is-plain', state\.key === 'upset' \|\| isRef\(state\.key\)\);/);
+  assert.match(js, /\$\('\[data-spr-base-label\]'\)\.innerHTML = `기준 시각 <small>\(0분 = \$\{escape\(proc\.baseLabel\)\}\)<\/small>`;/);
+  assert.match(js, /\$\('#sprBaseHint'\)\.hidden = Boolean\(info\) \|\| state\.key === 'upset' \|\| isRef\(state\.key\);/, 'no hint on tabs without a base time');
+  assert.match(js, /\$\{tabName\(key\)\.split\('·'\)\.map\(\(part, index, all\) => `<span>\$\{escape\(part\)\}/, 'tab names are split after each middle dot so phones can break there');
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-tabs button > span \{ display: inline-block; \}/);
+  assert.match(css, /\.spr-toolbar \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto; grid-template-areas: "base source" "status find"; align-items: center;/);
+  assert.match(css, /\.spr-toolbar\.is-plain \{ grid-template-areas: "find source"; \}/);
+  assert.match(css, /\.spr-base-field \{ display: flex; align-items: center;/, 'PC: the label sits left of the date box, not above it');
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-toolbar \{ display: flex; flex-direction: column; align-items: stretch;/, 'phone: one block under another');
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-base \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto auto auto;/);
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-base-field > span:first-child \{ grid-column: 1 \/ -1;/, 'phone: the label gets its own full line');
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-tabs \{ flex: 1 1 100%; display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-tabs button \{[^}]*white-space: normal;/);
+  assert.match(css, /#efficiencyStartupProcedureView \.spr-now-text \{ flex: 1 1 100%;/);
+});
+
 test('print / PDF: the current tab as an A4 landscape report on several pages, header repeated, PC only', () => {
   const { data, view } = load();
   const { reportHtml, pdfName } = view.calc;
@@ -220,8 +243,8 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261218-v7"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261218-v6"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261220-v8"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261220-v7"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
