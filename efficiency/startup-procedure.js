@@ -600,7 +600,7 @@
     panel.innerHTML = `<div class="spr">
       <header class="spr-heading"><h3>기동/정지 절차서</h3>
         <div class="spr-tabs" role="tablist" aria-label="절차 구분">
-          ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${escape(tabName(key))}</button>`).join('')}
+          ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${tabName(key).split('·').map((part, index, all) => `<span>${escape(part)}${index < all.length - 1 ? '·' : ''}</span>`).join('')}</button>`).join('')}
         </div>
         <div class="spr-actions">
           <div class="spr-edit-slot" data-spr-edit-slot></div>
@@ -611,13 +611,15 @@
           </div>
         </div>
       </header>
-      <div class="spr-toolbar">
+      <div class="spr-toolbar" data-spr-toolbar>
         <div class="spr-base">
           <label class="spr-base-field"><span data-spr-base-label></span>
             <span class="spr-base-box"><span class="spr-base-text" data-spr-base-text aria-hidden="true"></span><input type="datetime-local" step="60" data-spr-base aria-describedby="sprBaseHint"></span></label>
           <button type="button" data-spr-now title="지금 시각을 기준 시각으로">지금</button>
           <button type="button" data-spr-clear title="기준 시각 지우기">지우기</button>
           <label class="spr-link" data-spr-link-box hidden><input type="checkbox" data-spr-link> CURVE 0시 연동</label>
+        </div>
+        <div class="spr-status">
           <span class="spr-now" data-spr-now-box hidden>
             <span class="spr-now-text" data-spr-now-text role="status" aria-live="polite"></span>
             <button type="button" data-spr-goto-now title="지금 진행 중인 단계로 이동">지금 단계로</button>
@@ -625,8 +627,10 @@
           </span>
           <span class="spr-hint" id="sprBaseHint">기준 시각을 넣으면 단계마다 예상 시점이 나옵니다(엑셀 '예상시점'과 같은 계산). 이 브라우저에만 기억합니다.</span>
         </div>
-        <label class="spr-find"><span class="spr-sr-only">절차에서 찾기</span><input type="search" data-spr-find placeholder="찾기 (예: Spiess)" autocomplete="off"></label>
-        <span class="spr-find-count" data-spr-find-count role="status" aria-live="polite"></span>
+        <div class="spr-find-box">
+          <span class="spr-find-count" data-spr-find-count role="status" aria-live="polite"></span>
+          <label class="spr-find"><span class="spr-sr-only">절차에서 찾기</span><input type="search" data-spr-find placeholder="찾기 (예: Spiess)" autocomplete="off"></label>
+        </div>
         <span class="spr-source" data-spr-source></span>
       </div>
       <div class="spr-body" data-spr-body>
@@ -676,9 +680,11 @@
     function renderBase() {
       // 비정상 운전은 시간 순서가 없는 내용이라 기준 시각 칸을 숨긴다
       $('.spr-base').hidden = state.key === 'upset' || isRef(state.key); // 참고 탭(REF_TABS_V1)도 시간 순서가 없어 숨김
+      // 도구줄 두 줄(TOOLBAR_TIDY_V1): 기준 시각이 없는 탭은 한 줄 [찾기] … [원본/수정본]
+      $('[data-spr-toolbar]').classList.toggle('is-plain', state.key === 'upset' || isRef(state.key));
       if (state.key === 'upset' || isRef(state.key)) return;
       const proc = procOf(state.key);
-      $('[data-spr-base-label]').textContent = `기준 시각 (0분 = ${proc.baseLabel})`;
+      $('[data-spr-base-label]').innerHTML = `기준 시각 <small>(0분 = ${escape(proc.baseLabel)})</small>`;
       if (document.activeElement !== baseInput) baseInput.value = baseOf(state.key);
       const base = parseBase(baseOf(state.key));
       // CURVE 0시 연동 체크: Cold·Hot에서 CURVE에 0시가 있는 기동 계획이 열려 있을 때
@@ -763,7 +769,7 @@
       const base = state.key === 'upset' || isRef(state.key) ? null : parseBase(baseOf(state.key));
       const wall = nowWall(), info = base === null || editor?.editing === state.key ? null : nowStep(procOf(state.key).steps, base, wall);
       $('[data-spr-now-box]').hidden = !info;
-      $('#sprBaseHint').hidden = Boolean(info);
+      $('#sprBaseHint').hidden = Boolean(info) || state.key === 'upset' || isRef(state.key); // 안내 글은 도구줄 둘째 줄(TOOLBAR_TIDY_V1) — 기준 시각이 없는 탭은 숨김
       $('[data-spr-follow]').checked = state.follow;
       if (!info) { lastNow = null; return; }
       const clock = clockAt(wall, 0), label = step => step.no ? `${step.no}. ${step.name}` : step.name;
