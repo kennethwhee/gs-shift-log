@@ -175,7 +175,9 @@ function closedStoredAdjustment(row){
   const from=data.fromUnit==null?null:Number(data.fromUnit);
   const transfer=Number(data.bioTransferTons||0),excluded=Number(data.excludedBioTons||0),max=data.maxBioTpd==null?null:Number(data.maxBioTpd);
   if((from!==null&&from!==1&&from!==2)||!Number.isFinite(transfer)||transfer<0||!Number.isFinite(excluded)||excluded<0||(max!==null&&(!Number.isFinite(max)||max<=0)))return null;
-  return {mode,fromUnit:from,bioTransferTons:transfer,finalBioUnit1:f1,finalBioUnit2:f2,...coal,maxBioTpd:max,excludedBioTons:excluded,note:String(data.note||'').slice(0,500),revision:Number(row.revision)||0,updatedAt:String(row.updated_at||'')};
+  // COFIRING_BIO_OVER_CONFIRM_V1: 예를 눌러 실제 Bio보다 많게 저장한 수치 수정은 그 표시와 함께 다시 계산한다.
+  const over=mode==='manual_table'&&data.bioIncreaseConfirmed===true?{bioIncreaseConfirmed:true}:{};
+  return {mode,fromUnit:from,bioTransferTons:transfer,finalBioUnit1:f1,finalBioUnit2:f2,...coal,...over,maxBioTpd:max,excludedBioTons:excluded,note:String(data.note||'').slice(0,500),revision:Number(row.revision)||0,updatedAt:String(row.updated_at||'')};
 }
 async function latestClosedPeriodAdjustmentState(db,start,end){
   if(typeof start!=='string'||typeof end!=='string'||!start||!end)return {found:false,active:false,entry:null};

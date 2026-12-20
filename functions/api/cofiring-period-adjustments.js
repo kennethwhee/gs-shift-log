@@ -21,7 +21,11 @@ function normalizeAdjustment(input){if(!input||Array.isArray(input)||typeof inpu
     if(!keys.every(k=>typeof input[k]==='number'&&Number.isFinite(input[k])&&input[k]>=0&&input[k]<=MAX_TONS))return null;
     coal={finalCoalUnit1:nonnegative(input.finalCoalUnit1),finalCoalUnit2:nonnegative(input.finalCoalUnit2)};
   }
-  return {mode:m,fromUnit:from,bioTransferTons:tr,finalBioUnit1:f1,finalBioUnit2:f2,...coal,maxBioTpd:max,excludedBioTons:ex,note:text(input.note).slice(0,500)};}
+  // COFIRING_BIO_OVER_CONFIRM_V1: 수치 수정 표에서 예를 눌러 실제 Bio 합계보다 많게 한 조정만 표시(true)를 받는다.
+  if(input.bioIncreaseConfirmed!==undefined&&typeof input.bioIncreaseConfirmed!=='boolean')return null;
+  if(input.bioIncreaseConfirmed===true&&m!=='manual_table')return null;
+  const over=input.bioIncreaseConfirmed===true?{bioIncreaseConfirmed:true}:{};
+  return {mode:m,fromUnit:from,bioTransferTons:tr,finalBioUnit1:f1,finalBioUnit2:f2,...coal,...over,maxBioTpd:max,excludedBioTons:ex,note:text(input.note).slice(0,500)};}
 function convert(row){if(!row)return null;if(Number(row.cleared)===1)return {start:row.start_local,end:row.end_local,revision:Number(row.revision),adjustment:null,cleared:true,updatedById:row.updated_by_id,updatedByName:row.updated_by_name,updatedAt:row.updated_at};let adjustment=null;try{adjustment=normalizeAdjustment(JSON.parse(row.adjustment_json));}catch(_){}if(!adjustment)return null;return {start:row.start_local,end:row.end_local,revision:Number(row.revision),adjustment,cleared:false,updatedById:row.updated_by_id,updatedByName:row.updated_by_name,updatedAt:row.updated_at};}
 async function latest(db,s,e){return convert(await db.prepare(`SELECT * FROM ${TABLE} WHERE period_key=? ORDER BY revision DESC LIMIT 1`).bind(key(s,e)).first());}
 async function setting(db){const r=await db.prepare(`SELECT * FROM ${SETTINGS} WHERE setting_key='max_bio_tpd' LIMIT 1`).first();return {maxBioTpd:r?Number(r.numeric_value):361.74,updatedById:text(r?.updated_by_id),updatedByName:text(r?.updated_by_name),updatedAt:text(r?.updated_at)};}

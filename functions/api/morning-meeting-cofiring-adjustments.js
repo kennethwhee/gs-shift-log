@@ -188,6 +188,8 @@ function normalizeSaveAdjustment(body, currentSetting) {
     const two = source.finalCoalUnit2 ?? body?.finalCoalUnit2 ?? result?.units?.unit2?.coal?.quantity;
     if (![one, two].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1000000)) return null;
     coal = { finalCoalUnit1: one, finalCoalUnit2: two };
+    // COFIRING_BIO_OVER_CONFIRM_V1: 예를 눌러 실제 Bio보다 많게 한 수치 수정 표시는 공용 저장으로 그대로 넘긴다.
+    if ((source.bioIncreaseConfirmed ?? body?.bioIncreaseConfirmed) === true) coal.bioIncreaseConfirmed = true;
   }
   return {
     mode,
