@@ -1085,6 +1085,63 @@ test('보일러 점화 (red), 연료 전환 (orange) and Tie-in (blue) draw dash
   assert.match(css, /\.ssp-chart \.ssp-mark-line\.is-tiein \{ stroke: #2563eb; \}/);
 });
 
+test('실측 재고 (SAND_ACTUAL_V1): the actual Bed Material stock typed in a row replaces the computed stock, its usage becomes the injected amount, and the total injection is opening + deliveries − measured stock', () => {
+  const M = loadModel(), plan = samplePlan();
+  const plain = value => JSON.parse(JSON.stringify(value));
+  const r = (clock, value, use, extra = {}) => ({ date: '2026-12-20', clock, in: value, use, note: '', done: true, ...extra });
+  // 사진(12-20 22:37) 표: 기초 155, 17:30까지 입고 97·계획 사용 245 → 계산 재고 37
+  const sand = { openingStock: 155, rows: [r('09:30', null, 25), r('10:30', 40, 15), r('11:30', null, 15), r('12:30', null, 15), r('13:30', 27, 25), r('14:30', null, 30), r('15:30', null, 30), r('16:30', 30, 30), r('17:30', null, 30), r('22:30', 40, 10), r('23:30', null, 10, { done: false })] };
+  const plan0 = M.sandBalance(sand);
+  assert.equal(plan0.actual, null, 'no measurement, no measured total');
+  assert.deepEqual([plan0.rows[8].stock, plan0.totalUse, plan0.closingStock], [37, 235, 57]);
+  sand.rows[9].actual = 60;
+  const one = M.sandBalance(sand);
+  assert.deepEqual(plain([one.rows[9].stock, one.rows[9].used, one.rows[9].use, one.rows[9].measured]), [60, 17, 10, true], 'stock = measured, usage = 37 + 40 − 60, the planned 10 is kept');
+  assert.equal(one.rows[10].stock, 50, 'rows below continue from the measured stock');
+  assert.deepEqual(plain(one.actual), { index: 9, stock: 60, injected: 232, totalIn: 137, opening: 155, from: -1 }, 'total injection = 155 + 137 − 60');
+  sand.rows[8].actual = 35; // 한 줄 더 재도 총 투입은 같고 줄마다 나뉜다
+  const two = M.sandBalance(sand);
+  assert.deepEqual(plain([two.rows[8].used, two.rows[9].used, two.actual.injected]), [32, 15, 232]);
+  assert.equal(M.sandBalance({ ...sand, rows: sand.rows.map((row, i) => i === 9 ? { ...row, actual: 90 } : row) }).rows[9].used, -15, 'stock rising more than deliveries shows as negative usage');
+  const noOpening = M.sandBalance({ openingStock: null, rows: [r('09:00', null, 5, { actual: 100 }), r('10:00', 30, 10), r('11:00', null, 10, { actual: 105 })] });
+  assert.deepEqual(plain([noOpening.rows[0].used, noOpening.actual.injected, noOpening.actual.from]), [null, 25, 0], 'without an opening stock the total counts from the first measurement');
+  assert.equal(M.sandBalance({ openingStock: null, rows: [r('09:00', null, 5, { actual: 100 })] }).actual, null);
+  // 연료 전환 전 투입·총 투입(출력 카드)도 실측으로 계산한 사용
+  assert.equal(M.sandMarks({ baseTime: '2026-12-20T09:30', fuelSwitchHour: 9, sand }).find(mark => mark.key === 'beforeSwitch').tons, 217);
+  // 저장 모양: 실측을 적은 줄만 actual(서버·화면 같음), 0 이상, 예전 줄은 그대로
+  const saved = normalizePlan({ ...plan, sand: { openingStock: 155, rows: [{ date: '2026-12-20', clock: '22:30', in: 40, use: 10, note: '', done: true, actual: 60 }, { date: '2026-12-20', clock: '23:30', in: null, use: 10, note: '' }], reuse: [] } }).sand.rows;
+  assert.deepEqual(saved, [{ date: '2026-12-20', clock: '22:30', in: 40, use: 10, note: '', done: true, actual: 60 }, { date: '2026-12-20', clock: '23:30', in: null, use: 10, note: '', done: false }]);
+  for (const bad of [-1, '60', 100001]) assert.equal(normalizePlan({ ...plan, sand: { openingStock: 155, rows: [{ actual: bad }], reuse: [] } }), null, `actual ${bad} is refused`);
+  const shaped = M.withDefaults({ ...M.newPlan('unit2', '2026-12-20'), sand: { openingStock: 155, rows: saved, reuse: [] } });
+  assert.equal(JSON.stringify(M.canonical(shaped).sand.rows), JSON.stringify(saved), 'the screen saves the same shape as the server');
+  // 실측 줄은 완료 줄처럼 시간 옮기기·미루기에서 그대로(그 시각에 잰 값)
+  const moving = { openingStock: 155, rows: [r('22:30', 40, 10, { done: false, actual: 60 }), r('23:30', 30, 10, { done: false })] };
+  assert.equal(M.shiftSandRows(moving, 60), 1);
+  assert.deepEqual([moving.rows[0].clock, moving.rows[1].clock], ['22:30', '00:30']);
+  assert.equal(M.sandDelayRows(moving, 0).length, 0);
+
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  // 재고 칸 = 입력(비우면 계산값), 실측 줄의 사용 칸은 계산한 투입(읽기 전용), 총 투입은 제목 옆 배지·합계 아래 줄
+  assert.match(view, /<td class="ssp-stock" data-ssp-stock="\$\{index\}"><input type="text" inputmode="decimal" autocomplete="off" data-ssp-sand-field="actual" data-index="\$\{index\}" data-r="\$\{index\}" data-c="4" value="\$\{row\.measured \? String\(row\.actual\) : ''\}"/);
+  assert.match(view, /input\.placeholder = row\.measured \? '' : finite\(row\.stock\) \? M\.format\(row\.stock, 2\) : '—';/);
+  assert.match(view, /use\.readOnly = row\.measured;\n      use\.classList\.toggle\('is-derived', row\.measured\);/);
+  assert.match(view, /else if \(wasDerived\) \{ use\.value = finite\(row\.use\) \? String\(row\.use\) : ''; use\.title = ''; \}/, 'clearing the measurement brings the planned usage back');
+  assert.match(view, /else if \(key === 'actual'\) \{ \/\/ 실측 재고: 0 이상 숫자, 비우면 계산값으로\n        const value = M\.parseNumber\(input\.value\), bad = Number\.isNaN\(value\) \|\| \(value !== null && value < 0\);/);
+  assert.match(view, /badge\.textContent = info \? `실측 총 투입 \$\{M\.format\(info\.injected, 1\)\}톤` : '';/);
+  assert.match(view, /<tr class="ssp-actual-row" data-ssp-actual-row hidden><th scope="row" colspan="3">실측 기준 총 투입<\/th><td colspan="5" data-ssp-actual-total><\/td><\/tr>/);
+  assert.match(view, /paintActualTotal\(balance\);\n      paintNowSand\(\);/, 'the now line updates while typing');
+  assert.match(view, /\$\{current && finite\(current\.actual\) \? '\(실측\)' : ''\}/);
+  // 붙여넣기: 재고 칸부터면 실측, 앞 칸부터 여러 열이면 엑셀 계산값이라 무시
+  assert.match(view, /\} else if \(column === 4\) \{\n              if \(c0 !== 4\) \{ if \(text\) stockSkipped = true; return; \}/);
+  assert.match(view, /const delayable = row => Boolean\(row\) && finite\(row\.in\) && row\.in > 0 && !row\.done && !finite\(row\.actual\) && /);
+  // 출력: 사용은 계산에 쓴 값, 실측 표시, 카드·표 아래 식
+  assert.match(view, /<td class="n\$\{row\.measured \? ' is-derived' : ''\}">\$\{num\(row\.used\)\}<\/td><td class="n b\$\{row\.measured \? ' is-actual' : ''\}">\$\{row\.measured \? '<small>실측<\/small>' : ''\}\$\{num\(row\.stock\)\}<\/td>/);
+  assert.match(view, /\.\.\.\(balance\.actual \? \[\['실측 총 투입', num\(balance\.actual\.injected\), 'ton'\]\] : \[\]\)/);
+  assert.match(view, /<tr class="ssp-report-actual"><th colspan="\$\{showHr \? 4 : 3\}">실측 기준 총 투입<\/th>/);
+  assert.match(css, /\.ssp \.ssp-sand tbody td\.ssp-stock input::placeholder \{ color: #0f5132; opacity: 1; font-weight: 650; \}/, 'computed stock still looks like before');
+  assert.match(css, /\.ssp \.ssp-sand tbody td\.ssp-stock\.is-actual::before \{ content: '실측';/);
+});
+
 test('입고 미루기 (SAND_DELAY_V2): a late delivery pushes its row and every later row (deliveries and usage) by the same time, so the balance never tangles', () => {
   const M = loadModel();
   const r = (date, clock, value, use, note = '') => ({ date, clock, in: value, use, note, done: false });
@@ -1226,9 +1283,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v45/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v46/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v30/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261220-v46/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261220-v47/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261220-v31/);
   }
 });
 
