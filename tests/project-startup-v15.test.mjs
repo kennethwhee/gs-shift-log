@@ -699,7 +699,7 @@ test('the startup chart keeps its design, adds the 40℃/h shading and sand arro
   assert.match(view, /class="ssp-sand-arrow\$\{tone\}"/);
   assert.match(view, /class="ssp-sand-edge\$\{tone\}"/, 'dotted vertical lines mark where the sand arrows start and end');
   assert.match(view, /function reportBottom\(plan\) \{[\s\S]*?<h2>※ 개요<\/h2>[\s\S]*?<h2>※ 참고 사항<\/h2>[\s\S]*?class="ssp-report-note"/, 'yellow notes and the overview appear only on the printout');
-  assert.match(view, /function printHtml\(\)[\s\S]*?const bottom = reportBottom\(plan\);[\s\S]*?class="ssp ssp-report"[\s\S]*?\$\{bottom\}/);
+  assert.match(view, /function printHtml\(\)[\s\S]*?const bottom = reportBottom\(plan\);[\s\S]*?class="ssp ssp-report ssp-report-curve"[\s\S]*?\$\{bottom\}/);
   assert.match(view, /@page \{ size: A4 \$\{orientation\};/);
   assert.match(view, /return reportDoc\(title, 'landscape', body\);/, 'the curve prints on A4 landscape');
   assert.match(view, /data-ssp-print/);
@@ -1387,8 +1387,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261221-v48/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261221-v49/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261221-v49/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261221-v50/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261221-v33/);
   }
 });
@@ -1498,13 +1498,14 @@ test('참고 사항 yellow boxes sit under the work box at their hour (like the 
   assert.match(view, /const work = M\.eventEntries\(plan\)\.find\(entry => entry\.hour === hour\)\?\.text;/, 'shows which work box the note points to');
   assert.match(view, /노란 상자 hour는 \$\{M\.LIMITS\.hourMin\}~\$\{M\.LIMITS\.hourMax\} 사이 정수로/);
   // 그래프: 작업 상자 아래 노란 상자 + 점선 화살표, 화살표는 다른 작업 상자 뒤를 지나지 않게
-  assert.match(view, /const refs = layoutRefs\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\[forPrint \? 'print' : isPhone\(\) \? 'phone' : 'screen'\]\);/);
+  assert.match(view, /const refs = forPrint \? packRefsRow\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\.print\)\n\s+: layoutRefs\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\[isPhone\(\) \? 'phone' : 'screen'\]\);/);
   assert.match(view, /const blockers = eventRects\.filter\(item => item\.level > rect\.level\);/);
   assert.match(view, /\$\{sandMarks\}\$\{refArrows\}\$\{eventMarks\}\$\{refBoxes\}\$\{lines\}/, 'arrows go behind the work boxes');
   assert.match(view, /class="ssp-ref-box"[\s\S]*?class="ssp-ref-edge"[\s\S]*?class="ssp-ref-text"/);
   // 출력: 그래프(노란 상자 포함)를 A4 한 장에 맞추고, 아래칸은 개요 + hour 없는 참고 사항만
-  assert.match(view, /chartMarkup\(1060, bottom \? 296 : 370, true, 730 - 92 - 30 - reportBottomHeight\(plan\)\)/);
-  assert.match(view, /const Y1 = \(maxHeight \? Math\.min\(plotBottom, Math\.max\(230, Math\.floor\(maxHeight - below\)\)\) : plotBottom\) \+ lane;/);
+  // CURVE_PRINT_FOCUS_V1: 출력은 아래칸을 작게 어림하고(두 단 개요) 남는 높이를 그래프에 준다
+  assert.match(view, /chartMarkup\(1060, 520, true, 730 - 74 - 22 - reportBottomHeight\(plan, true\)\)/);
+  assert.match(view, /const Y1 = \(maxHeight \? Math\.min\(plotBottom, Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below\)\)\) : plotBottom\) \+ lane;/);
   assert.match(view, /const notes = Array\.isArray\(plan\.noteBoxes\) \? M\.notePlacement\(plan\)\.loose\.map\(box => box\.text\)/);
   assert.match(css, /\.ssp-chart \.ssp-ref-box \{ fill: #fff8d6;/);
   // 입력 칸은 은은하게: 흰 카드 + 왼쪽 연한 노란 띠·작은 노란 표시만(그래프·출력의 상자만 노랗게)
@@ -1517,10 +1518,14 @@ test('참고 사항 yellow boxes sit under the work box at their hour (like the 
   assert.match(view, /const readOnly = isPhone\(\) \? ' readonly' : '';/);
 });
 
+// 노란 상자 배치 함수들(글자 폭 어림 refEm·refMeasure + layoutRefs + packRefsRow)을 꺼내 따로 돌린다
+const refSource = view => [/  const refEm = [^\n]*\n/, /  function refMeasure\(mode\) \{[\s\S]*?\n  \}\n/,
+  /  function layoutRefs\(notes, xHour, W, mode\) \{[\s\S]*?\n  \}\n/, /  function packRefsRow\(notes, xHour, W, mode\) \{[\s\S]*?\n  \}\n/].map(re => view.match(re)[0]).join('');
+
 test('yellow boxes are placed next to their hour without overlapping, wider when there is room', () => {
   const view = read('efficiency/startup-shutdown.js');
-  const src = view.match(/  function layoutRefs\(notes, xHour, W, mode\) \{[\s\S]*?\n  \}\n/)[0];
-  const layoutRefs = new Function(`${src}; return layoutRefs;`)();
+  const src = refSource(view);
+  const { layoutRefs } = new Function(`${src}; return { layoutRefs };`)();
   const mode = { font: 9.5, line: 12.5, min: 140, pref: 200, max: 300 };
   const xHour = hour => 64 + 26.5 * (hour + 15.5); // 1060px, 칸 26.5px
   const long = '1. NRV 후단 Drain Manual Valve Open 상태 확인\n2. FBHE SH 2-2 용접 작업에 따라 기동 중 Drain Valve 100% Open 하여 내부 이물질 충분히 배출';
@@ -1538,4 +1543,63 @@ test('yellow boxes are placed next to their hour without overlapping, wider when
   const crowded = layoutRefs(Array.from({ length: 6 }, (_, index) => ({ hour: index, text: '가나다라마바사 아자차카타파하 '.repeat(3) })), xHour, 1060, mode);
   assert.ok(crowded.rows.length >= 2);
   assert.ok(crowded.boxes.every(box => box.left >= 4 && box.left + box.width <= 1056));
+});
+
+test('기동 커브 출력은 그래프 중심 (CURVE_PRINT_FOCUS_V1): one-row compact yellow boxes, small work boxes, taller axis, compact header and two-column 개요', () => {
+  const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
+  const { packRefsRow } = new Function(`${refSource(view)}; return { packRefsRow };`)();
+  const mode = { font: 8.5, line: 10.6, min: 150, pref: 270, max: 400, rowMin: 110 };
+  const xHour = hour => 64 + 908 / 28 * (hour + 13.5); // 1060px 그래프, 28칸
+  // 사용자 '(복사1)' 계획의 노란 상자 다섯 개(0·1·9·19·19hr) → 한 줄, 겹침 없이, 시간 순서대로
+  const notes = [
+    { hour: 0, text: '1. NRV 후단 Drain Manual Valve Open 상태 확인\n2. FBHE SH 2-2 용접 작업에 따라 기동 중 Drain Valve 100% Open 하여 내부 이물질 충분히 배출\n3. Limestone 투입 이상 유무 사전 확인 요망\n4. Bed Material Rotary Feeder 막힘 여부 사전 확인' },
+    { hour: 1, text: '★ 시간별 수질측정 수처리팀에 요청' },
+    { hour: 9, text: '※ 참고사항(연료전환 전 유동사 250톤 이상 필요, 완전 Empty 기준)\n- \'26/6 1호기 Eva. 연료 전환 전까지 16hr 동안 280ton 노내 투입' },
+    { hour: 19, text: '1. #1 Main Steam CC. 0.2uS/cm 이하 (조건)\n2. Tie-in 시 Main Steam Supply Bypass MOV 현장 조작하여 내부 응축수 잔존 여부 확인' },
+    { hour: 19, text: '보조보일러 기동 여부는 사업개발팀 협의 후 확정 예정\n[차단 예정 시간]\n고압 09:00~17:00\n저압 11:00~15:00' }];
+  const { boxes, rows } = packRefsRow(notes, xHour, 1060, mode);
+  assert.equal(rows.length, 1, 'all yellow boxes in one row');
+  assert.deepEqual(boxes.map(box => box.hour), [0, 1, 9, 19, 19]);
+  boxes.forEach((box, index) => {
+    assert.ok(box.left >= 4 && box.left + box.width <= 1056, 'inside the chart');
+    assert.ok(box.width >= mode.rowMin && box.width <= mode.max);
+    if (index) assert.ok(box.left >= boxes[index - 1].left + boxes[index - 1].width + 8, 'no overlap');
+  });
+  assert.ok(rows[0] <= 80, `one compact row (${rows[0]}px) instead of the old two rows`);
+  assert.ok(boxes[0].left <= xHour(0), 'the first box starts at its hour');
+  assert.ok(boxes[1].width < boxes[0].width, 'a short note keeps its one-line width; long notes share the rest');
+  // 가장 좁은 폭으로도 한 줄에 안 되면(최대 12개) 시간 순서대로 번갈아 두 줄 — 줄마다 겹침 없이, 시간 순서대로
+  const many = Array.from({ length: 12 }, (_, index) => ({ hour: index * 2 - 4, text: '가나다라마바사 아자차카타파하 '.repeat(3) }));
+  const crowded = packRefsRow(many, xHour, 1060, mode);
+  assert.equal(crowded.rows.length, 2);
+  assert.equal(crowded.boxes.length, 12);
+  [0, 1].forEach(row => {
+    const inRow = crowded.boxes.filter(box => box.row === row);
+    assert.deepEqual(inRow.map(box => box.hour), many.filter((note, index) => index % 2 === row).map(note => note.hour), 'alternate notes, in hour order');
+    inRow.forEach((box, index) => {
+      assert.ok(box.left >= 4 && box.left + box.width <= 1056 && box.width >= mode.rowMin);
+      if (index) assert.ok(box.left >= inRow[index - 1].left + inRow[index - 1].width + 8, 'no overlap');
+    });
+    assert.equal(crowded.rows[row], Math.max(...inRow.map(box => box.height)));
+  });
+  assert.deepEqual(packRefsRow([], xHour, 1060, mode).rows, []);
+  // 그래프 그리기: 출력만 작은 작업 상자(9.5px·16·줄 18), 화면은 그대로(11px·20·줄 26), 출력 축 높이는 290 아래로 안 줄임, 한도 520
+  assert.match(view, /const EV = forPrint \? \{ top: 56, gap: 18, h: 16, up: 9, base: 2\.2, font: 9\.5, pad: 12 \} : \{ top: 62, gap: 26, h: 20, up: 12, base: 2, font: 11, pad: 14 \};/);
+  assert.match(view, /const REF_MODES = \{ print: \{ font: 8\.5, line: 10\.6, min: 150, pref: 270, max: 400, rowMin: 110 \}, screen: \{ font: 11, line: 14\.5, min: 170, pref: 230, max: 340 \}/);
+  assert.match(view, /Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below\)\)/);
+  assert.match(view, /const below = refs\.rows\.length \? EV\.top \+ 12 \+ levels\.length \* rowGap \+ refRows : EV\.top - 4 \+ levels\.length \* rowGap;/);
+  assert.match(view, /const svg = chartMarkup\(1060, 520, true, 730 - 74 - 22 - reportBottomHeight\(plan, true\)\);/);
+  assert.match(view, /<text x="\$\{cx\.toFixed\(1\)\}" y="\$\{ty \+ EV\.base\}" class="ssp-event-text"\$\{forPrint \? ` style="font-size:\$\{EV\.font\}px"` : ''\}>/);
+  // 보고서 틀: 머리·범례·개요·작성 줄 작게, 개요만 있으면 두 단(기동 커브 출력만)
+  assert.match(css, /\.ssp-report\.ssp-report-curve \.ssp-report-head h1 \{ font-size: 15\.5px; line-height: 1\.25; \}/);
+  assert.match(css, /\.ssp-report\.ssp-report-curve \.ssp-report-bottom\.is-single \.ssp-report-box ol \{ columns: 2; column-gap: 30px; \}/);
+  assert.match(css, /\.ssp-report\.ssp-report-curve \.ssp-report-box ol \{ padding-left: 16px; font-size: 9\.5px; line-height: 1\.4; \}/);
+  assert.match(css, /\.ssp-report\.ssp-report-curve \.ssp-report-foot \{ margin-top: 4px; padding-top: 2px; font-size: 8\.5px; \}/);
+  // 아래칸 높이 어림: 개요 네 줄(두 단) ≈ 두 줄 높이
+  const bottomSrc = [/  const refEm = [^\n]*\n/, /  function reportBottomParts\(plan\) \{[\s\S]*?\n  \}\n/, /  function reportBottomHeight\(plan, compact = false\) \{[\s\S]*?\n  \}\n/].map(re => view.match(re)[0]).join('');
+  const reportBottomHeight = new Function('M', `${bottomSrc}; return reportBottomHeight;`)({ notePlacement: () => ({ loose: [] }) });
+  const plan = { noteBoxes: [], overview: '정비일정 : 2026.12.12 ~ 2026.12.19\n정비내용 : #2 BLR FBHE S/H 2-2 Tube 교체\n#2 Steam Blowing 실시(BLR Load : 60%, Main Steam Pr: 80barg, Temp: 500℃, Flow: 약 160t/h)\n저압·고압 수용가 공급 시 : 고압보조보일러 기동' };
+  const compact = reportBottomHeight(plan, true), old = reportBottomHeight(plan);
+  assert.ok(compact >= 45 && compact <= 56, `two-column 개요 ≈ 2 lines (${compact}px)`);
+  assert.ok(old > compact + 30, 'smaller than the old one-column estimate');
 });
