@@ -57,7 +57,7 @@ test('예 keeps the higher Bio, compensates Coal by heat and saves a marked manu
   assert.equal(select(b,'over-confirm').hidden,true);
   assert.equal(Number(field(b,'unit1','bio').value),440);
   near(Number(field(b,'unit1','coal').value),Math.round(heatCoal(b,'unit1',440)*100)/100,1e-9);
-  assert.equal(select(b,'msg').textContent,'실제 Bio 사용량보다 4.59 t 많게 수정했습니다. 미리보기로 결과를 확인하세요.');
+  assert.equal(select(b,'msg').textContent,'실제 Bio 사용량보다 4.59 t 많게 수정했습니다. [조정값 적용]을 누르면 저장합니다.');
   select(b,'preview-final').click();
   assert.equal(select(b,'final-edit').hidden,true);assert.equal(select(b,'apply').disabled,false);
   assert.match(select(b,'result-note').textContent,/실제 Bio 사용량보다 4\.59 t 많게 조정한 값입니다\.$/);
@@ -73,7 +73,7 @@ test('예 keeps the higher Bio, compensates Coal by heat and saves a marked manu
 test('the preview button asks too and goes on to the preview after 예; Escape on the card means 아니오',async()=>{
   const b=await opened();select(b,'edit').click();
   type(b,'unit2','bio',360);select(b,'preview-final').click();
-  assert.equal(select(b,'over-confirm').hidden,false);assert.equal(select(b,'apply').disabled,true);assert.equal(b.posts.length,0);
+  assert.equal(select(b,'over-confirm').hidden,false);assert.equal(b.posts.length,0);
   select(b,'over-yes').click();
   assert.equal(select(b,'final-edit').hidden,true,'continues to the preview');assert.equal(select(b,'apply').disabled,false);
   assert.match(select(b,'result-note').textContent,/실제 Bio 사용량보다 3\.79 t 많게 조정한 값입니다\.$/);
@@ -122,4 +122,64 @@ test('reopening a saved confirmed adjustment replays it without asking and shows
   select(b,'edit').click();enter(type(b,'unit2','coal',600));
   assert.equal(select(b,'over-confirm').hidden,true);
   const second=await apply(b);assert.equal(second.bioIncreaseConfirmed,true);assert.equal(second.finalBioUnit1,440);assert.equal(second.finalCoalUnit2,600);
+});
+
+// COFIRING_TABLE_DIRECT_APPLY_V1 (사용자 12-21 04:33 '조정이 막혀있어'): 수치 수정 중에도 [조정값 적용] — 확정(필요하면 예/아니오) 후 바로 저장
+test('typing a Bio above the measured total says what to press next, and apply stays usable while editing',async()=>{
+  const b=await opened();select(b,'edit').click();
+  assert.equal(select(b,'apply').disabled,false);
+  assert.equal(select(b,'footer-hint').textContent,'바로 적용하거나 미리보기로 확인하세요.');
+  type(b,'unit1','bio',440);
+  assert.equal(select(b,'msg').textContent,'실제 Bio 사용량보다 4.59 t 많습니다. [조정값 적용]이나 [수정값 미리보기]를 누르면 변경할지 묻습니다.');
+  assert.equal(select(b,'msg').dataset.bad,'0');
+  type(b,'unit1','bio',430);
+  assert.equal(select(b,'msg').textContent,'입력한 항목에 맞춰 관련 수치가 함께 계산됩니다. 미리보기로 확인하거나 바로 적용하세요.');
+  assert.equal(b.posts.length,0,'typing never saves');
+});
+
+test('[조정값 적용] while editing asks first for a higher Bio total; 예 saves the marked table at once',async()=>{
+  const b=await opened();select(b,'edit').click();
+  type(b,'unit1','bio',440);select(b,'apply').click();
+  assert.equal(select(b,'over-confirm').hidden,false);assert.equal(b.posts.length,0);
+  select(b,'over-yes').click();await tick();
+  assert.equal(b.posts.length,1);
+  const saved=b.posts[0].body.adjustment;
+  assert.equal(saved.mode,'manual_table');assert.equal(saved.bioIncreaseConfirmed,true);assert.equal(saved.finalBioUnit1,440);
+  near(saved.finalCoalUnit1,heatCoal(b,'unit1',440));
+  assert.equal(b.modal().hidden,true,'the window closes after saving like a preview apply');
+
+  const c=await opened();select(c,'edit').click();type(c,'unit1','bio',440);select(c,'apply').click();
+  select(c,'over-no').click();await tick();
+  assert.equal(c.posts.length,0);assert.equal(select(c,'final-edit').hidden,false);assert.equal(Number(field(c,'unit1','bio').value),435.41);
+});
+
+test('[조정값 적용] while editing saves a normal table edit directly and keeps invalid input open without saving',async()=>{
+  const b=await opened();select(b,'edit').click();
+  type(b,'unit1','coal',700.123456);select(b,'apply').click();await tick();
+  assert.equal(b.posts.length,1);const saved=b.posts[0].body.adjustment;
+  assert.equal(saved.mode,'manual_table');assert.equal(saved.finalCoalUnit1,700.123456);assert.equal(Object.hasOwn(saved,'bioIncreaseConfirmed'),false);
+
+  const c=await opened();select(c,'edit').click();
+  type(c,'unit1','bio',430);type(c,'unit2','bio',360);select(c,'apply').click();await tick();
+  assert.equal(c.posts[0].body.adjustment.mode,'manual_final','moving Bio within the measured total keeps the Bio-only contract');
+
+  const d=await opened();select(d,'edit').click();
+  type(d,'unit1','coal','');select(d,'apply').click();await tick();
+  assert.equal(d.posts.length,0);assert.equal(select(d,'final-edit').hidden,false);assert.equal(select(d,'msg').dataset.bad,'1');
+});
+
+test('leaving the cell (change) does not open the card, so the next [조정값 적용] click asks and then saves after 예',async()=>{
+  const b=await opened();select(b,'edit').click();
+  const input=type(b,'unit1','bio',440);change(input);
+  assert.equal(select(b,'over-confirm').hidden,true,'blur keeps the input pending instead of opening the card');
+  assert.match(select(b,'msg').textContent,/4\.59 t 많습니다\. \[조정값 적용\]이나 \[수정값 미리보기\]를 누르면 변경할지 묻습니다\.$/);
+  assert.equal(Number(field(b,'unit1','bio').value),440);
+  select(b,'apply').click();assert.equal(select(b,'over-confirm').hidden,false);
+  select(b,'over-yes').click();await tick();
+  assert.equal(b.posts.length,1);assert.equal(b.posts[0].body.adjustment.bioIncreaseConfirmed,true);
+
+  const c=await opened();select(c,'edit').click();change(type(c,'unit2','bio',360));
+  select(c,'preview-final').click();assert.equal(select(c,'over-confirm').hidden,false);
+  select(c,'over-yes').click();
+  assert.equal(select(c,'final-edit').hidden,true,'continues to the preview after 예');assert.equal(c.posts.length,0);
 });

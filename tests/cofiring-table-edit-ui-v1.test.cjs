@@ -92,7 +92,7 @@ test('table edit opens all ten accessible fields, hides the readonly table and r
     const input=field(b,unit,key);assert.ok(input);assert.ok(input.getAttribute('aria-label'));assert.equal(input.disabled,false);
   }
   assert.equal(select(b,'readonly').hidden,true);assert.equal(select(b,'final-edit').hidden,false);
-  assert.equal(select(b,'apply').disabled,true);assert.equal(select(b,'preview-badge').hidden,true);
+  assert.equal(select(b,'apply').disabled,false,'COFIRING_TABLE_DIRECT_APPLY_V1: apply stays usable while editing and commits the table first');assert.equal(select(b,'preview-badge').hidden,true);
   assert.equal(select(b,'result-title').textContent,'수치 수정');assert.equal(b.posts.length,0);
 });
 
@@ -111,7 +111,7 @@ test('opening and previewing an unchanged table preserves hidden full precision 
 test('Coal cells commit on change and Enter, recalculate all ratios and persist independent Coal values',async()=>{
   const b=await opened();select(b,'edit').click();
   change(type(b,'unit1','coal',700.123456));enter(type(b,'unit2','coal',710.654321));
-  assert.equal(select(b,'apply').disabled,true,'Editing is never implicitly applied');
+  assert.equal(b.posts.length,0,'Editing is never implicitly applied');
   const saved=await apply(b);assert.equal(saved.mode,'manual_table');
   assert.equal(saved.finalCoalUnit1,700.123456);assert.equal(saved.finalCoalUnit2,710.654321);
   assert.equal(saved.finalBioUnit1,b.raw.units.unit1.bio.quantity);assert.equal(saved.finalBioUnit2,b.raw.units.unit2.bio.quantity);
@@ -184,12 +184,12 @@ test('Bio editing after reopening manual_table compensates from its saved Coal i
 test('blank or impossible ratio inputs keep editing open and prevent applying any stale preview',async()=>{
   const b=await opened();select(b,'auto').click();select(b,'edit').click();
   change(type(b,'unit1','coal',''));select(b,'preview-final').click();select(b,'apply').click();
-  assert.equal(select(b,'final-edit').hidden,false);assert.equal(select(b,'apply').disabled,true);
+  assert.equal(select(b,'final-edit').hidden,false);assert.equal(b.posts.length,0,'a failed commit never saves');
   assert.equal(select(b,'msg').dataset.bad,'1');assert.equal(field(b,'unit1','coal').getAttribute('aria-invalid'),'true');
   assert.equal(b.posts.length,0);
   change(type(b,'unit1','coal',700));enter(type(b,'unit1','organicRatio',100));
   select(b,'preview-final').click();select(b,'apply').click();
-  assert.equal(select(b,'final-edit').hidden,false);assert.equal(select(b,'apply').disabled,true);
+  assert.equal(select(b,'final-edit').hidden,false);assert.equal(b.posts.length,0,'a failed commit never saves');
   assert.equal(select(b,'msg').dataset.bad,'1');assert.equal(b.posts.length,0);
 });
 
@@ -217,7 +217,7 @@ test('an explicit Coal correction resolves pending Bio edits atomically after a 
   type(b,'unit1','bio',500);type(b,'unit2','bio',280);
   select(b,'preview-final').click();
   assert.equal(select(b,'final-edit').hidden,false);
-  assert.equal(select(b,'apply').disabled,true);
+  assert.equal(b.posts.length,0,'a failed commit never saves');
   assert.equal(select(b,'msg').dataset.bad,'1');assert.match(select(b,'msg').textContent,/Coal|사용량/);
   assert.equal(Number(field(b,'unit1','coal').value),0);
   assert.equal(Number(field(b,'unit1','bio').value),500);
@@ -271,7 +271,7 @@ test('typing Coal updates related ratios and all comparisons while preserving pe
   assert.equal(input.selectionStart,5);assert.equal(input.selectionEnd,8);assert.equal(b.doc.activeElement,input);
   assert.equal(field(b,'unit1','coal'),input);assert.equal(comparison(b,'unit1','coal'),node);
   verifyShownFields(b,expected,{except:['unit1:coal']});verifyComparisons(b,expected);
-  assert.equal(select(b,'apply').disabled,true);assert.equal(b.posts.length,0);assert.deepEqual(normal(b.raw),original);
+  assert.equal(select(b,'apply').disabled,false);assert.equal(b.posts.length,0);assert.deepEqual(normal(b.raw),original);
   // Invalid input must restore nonpending values from the uncommitted draft,
   // proving that the previous valid input event did not commit its candidate.
   type(b,'unit1','coal','');verifyShownFields(b,b.raw,{except:['unit1:coal']});verifyComparisons(b,b.raw,{pending:true});
@@ -288,7 +288,7 @@ test('live Bio compensation recovers from blank input using the committed draft 
   change(type(b,'unit1','bio',''));
   assert.equal(field(b,'unit1','bio').value,'');assert.equal(field(b,'unit1','bio').getAttribute('aria-invalid'),'true');
   verifyShownFields(b,committed,{except:['unit1:bio']});verifyComparisons(b,committed,{pending:true});
-  assert.equal(select(b,'apply').disabled,true);assert.equal(b.posts.length,0);
+  assert.equal(select(b,'apply').disabled,false);assert.equal(b.posts.length,0);
   type(b,'unit1','bio',originalBio-10);
   assert.equal(field(b,'unit1','bio').getAttribute('aria-invalid'),null,'Valid typing clears a failed commit immediately');
   verifyShownFields(b,expected,{except:['unit1:bio']});verifyComparisons(b,expected);
@@ -305,7 +305,7 @@ for(const key of ['bioRatio','organicRatio','totalRatio'])test(`typing ${key} ke
   const expected=withCoal(b.raw,unit,(numerator/(target/100)-nonCoal)*1000/cal.coal.calorific);
   const input=type(b,unit,key,target+'.0000');assert.equal(input.value,target+'.0000');
   verifyShownFields(b,expected,{except:[unit+':'+key]});verifyComparisons(b,expected);
-  assert.equal(select(b,'apply').disabled,true);assert.equal(b.posts.length,0);
+  assert.equal(select(b,'apply').disabled,false);assert.equal(b.posts.length,0);
   enter(input);verifyShownFields(b,expected);verifyComparisons(b,expected);
   const saved=await apply(b);assert.equal(saved.mode,'manual_table');assert.equal(saved.finalCoalUnit2,expected.units.unit2.coal.quantity);
 });
@@ -317,7 +317,7 @@ test('impossible live ratios show neutral comparisons and cancel restores the pr
   type(b,'unit1','organicRatio',100);
   assert.equal(field(b,'unit1','organicRatio').value,'100');
   verifyShownFields(b,expected,{except:['unit1:organicRatio']});verifyComparisons(b,expected,{pending:true});
-  assert.equal(select(b,'apply').disabled,true);assert.equal(b.posts.length,0);
+  assert.equal(select(b,'apply').disabled,false);assert.equal(b.posts.length,0);
   select(b,'cancel-edit').click();assert.equal(select(b,'final').innerHTML,before);
   assert.equal(select(b,'apply').disabled,false);select(b,'edit').click();
   verifyShownFields(b,expected);verifyComparisons(b,expected);
