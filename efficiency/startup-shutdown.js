@@ -568,6 +568,12 @@
   const kstText = iso => { const time = Date.parse(iso); return Number.isFinite(time) ? new Date(time + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''; };
   const dayOfWeek = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? '일월화수목금토'[new Date(date + 'T00:00:00Z').getUTCDay()] : '';
   const shortDate = date => /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) ? `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} (${dayOfWeek(date)})` : '';
+  /* 실측 기준 총 투입 식(SAND_ACTUAL_V1): '기초 재고 155 + 입고 137 − 실측 재고 60(12/20 (일) 22:30)' — 화면·출력 공통 */
+  function sandActualFormula(info, sand) {
+    const at = index => { const row = sand.rows[index]; return row ? ([row.date && shortDate(row.date), row.clock].filter(Boolean).join(' ') || `${index + 1}행`) : ''; };
+    const head = info.from < 0 ? `기초 재고 ${M.format(info.opening, 2)}` : `첫 실측 재고 ${M.format(sand.rows[info.from]?.actual, 2)}(${at(info.from)})`;
+    return `${head} + 입고 ${M.format(info.totalIn, 2)} − 실측 재고 ${M.format(info.stock, 2)}(${at(info.index)})`;
+  }
   function reportFoot(current) {
     const who = current ? `작성 ${escape(current.updatedByName || current.createdByName || '')} · 최종 수정 ${escape(kstText(current.updatedAt))}` : '저장 전 계획';
     return `<footer class="ssp-report-foot"><span>${who}</span><span>GS Shift Log · 출력 ${escape(kstText(new Date().toISOString()))}</span></footer>`;
@@ -956,13 +962,13 @@
           <div class="ssp-sand-print"><button type="button" data-ssp-sand-preview title="인쇄하지 않고 A4 세로 출력 모양을 화면에서 봅니다">출력 미리보기</button><button type="button" class="ssp-primary" data-ssp-sand-print title="유동사 입고 계획을 A4 세로로 인쇄합니다">인쇄</button><button type="button" data-ssp-sand-pdf title="유동사 입고 계획을 A4 세로 PDF 파일로 바로 저장합니다(인쇄 창 없이)">PDF 저장</button></div>
           <div class="ssp-sand-layout">
             <div class="ssp-sand-main">
-              <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span></h4>
+              <div class="ssp-section-heading"><h4>유동사 재고 Balance <span data-ssp-sand-unit></span> <span class="ssp-done-count" data-ssp-done-count hidden></span> <span class="ssp-injected" data-ssp-injected hidden></span></h4>
                 <div class="ssp-sand-tools"><span class="ssp-sand-shift" title="입고·사용 시간을 한꺼번에 옮깁니다(앞당기면 -). 0시 기준 시각을 바꾸면 자동으로 옮겨집니다. 기초 재고 줄·완료한 줄은 그대로.">
                   <label>시간 옮기기<input type="text" inputmode="decimal" data-ssp-sand-shift placeholder="예: +15" maxlength="7" aria-label="유동사 입고 계획을 옮길 시간(앞당기면 -)"></label><span>시간</span><button type="button" data-ssp-sand-shift-apply>옮기기</button></span>
                 <label class="ssp-opening">기초 재고<span class="ssp-unit-input"><input type="text" inputmode="decimal" data-ssp-opening aria-label="기초 재고 (ton)"><span>ton</span></span></label></div></div>
               <p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden></p>
               <div class="ssp-grid-scroll"><table class="ssp-sand" data-ssp-sand></table></div>
-              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">완료 체크는 누르면 바로 저장됩니다. 날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
+              <div class="ssp-row-buttons"><button type="button" data-ssp-sand-add>행 추가</button><span class="ssp-hint">완료 체크는 누르면 바로 저장됩니다. 날짜는 1220 → 12월 20일, 시간은 1900 → 19:00처럼 숫자로 입력하세요. 재고 = 기초 재고 + 입고 − 사용 (위에서부터 누적). 재고 칸에 실제 Bed Material 재고를 적으면 그 값(실측)을 쓰고, 그 줄 사용(투입)은 '앞 줄 재고 + 입고 − 실측 재고'로 계산합니다. 새 행은 앞 행 + 1시간으로 시작합니다.</span></div>
               <section class="ssp-memo" aria-label="특이사항·문제사항·전달사항">
                 <h4>메모</h4>
                 <div class="ssp-memo-grid">${M.MEMO_FIELDS.map(field => `<label>${field.label}<textarea data-ssp-memo="${field.key}" rows="5" maxlength="${M.LIMITS.memoChars}" placeholder="${MEMO_PLACEHOLDERS[field.key]}"></textarea></label>`).join('')}</div>
@@ -1249,7 +1255,7 @@
       const copy = M.clone(state.plan);
       copy.title = `${String(copy.title || '').trim()} (복사)`.trim().slice(0, 100);
       copy.documentDate = todayKst();
-      (copy.sand?.rows || []).forEach(row => { row.done = false; }); // 입고 완료 표시는 새 계획에서 다시
+      (copy.sand?.rows || []).forEach(row => { row.done = false; delete row.actual; }); // 입고 완료 표시·실측 재고는 새 계획에서 다시
       state.current = null;
       state.plan = M.withDefaults(copy);
       state.saved = M.withDefaults(M.newPlan(copy.unit, todayKst())); // 저장 전 새 계획
@@ -1484,7 +1490,7 @@
       const delivery = info.delivery ? ` · 다음 입고 <b>${escape(at(info.delivery))}</b> ${escape(tons(info.delivery.tons))}${info.delivery.count > 1 ? `(${info.delivery.count}건)` : ''} (${escape(waitLabel(info.delivery.wait))} 후)` : ''; // 같은 시각 입고는 합쳐서(SAND_DELAY_V1)
       const current = info.state === 'now' ? state.plan.sand.rows[info.index] : null;
       line.innerHTML = `<span class="ssp-now-dot"></span><b>지금 ${escape(wallLabel(wall))}</b>` + (
-        info.state === 'now' ? ` · <b>${escape(at(info))}</b> 줄${finite(info.stock) ? ` · 재고 ${escape(tons(info.stock))}` : ''}${current && finite(current.in) && current.in > 0 && !current.done ? ` · 이 시간 입고 ${escape(tons(current.in))}(완료 체크 전)` : ''}${delivery}`
+        info.state === 'now' ? ` · <b>${escape(at(info))}</b> 줄${finite(info.stock) ? ` · 재고 ${escape(tons(info.stock))}${current && finite(current.actual) ? '(실측)' : ''}` : ''}${current && finite(current.in) && current.in > 0 && !current.done ? ` · 이 시간 입고 ${escape(tons(current.in))}(완료 체크 전)` : ''}${delivery}`
         : info.state === 'wait' ? ` · 다음 줄 <b>${escape(at(info.next))}</b>까지 ${escape(waitLabel(info.next.wait))}${delivery}`
         : ` · 마지막 줄(${escape(at(info.last))})이 지났습니다`);
     }
@@ -1823,23 +1829,25 @@
       const done = (sand.rows || []).filter(row => row.done).length, total = (sand.rows || []).length;
       const before = M.sandMarks(plan).find(mark => mark.key === 'beforeSwitch');
       const cards = [['기초 재고', num(sand.openingStock), 'ton'], ['입고 합계', num(balance.totalIn), 'ton'], ['사용(투입) 합계', num(balance.totalUse), 'ton'],
-        ['최종 재고', num(balance.closingStock), 'ton'], ...(before ? [[`연료 전환 전 투입(~${plan.fuelSwitchHour}hr)`, num(before.tons), 'ton']] : []), ['입고 완료', total ? `${done} / ${total}` : '', '']];
+        ['최종 재고', num(balance.closingStock), 'ton'], ...(before ? [[`연료 전환 전 투입(~${plan.fuelSwitchHour}hr)`, num(before.tons), 'ton']] : []),
+        ...(balance.actual ? [['실측 총 투입', num(balance.actual.injected), 'ton']] : []), ['입고 완료', total ? `${done} / ${total}` : '', '']]; // 실측 시각·식은 표 아래 줄에
       const sub = [plan.title.trim(), plan.documentDate && `작성일 ${plan.documentDate}`].filter(Boolean).join(' · ');
       const sub2 = [plan.baseTime && `0시 기준(보일러 점화) ${plan.baseTime.replace('T', ' ')}`,
         ...REPORT_MARKS.filter(([key]) => key !== 'ignitionHour' && finite(plan[key])).map(([key, name]) => `${name} ${plan[key]}hr (${markTime(plan, plan[key])})`)].filter(Boolean).join(' · ');
       const rows = balance.rows.length ? balance.rows.map(row => {
         const hour = hourOf(row);
-        return `<tr${row.done ? ' class="is-done"' : ''}><td class="c">${row.done ? '✓' : ''}</td><td>${escape(shortDate(row.date))}</td><td class="c">${escape(row.clock || '')}</td>${showHr ? `<td class="c muted">${hour === null ? '' : escape(M.format(hour, 1))}</td>` : ''}<td class="n">${num(row.in)}</td><td class="n">${num(row.use)}</td><td class="n b">${num(row.stock)}</td><td>${escape(row.note || '')}</td></tr>`;
+        return `<tr${row.done ? ' class="is-done"' : ''}><td class="c">${row.done ? '✓' : ''}</td><td>${escape(shortDate(row.date))}</td><td class="c">${escape(row.clock || '')}</td>${showHr ? `<td class="c muted">${hour === null ? '' : escape(M.format(hour, 1))}</td>` : ''}<td class="n">${num(row.in)}</td><td class="n${row.measured ? ' is-derived' : ''}">${num(row.used)}</td><td class="n b${row.measured ? ' is-actual' : ''}">${row.measured ? '<small>실측</small>' : ''}${num(row.stock)}</td><td>${escape(row.note || '')}</td></tr>`;
       }).join('') : `<tr><td colspan="${showHr ? 8 : 7}" class="c muted">입고 계획 행이 없습니다.</td></tr>`;
       const reuseRows = reuse.rows.filter(row => row.label || finite(row.count) || finite(row.unitTon));
       const memos = [...M.MEMO_FIELDS.map(field => [field.label, sand.memo?.[field.key]]), ['기사님 연락처', sand.memo?.drivers]].filter(([, text]) => String(text || '').trim());
       const body = `<div class="ssp ssp-report ssp-report-portrait">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">유동사 입고 계획</p><h1>#${unitNo(plan.unit)}호기 유동사 입고 계획</h1><p>${escape(sub)}</p>${sub2 ? `<p>${escape(sub2)}</p>` : ''}</div></header>
         <div class="ssp-report-cards">${cards.map(([label, value, unitText]) => `<div><span>${escape(label)}</span><strong>${value || '—'}${value && unitText ? `<small>${unitText}</small>` : ''}</strong></div>`).join('')}</div>
-        <h2 class="ssp-report-title">유동사 재고 Balance <small>${escape(unit)} · 재고 = 기초 재고 + 입고 − 사용(위에서부터 누적)</small></h2>
+        <h2 class="ssp-report-title">유동사 재고 Balance <small>${escape(unit)} · 재고 = 기초 재고 + 입고 − 사용(위에서부터 누적)${balance.actual ? ' · 실측 = 실제 Bed Material 재고, 그 줄 사용 = 앞 줄 재고 + 입고 − 실측' : ''}</small></h2>
         <table class="ssp-report-table ssp-report-balance"><thead><tr><th class="c">완료</th><th>날짜</th><th class="c">시간</th>${showHr ? '<th class="c">hr</th>' : ''}<th class="n">입고 <small>ton</small></th><th class="n">사용 <small>ton</small></th><th class="n">재고 <small>ton</small></th><th>비고</th></tr></thead>
           <tbody>${rows}</tbody>
-          <tfoot><tr><th colspan="${showHr ? 4 : 3}">합계</th><td class="n">${num(balance.totalIn)}</td><td class="n">${num(balance.totalUse)}</td><td class="n b">${num(balance.closingStock)}</td><td></td></tr></tfoot></table>
+          <tfoot><tr><th colspan="${showHr ? 4 : 3}">합계</th><td class="n">${num(balance.totalIn)}</td><td class="n">${num(balance.totalUse)}</td><td class="n b">${num(balance.closingStock)}</td><td></td></tr>${balance.actual ? `
+            <tr class="ssp-report-actual"><th colspan="${showHr ? 4 : 3}">실측 기준 총 투입</th><td class="n b">${num(balance.actual.injected)}</td><td colspan="3">= ${escape(sandActualFormula(balance.actual, sand))}</td></tr>` : ''}</tfoot></table>
         ${reuseRows.length ? `<h2 class="ssp-report-title">물량 계산 <small>재이용·신사 입고 · 물량 = 수량 × 단위중량</small></h2>
           <table class="ssp-report-table ssp-report-reuse"><thead><tr><th>구분</th><th class="n">수량 <small>EA·대</small></th><th class="n">단위중량 <small>ton</small></th><th class="n">물량 <small>ton</small></th></tr></thead>
           <tbody>${reuseRows.map(row => `<tr><td>${escape(row.label || '')}</td><td class="n">${num(row.count, 2)}</td><td class="n">${num(row.unitTon, 3)}</td><td class="n b">${num(row.ton)}</td></tr>`).join('')}</tbody>
@@ -1929,14 +1937,15 @@
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="16" data-ssp-sand-field="date" data-index="${index}" data-r="${index}" data-c="0" value="${escape(row.date)}" placeholder="예: 1220" title="1220, 12/20, 2025-12-20 처럼 입력" aria-label="${index + 1}행 날짜"></td>
         <td><input type="text" inputmode="numeric" autocomplete="off" maxlength="10" data-ssp-sand-field="clock" data-index="${index}" data-r="${index}" data-c="1" value="${escape(row.clock)}" placeholder="예: 1900" title="1900 → 19:00, 900 → 09:00" aria-label="${index + 1}행 시간"></td>
         <td class="ssp-in-cell"><input type="text" inputmode="decimal" data-ssp-sand-field="in" data-index="${index}" data-r="${index}" data-c="2" value="${finite(row.in) ? String(row.in) : ''}" aria-label="${index + 1}행 입고(ton)"></td>
-        <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="3" value="${finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
-        <td class="ssp-stock" data-ssp-stock="${index}" data-c="4">${finite(row.stock) ? escape(M.format(row.stock, 2)) : '—'}</td>
+        <td><input type="text" inputmode="decimal" data-ssp-sand-field="use" data-index="${index}" data-r="${index}" data-c="3" value="${row.measured ? '' : finite(row.use) ? String(row.use) : ''}" aria-label="${index + 1}행 사용(ton)"></td>
+        <td class="ssp-stock" data-ssp-stock="${index}"><input type="text" inputmode="decimal" autocomplete="off" data-ssp-sand-field="actual" data-index="${index}" data-r="${index}" data-c="4" value="${row.measured ? String(row.actual) : ''}" aria-label="${index + 1}행 재고(ton) — 실제 Bed Material 재고를 적으면 실측, 비우면 계산값" title="비우면 계산값(앞 줄 재고 + 입고 − 사용). 실제 Bed Material 재고를 적으면 그 값(실측)을 쓰고, 이 줄 사용(투입)은 자동 계산"></td>
         <td><input type="text" maxlength="60" data-ssp-sand-field="note" data-index="${index}" data-r="${index}" data-c="5" value="${escape(row.note)}" aria-label="${index + 1}행 비고"></td>
         <td class="ssp-row-action"><button type="button" class="ssp-delay-btn" data-ssp-sand-delay="${index}" aria-label="${index + 1}행 입고 미루기" title="입고가 늦어지면 이 줄부터 뒤의 입고·사용을 모두 몇 시간 뒤로 미룹니다"${delayable(row) ? '' : ' hidden'}>미루기</button><button type="button" data-ssp-sand-remove="${index}" aria-label="${index + 1}행 삭제" title="행 삭제">×</button></td></tr>`).join('');
       $('sand').innerHTML = `<caption class="ssp-sr-only">유동사 입고·사용·재고</caption>
-        <thead><tr><th scope="col" title="입고 완료 — 누르면 바로 저장">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col">재고 <small>ton</small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
+        <thead><tr><th scope="col" title="입고 완료 — 누르면 바로 저장">완료</th><th scope="col">날짜</th><th scope="col">시간</th><th scope="col">입고 <small>ton</small></th><th scope="col">사용 <small>ton</small></th><th scope="col" title="비우면 계산값. 실제 Bed Material 재고를 적으면 실측(SAND_ACTUAL_V1)">재고 <small>ton<span class="ssp-actual-hint"> · 실측 입력</span></small></th><th scope="col">비고</th><th scope="col"><span class="ssp-sr-only">삭제</span></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="8" class="ssp-empty-row">행 추가를 눌러 입력을 시작하세요.</td></tr>'}</tbody>
-        <tfoot><tr><th scope="row" colspan="3">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr></tfoot>`;
+        <tfoot><tr><th scope="row" colspan="3">합계</th><td data-ssp-total="in"></td><td data-ssp-total="use"></td><td data-ssp-total="stock"></td><td colspan="2"></td></tr>
+          <tr class="ssp-actual-row" data-ssp-actual-row hidden><th scope="row" colspan="3">실측 기준 총 투입</th><td colspan="5" data-ssp-actual-total></td></tr></tfoot>`;
       renderSandTotals();
       renderDoneCount();
       renderReuse();
@@ -1956,7 +1965,7 @@
        그 줄과 뒤의 줄이 입고·사용 모두 같은 시간만큼 밀린다(M.delaySandFrom — 앞 줄·완료 줄은 그대로). 비고 끝에 '18:30→20:30 지연'.
        저장된 계획 + PC + 로그인이면 완료 체크처럼 바로 저장, 아니면 '저장 전'. 되돌리기 한 번에 취소.
        (V1은 그 입고만 옮기고 사용은 제자리에 둬서 재고가 꼬였음 — 사용자 12-20 21:01 '미루기하면 전체가 미뤄져야') */
-    const delayable = row => Boolean(row) && finite(row.in) && row.in > 0 && !row.done && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') && /^\d{2}:\d{2}$/.test(row.clock || '');
+    const delayable = row => Boolean(row) && finite(row.in) && row.in > 0 && !row.done && !finite(row.actual) && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') && /^\d{2}:\d{2}$/.test(row.clock || '');
     function delayMinutes(text) {
       const value = String(text || '').trim().replace(/\s*(시간|h|hr)$/i, '');
       const clock = value.match(/^([+-]?)(\d{1,2}):([0-5]\d)$/);
@@ -2071,14 +2080,47 @@
     function renderSandTotals() {
       paintSandRows();
       const balance = M.sandBalance(state.plan.sand);
-      balance.rows.forEach((row, index) => {
-        const cell = panel.querySelector(`[data-ssp-stock="${index}"]`);
-        if (cell) { cell.textContent = finite(row.stock) ? M.format(row.stock, 2) : '—'; cell.classList.toggle('is-negative', finite(row.stock) && row.stock < 0); }
-      });
+      balance.rows.forEach((row, index) => paintStockCell(row, index, index ? balance.rows[index - 1].stock : state.plan.sand.openingStock));
+      paintActualTotal(balance);
+      paintNowSand(); // 표 위 '지금' 줄의 재고도 바로(실측을 적으면 '재고 60톤(실측)')
       const set = (key, value, prefix = '') => { const cell = panel.querySelector(`[data-ssp-total="${key}"]`); if (cell) cell.textContent = value === null ? '' : prefix + M.format(value, 2); };
       set('in', balance.rows.length ? balance.totalIn : null);
       set('use', balance.rows.length ? balance.totalUse : null);
       set('stock', balance.closingStock, '최종 ');
+    }
+    /* 실측 재고(SAND_ACTUAL_V1): 재고 칸은 입력 — 비우면 계산값(앞 줄 재고 + 입고 − 사용)을 예전 글자처럼 보이고, 실제 Bed Material 재고를 적으면
+       그 값(실측, 청록 + '실측')을 쓴다. 실측 줄의 사용 칸은 '앞 줄 재고 + 입고 − 실측 재고'로 계산한 투입량(읽기 전용, 기울임) — 적어 둔 계획 사용은 보관만 */
+    function paintStockCell(row, index, before) {
+      const cell = panel.querySelector(`[data-ssp-stock="${index}"]`), input = cell?.querySelector('input');
+      if (!cell || !input) return;
+      cell.classList.toggle('is-negative', finite(row.stock) && row.stock < 0);
+      cell.classList.toggle('is-actual', row.measured);
+      input.placeholder = row.measured ? '' : finite(row.stock) ? M.format(row.stock, 2) : '—';
+      const use = panel.querySelector(`[data-ssp-sand-field="use"][data-index="${index}"]`);
+      if (!use) return;
+      const wasDerived = use.classList.contains('is-derived');
+      use.readOnly = row.measured;
+      use.classList.toggle('is-derived', row.measured);
+      use.classList.toggle('is-negative', row.measured && finite(row.used) && row.used < 0);
+      if (row.measured) {
+        use.value = finite(row.used) ? M.format(row.used, 2) : '';
+        use.title = !finite(row.used) ? '기초 재고가 없어 이 줄 투입량은 계산할 수 없습니다'
+          : `실측 재고로 계산한 투입량 = 앞 줄 재고 ${M.format(before, 2)} + 입고 ${M.format(finite(row.in) ? row.in : 0, 2)} − 실측 재고 ${M.format(row.actual, 2)}`
+            + (row.used < 0 ? ' — 재고가 입고보다 더 늘었습니다. 입고 톤수나 실측값을 확인하세요' : '') + (finite(row.use) ? ` (적어 둔 계획 사용 ${M.format(row.use, 2)}톤)` : '');
+      } else if (wasDerived) { use.value = finite(row.use) ? String(row.use) : ''; use.title = ''; }
+    }
+    /* 실측 기준 총 투입량: 기초 재고 + 입고 − 마지막 실측 재고(= 그 줄까지 사용 합). 제목 옆 배지 + 합계 아래 줄.
+       기초 재고가 없으면 첫 실측 재고부터 셈(첫 실측 + 그 뒤 입고 − 마지막 실측) */
+    function paintActualTotal(balance) {
+      const info = balance.actual, badge = $('injected'), row = panel.querySelector('[data-ssp-actual-row]'), cell = panel.querySelector('[data-ssp-actual-total]');
+      const formula = info ? sandActualFormula(info, state.plan.sand) : '';
+      if (badge) {
+        badge.hidden = !info;
+        badge.textContent = info ? `실측 총 투입 ${M.format(info.injected, 1)}톤` : '';
+        badge.title = info ? `${formula} = ${M.format(info.injected, 2)}톤` : '';
+      }
+      if (row) row.hidden = !info;
+      if (cell) cell.innerHTML = info ? `<b>${escape(M.format(info.injected, 2))}</b> <small>ton</small> <span>= ${escape(formula)}</span>` : '';
     }
     function updateSandCell(input) {
       const index = Number(input.dataset.index), key = input.dataset.sspSandField, row = state.plan.sand.rows[index];
@@ -2101,7 +2143,11 @@
         }
       }
       else if (key === 'note') row.note = input.value.slice(0, 60);
-      else {
+      else if (key === 'actual') { // 실측 재고: 0 이상 숫자, 비우면 계산값으로
+        const value = M.parseNumber(input.value), bad = Number.isNaN(value) || (value !== null && value < 0);
+        markInvalid(`sand:${index}:actual`, input, bad);
+        if (!bad) { if (value === null) delete row.actual; else row.actual = value; }
+      } else {
         const value = M.parseNumber(input.value);
         markInvalid(`sand:${index}:${key}`, input, Number.isNaN(value));
         if (!Number.isNaN(value)) row[key] = value;
@@ -2206,9 +2252,9 @@
       if (isSand) {
         const needed = r0 + matrix.length - state.plan.sand.rows.length;
         for (let i = 0; i < needed; i++) if (!addSandRow()) break;
-        // 열: 0 날짜, 1 시간, 2 입고, 3 사용, 4 재고(자동 계산이라 무시), 5 비고.
+        // 열: 0 날짜, 1 시간, 2 입고, 3 사용, 4 재고(재고 칸부터 붙이면 실측 재고, 앞 칸부터 여러 열이면 엑셀 계산값이라 무시), 5 비고.
         // 날짜 칸에 "2025-10-20 21:00"처럼 일시가 한 칸으로 붙어 오면(예전 엑셀 양식) 날짜·시간으로 나눈다.
-        let rejected = 0;
+        let rejected = 0, stockSkipped = false;
         matrix.forEach((cells, dr) => {
           const index = r0 + dr, row = state.plan.sand.rows[index];
           if (!row) return;
@@ -2226,13 +2272,17 @@
             } else if (column === 2 || column === 3) {
               const number = M.parseNumber(text);
               if (Number.isNaN(number)) rejected++; else row[column === 2 ? 'in' : 'use'] = number;
+            } else if (column === 4) {
+              if (c0 !== 4) { if (text) stockSkipped = true; return; }
+              const number = M.parseNumber(text);
+              if (Number.isNaN(number) || (number !== null && number < 0)) rejected++; else if (number === null) delete row.actual; else row.actual = number;
             } else if (column === 5) row.note = text.slice(0, 60);
           });
         });
         state.pending.clear();
         clearInvalid(key => key.startsWith('sand:'));
         renderSand(); renderStatus();
-        setMessage(`${matrix.length}행을 붙여 넣었습니다. 재고 열은 자동 계산값을 사용합니다.${rejected ? ` 알아볼 수 없는 값 ${rejected}칸은 넣지 않았습니다.` : ''}`, rejected ? 'dirty' : '');
+        setMessage(`${matrix.length}행을 붙여 넣었습니다.${stockSkipped ? ' 재고 열은 자동 계산값을 사용합니다(실측 재고는 재고 칸부터 붙여 넣으세요).' : c0 === 4 ? ' 재고 칸 값은 실측 재고로 넣었습니다.' : ''}${rejected ? ` 알아볼 수 없는 값 ${rejected}칸은 넣지 않았습니다.` : ''}`, rejected ? 'dirty' : '');
         return;
       }
       let skipped = 0, written = 0, clockRejected = 0, clockTouched = false;

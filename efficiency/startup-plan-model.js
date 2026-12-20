@@ -240,8 +240,8 @@
   /* 미루면 함께 옮겨지는 줄(고른 줄 시각 이후, 완료 안 함, 날짜·시간 있음) — 화면 미리보기용 */
   function sandDelayRows(sand, index) {
     const rows = sand?.rows || [], row = rows[index], at = row ? wallMs(row.date, row.clock) : Number.NaN;
-    if (!row || row.done || !Number.isFinite(at)) return [];
-    return rows.filter(item => { const t = wallMs(item.date, item.clock); return !item.done && Number.isFinite(t) && t >= at; });
+    if (!row || row.done || isFiniteNumber(row.actual) || !Number.isFinite(at)) return [];
+    return rows.filter(item => { const t = wallMs(item.date, item.clock); return !item.done && !isFiniteNumber(item.actual) && Number.isFinite(t) && t >= at; });
   }
   function delaySandFrom(sand, index, minutes) {
     const rows = sand?.rows, row = Array.isArray(rows) ? rows[index] : null, at = row ? wallMs(row.date, row.clock) : Number.NaN;
@@ -273,7 +273,7 @@
     let moved = 0;
     rows.forEach((row, index) => {
       const at = wallMs(row.date, row.clock);
-      if (row.done || (first > 0 && index < first) || !Number.isFinite(at)) return;
+      if (row.done || isFiniteNumber(row.actual) || (first > 0 && index < first) || !Number.isFinite(at)) return; // 완료·실측 줄은 그대로
       const next = new Date(at + minutes * 60000).toISOString();
       row.date = next.slice(0, 10); row.clock = next.slice(11, 16); moved += 1;
     });
@@ -457,8 +457,8 @@
   function sandMarks(plan) {
     if (!plan.baseTime || !plan.sand) return [];
     const base = Date.parse(plan.baseTime + ':00Z');
-    const used = (plan.sand.rows || []).filter(row => row.date && row.clock && isFiniteNumber(row.use) && row.use > 0)
-      .map(row => ({ hour: (Date.parse(`${row.date}T${row.clock}:00Z`) - base) / 3600000, use: row.use }))
+    const used = sandBalance(plan.sand).rows.filter(row => row.date && row.clock && isFiniteNumber(row.used) && row.used > 0) // 실측 줄은 계산한 투입(SAND_ACTUAL_V1)
+      .map(row => ({ hour: (Date.parse(`${row.date}T${row.clock}:00Z`) - base) / 3600000, use: row.used }))
       .filter(row => Number.isFinite(row.hour)).sort((a, b) => a.hour - b.hour);
     if (!used.length) return [];
     const from = used[0].hour, round = value => Math.round(value * 1000) / 1000;
@@ -527,16 +527,36 @@
   }
 
   /* 유동사 재고: 기초 재고 + 누적 입고 − 누적 사용. 기초 재고가 없으면 재고를 계산하지 않는다. */
+  /* 재고 Balance: 재고 = 앞 줄 재고 + 입고 − 사용(위에서부터 누적, 맨 앞은 기초 재고).
+     실측 재고(SAND_ACTUAL_V1, 사용자 12-20 22:37 '재고는 실제 bed material 재고를 쓰고, 입고 톤수랑 계산하면 총 sand 투입량을'):
+     줄에 actual(실제 Bed Material 재고, ton)을 적으면 그 줄 재고 = 실측값, 그 줄 사용(투입) = 앞 줄 재고 + 입고 − 실측 재고
+     (적어 둔 계획 사용은 그대로 보관만 — 실측을 지우면 다시 씀). 아래 줄은 실측값에서 이어서 계산한다.
+     rows: { ...row, stock(그 줄 재고), used(계산에 쓴 사용), measured(실측 줄) }, totalUse = used 합.
+     actual(실측이 있을 때): 마지막 실측 줄까지 { index, stock, injected(총 투입 = 기초 재고 + 입고 − 실측 재고 = 그 줄까지 used 합), totalIn(그 줄까지 입고),
+     opening(기초 재고 — 없으면 첫 실측 줄부터 셈, from = 첫 실측 줄 번호) } */
   function sandBalance(sand) {
-    let stock = isFiniteNumber(sand.openingStock) ? sand.openingStock : null;
-    let totalIn = 0, totalUse = 0;
-    const rows = (sand.rows || []).map(row => {
+    const opening = isFiniteNumber(sand.openingStock) ? sand.openingStock : null;
+    let stock = opening, totalIn = 0, totalUse = 0, first = -1, last = -1;
+    const rows = (sand.rows || []).map((row, index) => {
+      const incoming = isFiniteNumber(row.in) ? row.in : 0, measured = isFiniteNumber(row.actual);
       if (isFiniteNumber(row.in)) totalIn += row.in;
-      if (isFiniteNumber(row.use)) totalUse += row.use;
-      if (stock !== null) stock = stock + (isFiniteNumber(row.in) ? row.in : 0) - (isFiniteNumber(row.use) ? row.use : 0);
-      return { ...row, stock };
+      let used = isFiniteNumber(row.use) ? row.use : null;
+      if (measured) {
+        used = stock === null ? null : Math.round((stock + incoming - row.actual) * 1000) / 1000;
+        stock = row.actual;
+        if (first < 0) first = index;
+        last = index;
+      } else if (stock !== null) stock = stock + incoming - (used ?? 0);
+      if (used !== null) totalUse += used;
+      return { ...row, stock, used, measured };
     });
-    return { rows, totalIn, totalUse, closingStock: stock };
+    let actual = null;
+    if (last >= 0 && (opening !== null || first < last)) {
+      const from = opening !== null ? 0 : first + 1, part = rows.slice(from, last + 1);
+      const sum = key => Math.round(part.reduce((total, row) => total + (isFiniteNumber(row[key]) ? row[key] : 0), 0) * 1000) / 1000;
+      actual = { index: last, stock: rows[last].stock, injected: sum('used'), totalIn: sum('in'), opening, from: opening !== null ? -1 : first };
+    }
+    return { rows, totalIn, totalUse, closingStock: stock, actual };
   }
   function reuseTotals(reuse) {
     let total = 0, counted = 0;
@@ -597,7 +617,8 @@
       sand: {
         ...(isBaseTime(plan.sand.anchorTime) ? { anchorTime: plan.sand.anchorTime } : {}),
         openingStock: isFiniteNumber(plan.sand.openingStock) ? plan.sand.openingStock : null,
-        rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true })),
+        rows: (plan.sand.rows || []).map(row => ({ date: row.date || '', clock: row.clock || '', in: isFiniteNumber(row.in) ? row.in : null, use: isFiniteNumber(row.use) ? row.use : null, note: String(row.note || '').trim(), done: row.done === true,
+          ...(isFiniteNumber(row.actual) ? { actual: row.actual } : {}) })), // 실측 재고는 적은 줄만(SAND_ACTUAL_V1)
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       },

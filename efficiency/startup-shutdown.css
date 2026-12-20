@@ -266,6 +266,27 @@
 .ssp-sand [data-ssp-sand-field="date"], .ssp-sand [data-ssp-sand-field="clock"] { text-align: center; }
 .ssp-stock { padding: 0 8px !important; text-align: right !important; background: #f8fafc; color: #0f5132; font-weight: 650; }
 .ssp-stock.is-negative { color: #b42318; }
+/* 실측 재고(SAND_ACTUAL_V1): 재고 칸은 입력 — 비우면 계산값이 예전 글자처럼(진한 초록), 실측은 청록 + '실측' 표, 실측 줄 사용은 계산한 투입(기울임) */
+.ssp-sand td.ssp-stock { padding: 0 !important; }
+.ssp .ssp-sand tbody td.ssp-stock input { padding: 2px 10px; color: #0f5132; font-size: 15.5px; font-weight: 650; text-align: right; }
+.ssp .ssp-sand tbody td.ssp-stock input::placeholder { color: #0f5132; opacity: 1; font-weight: 650; }
+.ssp .ssp-sand tbody td.ssp-stock.is-negative input::placeholder { color: #b42318; }
+.ssp .ssp-sand tbody td.ssp-stock input:focus::placeholder { color: #98a2b3; } /* 적는 중: 계산값은 흐리게(지우면 계산값) */
+.ssp .ssp-sand tbody td.ssp-stock.is-actual { position: relative; background: #e3f4f0; box-shadow: inset 3px 0 0 #0f766e; }
+.ssp .ssp-sand tbody td.ssp-stock.is-actual input { color: #0f766e; font-weight: 800; }
+.ssp .ssp-sand tbody td.ssp-stock.is-actual::before { content: '실측'; position: absolute; left: 8px; top: 50%; transform: translateY(-50%); padding: 0 6px; border: 1px solid #8fd1c3; border-radius: 9px; background: #fff; color: #0f766e; font-size: 10.5px; font-weight: 800; line-height: 15px; pointer-events: none; }
+.ssp .ssp-sand tbody input.is-derived { background: #f0f9f7; color: #0f766e; font-style: italic; font-weight: 700; cursor: default; }
+.ssp .ssp-sand tbody input.is-derived.is-negative { color: #b42318; }
+.ssp .ssp-sand tbody input.is-derived:focus { outline-color: #0f766e; background: #f0f9f7; }
+.ssp-injected { display: inline-block; margin-left: 4px; padding: 1px 9px; border: 1px solid #8fd1c3; border-radius: 999px; background: #e3f4f0; color: #0f766e; font-size: 12px; font-weight: 750; vertical-align: 2px; cursor: help; }
+.ssp-sand tfoot tr.ssp-actual-row > :is(th, td) { background: #e3f4f0; color: #0f766e; border-top: 1px dashed #8fd1c3; }
+.ssp-sand tfoot tr.ssp-actual-row td { padding: 6px 10px !important; text-align: left !important; font-size: 13px; font-weight: 600; }
+.ssp-sand tfoot tr.ssp-actual-row td b { font-size: 16px; font-weight: 800; }
+.ssp-sand tfoot tr.ssp-actual-row td span { margin-left: 6px; color: #3d6b63; font-weight: 500; }
+.ssp-report-balance td.is-derived { font-style: italic; color: #0f766e; }
+.ssp-report-balance td.is-actual { color: #0f766e; }
+.ssp-report-balance td.is-actual small { margin-right: 4px; padding: 0 4px; border: 1px solid #8fd1c3; border-radius: 6px; font-size: 8px; font-weight: 700; font-style: normal; }
+.ssp-report-balance tr.ssp-report-actual > :is(th, td) { background: #e3f4f0; color: #0f766e; }
 .ssp-row-action { width: 36px; }
 .ssp-reuse td:first-child { min-width: 150px; }
 .ssp-row-action button { min-height: 28px; width: 28px; padding: 0; border-color: transparent; background: transparent; color: #8592a8; font-size: 16px; line-height: 1; }
@@ -626,6 +647,11 @@
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input input { width: 76px !important; padding-right: 26px !important; text-align: right; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-unit-input > span { top: 6px; right: 5px; font-size: 10px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-done-count { padding: 0 6px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-injected { padding: 0 6px; font-size: 10px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand tbody td.ssp-stock.is-actual::before { display: none; } /* 실측: 휴대폰은 청록 글자만(SAND_ACTUAL_V1) */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sand thead .ssp-actual-hint { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand tbody td.ssp-stock input::placeholder { color: #0f5132 !important; } /* 계산 재고는 칸 안내 글자(placeholder)라 휴대폰에서도 보이게 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sand tbody td.ssp-stock.is-negative input::placeholder { color: #b42318 !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) :is(th, td) { font-size: 10.5px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) thead th { padding: 2px 1px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; line-height: 1.15; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView :is(.ssp-sand, .ssp-reuse) thead th small { font-size: 9px; }
