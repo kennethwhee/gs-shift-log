@@ -26,6 +26,7 @@
   let initialSuccess = false;
   let promptShownForRun = false;
   let requestPending = false;
+  let completionNotice = "";
 
   function textOf(id) {
     return String(document.getElementById(id)?.textContent || "").trim();
@@ -227,6 +228,18 @@
         font-weight: 700;
         line-height: 1.45;
       }
+      #${MODAL_ID} .mm-final-folder-notice[hidden] { display: none; }
+      #${MODAL_ID} .mm-final-folder-notice {
+        margin-top: 11px;
+        padding: 7px 10px;
+        border: 1px solid #efd9a3;
+        border-radius: 8px;
+        background: #fff9e5;
+        color: #7a4e06;
+        font-size: 11px;
+        font-weight: 750;
+        line-height: 1.45;
+      }
       #${MODAL_ID} .mm-final-folder-status {
         min-height: 16px;
         margin-top: 8px;
@@ -302,6 +315,7 @@
         <div class="mm-final-folder-icon" aria-hidden="true">✓</div>
         <h4 id="mmFinalFolderTitle">최종 엑셀 생성 완료</h4>
         <p>저장된 폴더를 탐색기로 여시겠습니까?</p>
+        <div class="mm-final-folder-notice" hidden></div>
         <div class="mm-final-folder-status" aria-live="polite"></div>
         <div class="mm-final-folder-actions">
           <button type="button" data-open-folder-no>아니요</button>
@@ -357,6 +371,11 @@
     armed = false;
     const modal = ensureModal();
     setModalBusy(modal, false, "");
+    const notice = modal.querySelector(".mm-final-folder-notice");
+    if (notice) {
+      notice.textContent = completionNotice;
+      notice.hidden = !completionNotice;
+    }
     modal.hidden = false;
     const yesButton = modal.querySelector("[data-open-folder-yes]");
     if (yesButton) {
@@ -402,6 +421,7 @@
     sawNonSuccessAfterStart = !initialSuccess;
     sawBusy = button.disabled === true;
     promptShownForRun = false;
+    completionNotice = "";
 
     window.setTimeout(evaluateGenerationState, 200);
   }
@@ -410,6 +430,11 @@
     installStyles();
     ensureModal();
     document.addEventListener("click", armForGeneration, true);
+    // MORNING_FINAL_ORGANIC_RECEIPT_V1: 화면 카드와 다른 입고 값을 엑셀에 넣었을 때의 안내.
+    // 완료 문구보다 먼저 도착하며, 1.8초 팝업 대신 답할 때까지 남는 이 창에 보여 준다.
+    document.addEventListener("morningMeetingFinalExcelCreated", event => {
+      completionNotice = String(event?.detail?.notice || "").trim();
+    });
 
     const observer = new MutationObserver(() => {
       evaluateGenerationState();

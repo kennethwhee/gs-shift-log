@@ -324,8 +324,12 @@
     if (getReferenceDate() !== date) throw new Error("엑셀 생성 중 기준일이 바뀌었습니다. 선택일을 확인하고 다시 생성해 주세요.");
     if (savedDateBlocked(date) || !saved) return empty();
     if (saved.targetDate !== date) throw new Error("혼소율 저장자료의 날짜가 다릅니다. 선택일을 확인하고 다시 생성해 주세요.");
+    // MORNING_FINAL_ORGANIC_RECEIPT_V1: 입고 칸과 '다시 마감' 확인은 같은 마감자료를 기준으로 한다.
     return Object.freeze({...withDerivedAverages(normalizeSnapshot(saved)),
-      targetDate: date, referenceDate: date, savedSnapshot: true});
+      targetDate: date, referenceDate: date, savedSnapshot: true,
+      receiptInputMode: saved.receiptInputMode === "manual" ? "manual" : "auto",
+      receiptTons: normalizeNumber(saved.organic?.sludgeTotal),
+      ...(saved.receiptCheck ? {receiptCheck: saved.receiptCheck} : {})});
   }
 
   /* =====================================================

@@ -125,6 +125,15 @@
       adjustmentSource: String(item.adjustmentSource || 'closed_snapshot')};
   }
 
+  // COFIRING_CLOSED_RECEIPT_CHECK_V1: 마감 뒤 하역기록이 바뀐 날에만 서버가 붙여 주는 비교 결과.
+  function closedReceiptCheck(value) {
+    const label = String(value?.label || '').trim();
+    if (!label || number(value?.closedTons) === null || number(value?.currentTons) === null) return null;
+    const usage = number(value.closedUsage) !== null && number(value.nextUsage) !== null
+      ? {closedUsage: value.closedUsage, nextUsage: value.nextUsage} : {};
+    return {label, closedTons: value.closedTons, currentTons: value.currentTons, ...usage};
+  }
+
   function normalizeItem(item, date) {
     if (item === null) return null;
     const snapshot = item?.snapshot;
@@ -194,8 +203,10 @@
         inventoryCorrected=inventory.basis==='operator_corrected_period_boundary';
       }
     }
+    const receiptCheck = closedReceiptCheck(item.receiptCheck);
     return { targetDate: date, revision: item.revision, updatedAt: String(item.updatedAt || ''),
       source: 'cofiring-closed-history', period: {startLocal: period.startLocal, endLocal: period.endLocal},
+      ...(receiptCheck ? {receiptCheck} : {}),
       adjustmentApplied: effective.adjustmentApplied, adjustmentSource: effective.adjustmentSource,
       ...(calculationBasis ? {calculationBasis} : {}),
       receiptInputMode: snapshot.manual?.inputMode === 'manual' ? 'manual' : 'auto',
@@ -707,6 +718,35 @@ cache.set(date, {status: item ? 'complete' : 'missing', item, organicRecovery});
     return normalizeItem(payload.item, date);
   }
 
+  // MORNING_FINAL_ORGANIC_RECEIPT_V1: 최종 엑셀은 화면 카드 대신 지금 하역기록의 입고 대수·입고량을 쓴다.
+  // 카드 조회와 같은 규칙: 입고량을 직접 입력해 마감한 날은 그 입고량을 유지하고, 하역기록과 같을 때만 대수를 쓴다.
+  // 옛 '기존 저장값' 카드는 하역기록에 입고량이 없던 날짜라 화면 값을 그대로 둔다(null).
+  async function receiptsForWorkbook(date, closed = null) {
+    if (!dateValid(date) || isBlocked(date) || shouldPreserveExistingOrganic(date)) return null;
+    const identity = checkSession();
+    if (!identity) throw new Error('로그인이 필요합니다.');
+    const query = new URLSearchParams({receiptStart: date + 'T00:00', receiptEnd: recoveryNextDate(date) + 'T00:00'});
+    const receipt = organicRecoveryReceipt(date, await getJson('/api/solid-fuel-trouble?' + query, authHeaders()));
+    if (checkSession() !== identity) throw new Error('로그인 상태가 바뀌었습니다. 다시 생성해 주세요.');
+    if (!receipt) throw new Error('하역기록 응답을 확인하지 못했습니다.');
+    const tons = Math.round(receipt.tons * 10000) / 10000, manualTons = number(closed?.receiptTons);
+    if (closed?.receiptInputMode === 'manual' && manualTons !== null) {
+      return {sludgeTotal: manualTons, sludgeTruckCount: Math.abs(tons - manualTons) <= 0.0001 ? receipt.count : null};
+    }
+    return {sludgeTotal: tons, sludgeTruckCount: receipt.count};
+  }
+
+  // COFIRING_CLOSED_RECEIPT_CHECK_V1: 주말·연휴 취합 엑셀에는 여러 날의 혼소율이 들어가므로 기간 전체를 한 번에 확인한다.
+  async function receiptChecksForWorkbook(startDate, endDate) {
+    if (!dateValid(startDate) || !dateValid(endDate) || startDate > endDate || !checkSession()) return [];
+    const query = new URLSearchParams({receiptCheckStart: startDate, receiptCheckEnd: endDate});
+    const payload = await getJson(API + '?' + query, authHeaders());
+    return (Array.isArray(payload.checks) ? payload.checks : []).flatMap(item => {
+      const check = dateValid(item?.targetDate) && !isBlocked(item.targetDate) ? closedReceiptCheck(item) : null;
+      return check ? [{targetDate: item.targetDate, ...check}] : [];
+    });
+  }
+
   function valuesForWorkbook(dailyData, options = {}) {
     const savedFirstV3Date = options.targetDate || targetDate();
     const savedFirstV3Closed =
@@ -767,7 +807,40 @@ cache.set(date, {status: item ? 'complete' : 'missing', item, organicRecovery});
       }
     }
   }
+  // COFIRING_CLOSED_RECEIPT_CHECK_V1: 입고 건수 아래에 다시 마감 안내를 보이거나 숨긴다.
+  // id를 두지 않아 화면 스냅샷(morning-meeting-instant-restore)이 옛 안내를 되살리지 않는다.
+  function renderReceiptNotice(check) {
+    const row = byId(ORGANIC_IDS.sludgeTruckCount)?.parentElement;
+    let box = row?.parentElement?.querySelector?.('[data-organic-receipt-notice]') || null;
+    if (!check) { if (box && !box.hidden) box.hidden = true; return; }
+    if (!box) {
+      if (typeof row?.insertAdjacentElement !== 'function' || typeof doc.createElement !== 'function') return;
+      box = doc.createElement('div');
+      box.className = 'mm-organic-receipt-notice';
+      box.setAttribute('data-organic-receipt-notice', '');
+      box.setAttribute('role', 'status');
+      const title = doc.createElement('strong'), detail = doc.createElement('span'), action = doc.createElement('button');
+      action.type = 'button';
+      action.textContent = '다시 마감 ›';
+      action.title = '혼소율 계산에서 이 날짜를 다시 계산해 마감합니다.';
+      action.addEventListener('click', () => {
+        const date = targetDate();
+        root.switchEfficiencyTeamView?.('cofiring-draft');
+        root.CofiringClosedHistoryMonthlyV3?.openCalculation?.(date);
+      });
+      box.append(title, detail, action);
+      row.insertAdjacentElement('afterend', box);
+    }
+    const tons = value => value.toLocaleString('ko-KR', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    setText(box.querySelector('strong'), check.label);
+    setText(box.querySelector('span'), number(check.nextUsage) !== null
+      ? `유기성 사용량 ${tons(check.closedUsage)} → ${tons(check.nextUsage)} t`
+      : `마감 입고량 ${tons(check.closedTons)} t · 하역기록 ${tons(check.currentTons)} t`);
+    if (box.hidden) box.hidden = false;
+  }
   function renderOrganic() {
+    const noticeDate = targetDate();
+    renderReceiptNotice(noticeDate && !isBlocked(noticeDate) ? peek(noticeDate)?.receiptCheck || null : null);
     const savedFirstDate = targetDate();
     if (shouldPreserveExistingOrganic(savedFirstDate)) {
       syncOrganicEstimateHighlight();
@@ -876,6 +949,11 @@ value === null ? '해당 시각의 확인된 계측값이 없습니다.' : date 
   function onClosedChange(event) {
     reloadChangedCofiringDate(event?.detail?.targetDate);
   }
+  // COFIRING_CLOSED_RECEIPT_CHECK_V1: 같은 화면의 고형연료 관리에서 하역을 등록·수정·삭제한 날짜만 새로 읽는다.
+  function onReceiptChange(event) {
+    if (event?.data?.type !== 'solid-fuel:receipt-changed' || event.origin !== root.location?.origin) return;
+    if (event.data.date === targetDate() || cache.has(event.data.date)) reloadChangedCofiringDate(event.data.date);
+  }
   function onPeriodAdjustmentChange(event) {
     const start = event?.detail?.start, end = event?.detail?.end;
     const date = typeof start === 'string' ? start.slice(0, 10) : '';
@@ -940,11 +1018,12 @@ value === null ? '해당 시각의 확인된 계측값이 없습니다.' : date 
     doc.addEventListener('morningMeetingResetStateChanged', onReset);
     root.addEventListener('cofiring:closed-history-changed', onClosedChange);
     root.addEventListener('cofiring:period-adjustment-changed', onPeriodAdjustmentChange);
+    root.addEventListener('message', onReceiptChange);
     root.addEventListener('storage', onAdjustmentStorage);
     root.addEventListener('focus', refreshCofiringOnActivation);
     doc.addEventListener('visibilitychange', refreshCofiringOnActivation);
     sync();
   }
-  root.morningMeetingClosedCofiring = Object.freeze({version: '20261029-organic-readonly-recovery-v9', targetDate, isBlocked, load, loadSavedForWorkbook, peek, state, refresh, refreshOrganicFromClosing, renderOrganic, valuesForWorkbook});
+  root.morningMeetingClosedCofiring = Object.freeze({version: '20261029-organic-readonly-recovery-v9', targetDate, isBlocked, load, loadSavedForWorkbook, receiptsForWorkbook, receiptChecksForWorkbook, peek, state, refresh, refreshOrganicFromClosing, renderOrganic, valuesForWorkbook});
   if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', initialize, {once: true}); else initialize();
 })(typeof window !== 'undefined' ? window : null);

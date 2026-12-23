@@ -163,8 +163,38 @@
       savedByName:String(item?.savedByName||''),
       updatedAt:String(item?.updatedAt||''),
       adjustmentApplied:item?.adjustmentApplied===true||result?.adjustment?.applied===true,
-      revision:item?.revision??''
+      revision:item?.revision??'',
+      ...(item?.receiptCheck?.label?{receiptCheck:item.receiptCheck}:{})
     };
+  }
+
+  // COFIRING_CLOSED_RECEIPT_CHECK_V1: 마감 뒤 하역기록이 등록·수정된 날을 목록에서 알리고 계산일로 보낸다.
+  function recloseDetail(check){
+    return number(check?.nextUsage)!==null&&number(check?.closedUsage)!==null
+      ?`유기성 ${fmtTon(check.closedUsage)} → ${fmtTon(check.nextUsage)} t`
+      :`입고 ${fmtTon(check?.closedTons)} → ${fmtTon(check?.currentTons)} t`;
+  }
+  function recloseBar(rows){
+    const days=rows.filter(row=>row.receiptCheck);
+    if(!days.length)return '';
+    return `<div class="cfh-reclose-bar" role="status"><strong>다시 마감할 날 ${days.length}일</strong>${days.map(row=>{
+      const date=String(row.targetDate||'');
+      return `<button type="button" data-cfv15-go="${escapeHtml(date)}" title="혼소율 계산에서 이 날짜를 다시 계산해 마감합니다."><b>${escapeHtml(date.slice(5).replace('-','.'))}</b> ${escapeHtml(String(row.receiptCheck.label).replace(/^마감 뒤 /,''))} · ${escapeHtml(recloseDetail(row.receiptCheck))}</button>`;
+    }).join('')}</div>`;
+  }
+  function openCalculation(date){
+    const container=root.document?.querySelector?.('[data-cofiring-draft-root]');
+    const input=container?.querySelector('[data-cfv7-date]');
+    if(!input||!/^20\d{2}-\d{2}-\d{2}$/.test(String(date||'')))return false;
+    const mode=container.querySelector('[data-cfv8-mode]');
+    if(mode&&mode.value!=='daily'){mode.value='daily';mode.dispatchEvent(new Event('change',{bubbles:true}));}
+    if(input.value!==date){input.value=date;input.dispatchEvent(new Event('change',{bubbles:true}));}
+    // 탭 순서가 바뀌어도(고형연료 관리 등이 앞에 끼어도) 이름으로 '혼소율 계산'을 연다.
+    const tabs=[...container.querySelectorAll('.cfv12-tabs [data-cf-sky-label],.cfv12-tabs .cfv12-tab')];
+    const calculation=tabs.find(tab=>tab.getAttribute('data-cf-sky-label')==='혼소율 계산')||
+      tabs.find(tab=>String(tab.textContent||'').trim()==='혼소율 계산');
+    calculation?.click?.();
+    return true;
   }
 
   function normalizeMonth(value){
@@ -295,7 +325,7 @@
     const savedTitle=hypothesis?' title="'+escapeHtml('추정 계산 · 미확정 · 저장 '+row.updatedAt)+'"':'';
     return `<tbody class="cfh-day-group${adjusted?' cfh-list-adjusted-day':''}${hypothesis?' cfh-hypothesis-day':''}" data-cfh-date="${escapeHtml(date)}" data-cfh-list-adjustment="1"${hypothesis?' data-cfv24-hypothesis="1"':''}>
       <tr data-cfv15-row="${escapeHtml(date)}">
-        <th class="cfh-date" scope="rowgroup" rowspan="2" aria-label="${escapeHtml(date+(hypothesis?' · 추정 계산 · 미확정':''))}"${savedTitle}><span class="cfh-date-line"><strong>${escapeHtml(valid?date.slice(5).replace('-','.'):date)}</strong>${adjustmentMark}</span>${hypothesis?'<small class="cfh-date-meta"><span title="'+escapeHtml(weekday?weekday+'요일':'')+'">'+escapeHtml(weekday)+'</span><span class="cfh-hypothesis-label" title="추정 계산 · 미확정">추정</span></small>':'<small>'+(weekday?weekday+'요일':'')+'</small>'}</th>
+        <th class="cfh-date" scope="rowgroup" rowspan="2" aria-label="${escapeHtml(date+(hypothesis?' · 추정 계산 · 미확정':''))}"${savedTitle}><span class="cfh-date-line"><strong>${escapeHtml(valid?date.slice(5).replace('-','.'):date)}</strong>${adjustmentMark}</span>${hypothesis?'<small class="cfh-date-meta"><span title="'+escapeHtml(weekday?weekday+'요일':'')+'">'+escapeHtml(weekday)+'</span><span class="cfh-hypothesis-label" title="추정 계산 · 미확정">추정</span></small>':'<small>'+(weekday?weekday+'요일':'')+'</small>'}${row.receiptCheck?`<button type="button" class="cfh-reclose-chip" data-cfv15-go="${escapeHtml(date)}" title="${escapeHtml(row.receiptCheck.label+' · '+recloseDetail(row.receiptCheck))}">다시 마감</button>`:''}</th>
         ${numericCells(row.unit1,0)}${combinedCell(row.combined)}
         <td class="cfh-actions" rowspan="2"><button type="button" ${viewAttribute}="${escapeHtml(date)}" aria-label="${escapeHtml(date)} ${hypothesis?'추정 계산':'마감'} 상세 보기" aria-controls="cfh-readable-detail" aria-expanded="false">보기</button>${hypothesis?'':`<button type="button" class="danger" data-cfv15-delete="${escapeHtml(date)}" aria-label="${escapeHtml(date)} 마감 데이터 삭제">삭제</button>`}</td>
       </tr><tr>${numericCells(row.unit2,1)}</tr>
@@ -315,7 +345,7 @@
     if(!rows.length){
       return `<div class="cfv15-state"><strong>${escapeHtml(monthLabel(month))} 마감 데이터가 없습니다.</strong><span>마감 저장 후 날짜별 1·2호기 수치를 확인할 수 있습니다.</span></div>`;
     }
-    return `
+    return `${recloseBar(rows)}
       <div class="cfv15-table-wrap cfh-readable-wrap" tabindex="0" role="region" aria-label="날짜별 마감 데이터 비교 표">
         <table class="cfv15-history-table cfh-readable-table" aria-label="${escapeHtml(monthLabel(month))} 혼소율 마감 데이터">
           <colgroup><col class="cfh-date-col"><col class="cfh-unit-col"><col span="4" class="cfh-fuel-col"><col span="3" class="cfh-ratio-col"><col class="cfh-combined-col"><col class="cfh-actions-col"></colgroup>
@@ -534,17 +564,7 @@ if(epoch===loadEpoch&&month===selectedMonth){lastMonthLoaded=month;lastMonthLoad
       }catch(error){root.alert?.(error.message);}
     }
 
-    function goDate(date){
-      const container=root.document.querySelector('[data-cofiring-draft-root]');
-      const input=container?.querySelector('[data-cfv7-date]');
-      const mode=container?.querySelector('[data-cfv8-mode]');
-      if(mode)mode.value='daily';
-      if(input){
-        input.value=date;
-        input.dispatchEvent(new Event('change',{bubbles:true}));
-      }
-      panel.parentElement?.querySelector?.('.cfv12-tabs .cfv12-tab')?.click?.();
-    }
+    function goDate(date){openCalculation(date);}
 
     toolbar.addEventListener('click',event=>{
       if(event.target.closest?.('[data-cfv15-prev]'))setMonth(shiftMonth(selectedMonth,-1));
@@ -603,7 +623,7 @@ if(epoch===loadEpoch&&month===selectedMonth){lastMonthLoaded=month;lastMonthLoad
     observer.observe(root.document.body,{childList:true,subtree:true});
   }
 
-  const exported={VERSION,deriveSnapshot,averageRows,normalizeMonth,shiftMonth,unitBioRatio,combinedBioRatio,isHypothesis,mergeOfficialAndHypothesis,rowMarkup,tableMarkup,detailMarkup};
+  const exported={VERSION,deriveSnapshot,averageRows,normalizeMonth,shiftMonth,unitBioRatio,combinedBioRatio,isHypothesis,mergeOfficialAndHypothesis,rowMarkup,tableMarkup,detailMarkup,openCalculation};
   root.CofiringClosedHistoryMonthlyV3=exported;
   if(typeof module==='object'&&module.exports)module.exports=exported;
 

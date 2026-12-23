@@ -241,11 +241,56 @@
     return capture(options);
   }
 
+  // MORNING_FINAL_ORGANIC_RECEIPT_V1
+  // 화면 카드는 하역이 등록되기 전에 읽은 값일 수 있다. 최종 엑셀을 만들 때 하역기록을 다시 읽어
+  // 입고 건수·총 입고량만 바꾼다. 카드에서 직접 수정한 값과 재고·전력·증기는 캡처한 값을 유지한다.
+  async function refreshOrganicReceipts(bundle, closed = null) {
+    const date = bundle?.targetDate;
+    const provider = root.morningMeetingClosedCofiring;
+    if (bundle?.savedSnapshot !== true || blocked(date) || typeof provider?.receiptsForWorkbook !== "function") return bundle;
+    let edited = {};
+    try { edited = root.morningMeetingCardOverrides?.overrideValues?.({}, date) || {}; } catch { edited = {}; }
+    const keys = ["sludgeTruckCount", "sludgeTotal"].filter(key => finiteNumber(edited[key]) === null);
+    if (!keys.length) return bundle;
+
+    const pick = source => Object.freeze({
+      count: finiteNumber(source?.sludgeTruckCount), tons: finiteNumber(source?.sludgeTotal)
+    });
+    const before = pick(bundle.values);
+    let latest = null;
+    try { latest = await provider.receiptsForWorkbook(date, closed); }
+    catch (error) {
+      return Object.freeze({...bundle, organicReceipt: Object.freeze({
+        status: "error", changed: false, before, after: before, message: text(error?.message) || "하역기록 확인 실패"
+      })});
+    }
+    if (!latest) return bundle;
+
+    const values = {...bundle.values};
+    for (const key of keys) {
+      const number = finiteNumber(latest[key]);
+      if (number === null) delete values[key];
+      else values[key] = number;
+    }
+    const after = pick(values);
+    // 카드는 소수 둘째 자리까지만 보여 준다. 반올림 차이는 바뀐 것으로 보지 않는다.
+    const same = (left, right, tolerance) => left === right ||
+      (left !== null && right !== null && Math.abs(left - right) <= tolerance);
+    return Object.freeze({
+      ...bundle, values: Object.freeze(values), missing: Object.freeze(getMissing(values)),
+      organicReceipt: Object.freeze({
+        status: "fresh", before, after,
+        changed: !same(before.count, after.count, 0) || !same(before.tons, after.tons, 0.0051)
+      })
+    });
+  }
+
   root.morningMeetingWorkbookCurrentValues = Object.freeze({
     version: VERSION,
     targetDate,
     collect,
     capture,
+    refreshOrganicReceipts,
     getMissing,
     finiteNumber
   });

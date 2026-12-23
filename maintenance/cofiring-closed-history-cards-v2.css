@@ -1965,3 +1965,14 @@ tfoot .cfv16-combined-grid .is-total strong {
 }
 
 /* ===== /CFH_READABILITY_V10_R1 ===== */
+
+/* COFIRING_CLOSED_RECEIPT_CHECK_V1: 마감 뒤 하역이 등록·수정된 날(같은 화면의 공통 버튼 규칙보다 우선) */
+#efficiencyCofiringDraftView .cfh-reclose-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:0 0 8px;padding:7px 10px;border:1px solid #efd9a3;border-radius:9px;background:#fff9e5;color:#7a4e06;font-size:12px;line-height:1.4}
+#efficiencyCofiringDraftView .cfh-reclose-bar>strong{font-weight:800;white-space:nowrap}
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-reclose-bar>button{padding:3px 10px!important;border:1px solid #e8cd8b!important;border-radius:999px!important;background:#fff!important;color:#6b4505!important;font-size:12px!important;font-weight:600!important;font-variant-numeric:tabular-nums}
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-reclose-bar>button:hover{background:#fff3cf!important}
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-date .cfh-reclose-chip{display:block;width:max-content;margin:2px auto 0;padding:1px 7px!important;border:1px solid #e8cd8b!important;border-radius:999px!important;background:#fff3cf!important;color:#7a4e06!important;font-size:10.5px!important;font-weight:700!important;line-height:1.4!important;white-space:nowrap}
+@media (pointer:fine){
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-reclose-bar>button{min-height:26px!important}
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-date .cfh-reclose-chip{min-width:0!important;min-height:0!important}
+}
