@@ -139,10 +139,11 @@
 .ssp-legend-actual > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ssp-report-legend .ssp-legend-actual { display: inline-flex; gap: 8px; white-space: nowrap; }
 .ssp-legend-actual i.ssp-legend-plan-line, .ssp-legend-actual i.ssp-legend-actual-line { display: inline-block; width: 24px; height: 0; border-radius: 0; background: none; vertical-align: middle; }
-.ssp-legend-actual i.ssp-legend-plan-line { border-top: 2px dashed #64748b; opacity: .75; }
-.ssp-legend-actual i.ssp-legend-actual-line { border-top: 3px solid #334155; }
-.ssp-legend-actual-item i { width: 18px; height: 3px; border-radius: 2px; }
-.ssp-report-legend .ssp-legend-actual-item i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; border-radius: 2px; vertical-align: middle; }
+/* 계획 = 진한 선, 실제 = 연한 선(사용자 12-23 10:06) */
+.ssp-legend-actual i.ssp-legend-plan-line { border-top: 2.5px solid #334155; }
+.ssp-legend-actual i.ssp-legend-actual-line { border-top: 3px solid #334155; opacity: .38; }
+.ssp-legend-actual-item i { width: 18px; height: 3px; border-radius: 2px; opacity: .5; }
+.ssp-report-legend .ssp-legend-actual-item i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; border-radius: 2px; vertical-align: middle; opacity: .5; }
 .ssp-actual-summary { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; margin: 2px 0 0; font-size: 12.5px; color: #334155; }
 .ssp-actual-sum { padding: 1px 8px; border-left: 3px solid var(--mark, #475569); border-radius: 3px; background: #f8fafc; }
 .ssp-actual-sum b { color: var(--mark, #334155); }
@@ -153,7 +154,7 @@
 .ssp-chart svg .ssp-actual-line { pointer-events: stroke; }
 .ssp-grid tr.ssp-row-actual th { color: #475569; font-weight: 600; font-size: 11.5px; background: #fbfcfe; }
 .ssp-grid tr.ssp-row-actual th small { color: #94a3b8; }
-.ssp-actual-swatch { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
+.ssp-actual-swatch { display: inline-block; width: 12px; height: 3px; margin-right: 6px; border-radius: 2px; vertical-align: middle; opacity: .5; }
 .ssp-grid td.ssp-actual-cell { padding: 1px 2px; background: #fbfcfe; line-height: 1.05; white-space: nowrap; }
 .ssp-actual-value { display: block; color: #1e293b; font-size: 12px; font-weight: 600; }
 .ssp-actual-diff { display: block; color: #64748b; font-size: 10.5px; }
