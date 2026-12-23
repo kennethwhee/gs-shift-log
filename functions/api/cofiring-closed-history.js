@@ -2,6 +2,7 @@ import { validateClosedSnapshot, validDate, readClosedOrganicInventory } from '.
 import adjustment from '../../maintenance/cofiring-period-adjustment-v56.js';
 import {listCorrections,snapshotEvidence,correctionWriteGuard} from '../_shared/cofiring-inventory-correction-store.js';
 import { effectiveAllocation } from '../_shared/cofiring-allocation-ratio.js';
+import { closedReceiptChecks } from '../_shared/cofiring-closed-receipt-check.js';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{
   status,
@@ -332,16 +333,27 @@ export async function onRequestGet(context){
   try{
     const a=await auth(context);if(a.error)return a.error;
     const db=context.env.DB,url=new URL(context.request.url),targetDate=text(url.searchParams.get('targetDate')),
-      month=text(url.searchParams.get('month'));
+      month=text(url.searchParams.get('month')),checkStart=text(url.searchParams.get('receiptCheckStart')),
+      checkEnd=text(url.searchParams.get('receiptCheckEnd'));
     if(targetDate&&!validDate(targetDate))return json({ok:false,message:'날짜 형식이 올바르지 않습니다.'},400);
     if(month&&!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month))return json({ok:false,message:'조회 월을 확인해 주세요.'},400);
+    if((checkStart||checkEnd)&&(!validDate(checkStart)||!validDate(checkEnd)||checkStart>checkEnd))
+      return json({ok:false,message:'확인할 기간을 확인해 주세요.'},400);
     await ensureSchema(db);
+    // COFIRING_CLOSED_RECEIPT_CHECK_V1: 주말·연휴 취합 엑셀이 기간 안에서 다시 마감할 날만 한 번에 확인한다.
+    if(checkStart){
+      const checks=await closedReceiptChecks(db,checkStart,nextClosedDate(checkEnd));
+      return json({ok:true,checks:[...checks].map(([date,check])=>({targetDate:date,...check}))});
+    }
     if(targetDate){
       const item=await publicRow(await currentRow(db,targetDate),{includeSnapshot:true});
       if(item){
         await hydrateClosedComparison(db,item);
         await hydrateActivePeriodAdjustment(db,item);
         item.organicInventory=await closedInventory(db,item);
+        // COFIRING_CLOSED_RECEIPT_CHECK_V1: 마감 뒤 하역기록이 바뀐 날만 덧붙인다(마감값은 그대로).
+        const receiptCheck=(await closedReceiptChecks(db,targetDate,nextClosedDate(targetDate))).get(targetDate);
+        if(receiptCheck)item.receiptCheck=receiptCheck;
       }
       return json({ok:true,item});
     }
@@ -355,6 +367,10 @@ export async function onRequestGet(context){
       .bind(...(month?[month+'-01',month+'-32',limit]:[limit])).all();
     const items=await Promise.all((rows.results||[]).map(row=>publicRow(row)));
     await applyMonthAdjustmentFlags(db,month,items);
+    if(month&&items.length){
+      const checks=await closedReceiptChecks(db,month+'-01',nextClosedMonth(month)+'-01');
+      for(const item of items)if(checks.has(item.targetDate))item.receiptCheck=checks.get(item.targetDate);
+    }
     return json({ok:true,items});
   }catch(error){
     console.error('cofiring closed snapshot GET:',error);
