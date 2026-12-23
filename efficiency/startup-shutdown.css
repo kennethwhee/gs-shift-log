@@ -135,7 +135,6 @@
 .ssp-actual-marks label small { color: #64748b; font-weight: 500; }
 .ssp-actual-marks input { width: 230px; min-height: 28px; padding: 2px 6px; font-family: Consolas, "Malgun Gothic", monospace; font-size: 12.5px; }
 .ssp-actual-marks input.is-invalid { background: #fef3f2; box-shadow: inset 0 0 0 2px #f97066; }
-.ssp-actual-marks input[data-ssp-actual-mark="coal"] { width: 620px; max-width: 100%; } /* Coal Feeder 운전 TAG 4개(12-23 V5) */
 .ssp-legend .ssp-legend-actual { gap: 10px; padding: 1px 8px; border: 1px solid #d6dde7; border-radius: 4px; background: #f8fafc; color: #334155; white-space: nowrap; }
 .ssp-legend-actual > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ssp-report-legend .ssp-legend-actual { display: inline-flex; gap: 8px; white-space: nowrap; }
