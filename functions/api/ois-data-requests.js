@@ -1301,7 +1301,9 @@ const OIS_REQUEST_TYPES = [
   "logsheet_pdf",
   "seal_pot_runtime",
   BLOWER_RUNTIME_PROBE_REQUEST_TYPE,
-  "open_final_excel_folder"
+  "open_final_excel_folder",
+  // STARTUP_ACTUAL_V1: 기동 커브 실제 값(DataPARC 1분 값)
+  "startup_actual_minute"
 ];
 
 
@@ -9310,7 +9312,8 @@ async function handleUserGet(
       true,
 
     item:
-      requestItem
+      // STARTUP_ACTUAL_V1: 웹은 상태만 확인한다(값은 action=startup_actual로)
+      compactStartupActualItem(requestItem)
   });
 }
 
@@ -11497,7 +11500,9 @@ const OIS_AGENT_EXCEL_LANE_REQUEST_TYPES = [
   "daily_operation_data",
   "logsheet_pdf",
   BLOWER_RUNTIME_PROBE_REQUEST_TYPE,
-  "open_final_excel_folder"
+  "open_final_excel_folder",
+  // STARTUP_ACTUAL_V1: 숨김 Excel DataPARC(같은 Excel 레인, 같은 mutex)
+  "startup_actual_minute"
 ];
 
 
@@ -16939,6 +16944,7 @@ export async function onRequestGet(
     if (action === "cofiring_period_latest") return await handleCofiringPeriodLatestGet(context, requestUrl);
     if (action === "cofiring_period_source") return await handleCofiringPeriodSourceGet(context, requestUrl);
     if (action === "cofiring_agent_idle") return await handleCofiringAgentIdle(context);
+    if (action === "startup_actual") return await handleStartupActualGet(context, requestUrl);
     if (action === 'boundary_recovery_status') {
       const authentication = await getAuthenticatedUser(context);
       if (authentication.error) return authentication.error;
@@ -21690,6 +21696,7 @@ async function createUserRequest(
   // [COFIRING-WEB-BRIDGE-V1] Explicit authenticated desktop-only daily intent.
   if (requestType === "cofiring_daily") return await createCofiringLiveRequest(context, body, user);
   if (requestType === "cofiring_period") return await createCofiringPeriodRequest(context, body, user);
+  if (requestType === STARTUP_ACTUAL_REQUEST_TYPE) return await createStartupActualRequest(context, body, user);
 
   const forceRefresh =
     body.forceRefresh ===
@@ -24131,6 +24138,13 @@ limestoneUsageRecords =
       }
     );
 
+} else if (existingRequest.requestType === STARTUP_ACTUAL_REQUEST_TYPE) {
+  // STARTUP_ACTUAL_V1: 요청 봉투의 TAG 그대로, 값 개수 = 분 수
+  const validation = normalizeStartupActualResult(body.result, existingRequest);
+  if (validation.error) {
+    return jsonResponse({ ok: false, message: validation.error }, 400);
+  }
+  normalizedResult = validation.result;
 } else if (existingRequest.requestType === "bed_material_level") {
   const validation = normalizeBedMaterialLevelResult(body.result, existingRequest.targetDate);
   if (validation.error) {
@@ -24315,7 +24329,10 @@ limestoneUsageRecords =
       : existingRequest.requestType ===
           BLOWER_RUNTIME_PROBE_REQUEST_TYPE
         ? "AND request_type = 'blower_runtime_probe' AND status = 'processing' AND agent_id = ? AND expires_at > ?"
-        : "";
+        : existingRequest.requestType ===
+            STARTUP_ACTUAL_REQUEST_TYPE
+          ? "AND request_type = 'startup_actual_minute' AND status = 'processing' AND agent_id = ? AND expires_at > ?"
+          : "";
 
 
   const agentClaimBindings =
@@ -25112,7 +25129,295 @@ if (
 }
 
 
+/* =========================================================
+  [STARTUP_ACTUAL_V1] 기동 커브 실제 값(DataPARC 1분 값, 12-23)
+  - 웹 POST {requestType:'startup_actual_minute', targetDate, tags[], stepTags[], forceRefresh}
+    지난 날짜는 이미 읽어 둔 TAG를 다시 읽지 않고 없는 TAG만 요청한다.
+    오늘(또는 그날 도중에 읽은 결과)은 10분 안의 결과만 다시 쓴다.
+  - 회사 PC Excel 레인이 숨김 Excel DataPARC로 처리한다(날짜 하나 = 한 건).
+  - GET ?action=startup_actual&dates=…&tags=… → 날짜마다 TAG별 가장 최근 값.
+  - result_json: 처음에는 요청 봉투 {kind:'startup_actual_minute_request', tags, stepTags},
+    완료되면 {kind:'startup_actual_minute', request, intervalStart, intervalEnd, minuteCount, okTags, tags:{TAG:{status, mode, values…}}}
+  - stepTags(MOV 열림·닫힘)는 1분 값을 계단식(직전 값 유지)으로, 나머지는 원시 값 사이 직선으로 채운다.
+========================================================= */
+const STARTUP_ACTUAL_REQUEST_TYPE = "startup_actual_minute";
+const STARTUP_ACTUAL_TAG_PATTERN = /^[A-Z0-9][A-Z0-9_-]{1,63}$/;
+const STARTUP_ACTUAL_LIMITS = Object.freeze({ tags: 16, stepTags: 4, dates: 8, rows: 12, active: 6, failureChars: 300, dataparcTagChars: 160 });
+const STARTUP_ACTUAL_TODAY_FRESH_MS = 10 * 60 * 1000;
+const STARTUP_ACTUAL_FIRST_DATE = "2021-01-01";
+
+function startupActualTodayKst(now = Date.now()) {
+  return new Date(now + 9 * 3600000).toISOString().slice(0, 10);
+}
+
+function normalizeStartupActualTagList(value, limit, label) {
+  const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : value === undefined || value === null ? [] : null;
+  if (!list) return { error: `${label} 형식을 확인해 주세요.` };
+  const tags = [];
+  for (const raw of list) {
+    if (typeof raw !== "string") return { error: `${label} 형식을 확인해 주세요.` };
+    const tag = raw.trim().toUpperCase();
+    if (!tag) continue;
+    if (!STARTUP_ACTUAL_TAG_PATTERN.test(tag)) return { error: `TAG 이름을 확인해 주세요: ${tag.slice(0, 70)}` };
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  if (tags.length > limit) return { error: `${label}는 ${limit}개까지입니다.` };
+  return { tags };
+}
+
+function parseStartupActualJson(value) {
+  if (value && typeof value === "object") return value;
+  if (typeof value !== "string" || !value) return null;
+  try { return JSON.parse(value); } catch { return null; }
+}
+
+/* 요청 봉투(만들 때 result_json에 넣은 것) 또는 완료 결과의 request에서 TAG 목록 */
+function parseStartupActualEnvelope(value) {
+  const data = parseStartupActualJson(value);
+  const source = data?.kind === "startup_actual_minute_request" ? data : data?.kind === "startup_actual_minute" ? data.request : null;
+  if (!source || typeof source !== "object") return null;
+  const tags = normalizeStartupActualTagList(source.tags, STARTUP_ACTUAL_LIMITS.tags, "TAG");
+  const stepTags = normalizeStartupActualTagList(source.stepTags || [], STARTUP_ACTUAL_LIMITS.stepTags, "열림·닫힘 TAG");
+  if (tags.error || stepTags.error || !tags.tags.length || stepTags.tags.some(tag => !tags.tags.includes(tag))) return null;
+  return { tags: tags.tags, stepTags: stepTags.tags };
+}
+
+function startupActualMode(stepTags, tag) {
+  return stepTags.includes(tag) ? "step" : "linear";
+}
+
+function startupActualText(value, limit) {
+  return typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, limit) : "";
+}
+
+/* 회사 PC가 보낸 결과 검증: 요청한 TAG 그대로, 값 개수 = 분 수, 숫자 또는 null */
+function normalizeStartupActualResult(raw, requestItem, now = Date.now()) {
+  const envelope = parseStartupActualEnvelope(requestItem?.result);
+  if (!envelope) return { error: "실제 값 요청 내용(TAG)을 찾을 수 없습니다." };
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "실제 값 결과 형식이 올바르지 않습니다." };
+  const targetDate = normalizeText(requestItem?.targetDate);
+  if (raw.kind !== "startup_actual_minute" || raw.schemaVersion !== 1 || raw.targetDate !== targetDate || raw.sampleIntervalSeconds !== 60) {
+    return { error: "실제 값 결과의 종류·날짜가 요청과 다릅니다." };
+  }
+  const intervalStart = `${targetDate}T00:00:00+09:00`;
+  const startMs = Date.parse(intervalStart);
+  const intervalEnd = typeof raw.intervalEnd === "string" ? raw.intervalEnd : "";
+  const endMs = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/.test(intervalEnd) ? Date.parse(intervalEnd) : NaN;
+  if (raw.intervalStart !== intervalStart || !Number.isFinite(startMs) || !Number.isFinite(endMs) ||
+      endMs < startMs || endMs > startMs + 86400000 || (endMs - startMs) % 60000 !== 0 || endMs > now + 5 * 60000) {
+    return { error: "실제 값 결과의 시간 범위가 올바르지 않습니다." };
+  }
+  const minuteCount = (endMs - startMs) / 60000 + 1;
+  const entries = raw.tags;
+  if (!entries || typeof entries !== "object" || Array.isArray(entries)) return { error: "실제 값 결과에 TAG 값이 없습니다." };
+  const keys = Object.keys(entries);
+  if (keys.length !== envelope.tags.length || envelope.tags.some(tag => !Object.prototype.hasOwnProperty.call(entries, tag))) {
+    return { error: "요청한 TAG와 결과 TAG가 다릅니다." };
+  }
+  const tags = {}, okTags = [];
+  for (const tag of envelope.tags) {
+    const entry = entries[tag], mode = startupActualMode(envelope.stepTags, tag);
+    if (!entry || typeof entry !== "object" || Array.isArray(entry) || entry.mode !== mode) return { error: `${tag} 결과 형식이 올바르지 않습니다.` };
+    const dataparcTag = startupActualText(entry.dataparcTag, STARTUP_ACTUAL_LIMITS.dataparcTagChars);
+    if (entry.status === "ok") {
+      if (!Array.isArray(entry.values) || entry.values.length !== minuteCount) return { error: `${tag} 값 개수가 분 수와 다릅니다.` };
+      const values = [];
+      let validCount = 0;
+      for (const value of entry.values) {
+        if (value === null) { values.push(null); continue; }
+        if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 1e9) return { error: `${tag} 값이 숫자가 아닙니다.` };
+        values.push(Math.round(value * 10000) / 10000);
+        validCount += 1;
+      }
+      if (!validCount) {
+        tags[tag] = { status: "failed", mode, dataparcTag, failure: "그 시간에 품질 좋은 값이 없습니다." };
+        continue;
+      }
+      tags[tag] = { status: "ok", mode, dataparcTag, validCount, values };
+      okTags.push(tag);
+    } else if (entry.status === "failed") {
+      tags[tag] = { status: "failed", mode, dataparcTag, failure: startupActualText(entry.failure, STARTUP_ACTUAL_LIMITS.failureChars) || "읽지 못했습니다." };
+    } else {
+      return { error: `${tag} 결과 상태가 올바르지 않습니다.` };
+    }
+  }
+  const collectedMs = Date.parse(String(raw.collectedAt || ""));
+  return {
+    result: {
+      kind: "startup_actual_minute", schemaVersion: 1,
+      request: { tags: envelope.tags, stepTags: envelope.stepTags },
+      targetDate, intervalStart, intervalEnd, minuteCount, sampleIntervalSeconds: 60,
+      collectedAt: Number.isFinite(collectedMs) && Math.abs(collectedMs - now) < 2 * 86400000 ? new Date(collectedMs).toISOString() : new Date(now).toISOString(),
+      okTags, tags
+    }
+  };
+}
+
+/* 웹에 돌려줄 요청 항목: 값 배열은 빼고 상태만(4초마다 확인하므로 가볍게) */
+function compactStartupActualItem(item) {
+  if (!item || item.requestType !== STARTUP_ACTUAL_REQUEST_TYPE) return item;
+  const data = parseStartupActualJson(item.result);
+  let result = null;
+  if (data?.kind === "startup_actual_minute") {
+    result = {
+      kind: data.kind, request: data.request, intervalEnd: data.intervalEnd, minuteCount: data.minuteCount, collectedAt: data.collectedAt,
+      okTags: Array.isArray(data.okTags) ? data.okTags : [],
+      tags: Object.fromEntries(Object.entries(data.tags || {}).map(([tag, entry]) => [tag, { status: entry?.status, mode: entry?.mode, failure: entry?.failure || "" }]))
+    };
+  } else if (data?.kind === "startup_actual_minute_request") {
+    result = { kind: data.kind, tags: data.tags, stepTags: data.stepTags };
+  }
+  return { ...item, result };
+}
+
+async function createStartupActualRequest(context, body, user, now = Date.now()) {
+  const allowed = ["action", "requestType", "targetDate", "tags", "stepTags", "forceRefresh"];
+  if (Object.keys(body || {}).some(key => !allowed.includes(key)) ||
+      (body.forceRefresh !== undefined && typeof body.forceRefresh !== "boolean")) {
+    return jsonResponse({ ok: false, message: "실제 값 요청은 날짜·TAG·새로 읽기 여부만 보낼 수 있습니다." }, 400);
+  }
+  const targetDate = normalizeText(body.targetDate);
+  const today = startupActualTodayKst(now);
+  if (!isValidIsoDate(targetDate) || targetDate < STARTUP_ACTUAL_FIRST_DATE || targetDate > today) {
+    return jsonResponse({ ok: false, message: "실제 값은 2021-01-01부터 오늘까지의 날짜만 읽을 수 있습니다." }, 400);
+  }
+  const tagResult = normalizeStartupActualTagList(body.tags, STARTUP_ACTUAL_LIMITS.tags, "TAG");
+  if (tagResult.error) return jsonResponse({ ok: false, message: tagResult.error }, 400);
+  if (!tagResult.tags.length) return jsonResponse({ ok: false, message: "읽을 TAG가 없습니다." }, 400);
+  const stepResult = normalizeStartupActualTagList(body.stepTags ?? [], STARTUP_ACTUAL_LIMITS.stepTags, "열림·닫힘 TAG");
+  if (stepResult.error) return jsonResponse({ ok: false, message: stepResult.error }, 400);
+  const tags = tagResult.tags, stepTags = stepResult.tags;
+  if (stepTags.some(tag => !tags.includes(tag))) {
+    return jsonResponse({ ok: false, message: "열림·닫힘 TAG는 읽을 TAG 안에 있어야 합니다." }, 400);
+  }
+  const database = context.env.DB;
+  await expireOldRequests(database);
+  const isToday = targetDate === today, forceRefresh = body.forceRefresh === true;
+  const modeOf = tag => startupActualMode(stepTags, tag);
+  let needed = tags;
+  if (!forceRefresh) {
+    // 완료 결과로 덮이는 TAG: 하루 전체(1441분)를 읽은 결과, 또는 오늘 10분 안에 읽은 결과
+    const done = await database.prepare(`
+      SELECT *, json_extract(result_json, '$.minuteCount') AS startup_minutes,
+        json_extract(result_json, '$.okTags') AS startup_ok_tags,
+        json_extract(result_json, '$.request.stepTags') AS startup_step_tags
+      FROM ois_data_requests
+      WHERE request_type = ? AND target_date = ? AND status = 'complete' AND json_valid(result_json)
+        AND json_extract(result_json, '$.kind') = 'startup_actual_minute'
+      ORDER BY completed_at DESC, requested_at DESC
+      LIMIT ${STARTUP_ACTUAL_LIMITS.rows}
+    `).bind(STARTUP_ACTUAL_REQUEST_TYPE, targetDate).all();
+    const covered = new Set();
+    let reuseRow = null;
+    for (const row of done.results || []) {
+      const completedMs = Date.parse(normalizeText(row.completed_at));
+      const usable = Number(row.startup_minutes) === 1441 || (isToday && Number.isFinite(completedMs) && now - completedMs <= STARTUP_ACTUAL_TODAY_FRESH_MS);
+      if (!usable) continue;
+      const okTags = parseStartupActualJson(row.startup_ok_tags), rowSteps = parseStartupActualJson(row.startup_step_tags);
+      if (!Array.isArray(okTags)) continue;
+      for (const tag of tags) {
+        if (covered.has(tag) || !okTags.includes(tag)) continue;
+        if (startupActualMode(Array.isArray(rowSteps) ? rowSteps : [], tag) !== modeOf(tag)) continue;
+        covered.add(tag);
+        reuseRow = reuseRow || row;
+      }
+    }
+    needed = tags.filter(tag => !covered.has(tag));
+    if (!needed.length && reuseRow) {
+      return jsonResponse({ ok: true, reused: true, item: compactStartupActualItem(convertRequestRow(reuseRow)), message: "저장된 실제 값을 불러옵니다." });
+    }
+  }
+  // 같은 날짜에 기다리는 요청이 필요한 TAG를 모두(같은 방식으로) 담고 있으면 그 요청을 돌려준다
+  const active = await database.prepare(`
+    SELECT * FROM ois_data_requests
+    WHERE request_type = ? AND status IN ('pending', 'processing')
+    ORDER BY requested_at DESC
+    LIMIT 20
+  `).bind(STARTUP_ACTUAL_REQUEST_TYPE).all();
+  const activeRows = active.results || [];
+  for (const row of activeRows) {
+    if (normalizeText(row.target_date) !== targetDate) continue;
+    const envelope = parseStartupActualEnvelope(row.result_json);
+    if (envelope && needed.every(tag => envelope.tags.includes(tag) && startupActualMode(envelope.stepTags, tag) === modeOf(tag))) {
+      return jsonResponse({ ok: true, reused: true, item: compactStartupActualItem(convertRequestRow(row)), message: "같은 실제 값을 이미 읽고 있습니다." });
+    }
+  }
+  if (activeRows.length >= STARTUP_ACTUAL_LIMITS.active) {
+    return jsonResponse({ ok: false, message: "실제 값 요청이 이미 여러 건 기다리고 있습니다. 잠시 뒤 다시 눌러 주세요." }, 429);
+  }
+  const envelope = { kind: "startup_actual_minute_request", schemaVersion: 1, tags: needed, stepTags: stepTags.filter(tag => needed.includes(tag)) };
+  const requestId = crypto.randomUUID();
+  const requestedAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + REQUEST_TIMEOUT_MINUTES * 60000).toISOString();
+  await database.prepare(`
+    INSERT INTO ois_data_requests (
+      id, request_type, target_date, status, requested_by_id, requested_by_name, requested_at,
+      started_at, completed_at, agent_id, result_json, error_message, expires_at, updated_at
+    ) VALUES (?, ?, ?, 'pending', ?, ?, ?, NULL, NULL, '', ?, '', ?, ?)
+  `).bind(requestId, STARTUP_ACTUAL_REQUEST_TYPE, targetDate, user.employeeNo, user.name, requestedAt, JSON.stringify(envelope), expiresAt, requestedAt).run();
+  const created = await findRequestById(database, requestId);
+  return jsonResponse({ ok: true, reused: false, item: compactStartupActualItem(created), message: "실제 값 읽기를 회사 PC에 요청했습니다." }, 201);
+}
+
+/* GET ?action=startup_actual&dates=a,b&tags=x,y — 날짜마다 TAG별 가장 최근 값(품질 좋은 값을 우선) */
+async function handleStartupActualGet(context, requestUrl) {
+  const authentication = await getAuthenticatedUser(context);
+  if (authentication.error) return authentication.error;
+  const dates = [...new Set(normalizeText(requestUrl.searchParams.get("dates")).split(",").map(value => value.trim()).filter(Boolean))];
+  if (!dates.length || dates.length > STARTUP_ACTUAL_LIMITS.dates || dates.some(date => !isValidIsoDate(date))) {
+    return jsonResponse({ ok: false, message: `날짜는 ${STARTUP_ACTUAL_LIMITS.dates}개까지 yyyy-mm-dd로 보내 주세요.` }, 400);
+  }
+  const tagResult = normalizeStartupActualTagList(normalizeText(requestUrl.searchParams.get("tags")), STARTUP_ACTUAL_LIMITS.tags, "TAG");
+  if (tagResult.error) return jsonResponse({ ok: false, message: tagResult.error }, 400);
+  if (!tagResult.tags.length) return jsonResponse({ ok: false, message: "읽을 TAG가 없습니다." }, 400);
+  return jsonResponse({ ok: true, parts: await readStartupActualParts(context.env.DB, dates, tagResult.tags) });
+}
+
+async function readStartupActualParts(database, dates, tags) {
+  // TAG 이름은 [A-Z0-9_-]만 허용했으므로 JSON 경로에 그대로 넣어도 안전하다(경로도 bind로 보낸다)
+  const columns = tags.map((tag, index) => `json_extract(result_json, ?) AS t${index}`).join(", ");
+  const paths = tags.map(tag => `$.tags."${tag}"`);
+  const parts = [];
+  for (const date of dates) {
+    const rows = await database.prepare(`
+      SELECT completed_at, json_extract(result_json, '$.intervalStart') AS interval_start,
+        json_extract(result_json, '$.intervalEnd') AS interval_end, json_extract(result_json, '$.collectedAt') AS collected_at, ${columns}
+      FROM ois_data_requests
+      WHERE request_type = ? AND target_date = ? AND status = 'complete' AND json_valid(result_json)
+        AND json_extract(result_json, '$.kind') = 'startup_actual_minute'
+      ORDER BY completed_at DESC, requested_at DESC
+      LIMIT ${STARTUP_ACTUAL_LIMITS.rows}
+    `).bind(...paths, STARTUP_ACTUAL_REQUEST_TYPE, date).all();
+    const picked = {};
+    let collectedAt = "", intervalEnd = "";
+    for (const row of rows.results || []) {
+      tags.forEach((tag, index) => {
+        const current = picked[tag];
+        if (current?.status === "ok") return;
+        const entry = parseStartupActualJson(row[`t${index}`]);
+        if (!entry || typeof entry !== "object") return;
+        if (entry.status === "ok" && Array.isArray(entry.values)) {
+          picked[tag] = { status: "ok", mode: entry.mode, dataparcTag: entry.dataparcTag || "", values: entry.values,
+            intervalEnd: normalizeText(row.interval_end), collectedAt: normalizeText(row.collected_at) };
+          if (!collectedAt || normalizeText(row.collected_at) > collectedAt) collectedAt = normalizeText(row.collected_at);
+          if (!intervalEnd || normalizeText(row.interval_end) > intervalEnd) intervalEnd = normalizeText(row.interval_end);
+        } else if (!current && entry.status === "failed") {
+          picked[tag] = { status: "failed", mode: entry.mode, dataparcTag: entry.dataparcTag || "", failure: entry.failure || "읽지 못했습니다.",
+            collectedAt: normalizeText(row.collected_at) };
+        }
+      });
+    }
+    if (!Object.keys(picked).length) continue;
+    if (!collectedAt) collectedAt = Object.values(picked).map(entry => entry.collectedAt).filter(Boolean).sort().pop() || "";
+    parts.push({ date, intervalStart: `${date}T00:00:00+09:00`, intervalEnd, collectedAt, tags: picked });
+  }
+  return parts;
+}
+
+
 export const __oisDataRequestsTest = {
+  // STARTUP_ACTUAL_V1
+  normalizeStartupActualTagList, normalizeStartupActualResult, compactStartupActualItem, createStartupActualRequest, handleStartupActualGet, readStartupActualParts, STARTUP_ACTUAL_LIMITS,
   completedOisChunkCoversEnd, createFbheVibrationBatchRequest, createSealPotRuntimeBatchRequest,
   formatKstRfc3339,
   parseStrictRfc3339,

@@ -687,7 +687,8 @@
         reuse: (plan.sand.reuse || []).map(row => ({ label: String(row.label || '').trim(), count: isFiniteNumber(row.count) ? row.count : null, unitTon: isFiniteNumber(row.unitTon) ? row.unitTon : null })),
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       },
-      ...canonicalClockEdits(plan, shown), ...(plan.rateMarks === false ? { rateMarks: false } : {})
+      ...canonicalClockEdits(plan, shown), ...(plan.rateMarks === false ? { rateMarks: false } : {}),
+      ...(plan.actual && cleanActual(plan.actual) ? { actual: cleanActual(plan.actual) } : {}) // 실제 값 항목(STARTUP_ACTUAL_V1): 고친 계획만
     };
   }
   const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
@@ -705,6 +706,7 @@
     copy.noteBoxes = [...(Array.isArray(copy.noteBoxes) ? copy.noteBoxes : []).map(box => ({ hour: isFiniteNumber(box?.hour) ? box.hour : null, text: String(box?.text || '') })),
       ...notesToBoxes(copy.notes)];
     copy.notes = '';
+    if (copy.actual !== undefined && !cleanActual(copy.actual, true)) delete copy.actual; // 실제 값 항목(STARTUP_ACTUAL_V1): 알아볼 수 없으면 기본값
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
     if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
@@ -939,12 +941,199 @@
     };
   }
 
+  /* ---------------- 실제 값(STARTUP_ACTUAL_V1, 12-23) ----------------
+     회사 PC가 DataPARC에서 읽은 1분 값으로 계획 곡선 위에 실제 곡선을 겹친다(계획 = 점선, 실제 = 실선).
+     plan.actual = { items: [{ name, tags[], unit, axis, series?, color? }], marks: { gas: [TAG], mov: [TAG] } } — 없으면 호기 기본값.
+     - series(계획 줄)에 연결한 항목은 그 계획 줄에 값이 있을 때만 그린다(계획으로 그린 곡선만). 연결 없이 추가한 항목은 늘 그린다.
+     - TAG가 여럿이면 평균(Cyclone 출구 온도 좌·우).
+     - 시점: 보일러 점화 = Start-up 버너 LNG 유량이 생길 때, 석탄 연료 전환 = 없어질 때 / Tie-in = Main Steam Supply MOV 열림, Tie-out = 닫힘(사용자 12-23).
+     시각은 모두 벽시계 ms(한국 시각을 UTC처럼 읽은 값 — 표·0시 기준 시각과 같은 계산). */
+  const ACTUAL_TAG = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
+  const ACTUAL_LIMITS = Object.freeze({ items: 12, itemTags: 4, markTags: 2, tags: 16, nameChars: 40, unitChars: 10 });
+  const ACTUAL_SERIES = Object.freeze(['output', 'temp', 'load1', 'load2']);
+  // 직접 추가한 항목 색(보라는 '지금' 표시라 뺌). 계획 줄에 연결한 항목은 그 줄 색
+  const ACTUAL_COLORS = Object.freeze([
+    Object.freeze({ key: 'teal', name: '청록', color: '#0f766e' }), Object.freeze({ key: 'pink', name: '분홍', color: '#be185d' }),
+    Object.freeze({ key: 'brown', name: '갈색', color: '#92400e' }), Object.freeze({ key: 'olive', name: '올리브', color: '#4d7c0f' }),
+    Object.freeze({ key: 'sky', name: '하늘', color: '#0369a1' }), Object.freeze({ key: 'red', name: '빨강', color: '#b91c1c' })
+  ]);
+  // 실제 곡선 색: 계획 줄 색보다 진하게(발전량은 #2 Load 파랑과 헷갈리지 않게 청록빛)
+  const ACTUAL_SERIES_COLORS = Object.freeze({ output: '#0891b2', temp: '#d97706', load1: '#4b5563', load2: '#1d4ed8' });
+  // 자주 쓰는 TAG(항목 추가 때 고르기 — 사용자 DCS Trend 화면 12-23)
+  const ACTUAL_TAG_HINTS = Object.freeze([
+    ['MKA10CE001-XE01_V2', 'GEN ACTIVE POWER (MW)'],
+    ['104HNA60CT901XQ01', 'UNIT1 OUTLET CYCLONE(LEFT) TEMP'], ['104HNA10CT901XQ01', 'UNIT1 OUTLET CYCLONE(RIGHT) TEMP'],
+    ['204HNA60CT901XQ01', 'UNIT2 OUTLET CYCLONE(LEFT) TEMP'], ['204HNA10CT901XQ01', 'UNIT2 OUTLET CYCLONE(RIGHT) TEMP'],
+    ['HICUM04BLR1', 'BOILER 1 MASTER CONTROL (%)'], ['HICUM04BLR2', 'BOILER 2 MASTER CONTROL (%)'],
+    ['PIC104LBA01CP201', '#1 HP 압력 (HP BYPASS STEAM PR)'], ['PIC204LBA01CP201', '#2 HP 압력 (HP BYPASS STEAM PR)'],
+    ['PIC000MAN21AA210', 'IP 압력 (#1 LP STM BYP PCV)'], ['PIC000MAN22AA210', 'IP 압력 (PIC000MAN22AA210)'],
+    ['104EK60CF901XQ01-CAL', '#1 START UP BNR LNG FLOW-CAL'], ['204EK60CF901XQ01-CAL', '#2 START UP BNR LNG FLOW-CAL'],
+    ['106LBA01AA111XB04', '#1 MAIN STEAM SUPPLY MOV OPENED'], ['206LBA01AA111XB04', '#2 MAIN STEAM SUPPLY MOV OPENED']
+  ].map(([tag, label]) => Object.freeze({ tag, label })));
+  const ACTUAL_GAS_ON = 30; // Nm3/h 초과면 가스 있음(점화 600 Nm3/h대)
+  const ACTUAL_MOV_ON = 0.5; // 열림 신호 1
+  function actualDefaults(unit) {
+    const n = unit === 'unit1' ? 1 : 2;
+    return {
+      items: [
+        { name: `#${n} Cyclone Outlet Temp`, tags: [`${n}04HNA60CT901XQ01`, `${n}04HNA10CT901XQ01`], unit: '℃', axis: 'left', series: 'temp' },
+        { name: '발전량', tags: ['MKA10CE001-XE01_V2'], unit: 'MW', axis: 'right', series: 'output' },
+        { name: '#1 Load', tags: ['HICUM04BLR1'], unit: '%', axis: 'right', series: 'load1' },
+        { name: '#2 Load', tags: ['HICUM04BLR2'], unit: '%', axis: 'right', series: 'load2' }
+      ],
+      marks: { gas: [`${n}04EK60CF901XQ01-CAL`], mov: [`${n}06LBA01AA111XB04`] }
+    };
+  }
+  const actualTagText = value => String(value ?? '').trim().toUpperCase();
+  /* 저장 모양(서버 startup-plans.js normalizeActual과 같은 규칙). 틀리면 null.
+     이름·TAG가 다 빈 항목(막 추가한 줄)은 저장할 때 뺀다 — 항목 설정 화면은 keepBlank로 그대로 보여 준다. */
+  function cleanActual(input, keepBlank = false) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    if (!Array.isArray(input.items) || input.items.length > ACTUAL_LIMITS.items) return null;
+    const tagList = (list, max) => {
+      if (!Array.isArray(list) || list.length > max) return null;
+      const tags = [...new Set(list.map(actualTagText).filter(Boolean))];
+      return tags.every(tag => ACTUAL_TAG.test(tag)) ? tags : null;
+    };
+    const items = [];
+    for (const row of input.items) {
+      if (!row || typeof row !== 'object') return null;
+      const tags = tagList(row.tags, ACTUAL_LIMITS.itemTags);
+      if (!tags) return null;
+      const name = String(row.name ?? '').trim().slice(0, ACTUAL_LIMITS.nameChars);
+      if (!name && !tags.length && !keepBlank) continue;
+      const item = { name, tags, unit: String(row.unit ?? '').trim().slice(0, ACTUAL_LIMITS.unitChars), axis: row.axis === 'left' ? 'left' : 'right' };
+      if (ACTUAL_SERIES.includes(row.series)) item.series = row.series;
+      else if (ACTUAL_COLORS.some(color => color.key === row.color)) item.color = row.color;
+      items.push(item);
+    }
+    const marksInput = input.marks && typeof input.marks === 'object' ? input.marks : {};
+    const gas = tagList(marksInput.gas ?? [], ACTUAL_LIMITS.markTags), mov = tagList(marksInput.mov ?? [], ACTUAL_LIMITS.markTags);
+    if (!gas || !mov) return null;
+    const actual = { items, marks: { gas, mov } };
+    return actualTags(actual).length <= ACTUAL_LIMITS.tags ? actual : null;
+  }
+  function actualConfig(plan) {
+    return (plan && cleanActual(plan.actual, true)) || actualDefaults(plan?.unit);
+  }
+  function actualTags(config) {
+    return [...new Set([...config.items.flatMap(item => item.tags), ...config.marks.gas, ...config.marks.mov])];
+  }
+  /* MOV 열림·닫힘 TAG는 1분 값을 계단식(직전 값 유지)으로 읽는다(사이를 직선으로 이으면 열린 시각이 앞당겨짐) */
+  function actualStepTags(config) {
+    return [...new Set(config.marks.mov)];
+  }
+  function actualColor(item, index = 0) {
+    if (item.series) return ACTUAL_SERIES_COLORS[item.series];
+    return (ACTUAL_COLORS.find(color => color.key === item.color) || ACTUAL_COLORS[index % ACTUAL_COLORS.length]).color;
+  }
+  /* 그래프에 그릴 항목: 계획 줄에 연결한 항목은 그 줄에 값이 하나라도 있을 때만 */
+  function actualShownItems(plan, config = actualConfig(plan)) {
+    const shown = new Set(hours(plan).map(String));
+    const hasPlan = key => Object.entries(plan.series?.[key] || {}).some(([hour, value]) => shown.has(String(Number(hour))) && isFiniteNumber(value));
+    return config.items.map((item, index) => ({ ...item, index, color: actualColor(item, index) }))
+      .filter(item => item.tags.length && (!item.series || hasPlan(item.series)));
+  }
+  /* 실제 값을 읽을 범위: 표 첫 칸 ~ 마지막 칸 시각(고친 날짜·시각 그대로). dates = 그 사이 날짜 중 오늘(5분 전)까지 */
+  function actualWindow(plan, wall = nowWall(), list = hours(plan)) {
+    const stamps = columnClocks(plan, list).map(c => wallMs(c.date, c.time));
+    if (stamps.length < 2 || stamps.some(value => !Number.isFinite(value))) return null;
+    const start = stamps[0], end = stamps[stamps.length - 1], ready = Math.floor((wall - 5 * 60000) / 60000) * 60000;
+    const dates = [], last = Math.min(end, ready);
+    for (let day = Date.UTC(new Date(start).getUTCFullYear(), new Date(start).getUTCMonth(), new Date(start).getUTCDate()); day <= last; day += 86400000) {
+      dates.push(new Date(day).toISOString().slice(0, 10));
+    }
+    return { start, end, ready, dates };
+  }
+  /* 서버가 날짜별로 돌려준 1분 값을 TAG별 [벽시계 ms, 값] 목록으로 합친다(같은 분이면 나중 결과).
+     parts: [{ intervalStart: 'YYYY-MM-DDTHH:MM:SS+09:00', tags: { TAG: { values: [...] } } }] */
+  function actualMerge(parts) {
+    const byTag = new Map();
+    for (const part of parts || []) {
+      const start = Date.parse(String(part?.intervalStart || '')) + 9 * 3600000;
+      if (!Number.isFinite(start) || !part.tags || typeof part.tags !== 'object') continue;
+      for (const [tag, entry] of Object.entries(part.tags)) {
+        if (!Array.isArray(entry?.values)) continue;
+        const minutes = byTag.get(tag) || new Map();
+        entry.values.forEach((value, index) => { if (isFiniteNumber(value)) minutes.set(start + index * 60000, value); });
+        byTag.set(tag, minutes);
+      }
+    }
+    return Object.fromEntries([...byTag].map(([tag, minutes]) => [tag, [...minutes].sort((a, b) => a[0] - b[0])]));
+  }
+  /* 항목 하나의 곡선: TAG가 여럿이면 그 분에 값이 있는 TAG끼리 평균 */
+  function actualItemPoints(item, data) {
+    const sums = new Map();
+    for (const tag of item.tags) {
+      for (const [wall, value] of data?.[tag] || []) {
+        const entry = sums.get(wall) || [0, 0];
+        entry[0] += value; entry[1] += 1; sums.set(wall, entry);
+      }
+    }
+    return [...sums].sort((a, b) => a[0] - b[0]).map(([wall, [sum, count]]) => [wall, sum / count]);
+  }
+  /* 그 시각 값: 1분 값 사이는 직선으로(앞뒤 값이 10분 넘게 떨어져 있으면 없음) */
+  function actualValueAt(points, wall, maxGap = 10 * 60000) {
+    if (!points?.length || !Number.isFinite(wall)) return null;
+    let lo = 0, hi = points.length - 1;
+    if (wall < points[0][0] || wall > points[hi][0]) return null;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (points[mid][0] <= wall) lo = mid; else hi = mid; }
+    const [t0, v0] = points[lo], [t1, v1] = points[hi];
+    if (t0 === wall) return v0;
+    if (t1 === wall) return v1;
+    if (t1 - t0 > maxGap) return null;
+    return v0 + (v1 - v0) * (wall - t0) / (t1 - t0);
+  }
+  /* 벽시계 시각 → 그래프 칸 위치(0부터 소수). 표 첫 칸 ~ 마지막 칸 밖이면 null(nowColumn과 같은 비례) */
+  function wallIndex(plan, wall, list = hours(plan), stamps = columnClocks(plan, list).map(c => wallMs(c.date, c.time))) {
+    if (!Number.isFinite(wall) || stamps.length < 2 || wall < stamps[0] || wall > stamps[stamps.length - 1]) return null;
+    for (let index = 0; index < stamps.length - 1; index++) {
+      const from = stamps[index], to = stamps[index + 1];
+      if (wall >= from && wall <= to) return index + (to > from ? (wall - from) / (to - from) : 0);
+    }
+    return null;
+  }
+  /* 실제 시점: 가스 유량(점화·연료 전환), MOV 열림(Tie-in·Tie-out).
+     점화 = 가스가 처음 생긴 분(5분 넘게 이어진 것), 연료 전환 = 마지막으로 없어진 분(그 뒤 끝까지 30분 넘게 없음).
+     Tie-in = 닫힘 → 열림이 처음 바뀐 분, Tie-out = 그 뒤 열림 → 닫힘이 처음 바뀐 분. 없으면 null */
+  function actualMarks(config, data) {
+    const series = tags => actualItemPoints({ tags }, data);
+    const runs = (points, on) => {
+      const list = [];
+      for (const [wall, value] of points) {
+        const state = on(value), last = list[list.length - 1]; // 값이 빈 분(자료 없음)은 앞 상태가 이어진 것으로 본다
+        if (last && last.state === state) last.to = wall; else list.push({ state, from: wall, to: wall });
+      }
+      return list;
+    };
+    const gas = runs(series(config.marks.gas), value => value > ACTUAL_GAS_ON);
+    const mov = runs(series(config.marks.mov), value => value >= ACTUAL_MOV_ON);
+    const firstOn = gas.find((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !gas[index - 1].state);
+    const lastRun = gas[gas.length - 1];
+    const fuel = firstOn && lastRun && !lastRun.state && lastRun.from > firstOn.from && lastRun.to - lastRun.from >= 30 * 60000 && gas[gas.length - 2]?.state ? lastRun.from : null;
+    const openIndex = mov.findIndex((run, index) => run.state && index > 0 && !mov[index - 1].state);
+    const tieIn = openIndex > 0 ? mov[openIndex].from : null;
+    const closeAfter = mov.findIndex((run, index) => !run.state && index > (openIndex > 0 ? openIndex : 0) && mov[index - 1]?.state);
+    return { ignition: firstOn ? firstOn.from : null, fuel, tieIn, tieOut: closeAfter > 0 ? mov[closeAfter].from : null };
+  }
+  /* 표: 칸마다 계획 값과 그 시각 실제 값(차이 = 실제 − 계획) */
+  function actualCompare(plan, item, points, list = hours(plan)) {
+    return columnClocks(plan, list).map((c, index) => {
+      const hour = list[index], planned = item.series ? plan.series[item.series]?.[String(hour)] : undefined;
+      const actual = actualValueAt(points, wallMs(c.date, c.time));
+      return { hour, plan: isFiniteNumber(planned) ? planned : null, actual,
+        diff: isFiniteNumber(planned) && isFiniteNumber(actual) ? actual - planned : null };
+    });
+  }
+
   root.GSStartupPlanModel = Object.freeze({
     createHistory, shiftHours, fillLinear,
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
     columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, sandShown, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
-    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same
+    parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same,
+    ACTUAL_TAG, ACTUAL_LIMITS, ACTUAL_SERIES, ACTUAL_COLORS, ACTUAL_SERIES_COLORS, ACTUAL_TAG_HINTS, actualDefaults, cleanActual, actualConfig, actualTags, actualStepTags, actualColor, actualShownItems,
+    actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, actualCompare
   });
 })(typeof globalThis === 'object' ? globalThis : this);

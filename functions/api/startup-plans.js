@@ -144,10 +144,55 @@ function normalizeNoteBoxes(value) {
   return boxes;
 }
 
+/* 실제 값 항목(STARTUP_ACTUAL_V1, 12-23): 그래프에 겹칠 DataPARC TAG 목록 + 실제 시점 TAG.
+   화면 GSStartupPlanModel.cleanActual과 같은 규칙. 이름·TAG가 다 빈 줄은 뺀다. 틀리면 null. */
+const ACTUAL_TAG = /^[A-Z0-9][A-Z0-9_-]{1,63}$/;
+const ACTUAL_LIMITS = { items: 12, itemTags: 4, markTags: 2, tags: 16, nameChars: 40, unitChars: 10 };
+const ACTUAL_COLOR_KEYS = ['teal', 'pink', 'brown', 'olive', 'sky', 'red'];
+function actualTagList(list, max) {
+  if (!Array.isArray(list) || list.length > max) return null;
+  const tags = [];
+  for (const value of list) {
+    if (typeof value !== 'string') return null;
+    const tag = value.trim().toUpperCase();
+    if (!tag) continue;
+    if (!ACTUAL_TAG.test(tag)) return null;
+    if (!tags.includes(tag)) tags.push(tag);
+  }
+  return tags;
+}
+export function normalizeActual(input) {
+  if (!isObject(input) || Object.keys(input).some(key => !['items', 'marks'].includes(key))) return null;
+  if (!Array.isArray(input.items) || input.items.length > ACTUAL_LIMITS.items) return null;
+  const items = [];
+  for (const row of input.items) {
+    if (!isObject(row) || Object.keys(row).some(key => !['name', 'tags', 'unit', 'axis', 'series', 'color'].includes(key))) return null;
+    const tags = actualTagList(row.tags ?? [], ACTUAL_LIMITS.itemTags);
+    const name = row.name === undefined ? '' : cleanText(row.name, ACTUAL_LIMITS.nameChars);
+    const unit = row.unit === undefined ? '' : cleanText(row.unit, ACTUAL_LIMITS.unitChars);
+    if (!tags || name === null || unit === null) return null;
+    if (row.axis !== undefined && row.axis !== 'left' && row.axis !== 'right') return null;
+    if (row.series !== undefined && !SERIES.includes(row.series)) return null;
+    if (row.color !== undefined && !ACTUAL_COLOR_KEYS.includes(row.color)) return null;
+    if (!name && !tags.length) continue;
+    const item = { name, tags, unit, axis: row.axis === 'left' ? 'left' : 'right' };
+    if (row.series !== undefined) item.series = row.series;
+    else if (row.color !== undefined) item.color = row.color;
+    items.push(item);
+  }
+  const marksInput = input.marks ?? {};
+  if (!isObject(marksInput) || Object.keys(marksInput).some(key => !['gas', 'mov'].includes(key))) return null;
+  const gas = actualTagList(marksInput.gas ?? [], ACTUAL_LIMITS.markTags), mov = actualTagList(marksInput.mov ?? [], ACTUAL_LIMITS.markTags);
+  if (!gas || !mov) return null;
+  const all = new Set([...items.flatMap(item => item.tags), ...gas, ...mov]);
+  if (all.size > ACTUAL_LIMITS.tags) return null;
+  return { items, marks: { gas, mov } };
+}
+
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'noteBoxes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'noteBoxes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks', 'actual'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
@@ -276,10 +321,14 @@ export function normalizePlan(input) {
   if (!clockEdits) return null;
   // 승온율 초과 빨간 표시: 끈 계획만 false로 저장(기본 켬)
   if (input.rateMarks !== undefined && typeof input.rateMarks !== 'boolean') return null;
+  // 실제 값 항목(STARTUP_ACTUAL_V1): 고친 계획만 저장(없으면 호기 기본 항목)
+  const actual = input.actual === undefined ? null : normalizeActual(input.actual);
+  if (input.actual !== undefined && !actual) return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes, noteBoxes,
     sand: { ...(anchorTime ? { anchorTime } : {}), openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
-    ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {})
+    ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {}),
+    ...(actual ? { actual } : {})
   };
 }
 

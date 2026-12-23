@@ -592,7 +592,7 @@ test('sand plan (SAND_READABLE_V1 · SAND_NOW_LINE_V1 · DONE_AUTOSAVE_V1 · SAV
   assert.match(view, /<p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden><\/p>/, 'not .ssp-now-line (the chart line uses that)');
   assert.match(view, /info\.state === 'wait' \? ` · 다음 줄 <b>\$\{escape\(at\(info\.next\)\)\}<\/b>까지/);
   assert.match(view, /const nowTag = !plan\.baseTime \|\| now \? '' : `<span class="ssp-legend-now">/, 'the curve shows 지금 at the end of the legend row only outside the chart (CHART_HEAD_V2)');
-  assert.match(view, /<span class="ssp-legend-rate">승온: \$\{escape\(M\.heatingText\(plan\.heating\)\)\}<\/span>\$\{nowTag\}<\/div>\n        \$\{svg\}`;/, 'two rows: title, legend (no third 지금 row)');
+  assert.match(view, /<span class="ssp-legend-rate">승온: \$\{escape\(M\.heatingText\(plan\.heating\)\)\}<\/span>\$\{nowTag\}<\/div>\n        \$\{actualRow\}\$\{svg\}`;/, 'two rows: title, legend (no third 지금 row; 실제 값 요약 줄은 실제 값이 있을 때만 STARTUP_ACTUAL_V1)');
   assert.match(css, /\.ssp-legend \.ssp-legend-now \{/);
   assert.match(view, /autoSaveDone\(Number\(input\.dataset\.index\), row\.done\)/, '완료 saves right away');
   assert.match(view, /function autoSaveDone\(index, done\) \{\n      if \(!state\.current \|\| !signedIn\(\) \|\| isPhone\(\)\) return;/, 'only a saved plan on a signed-in PC');
@@ -1387,9 +1387,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261221-v49/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261221-v50/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261221-v33/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261223-v50/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261223-v51/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261223-v34/);
   }
 });
 

@@ -410,7 +410,8 @@ test('a repeated value (same as the point before) is dropped only when there is 
 test('both charts collect value labels and draw them last, on top of lines and bars', () => {
   const view = read('efficiency/startup-shutdown.js');
   const stop = read('efficiency/shutdown-plan.js');
-  assert.match(view, /\$\{lines\}\$\{valueLabelSvg\(placeValueLabels\(valueLabels, \{ top: Y0 \+ 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes \}\)\)\}/);
+  // 실제 곡선(STARTUP_ACTUAL_V1)은 계획 줄 바로 위, 값 글자는 여전히 맨 마지막
+  assert.match(view, /\$\{lines\}\$\{actualView\.over\}\$\{valueLabelSvg\(placeValueLabels\(valueLabels, \{ top: Y0 \+ 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes \}\)\)\}/);
   assert.match(stop, /\$\{lines\}\$\{valueText\(valueLabels, markers, Y0, Y1, arrowBoxes\)\}/);
   assert.match(view, /rank = \{ temp: 0, output: 1, load2: 2, load1: 3 \}/, 'temperature keeps its place first');
 });

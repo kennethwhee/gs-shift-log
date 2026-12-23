@@ -984,6 +984,14 @@
               <label>Tie-in<span class="ssp-range"><input type="number" data-ssp-meta="tieInHour" min="-48" max="168" step="1" placeholder="예: 16" aria-label="Tie-in hour"><span>hr</span></span></label>
             </div>
           </div>
+          <div class="ssp-actual-bar" data-ssp-actual-bar>
+            <strong class="ssp-actual-title">실제 값</strong>
+            <label class="ssp-check" title="회사 PC가 DataPARC에서 읽은 1분 값을 계획 곡선 위에 겹쳐 봅니다(계획 = 점선, 실제 = 실선). 표에는 칸마다 실제 값과 계획과의 차이가 나옵니다."><input type="checkbox" data-ssp-actual-show checked>그래프·표에 표시</label>
+            <button type="button" class="ssp-ois-fill" data-ssp-actual-fetch>DataPARC에서 가져오기</button>
+            <button type="button" data-ssp-actual-edit aria-expanded="false" aria-controls="sspActualEditor">항목 설정</button>
+            <span class="ssp-actual-status" data-ssp-actual-status role="status" aria-live="polite"></span>
+          </div>
+          <section class="ssp-actual-editor" id="sspActualEditor" data-ssp-actual-editor hidden aria-label="실제 값 항목"></section>
           <figure class="ssp-chart" data-ssp-chart></figure>
           <div class="ssp-grid-tools">
             <p class="ssp-hint">엑셀처럼 칸에 바로 입력하세요. 방향키·Enter로 이동하고, 엑셀에서 복사한 여러 칸을 붙여 넣을 수 있습니다. 1:00·8:00·12:00처럼 띄엄띄엄 적어도 선은 이어집니다.</p>
@@ -1049,6 +1057,7 @@
       current: null, plan: M.newPlan('unit2', todayKst()), saved: null, invalid: new Set(), pending: new Set(), message: '', messageKind: '',
       saveAgain: null, // 입고 완료 바로 저장 중에 또 눌렀으면 끝난 뒤 한 번 더(DONE_AUTOSAVE_V1)
       bm: null, // 운영정보 Bed Material 재고를 가져오는 중(BED_MATERIAL_AUTO_V1)
+      actual: { key: '', data: null, parts: [], job: null, note: '', kind: '' }, // 실제 값(STARTUP_ACTUAL_V1): 서버에 남은 DataPARC 1분 값
       savedNote: '' // 방금 저장한 내용(저장 막대에 4초)
     };
     state.saved = M.clone(state.plan);
@@ -1524,6 +1533,7 @@
       renderRates();
       range.paint(); // 여러 칸 고른 표시를 새 표에 다시
       paintNowGrid();
+      paintActualRows();
     }
     /* 지금 시각(NOW_MARKER_V1): 표는 지금이 든 칸의 '시간' 글자를 보라 동그라미로, 유동사 표는 지금 줄을 연한 보라 + '지금'. */
     function paintNowGrid() {
@@ -1638,6 +1648,91 @@
     /* 지금 글자 줄(NOW_LANE_V1): 지금이 그래프 안에 있으면 맨 위에 이 높이만큼 줄을 더 두고 '지금 12/20 16:24'는 그 줄에만 쓴다.
        바로 아래 줄의 보일러 점화·연료 전환·Tie-in 글자와 줄이 달라 지나가도 가리지 않는다. 그래프(축) 높이는 그대로, 그림만 그만큼 길어진다. */
     const NOW_LANE = 18;
+    /* ---------------- 실제 값 그리기(STARTUP_ACTUAL_V1, 12-23) ----------------
+       회사 PC가 DataPARC에서 읽은 1분 값. 계획 곡선(점선·연하게) 위에 실제 곡선(실선)을 그 시각 자리에 그린다.
+       계획 줄에 연결한 항목은 그 줄에 계획 값이 있을 때만(계획으로 그린 곡선만), 직접 추가한 항목은 늘.
+       실제 시점: 보일러 점화 = LNG 유량 생김, 연료 전환 = 없어짐, Tie-in = MOV 열림, Tie-out = 닫힘. 화면·출력 같은 그림. */
+    const ACTUAL_MARK_STYLE = Object.freeze([
+      Object.freeze({ key: 'ignition', name: '점화', color: '#dc2626', planKey: 'ignitionHour' }),
+      Object.freeze({ key: 'fuel', name: '연료 전환', color: '#b45309', planKey: 'fuelSwitchHour' }),
+      Object.freeze({ key: 'tieIn', name: 'Tie-in', color: '#2563eb', planKey: 'tieInHour' }),
+      Object.freeze({ key: 'tieOut', name: 'Tie-out', color: '#475569', planKey: null })
+    ]);
+    const actualDigits = item => item.unit === '℃' ? 0 : 1;
+    const signed = (value, digits) => { // 보이는 자리에서 0이면 ±0
+      const shown = Math.round(Math.abs(value) * 10 ** digits) / 10 ** digits;
+      return shown === 0 ? '±0' : `${value > 0 ? '+' : '−'}${M.format(shown, digits)}`;
+    };
+    const actualOn = () => Boolean($('actual-show')?.checked && state.actual.data);
+    function actualPlanWall(plan, hour) {
+      const c = M.columnClocks(plan, [hour])[0];
+      return c ? M.wallMs(c.date, c.time) : Number.NaN;
+    }
+    /* '실제 점화 12/20 10:05 (계획 09:30 · 35분 늦음)' 목록 */
+    function actualSummary(plan) {
+      if (!actualOn()) return [];
+      const marks = M.actualMarks(M.actualConfig(plan), state.actual.data);
+      return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).map(style => {
+        const wall = marks[style.key], planned = style.planKey && finite(plan[style.planKey]) ? actualPlanWall(plan, plan[style.planKey]) : Number.NaN;
+        const gap = Number.isFinite(planned) ? Math.round((wall - planned) / 60000) : null;
+        const versus = gap === null ? '' : ` (계획 ${M.wallText(planned).slice(-5)} · ${Math.abs(gap) < 1 ? '계획대로' : `${waitLabel(Math.abs(gap))} ${gap > 0 ? '늦음' : '빠름'}`})`;
+        return { ...style, wall, gap, html: `<span class="ssp-actual-sum" style="--mark:${style.color}"><b>실제 ${escape(style.name)}</b> ${escape(M.wallText(wall))}${escape(versus)}</span>` };
+      });
+    }
+    function actualLegend(plan) {
+      if (!actualOn()) return '';
+      const extra = M.actualShownItems(plan).filter(item => !item.series && M.actualItemPoints(item, state.actual.data).length)
+        .map(item => `<span class="ssp-legend-actual-item"><i style="background:${item.color}"></i>실제 ${escape(item.name)}</span>`).join('');
+      // 선 모양은 CSS로(휴대폰 그래프는 .ssp-chart svg 너비를 700px로 고정하므로 범례 안에 svg를 쓰지 않음)
+      return `<span class="ssp-legend-actual"><span><i class="ssp-legend-plan-line" aria-hidden="true"></i>계획</span><span><i class="ssp-legend-actual-line" aria-hidden="true"></i>실제</span></span>${extra}`;
+    }
+    function actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, textWidth }) {
+      const none = { planned: new Set(), under: '', over: '', boxes: [] };
+      if (!actualOn()) return none;
+      const config = M.actualConfig(plan), stamps = clocks.map(c => M.wallMs(c.date, c.time));
+      const xWall = wall => { const index = M.wallIndex(plan, wall, list, stamps); return index === null ? null : x(index); };
+      const planned = new Set(), paths = [], hits = [];
+      M.actualShownItems(plan, config).forEach(item => {
+        const points = M.actualItemPoints(item, state.actual.data);
+        const y = item.axis === 'left' ? yLeft : yRight;
+        let d = '', lastX = 0, lastY = 0, lastWall = null, open = false;
+        for (const [wall, value] of points) {
+          const px = xWall(wall);
+          if (px === null) { open = false; continue; }
+          const py = Math.min(Math.max(y(value), Y0 - 2), Y1 + 2);
+          if (!open || wall - lastWall > 10 * 60000) { d += `M${px.toFixed(1)} ${py.toFixed(1)}`; open = true; lastX = px; lastY = py; } // 10분 넘게 빈 곳은 끊는다
+          else if (Math.abs(px - lastX) >= 0.8 || Math.abs(py - lastY) >= 1.2) { d += `L${px.toFixed(1)} ${py.toFixed(1)}`; lastX = px; lastY = py; }
+          lastWall = wall;
+        }
+        if (!d) return;
+        if (item.series) planned.add(item.series);
+        paths.push(`<path d="${d}" fill="none" stroke="${item.color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"><title>${escape(`실제 ${item.name} (${item.tags.join(' · ')})`)}</title></path>`);
+        if (forPrint) return;
+        // 화면: 칸마다 마우스를 올리면 실제·계획·차이
+        const digits = actualDigits(item);
+        M.actualCompare(plan, item, points, list).forEach((cell, index) => {
+          if (!finite(cell.actual)) return;
+          const at = [clocks[index].day, clocks[index].time].filter(Boolean).join(' ');
+          const text = `${at} (${cell.hour}hr) ${item.name}: 실제 ${M.format(cell.actual, digits)}${item.unit}${finite(cell.plan) ? ` · 계획 ${M.format(cell.plan, digits)} · 차이 ${signed(cell.diff, digits)}` : ''}`;
+          hits.push(`<circle cx="${x(index).toFixed(1)}" cy="${y(cell.actual).toFixed(1)}" r="7" class="ssp-actual-hit"><title>${escape(text)}</title></circle>`);
+        });
+      });
+      // 실제 시점: 세로 실선 + 그래프 아래쪽 작은 글자(가까우면 한 줄씩 위로)
+      const lines = [], labels = [], boxes = [];
+      let lastLabelRight = -Infinity, lift = 0;
+      for (const mark of actualSummary(plan)) {
+        const px = xWall(mark.wall);
+        if (px === null) continue;
+        lines.push(`<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${Y1}" stroke="${mark.color}" stroke-width="1.6" opacity=".85" class="ssp-actual-mark-line"/>`);
+        const label = `실제 ${mark.name} ${M.wallText(mark.wall).slice(-5)}`, width = textWidth(label) * 0.86 + 10;
+        lift = px - width / 2 < lastLabelRight + 4 ? lift + 1 : 0;
+        lastLabelRight = px + width / 2;
+        const ly = Y1 - 6 - lift * 17;
+        boxes.push({ l: px - width / 2, r: px + width / 2, t: ly - 11, b: ly + 4 }); // 계획 값 글자가 이 상자를 피한다
+        labels.push(`<g class="ssp-actual-mark"><rect x="${(px - width / 2).toFixed(1)}" y="${(ly - 11).toFixed(1)}" width="${width.toFixed(1)}" height="15" rx="3" fill="#fff" stroke="${mark.color}" stroke-width=".9"/><text x="${px.toFixed(1)}" y="${ly.toFixed(1)}" fill="${mark.color}" class="ssp-actual-mark-text">${escape(label)}</text><title>${escape(mark.html.replace(/<[^>]+>/g, ''))}</title></g>`);
+      }
+      return { planned, under: lines.join(''), over: paths.join('') + hits.join('') + labels.join(''), boxes };
+    }
     function chartMarkup(width, plotBottom = 440, forPrint = false, maxHeight = 0) {
       const plan = state.plan, list = M.hours(plan), axes = (!forPrint && dragAxes) || M.axes(plan), showLabels = $('labels').checked;
       // 지금 시각(NOW_MARKER_V1, 화면만 — 출력·PDF에는 없음): 그래프 범위 안이면 지금 글자 줄만큼 그래프를 내린다
@@ -1766,20 +1861,23 @@
       // 출력(보고용)에서는 같은 값이 이어지면 숫자를 처음과 값이 바뀌는 곳에만 쓴다(85·100이 줄줄이 겹치지 않게).
       // 값 글자는 모아 두었다가 마지막에 겹치지 않게 놓는다(VALUE_LABELS_V1). 온도 → 발전량 → #2 Load → #1 Load 순서로 자리를 잡는다.
       const valueLabels = [], markers = [], rank = { temp: 0, output: 1, load2: 2, load1: 3 };
+      const actualView = actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, textWidth }); // 실제 값(STARTUP_ACTUAL_V1)
+      arrowBoxes.push(...actualView.boxes); // 실제 시점 글자 상자도 계획 값 글자가 피한다
       const bars = M.SERIES.filter(item => item.bar).map(item => { let previous = null; return list.map((hour, index) => {
         const value = plan.series[item.key][String(hour)];
         if (!finite(value)) return '';
         const repeat = previous !== null && value === previous; previous = value;
         const top = yRight(Math.max(value, 0)), base = yRight(0);
         if (showLabels && value !== 0 && (!forPrint || !repeat)) valueLabels.push({ x: x(index), ay: top, text: M.format(value), cls: 'ssp-value ssp-bar-value', fill: '#2e75b6', bar: true, rank: rank[item.key] ?? 5, repeat });
-        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity=".85"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></rect>`;
+        return `<rect x="${(x(index) - barWidth / 2).toFixed(1)}" y="${Math.min(top, base).toFixed(1)}" width="${barWidth.toFixed(1)}" height="${Math.abs(base - top).toFixed(1)}" fill="${item.color}" opacity="${actualView.planned.has(item.key) ? '.42' : '.85'}"${forPrint ? '' : ` class="ssp-goto" data-goto="cell:${item.key}:${hour}"`}><title>${escape(item.label)} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></rect>`;
       }).join(''); }).join('');
       // 선: 빈칸은 건너뛰고 적은 값끼리 잇는다(1:00 → 8:00 → 12:00 → 매시간).
       const lines = M.SERIES.filter(item => !item.bar).map(item => {
         const y = item.axis === 'left' ? yLeft : yRight;
         const points = list.map((hour, index) => [hour, index, plan.series[item.key][String(hour)]]).filter(([, , value]) => finite(value))
           .map(([hour, index, value]) => [x(index), y(value), value, hour]);
-        const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"/>` : '';
+        const planned = actualView.planned.has(item.key); // 실제 곡선이 있으면 계획은 점선·연하게
+        const path = points.length > 1 ? `<polyline points="${points.map(([px, py]) => px.toFixed(1) + ',' + py.toFixed(1)).join(' ')}" fill="none" stroke="${item.color}" stroke-width="2.2" stroke-linejoin="round"${planned ? ' stroke-dasharray="6 4"' : ''}/>` : '';
         const dots = points.map(([px, py, value, hour], pointIndex) => {
           const over = item.key === 'temp' && checks[String(hour)]?.over;
           const repeat = !over && pointIndex > 0 && value === points[pointIndex - 1][2];
@@ -1792,7 +1890,7 @@
           return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, item.color)}
             <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>`;
         }).join('');
-        return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
+        return `<g class="ssp-series-${item.key}"${planned ? ' opacity=".55"' : ''}>${path}${dots}</g>`;
       }).join('');
       // 주요 작업 상자: 예전 모양 그대로(그래프 아래 한 줄 상자, 겹치면 아래 줄로). 날짜·시각·hour는 마우스를 올리면 보인다.
       const eventTop = Y1 + EV.top;
@@ -1839,7 +1937,7 @@
           <text x="${X0 - 8}" y="${Y0 - 12}" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="${Y0 - 12}" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${arrowZones}${grid}${zeroLine}${milestoneLines}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
+          ${zones}${arrowZones}${grid}${zeroLine}${milestoneLines}${actualView.under}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${actualView.over}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
@@ -1847,15 +1945,18 @@
       const wall = M.nowWall(), first = clocks[0], last = clocks[clocks.length - 1];
       const firstAt = Date.parse(`${first.date}T${first.time}:00Z`), lastAt = Date.parse(`${last.date}T${last.time}:00Z`), zeroAt = plan.baseTime ? Date.parse(plan.baseTime + ':00Z') : Number.NaN;
       const nowTag = !plan.baseTime || now ? '' : `<span class="ssp-legend-now"><span class="ssp-now-dot"></span>지금 ${escape(wallLabel(wall))}${wall < firstAt && wall < zeroAt ? ` · 0시까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : wall > lastAt ? ' · 그래프 끝 지남' : ''}</span>`;
+      const summary = actualSummary(plan); // 실제 점화·연료 전환·Tie-in 시각(실제 값이 있을 때만 한 줄 더)
+      const actualRow = summary.length ? `<div class="ssp-actual-summary">${summary.map(item => item.html).join('')}</div>` : '';
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
-        <div class="ssp-legend">${legend}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span>${nowTag}</div>
-        ${svg}`;
+        <div class="ssp-legend">${legend}${actualLegend(plan)}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span>${nowTag}</div>
+        ${actualRow}${svg}`;
     }
     function renderChart() {
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
       const measured = Math.floor(($('chart').clientWidth || 0) - 24);
       $('chart').innerHTML = chartMarkup(measured >= 700 ? measured : 1100, plotBottom());
       syncRefWhen();
+      checkActualKey(); // 계획 범위·TAG가 바뀌었으면 서버에 남은 실제 값을 다시 읽는다(STARTUP_ACTUAL_V1)
     }
     /* ---------------- 출력(인쇄·PDF 저장·미리보기): 보고용으로 정리한 A4 ----------------
        기동 커브: A4 가로 한 장 — 제목·주요 시점 표, 범례, 그래프, 개요·참고 사항, 작성/출력 정보.
@@ -1880,7 +1981,8 @@
       const svg = chartMarkup(1060, 520, true, 730 - 74 - 22 - reportBottomHeight(plan, true));
       const body = `<div class="ssp ssp-report ssp-report-curve">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
-        <div class="ssp-report-legend">${legend}<span class="ssp-report-rule">${rule}</span></div>
+        <div class="ssp-report-legend">${legend}${actualLegend(plan)}<span class="ssp-report-rule">${rule}</span></div>
+        ${(summary => summary.length ? `<div class="ssp-actual-summary is-report">${summary.map(item => item.html).join('')}</div>` : '')(actualSummary(plan))}
         <figure class="ssp-chart ssp-report-chart">${svg}</figure>
         ${bottom}
         ${reportFoot(state.current)}
@@ -1964,7 +2066,7 @@
       afterColumns(`빈 칸 ${removed}개를 지웠습니다. 저장해야 반영됩니다.`);
     }
 
-    function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderRefs(); renderChart(); renderStatus(); }
+    function renderCurve() { renderMeta(); renderGrid(); renderArrows(); renderRefs(); renderChart(); renderStatus(); renderActualEditor(); paintActualBar(); }
 
     /* ---------------- 참고 사항 노란 상자(입력) ---------------- */
     // 상자마다 hr를 적으면 그 시간(날짜·시각·작업)이 옆에 보이고, 그래프에서 그 시간 작업 상자 아래에 붙는다.
@@ -2171,6 +2273,241 @@
       }
     }
 
+    /* ---------------- 실제 값(STARTUP_ACTUAL_V1, 12-23) ----------------
+       회사 PC Agent가 DataPARC에서 날짜별 1분 값을 읽어 서버에 남긴다(요청 startup_actual_minute, Excel 차선).
+       - 계획을 열거나 범위(0시·칸·시각)·TAG가 바뀌면 서버에 남은 값만 읽는다(GET — 회사 PC 일 없음, 휴대폰도 보임)
+       - [DataPARC에서 가져오기](PC·로그인): 표 첫 칸 ~ 마지막 칸 날짜마다 요청 → 회사 PC 처리 → 다시 읽어 그림
+       - 항목 설정: 이름·TAG(쉼표 = 평균)·단위·축·계획 줄, 시점 TAG(LNG 유량·MOV). 계획과 함께 [저장]으로 남는다 */
+    const ACTUAL_POLL_MS = 4000, ACTUAL_WAIT_MS = 10 * 60000;
+    let actualSeq = 0, actualFetchSeq = 0, actualTimer = 0;
+    const actualActive = item => item?.status === 'pending' || item?.status === 'processing';
+    function actualKeyOf(plan) {
+      const window = M.actualWindow(plan);
+      return window ? `${window.dates.join(',')}|${M.actualTags(M.actualConfig(plan)).join(',')}` : '';
+    }
+    function actualNote(text, kind = '') { state.actual.note = text || ''; state.actual.kind = kind; paintActualBar(); }
+    function paintActualBar() {
+      const status = $('actual-status'), button = $('actual-fetch'), edit = $('actual-edit');
+      if (status) { status.textContent = state.actual.note; status.dataset.state = state.actual.kind; status.hidden = !state.actual.note; }
+      if (button) {
+        const busy = Boolean(state.actual.job);
+        button.disabled = busy || !signedIn() || isPhone();
+        button.textContent = busy ? '가져오는 중…' : 'DataPARC에서 가져오기';
+        button.title = '표 첫 칸 ~ 마지막 칸 시각의 실제 값을 회사 PC가 DataPARC 1분 값으로 읽어 옵니다(날짜마다 약 1분).\n이미 읽어 둔 지난 날짜는 다시 읽지 않고, 오늘은 10분 넘게 지난 값이면 새로 읽습니다.';
+      }
+      if (edit) edit.hidden = isPhone();
+    }
+    function checkActualKey() {
+      const key = actualKeyOf(state.plan);
+      if (key === state.actual.key) return;
+      state.actual.key = key;
+      root.clearTimeout(actualTimer);
+      actualTimer = root.setTimeout(() => { void loadActualSaved(); }, 400);
+    }
+    function actualCoverage(window, tags) {
+      const parts = state.actual.parts;
+      if (!parts.length) return ['아직 가져온 실제 값이 없습니다' + (isPhone() ? ' — PC에서 가져올 수 있습니다.' : ' — [DataPARC에서 가져오기]를 누르세요.'), 'info'];
+      const ok = new Set(), failed = new Map();
+      for (const part of parts) for (const [tag, entry] of Object.entries(part.tags || {})) {
+        if (entry?.status === 'ok') ok.add(tag); else if (!ok.has(tag)) failed.set(tag, entry?.failure || '값 없음');
+      }
+      const missingDates = window.dates.filter(date => !parts.some(part => part.date === date));
+      const bad = tags.filter(tag => !ok.has(tag));
+      const last = parts.map(part => String(part.collectedAt || '')).filter(Boolean).sort().pop();
+      const lastText = last ? ` · ${M.wallText(Date.parse(last) + 9 * 3600000)}에 읽음` : '';
+      const notes = [`DataPARC 1분 값${lastText}`];
+      if (missingDates.length) notes.push(`${missingDates.map(dayLabel).join(', ')} 값 없음`);
+      if (bad.length) notes.push(`못 읽은 TAG ${bad.map(tag => `${tag}${failed.get(tag) ? `(${failed.get(tag)})` : ''}`).join(', ')}`);
+      return [notes.join(' · '), missingDates.length || bad.length ? 'warn' : 'done'];
+    }
+    async function loadActualSaved() {
+      const plan = state.plan, window = M.actualWindow(plan), tags = M.actualTags(M.actualConfig(plan)), seq = ++actualSeq;
+      if (!window || !window.dates.length || !tags.length || !signedIn()) {
+        state.actual.parts = []; state.actual.data = null;
+        actualNote(!window || !signedIn() ? '' : !tags.length ? '항목 설정에 TAG가 없습니다.' : '계획 시각이 아직 오지 않았습니다 — 지난 시각부터 실제 값을 볼 수 있습니다.', 'info');
+        renderChart(); paintActualRows(); return;
+      }
+      try {
+        const query = new URLSearchParams({ action: 'startup_actual', dates: window.dates.join(','), tags: tags.join(',') });
+        const payload = await request(`${OIS_REQUEST_API}?${query}`);
+        if (seq !== actualSeq) return;
+        state.actual.parts = Array.isArray(payload.parts) ? payload.parts : [];
+        state.actual.data = state.actual.parts.length ? M.actualMerge(state.actual.parts) : null;
+        const [text, kind] = actualCoverage(window, tags);
+        if (!state.actual.job) actualNote(text, kind);
+      } catch (error) {
+        if (seq !== actualSeq) return;
+        if (!state.actual.job) actualNote(`저장된 실제 값을 읽지 못했습니다: ${error.message}`, 'error');
+      }
+      renderChart(); paintActualRows();
+    }
+    async function fetchActual() {
+      if (state.actual.job || isPhone() || !signedIn()) return;
+      const plan = state.plan, window = M.actualWindow(plan), config = M.actualConfig(plan), tags = M.actualTags(config), stepTags = M.actualStepTags(config);
+      if (!window) { actualNote('0시 기준 시각과 표 칸 시각을 먼저 적어 주세요.', 'error'); return; }
+      if (!window.dates.length) { actualNote('계획 시각이 아직 오지 않았습니다 — 지난 시각부터 가져올 수 있습니다.', 'info'); return; }
+      if (!tags.length) { actualNote('항목 설정에 TAG가 없습니다.', 'error'); return; }
+      const gen = planGen, seq = ++actualFetchSeq, started = Date.now();
+      state.actual.job = { seq }; paintActualBar();
+      try {
+        actualNote(`실제 값 요청 · ${window.dates.map(dayLabel).join(', ')} · TAG ${tags.length}개`, 'busy');
+        const jobs = [];
+        for (const date of window.dates) { // 날짜마다 한 건. 서버가 이미 읽어 둔 결과(같은 TAG, 지난 날짜)는 그대로 돌려준다
+          const payload = await request(OIS_REQUEST_API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ requestType: 'startup_actual_minute', targetDate: date, tags, stepTags, forceRefresh: false }) });
+          if (!payload.item?.id) throw new Error('요청 번호를 받지 못했습니다.');
+          jobs.push({ date, item: payload.item });
+        }
+        while (jobs.some(job => actualActive(job.item)) && Date.now() - started < ACTUAL_WAIT_MS && seq === actualFetchSeq && gen === planGen) {
+          const waiting = jobs.filter(job => actualActive(job.item)), claimed = waiting.some(job => job.item.status === 'processing');
+          actualNote(`실제 값 ${claimed ? 'DataPARC 조회 중' : '회사 PC 대기'} · ${waiting.map(job => dayLabel(job.date)).join(', ')} · ${Math.round((Date.now() - started) / 1000)}초`, 'busy');
+          await waitMs(ACTUAL_POLL_MS);
+          for (const job of waiting) {
+            try { job.item = (await request(`${OIS_REQUEST_API}?id=${encodeURIComponent(job.item.id)}&compact=1`)).item || job.item; }
+            catch (error) { if (error.status === 401) throw error; } // 잠깐 끊긴 것은 다음 확인에서 다시
+          }
+        }
+        if (seq !== actualFetchSeq) return;
+        if (gen !== planGen) { actualNote('다른 계획을 열어서 실제 값 가져오기를 멈췄습니다.', 'error'); return; }
+        const late = jobs.filter(job => actualActive(job.item)), failed = jobs.filter(job => !actualActive(job.item) && job.item?.status !== 'complete');
+        state.actual.job = null;
+        await loadActualSaved();
+        const problems = [
+          ...late.map(job => `${dayLabel(job.date)} 회사 PC가 10분 안에 처리하지 못함`),
+          ...failed.map(job => `${dayLabel(job.date)} ${job.item?.errorMessage || '실패'}`)
+        ];
+        if (problems.length) actualNote(`${state.actual.note ? state.actual.note + ' · ' : ''}${problems.join(' · ')}`, 'warn');
+      } catch (error) {
+        if (seq === actualFetchSeq) actualNote(`실제 값을 가져오지 못했습니다: ${error.message}`, 'error');
+      } finally {
+        if (seq === actualFetchSeq) { state.actual.job = null; paintActualBar(); }
+      }
+    }
+    /* 표: 계획 줄 아래 '실제' 줄(값 + 차이), 직접 추가한 항목은 주요 작업 줄 위. 입력 칸이 없어 표 이동·고르기와 상관없다 */
+    function paintActualRows() {
+      const table = $('grid');
+      if (!table) return;
+      table.querySelectorAll('tr.ssp-row-actual').forEach(row => row.remove());
+      if (!actualOn()) return;
+      const plan = state.plan, list = M.hours(plan), clocks = M.columnClocks(plan, list), marks = milestoneColumns(plan);
+      for (const item of M.actualShownItems(plan)) {
+        const points = M.actualItemPoints(item, state.actual.data);
+        const cells = M.actualCompare(plan, item, points, list);
+        if (!cells.some(cell => finite(cell.actual))) continue;
+        const digits = actualDigits(item), row = document.createElement('tr');
+        row.className = 'ssp-row-actual' + (item.series ? ` is-${item.series}` : ' is-extra');
+        row.innerHTML = `<th scope="row" title="${escape(`실제 ${item.name} · ${item.tags.join(', ')}${item.tags.length > 1 ? ' 평균' : ''}`)}"><span class="ssp-actual-swatch" style="background:${item.color}"></span>실제${item.series ? '' : ` ${escape(item.name)}`} <small>${escape(item.unit)}</small></th>` +
+          cells.map((cell, index) => {
+            const cls = [columnClass(cell.hour, marks), 'ssp-actual-cell'].filter(Boolean).join(' ');
+            if (!finite(cell.actual)) return `<td class="${cls}"></td>`;
+            const at = [clocks[index].day, clocks[index].time].filter(Boolean).join(' ');
+            const title = `${at} 실제 ${M.format(cell.actual, digits)}${item.unit}${finite(cell.plan) ? ` · 계획 ${M.format(cell.plan, digits)} · 차이 ${signed(cell.diff, digits)}` : ''}`;
+            const text = finite(cell.diff) ? signed(cell.diff, digits) : '';
+            const diff = text ? `<span class="ssp-actual-diff${text === '±0' ? '' : cell.diff > 0 ? ' is-up' : ' is-down'}">${text}</span>` : '';
+            return `<td class="${cls}" title="${escape(title)}"><span class="ssp-actual-value">${escape(M.format(cell.actual, digits))}</span>${diff}</td>`;
+          }).join('');
+        const anchor = item.series ? table.querySelector(`tbody tr.ssp-row-${item.series}`) : null;
+        const events = table.querySelector('tbody tr.ssp-row-events');
+        if (anchor) {
+          let after = anchor; // 같은 계획 줄의 실제 줄이 여럿이면 차례로
+          while (after.nextElementSibling?.classList.contains('ssp-row-actual') && after.nextElementSibling.classList.contains(`is-${item.series}`)) after = after.nextElementSibling;
+          after.after(row);
+        } else if (events) events.before(row);
+        else table.tBodies[0]?.append(row);
+      }
+    }
+    /* 항목 설정(PC): 계획에 actual이 없으면 호기 기본값을 복사해 고친다. TAG는 칸을 벗어날 때 확인(틀리면 빨간 칸 + 저장 막음) */
+    function editableActual() {
+      if (!state.plan.actual) state.plan.actual = M.clone(M.actualConfig(state.plan));
+      return state.plan.actual;
+    }
+    function actualTagsFrom(text) { return [...new Set(String(text || '').split(/[\s,;]+/).map(tag => tag.trim().toUpperCase()).filter(Boolean))]; }
+    function renderActualEditor() {
+      const box = $('actual-editor');
+      if (!box || box.hidden) return;
+      const config = M.actualConfig(state.plan), seriesName = key => seriesLabel(M.SERIES.find(item => item.key === key), state.plan);
+      const seriesOptions = value => `<option value=""${value ? '' : ' selected'}>없음(실제만)</option>` +
+        M.ACTUAL_SERIES.map(key => `<option value="${key}"${value === key ? ' selected' : ''}>${escape(seriesName(key))}</option>`).join('');
+      const colorOptions = value => M.ACTUAL_COLORS.map(color => `<option value="${color.key}"${value === color.key ? ' selected' : ''} style="color:${color.color}">● ${color.name}</option>`).join('');
+      const rows = config.items.map((item, index) => `<tr data-index="${index}">
+          <td><input type="text" maxlength="${M.ACTUAL_LIMITS.nameChars}" data-ssp-actual-field="name" data-index="${index}" value="${escape(item.name)}" placeholder="예: #2 HP 압력" aria-label="${index + 1}번 항목 이름"></td>
+          <td><input type="text" data-ssp-actual-field="tags" data-index="${index}" value="${escape(item.tags.join(', '))}" list="sspActualTagHints" placeholder="예: PIC204LBA01CP201" spellcheck="false" aria-label="${index + 1}번 항목 TAG"></td>
+          <td><input type="text" maxlength="${M.ACTUAL_LIMITS.unitChars}" data-ssp-actual-field="unit" data-index="${index}" value="${escape(item.unit)}" placeholder="bar" aria-label="${index + 1}번 항목 단위"></td>
+          <td><select data-ssp-actual-field="axis" data-index="${index}" aria-label="${index + 1}번 항목 축"><option value="left"${item.axis === 'left' ? ' selected' : ''}>왼쪽 (℃)</option><option value="right"${item.axis === 'right' ? ' selected' : ''}>오른쪽 (% · MW)</option></select></td>
+          <td class="ssp-actual-link"><select data-ssp-actual-field="series" data-index="${index}" aria-label="${index + 1}번 항목 계획 줄">${seriesOptions(item.series || '')}</select>${item.series ? '' : `<select data-ssp-actual-field="color" data-index="${index}" aria-label="${index + 1}번 항목 색">${colorOptions(item.color || M.ACTUAL_COLORS[index % M.ACTUAL_COLORS.length].key)}</select>`}</td>
+          <td><button type="button" class="ssp-actual-remove" data-ssp-actual-remove="${index}" title="이 항목 지우기" aria-label="${index + 1}번 항목 지우기">×</button></td></tr>`).join('');
+      const mark = kind => escape(config.marks[kind].join(', '));
+      box.innerHTML = `<div class="ssp-actual-editor-head"><h4>실제 값 항목 <small>계획 줄에 연결한 항목은 그 줄에 계획 값이 있을 때만 그립니다 · TAG를 여러 개 적으면 평균(쉼표로 나눔) · 고친 뒤 [저장]</small></h4>
+          <div><button type="button" data-ssp-actual-add${config.items.length >= M.ACTUAL_LIMITS.items ? ' disabled' : ''}>항목 추가</button><button type="button" data-ssp-actual-reset title="${escape(unitLabel(state.plan.unit))} 기본 항목으로 되돌립니다">기본값으로</button></div></div>
+        <table class="ssp-actual-items"><thead><tr><th>이름</th><th>DataPARC TAG</th><th>단위</th><th>축</th><th>계획 줄 · 색</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="ssp-actual-empty">항목이 없습니다 — [항목 추가]</td></tr>'}</tbody></table>
+        <div class="ssp-actual-marks"><span class="ssp-actual-marks-title">실제 시점 TAG</span>
+          <label title="Start-up 버너 LNG 유량이 생긴 시각 = 실제 보일러 점화, 다시 없어진 시각 = 석탄 연료 전환">점화·연료 전환 <small>LNG 유량 생김·없어짐</small><input type="text" data-ssp-actual-mark="gas" value="${mark('gas')}" list="sspActualTagHints" spellcheck="false" aria-label="점화·연료 전환 TAG"></label>
+          <label title="Main Steam Supply MOV가 열린 시각 = Tie-in, 닫힌 시각 = Tie-out">Tie-in·Tie-out <small>MOV 열림·닫힘</small><input type="text" data-ssp-actual-mark="mov" value="${mark('mov')}" list="sspActualTagHints" spellcheck="false" aria-label="Tie-in·Tie-out TAG"></label></div>
+        <datalist id="sspActualTagHints">${M.ACTUAL_TAG_HINTS.map(hint => `<option value="${escape(hint.tag)}">${escape(hint.label)}</option>`).join('')}</datalist>`;
+    }
+    function toggleActualEditor(open = $('actual-editor').hidden) {
+      const box = $('actual-editor'), button = $('actual-edit');
+      box.hidden = !open || isPhone();
+      button.setAttribute('aria-expanded', String(!box.hidden));
+      button.classList.toggle('is-open', !box.hidden);
+      renderActualEditor();
+    }
+    function actualEdited(text) {
+      state.message = text || ''; state.messageKind = text ? 'dirty' : '';
+      renderChart(); paintActualRows(); renderStatus();
+    }
+    function commitActualField(input) {
+      const index = Number(input.dataset.index), field = input.dataset.sspActualField, mark = input.dataset.sspActualMark;
+      if (field === 'tags' || mark) {
+        const tags = actualTagsFrom(input.value), max = mark ? M.ACTUAL_LIMITS.markTags : M.ACTUAL_LIMITS.itemTags;
+        const config = M.clone(editableActual());
+        if (mark) config.marks[mark] = tags; else if (config.items[index]) config.items[index].tags = tags;
+        const bad = tags.find(tag => !M.ACTUAL_TAG.test(tag));
+        const problem = bad ? `TAG '${bad}'를 알아볼 수 없습니다(영문·숫자·-·_만)` : tags.length > max ? `TAG는 ${mark ? '시점마다' : '항목마다'} ${max}개까지입니다`
+          : M.actualTags(config).length > M.ACTUAL_LIMITS.tags ? `TAG는 모두 ${M.ACTUAL_LIMITS.tags}개까지입니다` : '';
+        markInvalid(`actual:${mark || field}:${mark ? 0 : index}`, input, Boolean(problem));
+        if (problem) { input.title = problem; setMessage(problem, 'error'); return; }
+        input.title = '';
+        state.plan.actual = config;
+        input.value = tags.join(', ');
+        actualEdited('실제 값 TAG를 바꿨습니다 · 저장 전 · [DataPARC에서 가져오기]로 새 TAG 값을 읽습니다');
+        return;
+      }
+      const item = editableActual().items[index];
+      if (!item) return;
+      if (field === 'name') item.name = input.value.slice(0, M.ACTUAL_LIMITS.nameChars);
+      else if (field === 'unit') item.unit = input.value.slice(0, M.ACTUAL_LIMITS.unitChars);
+      else if (field === 'axis') item.axis = input.value === 'left' ? 'left' : 'right';
+      else if (field === 'series') {
+        if (M.ACTUAL_SERIES.includes(input.value)) { item.series = input.value; delete item.color; }
+        else { delete item.series; item.color = M.ACTUAL_COLORS[index % M.ACTUAL_COLORS.length].key; }
+        renderActualEditor();
+      } else if (field === 'color') item.color = input.value;
+      actualEdited('실제 값 항목을 바꿨습니다 · 저장 전');
+    }
+    function addActualItem() {
+      const config = editableActual();
+      if (config.items.length >= M.ACTUAL_LIMITS.items) return;
+      const used = new Set(config.items.map(item => item.color).filter(Boolean));
+      config.items.push({ name: '', tags: [], unit: '', axis: 'right', color: (M.ACTUAL_COLORS.find(color => !used.has(color.key)) || M.ACTUAL_COLORS[0]).key });
+      renderActualEditor();
+      panel.querySelector(`[data-ssp-actual-field="name"][data-index="${config.items.length - 1}"]`)?.focus();
+      actualEdited('실제 값 항목을 추가했습니다 · 이름·TAG를 적고 저장하세요');
+    }
+    function removeActualItem(index) {
+      const config = editableActual(), item = config.items[index];
+      if (!item) return;
+      config.items.splice(index, 1);
+      clearInvalid(key => key.startsWith('actual:'));
+      renderActualEditor();
+      actualEdited(`실제 값 항목 '${item.name || '이름 없음'}'을 지웠습니다 · 저장 전 · Ctrl+Z로 되돌리기`);
+    }
+    function resetActual() {
+      delete state.plan.actual;
+      clearInvalid(key => key.startsWith('actual:'));
+      renderActualEditor();
+      actualEdited(`실제 값 항목을 ${unitLabel(state.plan.unit)} 기본값으로 되돌렸습니다 · 저장 전`);
+    }
     function applyDelay() {
       const box = $('sand').querySelector('.ssp-delay-row');
       if (!box) return;
@@ -2594,6 +2931,25 @@
       undo: () => stepHistory(true), redo: () => stepHistory(false), save: saveByKey
     });
     bindWideMemo(panel);
+    /* 실제 값(STARTUP_ACTUAL_V1): 표시 체크·가져오기·항목 설정 */
+    $('actual-show').addEventListener('change', () => { renderChart(); paintActualRows(); });
+    $('actual-fetch').addEventListener('click', () => { void fetchActual(); });
+    $('actual-edit').addEventListener('click', () => toggleActualEditor());
+    $('actual-editor').addEventListener('change', event => {
+      if (event.target.matches?.('[data-ssp-actual-field], [data-ssp-actual-mark]')) { state.pending.delete('actual-tags'); commitActualField(event.target); }
+    });
+    $('actual-editor').addEventListener('input', event => {
+      const input = event.target;
+      if (input.matches?.('[data-ssp-actual-field="name"], [data-ssp-actual-field="unit"]')) commitActualField(input);
+      else if (input.matches?.('[data-ssp-actual-field="tags"], [data-ssp-actual-mark]')) { state.pending.add('actual-tags'); state.message = ''; renderStatus(); } // TAG는 칸을 벗어날 때 확인
+    });
+    $('actual-editor').addEventListener('click', event => {
+      const button = event.target.closest?.('button');
+      if (!button) return;
+      if (button.matches('[data-ssp-actual-add]')) addActualItem();
+      else if (button.matches('[data-ssp-actual-remove]')) removeActualItem(Number(button.dataset.sspActualRemove));
+      else if (button.matches('[data-ssp-actual-reset]')) resetActual();
+    });
     /* 그래프를 누르면 그 값을 적는 칸으로: 점·막대 → 표 칸, 작업 상자 → 주요 작업 메모(자동 글자만이면 위쪽 주요 시점 칸),
        노란 상자 → 참고 사항 상자, 화살표 → 그래프 화살표 줄, 주요 시점 글자 → 위쪽 칸 */
     function goTo(spec) {
