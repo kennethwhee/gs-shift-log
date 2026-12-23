@@ -34290,7 +34290,8 @@ function showCompactConfirm({
   message = "",
   confirmText = "확인",
   cancelText = "취소",
-  singleButton = false
+  singleButton = false,
+  multiline = false
 } = {}) {
   return new Promise(
     (resolve) => {
@@ -34401,6 +34402,27 @@ function showCompactConfirm({
         singleButton
       ) {
         cancelButton?.remove();
+      }
+
+
+      /*
+        multiline=true이면 안내 문구의 줄바꿈을 그대로 보여 준다.
+      */
+      if (
+        multiline
+      ) {
+        const messageElement =
+          backdrop.querySelector(
+            ".compact-confirm-message"
+          );
+
+        if (messageElement) {
+          messageElement.textContent =
+            String(message);
+
+          messageElement.style.whiteSpace =
+            "pre-line";
+        }
       }
 
 
@@ -169961,6 +169983,17 @@ const gearPinionForWorkbook =
       .prepareMorningMeetingOutputFolderPermission?.();
 
 
+    // MORNING_FINAL_ORGANIC_RECEIPT_V1: 카드가 하역 등록 전 값이어도
+    // 입고 대수(AH13)·입고량(AH14)은 지금 하역기록으로 넣는다. 카드에서 직접 수정한 값은 그대로 둔다.
+    if (typeof finalWorkbookCurrentValueCollectorV9.refreshOrganicReceipts === "function") {
+      finalWorkbookCurrentValueBundleV9 =
+        await finalWorkbookCurrentValueCollectorV9.refreshOrganicReceipts(
+          finalWorkbookCurrentValueBundleV9, finalCofiringSavedValues
+        );
+      assertWorkbookSelection();
+    }
+
+
     /* ===================================================
       기준 XLSX 열기
     ==================================================== */
@@ -170141,6 +170174,114 @@ const finalWorkbookMissingItemsV9 =
     : typeof finalWorkbookCurrentValueCollectorV9.getMissing === "function"
       ? finalWorkbookCurrentValueCollectorV9.getMissing(dailyData)
       : [];
+
+/* ===================================================
+  COFIRING_CLOSED_RECEIPT_CHECK_V1
+
+  혼소율을 마감한 뒤 하역이 등록·수정된 날은
+  유기성 사용량과 혼소율이 옛 마감값이다.
+  막지 않고, 이대로 만들지 먼저 묻는다.
+=================================================== */
+
+const finalOrganicReceiptV1 =
+  suppressAutomaticWorkbookValues
+    ? null
+    : finalWorkbookCurrentValueBundleV9?.organicReceipt || null;
+
+const formatFinalReceiptTonsV1 =
+  value =>
+    Number.isFinite(value)
+      ? value.toLocaleString("ko-KR", {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2
+        })
+      : "-";
+
+const formatFinalReceiptV1 =
+  receipt =>
+    `${Number.isFinite(receipt?.count) ? receipt.count : "-"}대 · ${formatFinalReceiptTonsV1(receipt?.tons)} t`;
+
+// 주말·연휴 취합은 기간 안의 모든 날짜 혼소율이 들어가므로 기간 전체를 확인한다.
+let finalReceiptChecksV1 = [];
+
+if (!suppressAutomaticWorkbookValues) {
+  if (isWeekendMode) {
+    try {
+      finalReceiptChecksV1 =
+        await window.morningMeetingClosedCofiring
+          ?.receiptChecksForWorkbook?.(weekendStartDateText, weekendEndDateText) || [];
+    } catch (error) {
+      console.warn("주말 혼소율 다시 마감 확인 실패:", error);
+    }
+    assertWorkbookSelection();
+  }
+
+  const selectedReceiptCheckV1 =
+    finalWorkbookCurrentValueBundleV9?.cofiringValues?.receiptCheck;
+
+  if (
+    selectedReceiptCheckV1 &&
+    !finalReceiptChecksV1.some(item => item.targetDate === closedValuesTargetDate)
+  ) {
+    finalReceiptChecksV1 = [
+      ...finalReceiptChecksV1,
+      { targetDate: closedValuesTargetDate, ...selectedReceiptCheckV1 }
+    ];
+  }
+}
+
+if (
+  finalReceiptChecksV1.length > 0 ||
+  finalOrganicReceiptV1?.status === "error"
+) {
+  const finalReceiptMessageV1 =
+    [
+      ...finalReceiptChecksV1.slice(0, 4).flatMap(item => [
+        `${item.targetDate.slice(5).replace("-", "/")} · ${item.label}`,
+        ...(Number.isFinite(item.nextUsage)
+          ? [`유기성 사용량 ${formatFinalReceiptTonsV1(item.closedUsage)} → ${formatFinalReceiptTonsV1(item.nextUsage)} t`]
+          : []),
+        ""
+      ]),
+      ...(finalReceiptChecksV1.length > 4
+        ? [`그 밖에 ${finalReceiptChecksV1.length - 4}일 더 있습니다.`, ""]
+        : []),
+      ...(finalReceiptChecksV1.length > 0
+        ? ["이대로 만들면 옛 마감값이 들어갑니다."]
+        : []),
+      ...(finalOrganicReceiptV1?.status === "error"
+        ? [`하역기록을 확인하지 못해 유기성 입고는 화면 값(${formatFinalReceiptV1(finalOrganicReceiptV1.before)})으로 들어갑니다.`]
+        : []),
+      "그래도 만드시겠습니까?"
+    ].join("\n");
+
+  const finalReceiptContinueV1 =
+    typeof showCompactConfirm === "function"
+      ? Boolean(
+          await showCompactConfirm({
+            title: finalReceiptChecksV1.length > 0 ? "혼소율 다시 마감 필요" : "하역기록 확인 실패",
+            message: finalReceiptMessageV1,
+            confirmText: "예",
+            cancelText: "아니오",
+            multiline: true
+          })
+        )
+      : window.confirm(finalReceiptMessageV1);
+
+  if (!finalReceiptContinueV1) {
+    if (elements.message) {
+      elements.message.textContent = "최종 엑셀 생성을 취소했습니다.";
+    }
+    // 화면 카드가 하역 등록 전 값이면 카드에도 [다시 마감] 안내가 보이게 새로 읽는다.
+    if (finalReceiptChecksV1.length > 0) {
+      void window.morningMeetingClosedCofiring?.refresh?.({ force: true });
+      if (typeof showToast === "function") {
+        showToast("혼소율 › 마감 데이터에서 다시 마감한 뒤 만들어 주세요.", 3500);
+      }
+    }
+    return;
+  }
+}
 
 if (
   !suppressAutomaticWorkbookValues &&
@@ -170869,6 +171010,21 @@ const outputFileName =
         resultBlob,
         outputFileName
       );
+
+    // MORNING_FINAL_ORGANIC_RECEIPT_V1: 화면 카드와 다른 입고 값을 넣었으면 완료 창에 알리고 카드도 새로 읽는다.
+    if (
+      !suppressAutomaticWorkbookValues &&
+      finalOrganicReceiptV1?.changed === true
+    ) {
+      document.dispatchEvent(
+        new CustomEvent("morningMeetingFinalExcelCreated", {
+          detail: {
+            notice: `유기성 입고 ${formatFinalReceiptV1(finalOrganicReceiptV1.before)} → ${formatFinalReceiptV1(finalOrganicReceiptV1.after)} (하역기록 다시 읽음)`
+          }
+        })
+      );
+      void window.morningMeetingClosedCofiring?.refresh?.({ force: true });
+    }
 
 const completedFileName =
   downloadResult?.fileName ||
