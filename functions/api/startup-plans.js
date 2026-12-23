@@ -354,6 +354,50 @@ function pointsToHours(points) {
   }
   return { baseTime: base, hourFrom: 0, hourTo: Math.min(Math.max(last, 1), MAX_HOURS - 1), series, events };
 }
+/* 긴급정비 표준 커브(EMERGENCY_CURVE_V1, 12-23 — 엑셀 '표준_긴급정비_커브'): 화면 cleanEmergency(startup-plan-model.js)와 같은 규칙.
+   cooling = 냉각속도 표 [{ from(℃ 이상), rate(℃/h), note }], tasks = 주요 작업 온도 [{ temp, text }], loadCurve = [{ load(%), output(MW), temp(℃) }],
+   corrections = 온도 보정 { hour: ℃ }(표에 있는 칸만), split = 기준 온도에서 끊어 계산.
+   숫자가 빠진 줄은 빼고, 같은 기준(온도·Load)은 처음 것만, 정렬(냉각속도·작업은 높은 온도부터, Load Curve는 낮은 Load부터). 범위·모양이 틀리면 null */
+const EMERGENCY_LIMITS = { cooling: 12, tasks: 20, loadCurve: 30, noteChars: 60, taskChars: 60, tempMax: 1500, rateMax: 500, loadMax: 150, outputMax: 1000 };
+export function normalizeEmergency(input, hourFrom, hourTo, hours) {
+  if (!isObject(input) || Object.keys(input).some(key => !['cooling', 'tasks', 'loadCurve', 'corrections', 'split'].includes(key))) return null;
+  const L = EMERGENCY_LIMITS;
+  const list = (rows, limit) => Array.isArray(rows) && rows.length <= limit ? rows : null;
+  const cooling = list(input.cooling, L.cooling), tasks = list(input.tasks ?? [], L.tasks), curve = list(input.loadCurve, L.loadCurve);
+  if (!cooling || !tasks || !curve || (input.split !== undefined && typeof input.split !== 'boolean')) return null;
+  const blank = value => value === null || value === undefined;
+  const keysOk = (row, keys) => isObject(row) && Object.keys(row).every(key => keys.includes(key));
+  const out = { cooling: [], tasks: [], loadCurve: [], corrections: {}, split: input.split === true };
+  for (const row of cooling) {
+    if (!keysOk(row, ['from', 'rate', 'note'])) return null;
+    if (blank(row.from) || blank(row.rate)) continue; // 막 추가한 빈 줄
+    const note = row.note === undefined ? '' : cleanText(row.note, L.noteChars);
+    if (!finiteIn(row.from, 0, L.tempMax) || !finiteIn(row.rate, 0, L.rateMax) || note === null) return null;
+    out.cooling.push({ from: row.from, rate: row.rate, note });
+  }
+  for (const row of tasks) {
+    if (!keysOk(row, ['temp', 'text'])) return null;
+    const text = row.text === undefined ? '' : cleanText(row.text, L.taskChars);
+    if (text === null) return null;
+    if (blank(row.temp) || !text) continue;
+    if (!finiteIn(row.temp, 0, L.tempMax)) return null;
+    out.tasks.push({ temp: row.temp, text });
+  }
+  for (const row of curve) {
+    if (!keysOk(row, ['load', 'output', 'temp'])) return null;
+    if (blank(row.load) || blank(row.output) || blank(row.temp)) continue;
+    if (!finiteIn(row.load, 0, L.loadMax) || !finiteIn(row.output, 0, L.outputMax) || !finiteIn(row.temp, 0, L.tempMax)) return null;
+    out.loadCurve.push({ load: row.load, output: row.output, temp: row.temp });
+  }
+  const unique = (rows, key) => rows.filter((row, index) => rows.findIndex(other => other[key] === row[key]) === index);
+  out.cooling = unique(out.cooling, 'from').sort((a, b) => b.from - a.from);
+  out.tasks = out.tasks.map((row, index) => [row, index]).sort((a, b) => b[0].temp - a[0].temp || a[1] - b[1]).map(([row]) => row);
+  out.loadCurve = unique(out.loadCurve, 'load').sort((a, b) => a.load - b.load);
+  const corrections = hourMap(input.corrections, hourFrom, hourTo, value => value === null || value === '' ? '' : finiteIn(value, 0, L.tempMax) ? value : null, hours);
+  if (!corrections) return null;
+  out.corrections = Object.fromEntries(Object.entries(corrections).sort((a, b) => Number(a[0]) - Number(b[0])));
+  return out;
+}
 export function normalizeShutdownPlan(source) {
   if (!isObject(source)) return null;
   let input = source;
@@ -364,7 +408,7 @@ export function normalizeShutdownPlan(source) {
     const { points, ...rest } = source;
     input = { ...rest, ...converted };
   }
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview', 'clockEdits'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview', 'clockEdits', 'emergency'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title || !UNITS.includes(input.unit)) return null;
@@ -424,10 +468,14 @@ export function normalizeShutdownPlan(source) {
   if (overview === null) return null;
   const clockEdits = normalizeClockEdits(input.clockEdits, hourFrom, hourTo, hours);
   if (!clockEdits) return null;
+  // 긴급정비 자동 계산(EMERGENCY_CURVE_V1): 있을 때만. 발전량·Cyclone Out Temp는 화면이 계산한 값을 series에 그대로 받는다
+  const emergency = input.emergency === undefined ? undefined : normalizeEmergency(input.emergency, hourFrom, hourTo, hours);
+  if (emergency === null) return null;
   return {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), series, events, notes, overview,
     bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }, arrows,
-    ...(Object.keys(clockEdits).length ? { clockEdits } : {})
+    ...(Object.keys(clockEdits).length ? { clockEdits } : {}),
+    ...(emergency ? { emergency } : {})
   };
 }
 const normalizeFor = (kind, plan) => kind === 'shutdown' ? normalizeShutdownPlan(plan) : normalizePlan(plan);
