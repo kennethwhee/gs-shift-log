@@ -912,3 +912,95 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
   #efficiencyTeamModal .efficiency-team-tabs:has(> :is(#efficiencyStartupShutdownTab, #efficiencyStartupProcedureTab)[aria-selected="true"]) > #efficiencyStartupMenuButton {
     background: #ffead9; border-color: #eea56f; box-shadow: 0 3px 10px rgba(194, 65, 12, .12); }
 }
+
+/* EMERGENCY_CURVE_V1: 정지 커브 > [긴급정비 커브] — 엑셀 '표준 긴급정비 커브'의 자동 계산(발전량·Cyclone Out Temp·주요 작업)과
+   기준 표(냉각속도·주요 작업 온도·Load Curve). 계산 칸은 회색 읽기 전용, 온도 보정 칸(엑셀 15행)은 연노랑, 고친 칸은 주황 모서리. */
+.ssp .ssd-emerg-new { border-color: #f5b5ad; background: #fff5f4; color: #b42318; font-weight: 700; }
+.ssp .ssd-emerg-new:hover:not(:disabled) { border-color: #f08b7e; background: #fee4e2; }
+.ssd-emerg-badge { align-self: flex-end; margin-bottom: 7px; padding: 3px 10px; border: 1px solid #fecdca; border-radius: 999px; background: #fef3f2; color: #b42318; font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: help; }
+.ssd-auto-tag { margin-left: 4px; padding: 0 5px; border-radius: 6px; background: #eef2f7; color: #53627b; font-size: 10.5px; font-style: normal; font-weight: 700; vertical-align: 1px; }
+.ssp-grid td.is-auto input { background: rgba(100, 116, 139, .08); color: #334155; cursor: default; }
+.ssp-grid td.is-auto input:focus { outline-color: #94a3b8; background: rgba(100, 116, 139, .12); }
+.ssp-grid td.is-fixed { position: relative; }
+.ssp-grid td.is-fixed input { color: #b45309; font-weight: 700; }
+.ssp-grid td.is-fixed::after { content: ''; position: absolute; top: 0; right: 0; border-top: 7px solid #f59e0b; border-left: 7px solid transparent; pointer-events: none; }
+.ssp-grid tr.ssd-row-corr th { color: #b45309; font-size: 11.5px; font-weight: 600; background: #fffbeb; }
+.ssp-grid tr.ssd-row-corr td input { background: rgba(254, 240, 138, .22); color: #b45309; font-weight: 700; }
+.ssp-grid tr.ssd-row-corr td input:focus { background: #fff; }
+.ssd-muted { color: #94a3b8; font-weight: 450; }
+
+.ssd-emerg { margin: 12px 0 16px; padding: 12px 14px 14px; border: 1px solid #f3c7c1; border-radius: 8px; background: #fffbfa; }
+.ssd-emerg-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-bottom: 10px; }
+.ssd-emerg-head h4 { margin: 0; color: #b42318; font-size: 14.5px; }
+.ssd-emerg-head h4 small { margin-left: 6px; color: #7b6a68; font-size: 12px; font-weight: 450; }
+.ssd-emerg-actions { display: flex; gap: 6px; }
+.ssp .ssd-emerg-actions button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+.ssd-emerg-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "schedule schedule ref" "cooling tasks load"; gap: 12px; align-items: start; }
+.ssd-emerg-card { min-width: 0; padding: 10px 12px; border: 1px solid #ecdcda; border-radius: 8px; background: #fff; }
+.ssd-emerg-card.is-schedule { grid-area: schedule; align-self: stretch; }
+.ssd-emerg-card.is-ref { grid-area: ref; align-self: stretch; background: #fffdf5; border-color: #f1e3b3; }
+.ssd-emerg-card.is-cooling { grid-area: cooling; }
+.ssd-emerg-card.is-tasks { grid-area: tasks; }
+.ssd-emerg-card.is-load { grid-area: load; }
+.ssd-emerg-card h5 { margin: 0 0 7px; color: #334155; font-size: 13px; font-weight: 750; }
+.ssd-emerg-card h5 small { display: block; margin-top: 1px; color: #7b8799; font-size: 11.5px; font-weight: 450; line-height: 1.35; }
+.ssd-emerg-schedule, .ssd-emerg-table, .ssd-emerg-max { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ssd-emerg-schedule th, .ssd-emerg-schedule td { padding: 5px 8px; border-bottom: 1px solid #edf0f5; font-size: 13px; text-align: left; white-space: nowrap; }
+.ssd-emerg-schedule thead th { background: #f6f8fb; color: #53627b; font-size: 12px; font-weight: 650; }
+.ssd-emerg-schedule td.n { width: 64px; color: #b45309; font-weight: 700; text-align: right; }
+.ssd-emerg-schedule td:nth-child(2) { white-space: normal; }
+.ssd-emerg-schedule tr.is-first td { font-weight: 750; color: #1e293b; }
+.ssd-emerg-schedule tr.is-first td.n { color: #b42318; }
+.ssd-emerg-table th, .ssd-emerg-table td { padding: 0; border-bottom: 1px solid #e3e8ef; border-right: 1px solid #e3e8ef; font-size: 12.5px; text-align: center; }
+.ssd-emerg-table thead th { padding: 4px 6px; background: #f6f8fb; color: #334155; font-weight: 650; white-space: nowrap; }
+.ssd-emerg-table tr > :last-child { border-right: 0; }
+.ssd-emerg-table input { width: 100%; height: 28px; min-height: 28px; padding: 1px 6px; border: 0; border-radius: 0; background: transparent; font-size: 12.5px; }
+.ssd-emerg-table input[inputmode="decimal"] { text-align: right; }
+.ssd-emerg-table input:focus { outline: 2px solid #217346; outline-offset: -2px; background: #fff; }
+.ssd-emerg-table input.is-invalid { background: #fef3f2; box-shadow: inset 0 0 0 2px #f97066; }
+.ssd-emerg-table td.ssp-row-action { width: 32px; }
+.ssd-emerg-table.is-cooling th:nth-child(1), .ssd-emerg-table.is-cooling th:nth-child(2) { width: 25%; }
+.ssd-emerg-table.is-tasks th:nth-child(1) { width: 26%; }
+.ssd-emerg-table.is-load th:nth-child(-n+3) { width: 31%; }
+.ssd-emerg-row-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 6px; }
+.ssp .ssd-emerg-row-tools button { min-height: 26px; padding: 2px 10px; font-size: 12px; }
+.ssd-emerg-row-tools .ssp-check { font-size: 12.5px; }
+.ssd-emerg-max { margin-bottom: 8px; }
+.ssd-emerg-max th, .ssd-emerg-max td { padding: 4px 8px; border: 1px solid #ecdfb4; font-size: 12.5px; }
+.ssd-emerg-max th { background: #fdf6dc; color: #6b4e16; font-weight: 650; text-align: left; white-space: nowrap; }
+.ssd-emerg-max td { color: #b42318; font-weight: 700; text-align: right; }
+.ssd-emerg-card.is-ref ul { margin: 0; padding-left: 18px; color: #40516b; font-size: 12.5px; line-height: 1.5; }
+.ssd-emerg-card.is-ref li + li { margin-top: 3px; }
+@media (max-width: 1100px) {
+  .ssd-emerg-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "schedule schedule" "ref cooling" "tasks load"; }
+}
+/* 출력·PDF: 그래프 아래 엑셀 VBA '주요 작업 내용' 카드처럼 작업마다 한 칸(0시 = 굵게) */
+.ssd-report-schedule { margin: 4px 0 0; }
+.ssp-report .ssd-report-schedule .ssp-report-title { margin: 4px 0 3px; }
+.ssd-emerg-strip { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.ssd-emerg-strip th, .ssd-emerg-strip td { padding: 2px 4px; border: 1px solid #d5dce6; text-align: center; line-height: 1.3; }
+.ssd-emerg-strip th { width: 86px; background: #f6f8fb; color: #334155; font-weight: 750; text-align: left; white-space: nowrap; }
+.ssd-emerg-strip tr:first-child td { font-weight: 700; color: #1e293b; }
+.ssd-emerg-strip tr:nth-child(2) td { color: #b45309; font-weight: 700; }
+.ssd-emerg-strip td.is-first { background: #fff4ec; font-weight: 800; }
+.ssd-emerg-strip small { color: #64748b; font-size: 9px; }
+/* 휴대폰: 보기 전용 — 예상 시각·참고만, 기준 표·[긴급정비 커브]·표준값/끄기는 PC에서. 빈 온도 보정 줄은 숨김 */
+@media screen and (max-width: 768px) {
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssd-emergency], .ssd-emerg-edit, .ssd-emerg-actions) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid tr.ssd-row-corr:not(.has-value) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-badge { margin-bottom: 3px; padding: 1px 7px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg { margin: 6px 0 8px; padding: 6px 8px 8px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-head { margin-bottom: 5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-head h4 { font-size: 12.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-head h4 small { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "schedule" "ref"; gap: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-card { padding: 5px 7px; border-radius: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-card h5 { margin-bottom: 3px; font-size: 11.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-card h5 small { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-schedule :is(th, td) { padding: 2px 4px; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-schedule td.n { width: 44px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-schedule small { font-size: 9.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-schedule th small { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-max :is(th, td) { padding: 2px 6px; font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-card.is-ref ul { display: none; } /* 긴 참고 글은 PC에서 */
+}

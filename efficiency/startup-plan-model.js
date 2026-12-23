@@ -796,10 +796,13 @@
     const inRange = object => Object.fromEntries(Object.entries(object || {})
       .filter(([key, value]) => shown.has(String(Number(key))) && value !== null && value !== '' && value !== undefined)
       .sort((a, b) => Number(a[0]) - Number(b[0])));
+    // 긴급정비(EMERGENCY_CURVE_V1): 발전량·Cyclone Out Temp는 계산 값으로 저장(입력 칸이 아님), 기준 표·온도 보정은 emergency에
+    const calc = emergencyCalc(p);
+    const seriesOf = key => calc && (key === 'output' || key === 'temp') ? calc[key] : p.series[key];
     return {
       title: text(p.title), unit: p.unit, documentDate: p.documentDate || '', baseTime: p.baseTime || '', hourFrom: p.hourFrom, hourTo: p.hourTo,
       ...(Array.isArray(p.hours) && p.hours.length ? { hours: p.hours.slice() } : {}),
-      series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(p.series[item.key])])),
+      series: Object.fromEntries(SHUTDOWN_SERIES.map(item => [item.key, inRange(seriesOf(item.key))])),
       events: Object.fromEntries(Object.entries(inRange(p.events)).map(([key, value]) => [key, text(value)]).filter(([, value]) => value)),
       notes: text(p.notes), overview: text(p.overview),
       arrows: p.arrows.map(row => arrowRow(num(row.from), num(row.to), text(row.text), row)),
@@ -807,10 +810,184 @@
         rows: p.bedAsh.rows.map(row => ({ date: row.date || '', clock: row.clock || '', materialBin: num(row.materialBin), ashSilo: num(row.ashSilo), discharged: num(row.discharged), note: text(row.note) })),
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
       },
-      ...canonicalClockEdits(p, shown)
+      ...canonicalClockEdits(p, shown),
+      ...(calc ? { emergency: calc.settings } : {})
     };
   }
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
+
+  /* ---------------- 긴급정비 표준 커브(EMERGENCY_CURVE_V1, 12-23) ----------------
+     엑셀 '표준_긴급정비_커브_Boiler_Shut-down_Curve.xlsm' Shut down Curve 시트의 자동 계산(사용자 12-23 17:39 '긴급정지 시 참고할 수 있는 트렌드').
+     정지 계획에 emergency가 있으면 발전량·Cyclone Out Temp는 입력이 아니라 계산 값, 주요 작업은 자동 글자(직접 적은 메모는 뒤에 붙음):
+     - 발전량 = Load Curve에서 두 호기 Load 평균 이하 가장 큰 Load의 발전량(엑셀 VLOOKUP 근사 일치, 빈 Load는 빼고 평균)
+     - Cyclone Out Temp = 0시(정지)까지는 Load Curve에서 두 호기 중 낮은 Load의 온도, 0시 뒤는 앞 칸 온도 − 시간 × 냉각속도.
+       냉각속도 = 냉각속도 표에서 앞 칸 온도 이하 가장 큰 기준 온도의 값(엑셀 LOOKUP). 가장 낮은 기준보다 낮으면 그대로(엑셀은 #N/A).
+       split = 엑셀 U12 메모('냉각속도 테이블의 기준점에서 끊어주는 것이 좋음')대로 칸 사이에서 기준 온도를 지나면 냉각속도를 바꿔 계산.
+       온도 보정(corrections[hour])을 적은 칸은 그 값(엑셀 15행 — 뒤 칸은 그 값에서 다시 냉각)
+     - 주요 작업 = 작업 온도 표의 온도에 처음 닿은 칸(앞 칸 온도 > 작업 온도 ≥ 그 칸 온도, 엑셀 14행). 엑셀은 한 칸에 하나만 — 여기는 모두
+     emergency = { cooling: [{ from, rate, note }], tasks: [{ temp, text }], loadCurve: [{ load, output, temp }], corrections: { hour: ℃ }, split } */
+  const EMERGENCY_HOURS = Object.freeze([-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32]);
+  const EMERGENCY_LIMITS = Object.freeze({ cooling: 12, tasks: 20, loadCurve: 30, noteChars: 60, taskChars: 60, tempMax: 1500, rateMax: 500, loadMax: 150, outputMax: 1000 });
+  // 엑셀 기본값(BA7:BD11 냉각속도, BA25:BB31 주요작업, AV7:AY22 Load Curve — 발전량은 소수 1자리)
+  const EMERGENCY_STANDARD = Object.freeze({
+    cooling: [[601, 100, '안전율 고려하여 80 적용.(Max 100)'], [181, 40, '안전율 고려하여 30 적용(Max 40)'], [151, 10, '풍량 증가시켜야함.'], [101, 8, ''], [25, 5, '']]
+      .map(([from, rate, note]) => Object.freeze({ from, rate, note })),
+    tasks: [[700, '보일러 정지'], [320, '보일러 FBHE 맨홀 개방'], [260, '보일러 FBHE 내화벽돌 제거'], [200, '보일러 연소실 맨홀 개방'], [160, '유동사 배출 시작'], [80, '통풍 계통 정지'], [60, '보일러 연소실 내부 점검']]
+      .map(([temp, text]) => Object.freeze({ temp, text })),
+    loadCurve: [[0, 0, 700], [30, 30, 800], [35, 40, 815], [40, 60, 830], [45, 70, 835], [50, 80, 840], [55, 90, 845], [60, 100, 850], [65, 110.4, 855], [70, 118.9, 860],
+      [75, 127.4, 865], [80, 135.9, 870], [85, 144.4, 875], [90, 152.9, 880], [95, 161.4, 880], [100, 169.9, 880]].map(([load, output, temp]) => Object.freeze({ load, output, temp }))
+  });
+  // 엑셀 BA14:BA20 '※ 냉각속도(기준)' — 기준 표를 고칠 때 보는 참고(그대로 옮김)
+  const EMERGENCY_REFERENCES = Object.freeze([
+    '850℃ → 600℃ 에서는 100℃/h(Max) 냉각, 600℃ → 180℃: 40℃/h(Max)를 준수하여 냉각 실시(내화재TA)',
+    '850 → 상온까지 13시간 소요. 냉각속도 대략 61℃/h. (GS E&C Boiler Startup and Shut Down Curve for Cold/Warm/Hot Startup and Shut Down)',
+    '한화에너지 군산공장. 냉각속도 기준 없음.',
+    'The system should be cooled at ~ 50℃ per hour from normal operating temperature upto 250℃(Refractory Selection, Design and Its Installation In Circulating Fluid Bed Combustor, Foster Wheeler 및 Alstom 핵심 내화재 공급사)',
+    'Cool down 871℃ to 24℃, 16 hours. 약 53℃/hr.(Internal Recirculation Circulating Fluidized-Bed Boilers, Babcock & Wilcox)',
+    "두꺼운 내화재를 사용하는 전통적 CFB는 열충격(Thermal spalling) 방지를 위해 50℃/hr 이하의 느린 냉각 필수(Foster Wheeler's Solutions for Large Scale CFB Boiler Technology)"
+  ]);
+  const newEmergency = () => ({ cooling: clone(EMERGENCY_STANDARD.cooling), tasks: clone(EMERGENCY_STANDARD.tasks), loadCurve: clone(EMERGENCY_STANDARD.loadCurve), corrections: {}, split: false });
+  const emergencyStopKey = unit => unit === 'unit2' ? 'load2' : 'load1';
+  /* 엑셀 B2 제목: [2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve (정지 시간이 비면 날짜 없이) */
+  function emergencyTitle(plan) {
+    const base = String(plan?.baseTime || '');
+    const date = /^\d{4}-\d{2}-\d{2}/.test(base) ? `${Number(base.slice(0, 4))}년 ${Number(base.slice(5, 7))}월 ${Number(base.slice(8, 10))}일 ` : '';
+    return `[${date}긴급정비] #${plan?.unit === 'unit2' ? 2 : 1}호기 Boiler Shut-down Curve`;
+  }
+  /* 새 긴급정비 커브: 엑셀 칸(-4 ~ 32hr), 정지 호기 Load 100·95·75·40 → 0시부터 0, 다른 호기는 처음 100 → 105(엑셀 10·11행) */
+  function newEmergencyPlan(unit = 'unit2', today = '', baseTime = '') {
+    const plan = newShutdownPlan(unit, today);
+    plan.baseTime = baseTime || '';
+    setHours(plan, EMERGENCY_HOURS.slice());
+    const stop = emergencyStopKey(unit), other = stop === 'load1' ? 'load2' : 'load1', before = { '-4': 100, '-3': 95, '-2': 75, '-1': 40 };
+    for (const hour of EMERGENCY_HOURS) {
+      plan.series[stop][String(hour)] = hour < 0 ? before[String(hour)] : 0;
+      plan.series[other][String(hour)] = hour === EMERGENCY_HOURS[0] ? 100 : 105;
+    }
+    plan.emergency = newEmergency();
+    plan.title = emergencyTitle(plan);
+    return plan;
+  }
+  /* emergency 저장 모양(서버 normalizeEmergency와 같은 규칙): 숫자가 빠진 줄은 빼고, 같은 기준(온도·Load)은 처음 것만, 정렬
+     (냉각속도·작업은 높은 온도부터, Load Curve는 낮은 Load부터). 범위를 벗어나면 null. shown = 표에 있는 hour(문자) — 온도 보정은 그 칸만 */
+  function cleanEmergency(input, shown = null) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+    const L = EMERGENCY_LIMITS;
+    const inRange = (value, max, min = 0) => isFiniteNumber(value) && value >= min && value <= max;
+    const textOf = (value, max) => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max);
+    const list = (rows, limit) => Array.isArray(rows) && rows.length <= limit ? rows : null;
+    const cooling = list(input.cooling, L.cooling), tasks = list(input.tasks ?? [], L.tasks), curve = list(input.loadCurve, L.loadCurve);
+    if (!cooling || !tasks || !curve) return null;
+    const unique = (rows, key) => rows.filter((row, index) => rows.findIndex(other => other[key] === row[key]) === index);
+    const out = { cooling: [], tasks: [], loadCurve: [], corrections: {}, split: input.split === true };
+    for (const row of cooling) {
+      if (!row || typeof row !== 'object') return null;
+      if (row.from == null || row.rate == null) continue; // 막 추가한 빈 줄
+      if (!inRange(row.from, L.tempMax) || !inRange(row.rate, L.rateMax)) return null;
+      out.cooling.push({ from: row.from, rate: row.rate, note: textOf(row.note, L.noteChars) });
+    }
+    for (const row of tasks) {
+      if (!row || typeof row !== 'object') return null;
+      const text = textOf(row.text, L.taskChars);
+      if (row.temp == null || !text) continue;
+      if (!inRange(row.temp, L.tempMax)) return null;
+      out.tasks.push({ temp: row.temp, text });
+    }
+    for (const row of curve) {
+      if (!row || typeof row !== 'object') return null;
+      if (row.load == null || row.output == null || row.temp == null) continue;
+      if (!inRange(row.load, L.loadMax) || !inRange(row.output, L.outputMax) || !inRange(row.temp, L.tempMax)) return null;
+      out.loadCurve.push({ load: row.load, output: row.output, temp: row.temp });
+    }
+    out.cooling = unique(out.cooling, 'from').sort((a, b) => b.from - a.from);
+    out.tasks = out.tasks.map((row, index) => [row, index]).sort((a, b) => b[0].temp - a[0].temp || a[1] - b[1]).map(([row]) => row);
+    out.loadCurve = unique(out.loadCurve, 'load').sort((a, b) => a.load - b.load);
+    const corrections = input.corrections ?? {};
+    if (!corrections || typeof corrections !== 'object' || Array.isArray(corrections)) return null;
+    for (const [key, value] of Object.entries(corrections).sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      if (value === null || value === '' || value === undefined) continue;
+      if (!/^-?\d{1,3}$/.test(key) || !inRange(value, L.tempMax)) return null;
+      if (!shown || shown.has(String(Number(key)))) out.corrections[String(Number(key))] = value;
+    }
+    return out;
+  }
+  /* 앞 칸 온도 start에서 span시간 냉각. split이면 기준 온도를 지날 때 그 아래 구간 냉각속도로 바꾼다 */
+  function emergencyCool(start, span, cooling, split) {
+    const bands = cooling.slice().sort((a, b) => b.from - a.from);
+    let index = bands.findIndex(band => start >= band.from);
+    if (index < 0 || !(span > 0)) return start; // 가장 낮은 기준보다 낮으면 그대로
+    if (!split) return Math.max(0, start - span * bands[index].rate);
+    let value = start, left = span;
+    while (left > 1e-9 && index < bands.length) {
+      const band = bands[index];
+      if (!(band.rate > 0)) break;
+      const toEdge = (value - band.from) / band.rate;
+      if (toEdge >= left) return Math.max(0, value - left * band.rate);
+      value = band.from; left -= toEdge; index += 1;
+    }
+    return value;
+  }
+  /* 계산: { output, temp, corrected, tasks, schedule, settings } — emergency가 없거나 틀리면 null.
+     schedule = 작업 온도 표 차례로 [{ temp, text, hour(처음 닿은 칸, 없으면 null) }] */
+  function emergencyCalc(plan) {
+    if (!plan?.emergency) return null;
+    const list = hours(plan), settings = cleanEmergency(plan.emergency, new Set(list.map(String)));
+    if (!settings) return null;
+    const curve = settings.loadCurve;
+    const atLoad = value => { let hit = null; for (const row of curve) if (row.load <= value + 1e-9) hit = row; return hit; };
+    const output = {}, temp = {}, corrected = {};
+    let previous = null, previousHour = null;
+    for (const hour of list) {
+      const key = String(hour);
+      const loads = ['load1', 'load2'].map(name => plan.series?.[name]?.[key]).filter(isFiniteNumber);
+      if (loads.length) { const row = atLoad(loads.reduce((sum, value) => sum + value, 0) / loads.length); if (row) output[key] = row.output; }
+      let value = null;
+      if (isFiniteNumber(settings.corrections[key])) { value = settings.corrections[key]; corrected[key] = true; }
+      else if (hour <= 0 || previous === null) { if (loads.length) value = atLoad(Math.min(...loads))?.temp ?? null; }
+      else value = emergencyCool(previous, hour - previousHour, settings.cooling, settings.split);
+      if (isFiniteNumber(value)) { temp[key] = Math.round(value * 10) / 10; previous = value; previousHour = hour; }
+    }
+    const schedule = settings.tasks.map(task => ({ ...task, hour: null }));
+    let before = null;
+    for (const hour of list) {
+      const value = temp[String(hour)];
+      if (!isFiniteNumber(value)) continue;
+      for (const item of schedule) if (item.hour === null && item.temp >= value && (before === null || item.temp < before)) item.hour = hour;
+      before = value;
+    }
+    const tasks = {};
+    for (const item of schedule) if (item.hour !== null) (tasks[String(item.hour)] = tasks[String(item.hour)] || []).push(item.text);
+    return { output, temp, corrected, tasks, schedule, settings };
+  }
+  /* 화면·출력에 쓰는 계획: 긴급정비면 발전량·Cyclone Out Temp를 계산 값으로 바꾼 사본(입력한 계획은 그대로) */
+  function shutdownView(plan) {
+    const calc = emergencyCalc(plan);
+    if (!calc) return plan;
+    const view = clone(plan);
+    view.series = { ...view.series, output: calc.output, temp: calc.temp };
+    return view;
+  }
+  /* 그래프 작업 상자 글자: 긴급정비 자동 작업 + 직접 적은 메모(같은 글이면 한 번) */
+  function shutdownEventTexts(plan, calc = emergencyCalc(plan)) {
+    const out = {};
+    for (const hour of hours(plan)) {
+      const key = String(hour), auto = calc?.tasks[key] || [], memo = String(plan.events?.[key] || '').trim();
+      const parts = [...auto, ...(memo && !auto.includes(memo) ? [memo] : [])];
+      if (parts.length) out[key] = parts.join(' · ');
+    }
+    return out;
+  }
+  /* 실제로 작업 온도에 닿은 시각: 0시(정지) 뒤 처음으로 points 값이 작업 온도 이하가 된 분. points = [[wall, ℃]] */
+  function emergencyReached(points, stopWall, tempLimit) {
+    if (!Array.isArray(points) || !Number.isFinite(stopWall)) return null;
+    for (const [wall, value] of points) if (wall >= stopWall && value <= tempLimit) return wall;
+    return null;
+  }
+  /* 정지 커브 실제 값 항목: 호기 기본 곡선(Cyclone 출구 온도 좌·우 평균·발전량·#1·#2 Load) + MOV(Tie-out·Tie-in). 가스 TAG는 안 씀 */
+  function shutdownActualConfig(plan) {
+    const base = actualDefaults(plan?.unit);
+    return { items: base.items, marks: { gas: [], mov: base.marks.mov } };
+  }
 
   /* ---------------- 일정 밀기 (SHIFT_HOURS_V1, 기동·정지 공통) ----------------
      from hr부터(그 칸 포함) 값·작업 메모·고친 일·시간·주요 시점·노란 상자·화살표 끝과 칸을 by시간 뒤로(음수면 앞으로) 옮긴다.
@@ -826,7 +1003,7 @@
     const moves = hour => hour >= from;
     const covered = hour => by < 0 && hour >= from + by && hour < from; // 앞당기면 덮이는 자리
     const filled = value => value !== null && value !== undefined && String(value).trim() !== '';
-    const maps = [...Object.values(plan.series || {}), plan.events || {}, plan.clockEdits || {}];
+    const maps = [...Object.values(plan.series || {}), plan.events || {}, plan.clockEdits || {}, plan.emergency?.corrections || {}];
     const hit = new Set();
     for (const map of maps) for (const [key, value] of Object.entries(map || {})) if (covered(Number(key)) && filled(typeof value === 'object' ? (value?.date || value?.time) : value)) hit.add(Number(key));
     if (hit.size && !overwrite) {
@@ -858,6 +1035,7 @@
     };
     for (const key of Object.keys(plan.series || {})) plan.series[key] = moveMap(plan.series[key]);
     if (plan.events) plan.events = moveMap(plan.events);
+    if (plan.emergency?.corrections) plan.emergency.corrections = moveMap(plan.emergency.corrections); // 긴급정비 온도 보정(EMERGENCY_CURVE_V1)도 같이
     if (plan.clockEdits) {
       const edits = moveMap(plan.clockEdits, (hour, edit) => {
         const auto = clock(plan.baseTime, hour), next = clock(plan.baseTime, hour + by);
@@ -1180,6 +1358,8 @@
     createHistory, shiftHours, fillLinear,
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
     bedAshTotals, finalRemaining, shutdownCanonical, sameShutdown,
+    EMERGENCY_HOURS, EMERGENCY_LIMITS, EMERGENCY_STANDARD, EMERGENCY_REFERENCES, newEmergency, emergencyStopKey, emergencyTitle, newEmergencyPlan, cleanEmergency,
+    emergencyCool, emergencyCalc, shutdownView, shutdownEventTexts, emergencyReached, shutdownActualConfig,
     SERIES, HEATING_DEFAULTS, LIMITS, MEMO_FIELDS, withDefaults, newPlan, clone, parseNumber, format, hours, setHours, hourIndex, hourGap, hasHourData, removeHour, addHour, removeEmptyHours, rangeHours, addHours, clock,
     columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, sandShown, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same,
