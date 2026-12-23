@@ -1653,13 +1653,14 @@
        발전량은 막대끼리(11:53 'MW는 같은 그래프 형식으로' → 12:54 막대 안 선택): 칸마다 계획 막대(왼쪽 절반) + 그 시각 실제 발전량 막대(오른쪽 절반, 연한 청록).
        실제 값을 안 그리면 예전처럼 칸 폭 그대로 하늘색 막대.
        계획 줄에 연결한 항목은 그 줄에 계획 값이 있을 때만(계획으로 그린 곡선만), 직접 추가한 항목은 늘.
-       실제 시점(M.actualMarks, 그래프 범위 안만): LNG 유량으로 보일러 점화·Coal 점화, 버너 입구 압력으로 연료전환완료, MOV 열림·닫힘으로 Tie-in·Tie-out.
+       실제 시점(M.actualMarks, 그래프 범위 안만): LNG 유량으로 보일러 점화, Coal Feeder 운전 4대 중 3대째 = 연료 전환(12-23 15:4x), 버너 입구 압력(가스 0)으로 연료전환완료,
+       MOV 열림·닫힘으로 Tie-in·Tie-out.
        같은 일이 여럿이면 계획 시각에 가장 가까운 것(정지부터 그린 계획: 정지 직후 버너 LNG는 점화가 아님, Tie-out이 Tie-in보다 먼저 — 12/22 #2 밸브 정비).
-       계획과 비교: 보일러 점화 ↔ 위쪽 '보일러 점화' hr(비면 0시), Coal 점화 ↔ '연료 전환' hr, 연료전환완료 ↔ 주요 작업 메모 '연료전환완료' hr, Tie-in ↔ 'Tie-in' hr,
+       계획과 비교: 보일러 점화 ↔ 위쪽 '보일러 점화' hr(비면 0시), 연료 전환 ↔ 위쪽 '연료 전환' hr, 연료전환완료 ↔ 주요 작업 메모 '연료전환완료' hr, Tie-in ↔ 'Tie-in' hr,
        Tie-out ↔ 주요 작업 메모 'Tie-out' hr. 요약 줄·그래프 글자는 시각 순서. 화면·출력 같은 그림. */
     const ACTUAL_MARK_STYLE = Object.freeze([
       Object.freeze({ key: 'ignition', name: '보일러 점화', color: '#dc2626', planName: '보일러 점화', planHour: plan => plan.ignitionHour }),
-      Object.freeze({ key: 'coal', name: 'Coal 점화', color: '#b45309', planName: '연료 전환', planHour: plan => plan.fuelSwitchHour }),
+      Object.freeze({ key: 'coal', name: '연료 전환', color: '#b45309', planName: '연료 전환', planHour: plan => plan.fuelSwitchHour }),
       Object.freeze({ key: 'fuelDone', name: '연료전환완료', color: '#7c2d12', planName: '연료전환완료', planHour: plan => M.fuelDoneHour(plan) }),
       Object.freeze({ key: 'tieIn', name: 'Tie-in', color: '#2563eb', planName: 'Tie-in', planHour: plan => plan.tieInHour }),
       Object.freeze({ key: 'tieOut', name: 'Tie-out', color: '#475569', planName: 'Tie-out', planHour: plan => M.tieOutHour(plan) })
@@ -1688,7 +1689,7 @@
       if (!actualOn()) return [];
       const window = M.actualWindow(plan);
       const planWall = hour => finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
-      const anchors = { ignition: planWall(finite(plan.ignitionHour) ? plan.ignitionHour : 0), tieIn: planWall(plan.tieInHour), tieOut: planWall(M.tieOutHour(plan)) };
+      const anchors = { ignition: planWall(finite(plan.ignitionHour) ? plan.ignitionHour : 0), coal: planWall(plan.fuelSwitchHour), tieIn: planWall(plan.tieInHour), tieOut: planWall(M.tieOutHour(plan)) };
       const marks = M.actualMarks(M.actualConfig(plan), state.actual.data, window ? { start: window.start, end: window.end } : null, anchors);
       return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).sort((a, b) => marks[a.key] - marks[b.key]).map(style => {
         const wall = marks[style.key], hour = style.planHour(plan), planned = finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
@@ -2467,12 +2468,13 @@
           <td><select data-ssp-actual-field="axis" data-index="${index}" aria-label="${index + 1}번 항목 축"><option value="left"${item.axis === 'left' ? ' selected' : ''}>왼쪽 (℃)</option><option value="right"${item.axis === 'right' ? ' selected' : ''}>오른쪽 (% · MW)</option></select></td>
           <td class="ssp-actual-link"><select data-ssp-actual-field="series" data-index="${index}" aria-label="${index + 1}번 항목 계획 줄">${seriesOptions(item.series || '')}</select>${item.series ? '' : `<select data-ssp-actual-field="color" data-index="${index}" aria-label="${index + 1}번 항목 색">${colorOptions(item.color || M.ACTUAL_COLORS[index % M.ACTUAL_COLORS.length].key)}</select>`}</td>
           <td><button type="button" class="ssp-actual-remove" data-ssp-actual-remove="${index}" title="이 항목 지우기" aria-label="${index + 1}번 항목 지우기">×</button></td></tr>`).join('');
-      const mark = kind => escape(config.marks[kind].join(', '));
+      const mark = kind => escape((config.marks[kind] || []).join(', '));
       box.innerHTML = `<div class="ssp-actual-editor-head"><h4>실제 값 항목 <small>계획 줄에 연결한 항목은 그 줄에 계획 값이 있을 때만 그립니다 · TAG를 여러 개 적으면 평균(쉼표로 나눔) · 고친 뒤 [저장]</small></h4>
           <div><button type="button" data-ssp-actual-add${config.items.length >= M.ACTUAL_LIMITS.items ? ' disabled' : ''}>항목 추가</button><button type="button" data-ssp-actual-reset title="${escape(unitLabel(state.plan.unit))} 기본 항목으로 되돌립니다">기본값으로</button></div></div>
         <table class="ssp-actual-items"><thead><tr><th>이름</th><th>DataPARC TAG</th><th>단위</th><th>축</th><th>계획 줄 · 색</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="ssp-actual-empty">항목이 없습니다 — [항목 추가]</td></tr>'}</tbody></table>
         <div class="ssp-actual-marks"><span class="ssp-actual-marks-title">실제 시점 TAG</span>
-          <label title="쉼표로 두 TAG — LNG 유량(-CAL): 생긴 시각 = 보일러 점화, 크게 쓰던 유량이 처음 끊긴 시각 = Coal 점화 / 버너 입구 압력(CP911): 0으로 떨어진 시각 = 연료전환완료">점화·Coal 점화·연료전환완료 <small>LNG 유량, 버너 압력</small><input type="text" data-ssp-actual-mark="gas" value="${mark('gas')}" list="sspActualTagHints" spellcheck="false" aria-label="점화·Coal 점화·연료전환완료 TAG"></label>
+          <label title="쉼표로 두 TAG — LNG 유량(-CAL): 생긴 시각 = 보일러 점화 / 버너 입구 압력(CP911): 0으로 떨어진 시각(가스 투입 끝) = 연료전환완료">보일러 점화·연료전환완료 <small>LNG 유량, 버너 압력</small><input type="text" data-ssp-actual-mark="gas" value="${mark('gas')}" list="sspActualTagHints" spellcheck="false" aria-label="보일러 점화·연료전환완료 TAG"></label>
+          <label title="Coal Feeder 운전(RUN) TAG 4개까지 — 3대째가 돌기 시작한 시각 = 연료 전환(TAG가 3개보다 적으면 모두 돈 시각)">연료 전환 <small>Coal Feeder 운전 3대</small><input type="text" data-ssp-actual-mark="coal" value="${mark('coal')}" list="sspActualTagHints" spellcheck="false" aria-label="연료 전환 Coal Feeder TAG"></label>
           <label title="Main Steam Supply MOV가 열린 시각 = Tie-in, 닫힌 시각 = Tie-out">Tie-in·Tie-out <small>MOV 열림·닫힘</small><input type="text" data-ssp-actual-mark="mov" value="${mark('mov')}" list="sspActualTagHints" spellcheck="false" aria-label="Tie-in·Tie-out TAG"></label></div>
         <datalist id="sspActualTagHints">${M.ACTUAL_TAG_HINTS.map(hint => `<option value="${escape(hint.tag)}">${escape(hint.label)}</option>`).join('')}</datalist>`;
     }
@@ -2490,7 +2492,7 @@
     function commitActualField(input) {
       const index = Number(input.dataset.index), field = input.dataset.sspActualField, mark = input.dataset.sspActualMark;
       if (field === 'tags' || mark) {
-        const tags = actualTagsFrom(input.value), max = mark ? M.ACTUAL_LIMITS.markTags : M.ACTUAL_LIMITS.itemTags;
+        const tags = actualTagsFrom(input.value), max = mark === 'coal' ? M.ACTUAL_LIMITS.coalTags : mark ? M.ACTUAL_LIMITS.markTags : M.ACTUAL_LIMITS.itemTags;
         const config = M.clone(editableActual());
         if (mark) config.marks[mark] = tags; else if (config.items[index]) config.items[index].tags = tags;
         const bad = tags.find(tag => !M.ACTUAL_TAG.test(tag));

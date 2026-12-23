@@ -946,11 +946,11 @@
      plan.actual = { items: [{ name, tags[], unit, axis, series?, color? }], marks: { gas: [TAG], mov: [TAG] } } — 없으면 호기 기본값.
      - series(계획 줄)에 연결한 항목은 그 계획 줄에 값이 있을 때만 그린다(계획으로 그린 곡선만). 연결 없이 추가한 항목은 늘 그린다.
      - TAG가 여럿이면 평균(Cyclone 출구 온도 좌·우).
-     - 시점(actualMarks): 가스 TAG = Start-up 버너 LNG 유량(-CAL)·버너 입구 압력(CP911)으로 보일러 점화·Coal 점화·연료전환완료,
-       Main Steam Supply MOV 열림·닫힘으로 Tie-in·Tie-out.
+     - 시점(actualMarks): 가스 TAG = Start-up 버너 LNG 유량(-CAL)·버너 입구 압력(CP911)으로 보일러 점화·연료전환완료,
+       Coal Feeder 운전(RUN) 4대 중 3대째가 돈 분 = 연료 전환(사용자 12-23 15:4x), Main Steam Supply MOV 열림·닫힘으로 Tie-in·Tie-out.
      시각은 모두 벽시계 ms(한국 시각을 UTC처럼 읽은 값 — 표·0시 기준 시각과 같은 계산). */
   const ACTUAL_TAG = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
-  const ACTUAL_LIMITS = Object.freeze({ items: 12, itemTags: 4, markTags: 2, tags: 16, nameChars: 40, unitChars: 10 });
+  const ACTUAL_LIMITS = Object.freeze({ items: 12, itemTags: 4, markTags: 2, coalTags: 4, tags: 16, nameChars: 40, unitChars: 10 });
   const ACTUAL_SERIES = Object.freeze(['output', 'temp', 'load1', 'load2']);
   // 직접 추가한 항목 색(보라는 '지금' 표시라 뺌). 계획 줄에 연결한 항목은 그 줄 색
   const ACTUAL_COLORS = Object.freeze([
@@ -960,6 +960,8 @@
   ]);
   // 실제 곡선 색(그릴 때 연하게): 계획 줄과 같은 계열(발전량은 계획 막대 하늘색·#2 Load 파랑과 헷갈리지 않게 청록빛)
   const ACTUAL_SERIES_COLORS = Object.freeze({ output: '#0891b2', temp: '#d97706', load1: '#4b5563', load2: '#1d4ed8' });
+  // Coal Feeder 운전(RUN) TAG: n04HHE{A1 11·A2 12·B1 21·B2 22}AF001XJ04
+  const actualCoalTag = (n, feeder) => `${n}04HHE${{ A1: '11', A2: '12', B1: '21', B2: '22' }[feeder]}AF001XJ04`;
   // 자주 쓰는 TAG(항목 추가 때 고르기 — 사용자 DCS Trend 화면 12-23)
   const ACTUAL_TAG_HINTS = Object.freeze([
     ['MKA10CE001-XE01_V2', 'GEN ACTIVE POWER (MW)'],
@@ -970,15 +972,19 @@
     ['PIC000MAN21AA210', 'IP 압력 (#1 LP STM BYP PCV)'], ['PIC000MAN22AA210', 'IP 압력 (PIC000MAN22AA210)'],
     ['104EK60CP911XQ01', 'UNIT1 BNR INLET LNG PRESS'], ['204EK60CP911XQ01', 'UNIT2 BNR INLET LNG PRESS'],
     ['104EK60CF901XQ01-CAL', '#1 START UP BNR LNG FLOW-CAL'], ['204EK60CF901XQ01-CAL', '#2 START UP BNR LNG FLOW-CAL'],
-    ['106LBA01AA111XB04', '#1 MAIN STEAM SUPPLY MOV OPENED'], ['206LBA01AA111XB04', '#2 MAIN STEAM SUPPLY MOV OPENED']
+    ['106LBA01AA111XB04', '#1 MAIN STEAM SUPPLY MOV OPENED'], ['206LBA01AA111XB04', '#2 MAIN STEAM SUPPLY MOV OPENED'],
+    ...[1, 2].flatMap(n => ['A1', 'A2', 'B1', 'B2'].map(feeder => [actualCoalTag(n, feeder), `UNIT#${n} COAL FEEDER-${feeder} RUN`])) // 사용자 DataPARC 화면 12-23 15:49
   ].map(([tag, label]) => Object.freeze({ tag, label })));
   /* 가스 켜짐 기준(12/20 #2 실제 값으로 정함, 12-23 12시):
-     - 유량 TAG(-CAL 등): 30 Nm3/h 초과 = 버너에 불이 붙어 가스가 흐름 → 보일러 점화·Coal 점화
+     - 유량 TAG(-CAL 등): 30 Nm3/h 초과 = 버너에 불이 붙어 가스가 흐름 → 보일러 점화
      - 압력 TAG(KKS 측정 기호 CP, 버너 입구): 불 붙기 전 배관만 가압돼도 0.06~0.09(09:17~09:46), 18:34 유량이 끊긴 뒤에도 0.04~0.58로 남아
        점화는 0.1 초과(유량 TAG가 없을 때만), 연료전환완료 = 0.02 이하(배관까지 막힘, 12/21 00:14에 0.001)
-     share = 범위 안 가장 큰 값의 이 비율 이하는 꺼짐(단위와 상관없이 잔값 거름), main = Coal 점화를 볼 때 '크게 쓰던 유량'(가장 큰 값의 이 비율 초과) */
+     share = 범위 안 가장 큰 값의 이 비율 이하는 꺼짐(단위와 상관없이 잔값 거름). main은 예전 'Coal 점화'(크게 쓰던 유량이 끊긴 분)용 — V5부터 연료 전환은 Coal Feeder로 봄 */
   const ACTUAL_GAS_ON = Object.freeze({ flow: 30, pressureFire: 0.1, pressureGone: 0.02, share: 0.005, main: 0.5 });
   const ACTUAL_MOV_ON = 0.5; // 열림 신호 1
+  /* 연료 전환(사용자 12-23 15:4x 'Coal Feeder가 3대 기동되면 연료전환'): Coal Feeder RUN 신호(돌면 1)가 need대 이상이 된 첫 분, 5분 넘게 이어질 때.
+     RUN 신호는 직선으로 읽어도 바뀌는 곳이 1~2분이라(12/21 실제 값) 0.5 넘으면 운전으로 본다. TAG가 need개보다 적으면 모두 */
+  const ACTUAL_COAL = Object.freeze({ on: 0.5, need: 3, hold: 5 * 60000 });
   function actualDefaults(unit) {
     const n = unit === 'unit1' ? 1 : 2;
     return {
@@ -988,7 +994,8 @@
         { name: '#1 Load', tags: ['HICUM04BLR1'], unit: '%', axis: 'right', series: 'load1' },
         { name: '#2 Load', tags: ['HICUM04BLR2'], unit: '%', axis: 'right', series: 'load2' }
       ],
-      marks: { gas: [`${n}04EK60CF901XQ01-CAL`, `${n}04EK60CP911XQ01`], mov: [`${n}06LBA01AA111XB04`] } // 가스 = LNG 유량 + 버너 입구 압력(12-23)
+      marks: { gas: [`${n}04EK60CF901XQ01-CAL`, `${n}04EK60CP911XQ01`], mov: [`${n}06LBA01AA111XB04`], // 가스 = LNG 유량 + 버너 입구 압력(12-23)
+        coal: ['A1', 'A2', 'B1', 'B2'].map(feeder => actualCoalTag(n, feeder)) } // 연료 전환 = Coal Feeder 4대 RUN(12-23 15:49)
     };
   }
   const actualTagText = value => String(value ?? '').trim().toUpperCase();
@@ -1016,15 +1023,20 @@
     }
     const marksInput = input.marks && typeof input.marks === 'object' ? input.marks : {};
     const gas = tagList(marksInput.gas ?? [], ACTUAL_LIMITS.markTags), mov = tagList(marksInput.mov ?? [], ACTUAL_LIMITS.markTags);
-    if (!gas || !mov) return null;
-    const actual = { items, marks: { gas, mov } };
+    const coal = marksInput.coal === undefined ? undefined : tagList(marksInput.coal, ACTUAL_LIMITS.coalTags); // 12-23 V5 전에 고친 계획은 coal 칸이 없음
+    if (!gas || !mov || coal === null) return null;
+    const actual = { items, marks: coal === undefined ? { gas, mov } : { gas, mov, coal } };
     return actualTags(actual).length <= ACTUAL_LIMITS.tags ? actual : null;
   }
+  /* 쓸 항목: 계획에 저장한 것(없으면 호기 기본값). coal 칸이 없는 예전 저장본은 호기 기본 Coal Feeder TAG를 붙인다 */
   function actualConfig(plan) {
-    return (plan && cleanActual(plan.actual, true)) || actualDefaults(plan?.unit);
+    const saved = plan && cleanActual(plan.actual, true);
+    if (!saved) return actualDefaults(plan?.unit);
+    if (!saved.marks.coal) saved.marks.coal = actualDefaults(plan.unit).marks.coal;
+    return actualTags(saved).length <= ACTUAL_LIMITS.tags ? saved : { ...saved, marks: { ...saved.marks, coal: [] } };
   }
   function actualTags(config) {
-    return [...new Set([...config.items.flatMap(item => item.tags), ...config.marks.gas, ...config.marks.mov])];
+    return [...new Set([...config.items.flatMap(item => item.tags), ...config.marks.gas, ...config.marks.mov, ...(config.marks.coal || [])])];
   }
   /* MOV 열림·닫힘 TAG는 1분 값을 계단식(직전 값 유지)으로 읽는다(사이를 직선으로 이으면 열린 시각이 앞당겨짐) */
   function actualStepTags(config) {
@@ -1100,18 +1112,38 @@
     }
     return null;
   }
-  /* 실제 시점(사용자 12-23 10:06 'Coal 점화 · 연료전환완료 두 개로', 12시 실제 압력 값을 보고 유량·압력을 나눠 씀):
+  /* 실제 시점(사용자 12-23 10:06 '연료 전환 · 연료전환완료 두 개로', 12시 실제 압력 값을 보고 유량·압력을 나눠 씀, 15:4x 연료 전환 = Coal Feeder 3대):
      값이 빈 분(자료 없음)은 앞 상태가 이어진 것으로 본다.
      - 보일러 점화 = 유량이 생겨 5분 넘게 이어진 구간의 시작(유량 TAG가 없으면 압력 0.1 초과).
        그런 구간이 여럿이면 계획 점화 시각(anchors.ignition)에 가장 가까운 것 — 정지부터 그린 계획(12/22 #2 밸브 정비)은
        정지 직후에도 Start-up 버너에 LNG를 써서(12/22 00:13~01:12) 첫 구간이 점화가 아님(실제 점화 18:10). anchors가 없으면 첫 구간
-     - Coal 점화 = 점화 뒤 크게(점화 뒤 가장 큰 유량의 절반 넘게) 쓰던 유량이 처음 끊긴 분(그 뒤 잠깐씩 다시 켜도 그대로, 유량 TAG가 있을 때만)
+     - 연료 전환 = Coal Feeder RUN 4대 중 3대째가 돈 분(5분 넘게, 점화 뒤, 여럿이면 계획 연료 전환 시각(anchors.coal)에 가장 가까운 것).
+       예전(V2~V4)의 'Coal 점화 = 크게 쓰던 가스가 끊긴 분'은 가스를 한 번에 끊으면 연료전환완료와 같아져서 뺌(사용자 12-23 15:40)
      - 연료전환완료 = 버너 입구 압력이 0 가까이 떨어져 끝까지 30분 넘게 이어진 구간의 시작(압력 TAG가 없으면 유량), 점화 뒤만
      - Tie-in = MOV 닫힘 → 열림, Tie-out = 열림 → 닫힘. 여럿이면 계획 시각(anchors.tieIn·tieOut)에 가장 가까운 것, 없으면 첫 번째.
        정지부터 그린 계획은 Tie-out(12/21 23:56)이 Tie-in(12/23 00:07)보다 먼저
      range = { start, end }(그래프 첫 칸 ~ 마지막 칸 시각)를 주면 그 밖의 값은 쓰지 않는다(그래프 끝 뒤 Tie-out 등은 안 나옴). 없으면 null
-     anchors = { ignition, tieIn, tieOut }(계획 시각, 벽시계 ms — 숫자가 아니면 안 씀) */
+     anchors = { ignition, coal, tieIn, tieOut }(계획 시각, 벽시계 ms — 숫자가 아니면 안 씀) */
   const isPressureTag = tag => /CP\d/.test(tag);
+  /* Coal Feeder need대째가 돌기 시작한 분들(그 뒤 5분 넘게 need대 이상). TAG마다 마지막 값을 이어 대수를 센다 */
+  function coalStarts(tags, data, inRange) {
+    if (!tags.length) return [];
+    const need = Math.min(ACTUAL_COAL.need, tags.length), lists = tags.map(tag => inRange(data?.[tag] || []));
+    const walls = [...new Set(lists.flatMap(list => list.map(([wall]) => wall)))].sort((a, b) => a - b);
+    const at = lists.map(() => 0), last = lists.map(() => null), counts = [];
+    for (const wall of walls) {
+      lists.forEach((list, k) => { while (at[k] < list.length && list[at[k]][0] <= wall) { last[k] = list[at[k]][1]; at[k] += 1; } });
+      counts.push([wall, last.filter(value => value !== null && value >= ACTUAL_COAL.on).length >= need]);
+    }
+    const starts = [];
+    counts.forEach(([wall, enough], index) => {
+      if (!enough || index === 0 || counts[index - 1][1]) return;
+      let end = index;
+      while (end + 1 < counts.length && counts[end + 1][1]) end += 1;
+      if (counts[end][0] - wall >= ACTUAL_COAL.hold) starts.push(wall);
+    });
+    return starts;
+  }
   const nearestTo = (list, anchor) => !list.length ? null : !Number.isFinite(anchor) ? list[0]
     : list.reduce((best, wall) => Math.abs(wall - anchor) < Math.abs(best - anchor) ? wall : best);
   function actualMarks(config, data, range = null, anchors = null) {
@@ -1135,18 +1167,12 @@
     const fireRuns = runs(fire, Math.max(flowTags.length ? ACTUAL_GAS_ON.flow : ACTUAL_GAS_ON.pressureFire, firePeak * ACTUAL_GAS_ON.share));
     const lit = fireRuns.filter((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !fireRuns[index - 1].state).map(run => run.from);
     const ignition = nearestTo(lit, anchors?.ignition);
-    let coal = null, fuelDone = null;
+    let fuelDone = null;
     if (ignition !== null) {
-      if (flowTags.length) {
-        const mainPeak = peakOf(fire.filter(([wall]) => wall >= ignition)); // 점화 뒤 가장 큰 유량(정지 때 쓴 유량은 안 봄)
-        let lastMain = ignition;
-        for (const [wall, value] of fire) if (wall >= ignition && value > mainPeak * ACTUAL_GAS_ON.main) lastMain = wall;
-        const off = fireRuns.find(run => !run.state && run.from > lastMain);
-        coal = off ? off.from : null;
-      }
       const press = series(pressTags);
       fuelDone = pressTags.length ? lastOff(runs(press, Math.max(ACTUAL_GAS_ON.pressureGone, peakOf(press) * ACTUAL_GAS_ON.share)), ignition) : lastOff(fireRuns, ignition);
     }
+    const coal = nearestTo(coalStarts(config.marks.coal || [], data, inRange).filter(wall => ignition === null || wall >= ignition), anchors?.coal);
     const mov = runs(series(config.marks.mov), ACTUAL_MOV_ON - 1e-9);
     const turned = open => mov.filter((run, index) => run.state === open && index > 0 && mov[index - 1].state !== open).map(run => run.from);
     return { ignition, coal, fuelDone, tieIn: nearestTo(turned(true), anchors?.tieIn), tieOut: nearestTo(turned(false), anchors?.tieOut) };
