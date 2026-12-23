@@ -176,6 +176,59 @@ test('실제 시점: 압력 TAG만 적으면 점화 = 압력 0.1 초과(배관 �
   assert.deepEqual([oneCut.coal, oneCut.fuelDone], [wall('2026-12-20T20:05'), wall('2026-12-20T20:05')], '한 번에 끊기면 Coal 점화 = 연료전환완료');
 });
 
+/* 12/22 #2호기 밸브 정비 계획(정지부터 그림): 0시 = 12/22 19:00, -21(12/21 22:00) ~ 14(12/23 09:00), 점화 0 · 연료 전환 4 · Tie-in 6, -19 '#2 Tie-out 및 정지' */
+function plan3() {
+  return M.withDefaults({
+    title: '#2 밸브 정비', unit: 'unit2', documentDate: '2026-12-22', baseTime: '2026-12-22T19:00', hourFrom: -21, hourTo: 14,
+    hours: [-21, -20, -19, -11, -10, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+    ignitionHour: 0, fuelSwitchHour: 4, tieInHour: 6, heating: { pivot: 550, below: 80, above: 80 }, notes: '', clockEdits: { '-2': { time: '17:30' } },
+    events: { '-21': '#2 BLR 감발 시작', '-19': '#2 Tie-out 및 정지', 0: '#2 BLR 점화', 4: '연료 전환', 6: 'Tie-in' },
+    series: { output: { '-21': 170, 0: 67, 14: 170 }, temp: { '-21': 850, 0: 250, 14: 850 }, load1: { 0: 100 }, load2: { '-21': 100, 0: 0, 14: 100 } }
+  });
+}
+/* 12/21~23 실제 모양(12-23 15:02에 읽은 값을 줄인 것): MOV 12/21 23:56 닫힘(Tie-out) → 정지 직후 00:13~01:12 버너 LNG(최대 2,887, 압력 00:07~) →
+   17:54 1분(76) → 18:10~22:24 기동 버너(최대 6,225) → 22:25 유량·압력 모두 0 → 12/23 00:07 MOV 열림(Tie-in) */
+function shutdownStartupParts() {
+  const at = text => wall(text), within = (t, a, b) => t >= at(a) && t < at(b);
+  const flow = t => {
+    if (within(t, '2026-12-22T00:13', '2026-12-22T01:13')) return 2800;
+    if (within(t, '2026-12-22T17:54', '2026-12-22T17:55')) return 76;
+    if (within(t, '2026-12-22T18:10', '2026-12-22T22:25')) return within(t, '2026-12-22T20:00', '2026-12-22T22:10') ? 6200 : 2100;
+    return 0;
+  };
+  const press = t => within(t, '2026-12-22T00:07', '2026-12-22T01:13') ? 0.15 : within(t, '2026-12-22T17:55', '2026-12-22T17:56') ? 1.9
+    : within(t, '2026-12-22T18:09', '2026-12-22T22:25') ? 0.8 : -0.0014;
+  const mov = t => t < at('2026-12-21T23:56') || t >= at('2026-12-23T00:07') ? 1 : 0;
+  return ['2026-12-21', '2026-12-22', '2026-12-23'].map(date => part(date, { [FLOW]: flow, [PRESS]: press, [MOV]: mov }));
+}
+
+test('실제 시점(정지부터 그린 계획): 정지 직후 버너 LNG는 점화가 아님 — 계획 점화 시각에 가장 가까운 점화, Tie-out이 Tie-in보다 먼저', () => {
+  const plan = plan3(), config = M.actualConfig(plan), window = M.actualWindow(plan, wall('2026-12-23T15:02'));
+  const range = { start: window.start, end: window.end }, data = M.actualMerge(shutdownStartupParts());
+  assert.deepEqual([M.wallText(range.start), M.wallText(range.end)], ['12/21 22:00', '12/23 09:00']);
+  const anchors = { ignition: wall('2026-12-22T19:00'), tieIn: wall('2026-12-23T01:00'), tieOut: wall('2026-12-22T00:00') };
+  assert.deepEqual(plain(M.actualMarks(config, data, range, anchors)), {
+    ignition: wall('2026-12-22T18:10'), coal: wall('2026-12-22T22:25'), fuelDone: wall('2026-12-22T22:25'), tieIn: wall('2026-12-23T00:07'), tieOut: wall('2026-12-21T23:56')
+  }, '00:13 정지 때 LNG·17:54 1분은 점화 아님, Coal 점화는 점화 뒤 가장 큰 유량 기준');
+  assert.deepEqual(plain(M.actualMarks(config, data, range)), {
+    ignition: wall('2026-12-22T00:13'), coal: wall('2026-12-22T22:25'), fuelDone: wall('2026-12-22T22:25'), tieIn: wall('2026-12-23T00:07'), tieOut: wall('2026-12-21T23:56')
+  }, '계획 시각을 안 주면 첫 구간(예전 방식)');
+  assert.equal(M.actualMarks(config, data, range, { ignition: Number.NaN }).ignition, wall('2026-12-22T00:13'), '숫자가 아닌 계획 시각은 안 씀');
+  const plan2Data = M.actualMerge(startupParts()), plan2Range = M.actualWindow(plan2(), wall('2026-12-23T10:00'));
+  assert.equal(M.actualMarks(M.actualConfig(plan2()), plan2Data, plan2Range, { ignition: wall('2026-12-20T09:30') }).ignition, wall('2026-12-20T09:50'), '12/20 기동만 그린 계획은 그대로 09:50');
+  const view = read('efficiency/startup-shutdown.js');
+  assert.match(view, /const anchors = \{ ignition: planWall\(finite\(plan\.ignitionHour\) \? plan\.ignitionHour : 0\), tieIn: planWall\(plan\.tieInHour\), tieOut: planWall\(M\.tieOutHour\(plan\)\) \};/, '점화 hr가 비면 0시');
+  assert.match(view, /\.sort\(\(a, b\) => marks\[a\.key\] - marks\[b\.key\]\)/, '요약 줄·그래프 글자는 시각 순서(Tie-out이 먼저)');
+  assert.match(view, /key: 'tieOut', name: 'Tie-out'[^\n]*planName: 'Tie-out', planHour: plan => M\.tieOutHour\(plan\)/);
+});
+
+test('계획의 Tie-out hour: 주요 작업 메모에 \'Tie-out\'(대소문자·띄어쓰기·\'-\' 상관없이)을 적은 첫 hour', () => {
+  assert.equal(M.tieOutHour(plan3()), -19);
+  assert.equal(M.tieOutHour({ events: { 30: 'TIE OUT', 31: '#2 Tieout' } }), 30);
+  assert.equal(M.tieOutHour({ events: { 6: 'Tie-in' } }), null, 'Tie-in은 아님');
+  assert.equal(M.tieOutHour({}), null);
+});
+
 test('계획의 연료전환완료 hour: 주요 작업 메모에 \'연료전환완료\'(띄어 써도)를 적은 첫 hour', () => {
   assert.equal(M.fuelDoneHour({ events: { 15: '연료전환완료', 16: 'Steam Blowing' } }), 15);
   assert.equal(M.fuelDoneHour({ events: { 3: '#2 보일러 점화', 14: '보일러 연료 전환 완료 확인' } }), 14);
@@ -197,7 +250,7 @@ test('그래프: 계획 = 진한 점선, 발전량은 계획 막대(왼쪽 절�
   assert.match(css, /\.ssp-legend-actual i\.ssp-legend-actual-line \{ border-top: 3px solid #334155; opacity: \.38; \}/);
   assert.match(view, /key: 'coal', name: 'Coal 점화'[^\n]*planHour: plan => plan\.fuelSwitchHour/);
   assert.match(view, /key: 'fuelDone', name: '연료전환완료'[^\n]*planHour: plan => M\.fuelDoneHour\(plan\)/);
-  assert.match(view, /M\.actualMarks\(M\.actualConfig\(plan\), state\.actual\.data, window \? \{ start: window\.start, end: window\.end \} : null\)/, '그래프 범위 안 시점만');
+  assert.match(view, /M\.actualMarks\(M\.actualConfig\(plan\), state\.actual\.data, window \? \{ start: window\.start, end: window\.end \} : null, anchors\)/, '그래프 범위 안 시점만, 계획 시각에 가장 가까운 것');
 });
 
 test('표 차이: 칸 시각의 실제 값 − 계획 값(계획이 빈 칸은 실제만)', () => {
