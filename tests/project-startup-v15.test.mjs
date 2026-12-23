@@ -1369,7 +1369,7 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   // 출력에서는 같은 값이 이어지면 숫자를 한 번만(#1 Load 100 100 100 … 반복 없음)
   // (12-18부터 값 글자는 모아서 겹치지 않게 놓는다 — VALUE_LABELS_V1. 출력은 반복 값을 빼는 규칙 그대로)
   assert.match(view, /const repeat = previous !== null && value === previous; previous = value;/);
-  assert.match(view, /if \(showLabels && value !== 0 && \(!forPrint \|\| !repeat\)\) valueLabels\.push\(\{ x: x\(index\), ay: top,/);
+  assert.match(view, /if \(showLabels && value !== 0 && \(!forPrint \|\| !repeat\)\) valueLabels\.push\(\{ x: left \+ width \/ 2, ay: top,/);
   assert.match(view, /const repeat = !over && pointIndex > 0 && value === points\[pointIndex - 1\]\[2\];/, 'an over-rate point is always labelled');
   // A4 가로 한 장: 넘치면 조금 줄인다(최소 80%)
   assert.match(view, /const ONE_PAGE_H = 730;/);
@@ -1387,9 +1387,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261223-v51/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261223-v52/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261223-v35/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261223-v52/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261223-v53/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261223-v36/);
   }
 });
 

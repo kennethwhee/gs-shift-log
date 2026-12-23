@@ -1,6 +1,7 @@
 // 기동 커브 실제 값(STARTUP_ACTUAL_V1, 12-23): DataPARC 1분 값을 계획 그래프·표에 겹친다
 // - 화면 모델: 항목 설정 정리, 날짜 범위, 1분 값 합치기, 실제 보일러 점화·Coal 점화·연료전환완료·Tie-in 시각(그래프 범위 안), 표 차이
-// - 12-23 10:06 사용자: 계획 선 진하게·실제 선 연하게, 가스는 버너 입구 LNG 압력, 연료 전환은 Coal 점화·연료전환완료 둘로
+// - 12-23 10:06·11:53·12:54 사용자: 계획 = 진한 점선·실제 = 연한 선, 발전량은 계획·실제 막대 나란히, 연료 전환은 Coal 점화·연료전환완료 둘로
+// - 12/20 실제 압력 값: 불 붙기 전 배관 가압(0.06~0.09)·유량 끊긴 뒤에도 압력 남음 → 점화·Coal 점화는 유량, 연료전환완료는 압력
 // - 계획 저장(startup-plans.js normalizeActual): 화면 cleanActual과 같은 규칙
 // - OIS 요청(ois-data-requests.js): 날짜 하나 = 요청 한 건, 지난 날짜는 읽어 둔 TAG 재사용, 결과 검증, 날짜·TAG별 가장 최근 값
 import test from 'node:test';
@@ -36,7 +37,7 @@ function plan2() {
   });
 }
 
-test('항목 기본값: 호기별 Cyclone 좌·우 평균, 발전량, #1·#2 Load, 점화(버너 입구 LNG 압력)·Tie-in(MOV) TAG', () => {
+test('항목 기본값: 호기별 Cyclone 좌·우 평균, 발전량, #1·#2 Load, 점화(LNG 유량 + 버너 입구 압력)·Tie-in(MOV) TAG', () => {
   const two = plain(M.actualDefaults('unit2')), one = plain(M.actualDefaults('unit1'));
   assert.deepEqual(two.items.map(item => [item.name, item.tags, item.series, item.axis]), [
     ['#2 Cyclone Outlet Temp', ['204HNA60CT901XQ01', '204HNA10CT901XQ01'], 'temp', 'left'],
@@ -44,12 +45,12 @@ test('항목 기본값: 호기별 Cyclone 좌·우 평균, 발전량, #1·#2 Loa
     ['#1 Load', ['HICUM04BLR1'], 'load1', 'right'],
     ['#2 Load', ['HICUM04BLR2'], 'load2', 'right']
   ]);
-  assert.deepEqual(two.marks, { gas: ['204EK60CP911XQ01'], mov: ['206LBA01AA111XB04'] }, 'UNIT2 BNR INLET LNG PRESS');
-  assert.deepEqual(one.marks, { gas: ['104EK60CP911XQ01'], mov: ['106LBA01AA111XB04'] }, 'UNIT1 BNR INLET LNG PRESS');
+  assert.deepEqual(two.marks, { gas: ['204EK60CF901XQ01-CAL', '204EK60CP911XQ01'], mov: ['206LBA01AA111XB04'] }, 'LNG 유량 + UNIT2 BNR INLET LNG PRESS');
+  assert.deepEqual(one.marks, { gas: ['104EK60CF901XQ01-CAL', '104EK60CP911XQ01'], mov: ['106LBA01AA111XB04'] }, 'LNG 유량 + UNIT1 BNR INLET LNG PRESS');
   assert.ok(['104EK60CP911XQ01', '204EK60CP911XQ01', '204EK60CF901XQ01-CAL'].every(tag => M.ACTUAL_TAG_HINTS.some(hint => hint.tag === tag)), '고르기 목록에 압력·유량 둘 다');
   assert.equal(one.items[0].tags[0], '104HNA60CT901XQ01');
   const config = M.actualConfig(plan2());
-  assert.equal(M.actualTags(config).length, 7);
+  assert.equal(M.actualTags(config).length, 8);
   assert.deepEqual(plain(M.actualStepTags(config)), ['206LBA01AA111XB04'], 'MOV는 계단식(직선으로 이으면 열린 시각이 앞당겨짐)');
 });
 
@@ -125,46 +126,54 @@ test('1분 값 합치기·평균·시각 값: 좌·우 평균, 빈 분은 건너
   assert.equal(M.actualValueAt(sparse, 5 * MIN), null, '10분 넘게 빈 곳은 값 없음');
 });
 
-/* 12/20~21 실제 모양(압력, bar): 09:47 2분 켰다 끔 → 09:50 점화 → 18:32 큰 가스 끊김(Coal 점화) → 소량 켰다 끔 → 23:44~00:13 다시 → 00:14부터 0.
-   MOV 12/21 04:04 열림, 23:56 닫힘(그래프 끝 06:30 밖) */
+/* 12/20~21 실제 모양(12-23에 읽은 값을 줄인 것): 압력은 09:17부터 배관 가압 0.07(유량 0) → 09:47 유량 생김(2분) → 09:50부터 이어짐,
+   18:34 큰 유량 끊김(Coal 점화) 뒤에도 압력 0.2 남고 유량은 잠깐씩 → 12/21 00:14 압력·유량 0(연료전환완료). MOV 04:04 열림, 23:56 닫힘(그래프 끝 06:30 밖) */
+const FLOW = '204EK60CF901XQ01-CAL', PRESS = '204EK60CP911XQ01', MOV = '206LBA01AA111XB04';
 function startupParts({ relight = null } = {}) {
-  const at = text => wall(text);
-  const press = t => {
-    if (t >= at('2026-12-20T09:47') && t < at('2026-12-20T09:49')) return 0.4;
-    if (t >= at('2026-12-20T09:50') && t < at('2026-12-20T18:32')) return t < at('2026-12-20T16:00') ? 1.6 : t < at('2026-12-20T18:00') ? 3 : 0.9;
-    if (t >= at('2026-12-20T19:00') && t < at('2026-12-20T19:20')) return 0.35; // Coal 점화 뒤 잠깐씩
-    if (t >= at('2026-12-20T21:13') && t < at('2026-12-20T21:15')) return 0.3;
-    if (t >= at('2026-12-20T23:44') && t < at('2026-12-21T00:14')) return 1.1;
-    if (relight && t >= at('2026-12-21T05:00') && t < at(relight)) return 0.8; // 그래프 안에서 다시 켬
-    return t % (7 * MIN) === 0 ? 0.01 : 0; // 꺼져 있을 때 잔값
+  const at = text => wall(text), within = (t, a, b) => t >= at(a) && t < at(b);
+  const flow = t => {
+    if (within(t, '2026-12-20T09:47', '2026-12-20T09:49')) return 130;
+    if (within(t, '2026-12-20T09:50', '2026-12-20T18:34')) return within(t, '2026-12-20T16:00', '2026-12-20T17:30') ? 5400 : within(t, '2026-12-20T18:20', '2026-12-20T18:34') ? 960 : 3800;
+    if (within(t, '2026-12-20T19:00', '2026-12-20T19:40') || within(t, '2026-12-20T23:44', '2026-12-21T00:14')) return 800; // Coal 점화 뒤 잠깐씩
+    if (relight && within(t, '2026-12-21T05:00', relight)) return 700;
+    return t % (5 * MIN) === 0 ? 12 : 0; // 꺼져 있을 때 잔값
   };
-  const mov = t => t >= at('2026-12-21T04:04') && t < at('2026-12-21T23:56') ? 1 : 0;
-  return ['2026-12-19', '2026-12-20', '2026-12-21'].map(date => part(date, { '204EK60CP911XQ01': press, '206LBA01AA111XB04': mov }));
+  const press = t => {
+    if (within(t, '2026-12-20T09:17', '2026-12-20T09:47')) return 0.07; // 불 붙기 전 배관 가압
+    if (within(t, '2026-12-20T09:47', '2026-12-21T00:14')) return flow(t) > 1000 ? 0.4 : 0.2;
+    if (relight && within(t, '2026-12-21T05:00', relight)) return 0.3;
+    return -0.0014;
+  };
+  const mov = t => within(t, '2026-12-21T04:04', '2026-12-21T23:56') ? 1 : 0;
+  return ['2026-12-19', '2026-12-20', '2026-12-21'].map(date => part(date, { [FLOW]: flow, [PRESS]: press, [MOV]: mov }));
 }
 
-test('실제 시점(압력): 보일러 점화 = 5분 넘게 켜진 첫 분, Coal 점화 = 크게 쓰던 가스가 처음 끊긴 분, 연료전환완료 = 마지막으로 끊겨 끝까지', () => {
+test('실제 시점: 보일러 점화 = 유량이 5분 넘게 이어진 첫 분, Coal 점화 = 크게 쓰던 유량이 처음 끊긴 분, 연료전환완료 = 압력이 0으로 떨어져 끝까지', () => {
   const plan = plan2(), config = M.actualConfig(plan), window = M.actualWindow(plan, wall('2026-12-23T10:00'));
   const range = { start: window.start, end: window.end };
   assert.deepEqual([M.wallText(range.start), M.wallText(range.end)], ['12/19 20:30', '12/21 06:30'], '그래프 첫 칸 ~ 마지막 칸');
   const data = M.actualMerge(startupParts());
   assert.deepEqual(plain(M.actualMarks(config, data, range)), {
-    ignition: wall('2026-12-20T09:50'), coal: wall('2026-12-20T18:32'), fuelDone: wall('2026-12-21T00:14'), tieIn: wall('2026-12-21T04:04'), tieOut: null
-  }, '09:47 2분은 점화 아님, 23:56 Tie-out은 그래프 끝 뒤라 없음');
+    ignition: wall('2026-12-20T09:50'), coal: wall('2026-12-20T18:34'), fuelDone: wall('2026-12-21T00:14'), tieIn: wall('2026-12-21T04:04'), tieOut: null
+  }, '09:17 배관 가압·09:47 2분은 점화 아님, 18:34 뒤 남은 압력·잠깐씩 유량은 Coal 점화 그대로, 23:56 Tie-out은 그래프 끝 뒤라 없음');
   assert.equal(M.actualMarks(config, data).tieOut, wall('2026-12-21T23:56'), '범위를 안 주면 하루 전체');
   assert.equal(M.actualMarks(config, M.actualMerge(startupParts({ relight: '2026-12-21T23:00' })), range).fuelDone, null, '그래프 끝까지 다시 켜져 있으면 연료전환완료를 정하지 않는다');
   assert.equal(M.actualMarks(config, M.actualMerge(startupParts({ relight: '2026-12-21T05:30' })), range).fuelDone, wall('2026-12-21T05:30'), '다시 켰다가 30분 넘게 끊기면 그 시각');
-  const late = M.actualMarks(config, data, { start: range.start, end: wall('2026-12-21T00:30') });
-  assert.equal(late.fuelDone, null, '끊긴 뒤 30분이 안 지났으면 아직 아님');
-  const offline = M.actualMarks(config, M.actualMerge([part('2026-12-19', { '204EK60CP911XQ01': t => (t / MIN) % 5 === 0 ? 0.02 : 0 })]), null);
+  assert.equal(M.actualMarks(config, data, { start: range.start, end: wall('2026-12-21T00:30') }).fuelDone, null, '끊긴 뒤 30분이 안 지났으면 아직 아님');
+  const offline = M.actualMarks(config, M.actualMerge([part('2026-12-19', { [FLOW]: t => (t / MIN) % 5 === 0 ? 12 : 0, [PRESS]: () => -0.0014 })]), null);
   assert.deepEqual(plain(offline), { ignition: null, coal: null, fuelDone: null, tieIn: null, tieOut: null }, '꺼진 호기의 잔값은 점화가 아님');
 });
 
-test('실제 시점(유량 TAG를 적은 계획): 같은 규칙, 켜짐 기준만 유량(30)', () => {
-  const config = { ...M.actualConfig(plan2()), marks: { gas: ['204EK60CF901XQ01-CAL'], mov: [] } };
-  const flow = t => t >= wall('2026-12-20T09:52') && t < wall('2026-12-20T20:05') ? (t < wall('2026-12-20T17:00') ? 3000 : 600) : t % (5 * MIN) === 0 ? 12 : 0;
-  const data = M.actualMerge(['2026-12-20', '2026-12-21'].map(date => part(date, { '204EK60CF901XQ01-CAL': flow })));
-  const marks = M.actualMarks(config, data);
-  assert.deepEqual([marks.ignition, marks.coal, marks.fuelDone], [wall('2026-12-20T09:52'), wall('2026-12-20T20:05'), wall('2026-12-20T20:05')], '한 번에 끊기면 Coal 점화 = 연료전환완료');
+test('실제 시점: 압력 TAG만 적으면 점화 = 압력 0.1 초과(배관 가압은 아님), Coal 점화는 없음 / 유량 TAG만 적으면 연료전환완료도 유량', () => {
+  const plan = plan2(), base = M.actualConfig(plan), window = M.actualWindow(plan, wall('2026-12-23T10:00'));
+  const range = { start: window.start, end: window.end }, data = M.actualMerge(startupParts());
+  const pressOnly = M.actualMarks({ ...base, marks: { gas: [PRESS], mov: [] } }, data, range);
+  assert.deepEqual([pressOnly.ignition, pressOnly.coal, pressOnly.fuelDone], [wall('2026-12-20T09:47'), null, wall('2026-12-21T00:14')]);
+  const flowOnly = M.actualMarks({ ...base, marks: { gas: [FLOW], mov: [] } }, data, range);
+  assert.deepEqual([flowOnly.ignition, flowOnly.coal, flowOnly.fuelDone], [wall('2026-12-20T09:50'), wall('2026-12-20T18:34'), wall('2026-12-21T00:14')]);
+  const once = t => t >= wall('2026-12-20T09:52') && t < wall('2026-12-20T20:05') ? 3000 : 0; // 한 번에 끊김
+  const oneCut = M.actualMarks({ ...base, marks: { gas: [FLOW], mov: [] } }, M.actualMerge(['2026-12-20', '2026-12-21'].map(date => part(date, { [FLOW]: once }))));
+  assert.deepEqual([oneCut.coal, oneCut.fuelDone], [wall('2026-12-20T20:05'), wall('2026-12-20T20:05')], '한 번에 끊기면 Coal 점화 = 연료전환완료');
 });
 
 test('계획의 연료전환완료 hour: 주요 작업 메모에 \'연료전환완료\'(띄어 써도)를 적은 첫 hour', () => {
@@ -174,13 +183,17 @@ test('계획의 연료전환완료 hour: 주요 작업 메모에 \'연료전환�
   assert.equal(M.fuelDoneHour({}), null);
 });
 
-test('그래프: 계획 선·막대는 그대로 진하게, 실제 곡선·시점 선은 연하게(사용자 12-23 10:06)', () => {
+test('그래프: 계획 = 진한 점선, 발전량은 계획 막대(왼쪽 절반) + 실제 막대(오른쪽 절반, 연하게), 실제 곡선·시점 선은 연하게(사용자 12-23 10:06·11:53·12:54)', () => {
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
-  assert.doesNotMatch(view, /stroke-dasharray="6 4"/, '계획 선을 점선으로 바꾸지 않는다');
-  assert.doesNotMatch(view, /actualView\.planned/, '실제 값이 있어도 계획 막대·선 투명도 그대로');
+  assert.match(view, /const PLAN_DASH = '6 4';/);
+  assert.match(view, /stroke-linejoin="round"\$\{planned \? ` stroke-dasharray="\$\{PLAN_DASH\}"` : ''\}\/>/, '실제 곡선이 있는 계획 줄만 점선, 투명도는 그대로');
+  assert.match(view, /if \(item\.series === 'output'\) \{ if \(points\.some\(\(\[wall\]\) => xWall\(wall\) !== null\)\) outputPoints = points; return; \}/, '실제 발전량은 선 대신 막대');
+  assert.match(view, /const width = paired \? barWidth \/ 2 : barWidth, left = x\(index\) - barWidth \/ 2;/, '계획 막대는 칸 왼쪽 절반');
+  assert.match(view, /actualBar = `<rect x="\$\{x\(index\)\.toFixed\(1\)\}"[^`]*fill="\$\{ACTUAL_OUTPUT_BAR\.color\}" opacity="\$\{ACTUAL_OUTPUT_BAR\.opacity\}" class="ssp-actual-bar">/, '실제 막대는 오른쪽 절반, 연하게');
+  assert.match(view, /const ACTUAL_OUTPUT_BAR = Object\.freeze\(\{ color: '#0891b2', opacity: '\.42' \}\);/);
   assert.match(view, /const ACTUAL_LINE_OPACITY = '\.42';/);
   assert.match(view, /stroke-opacity="\$\{ACTUAL_LINE_OPACITY\}" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"/);
-  assert.match(css, /\.ssp-legend-actual i\.ssp-legend-plan-line \{ border-top: 2\.5px solid #334155; \}/);
+  assert.match(css, /\.ssp-legend-actual i\.ssp-legend-plan-line \{ border-top: 2\.5px dashed #334155; \}/);
   assert.match(css, /\.ssp-legend-actual i\.ssp-legend-actual-line \{ border-top: 3px solid #334155; opacity: \.38; \}/);
   assert.match(view, /key: 'coal', name: 'Coal 점화'[^\n]*planHour: plan => plan\.fuelSwitchHour/);
   assert.match(view, /key: 'fuelDone', name: '연료전환완료'[^\n]*planHour: plan => M\.fuelDoneHour\(plan\)/);
