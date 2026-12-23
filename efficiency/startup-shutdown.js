@@ -1654,13 +1654,15 @@
        실제 값을 안 그리면 예전처럼 칸 폭 그대로 하늘색 막대.
        계획 줄에 연결한 항목은 그 줄에 계획 값이 있을 때만(계획으로 그린 곡선만), 직접 추가한 항목은 늘.
        실제 시점(M.actualMarks, 그래프 범위 안만): LNG 유량으로 보일러 점화·Coal 점화, 버너 입구 압력으로 연료전환완료, MOV 열림·닫힘으로 Tie-in·Tie-out.
-       계획과 비교: 보일러 점화 ↔ 위쪽 '보일러 점화' hr, Coal 점화 ↔ '연료 전환' hr, 연료전환완료 ↔ 주요 작업 메모 '연료전환완료' hr, Tie-in ↔ 'Tie-in' hr. 화면·출력 같은 그림. */
+       같은 일이 여럿이면 계획 시각에 가장 가까운 것(정지부터 그린 계획: 정지 직후 버너 LNG는 점화가 아님, Tie-out이 Tie-in보다 먼저 — 12/22 #2 밸브 정비).
+       계획과 비교: 보일러 점화 ↔ 위쪽 '보일러 점화' hr(비면 0시), Coal 점화 ↔ '연료 전환' hr, 연료전환완료 ↔ 주요 작업 메모 '연료전환완료' hr, Tie-in ↔ 'Tie-in' hr,
+       Tie-out ↔ 주요 작업 메모 'Tie-out' hr. 요약 줄·그래프 글자는 시각 순서. 화면·출력 같은 그림. */
     const ACTUAL_MARK_STYLE = Object.freeze([
       Object.freeze({ key: 'ignition', name: '보일러 점화', color: '#dc2626', planName: '보일러 점화', planHour: plan => plan.ignitionHour }),
       Object.freeze({ key: 'coal', name: 'Coal 점화', color: '#b45309', planName: '연료 전환', planHour: plan => plan.fuelSwitchHour }),
       Object.freeze({ key: 'fuelDone', name: '연료전환완료', color: '#7c2d12', planName: '연료전환완료', planHour: plan => M.fuelDoneHour(plan) }),
       Object.freeze({ key: 'tieIn', name: 'Tie-in', color: '#2563eb', planName: 'Tie-in', planHour: plan => plan.tieInHour }),
-      Object.freeze({ key: 'tieOut', name: 'Tie-out', color: '#475569', planName: '', planHour: () => null })
+      Object.freeze({ key: 'tieOut', name: 'Tie-out', color: '#475569', planName: 'Tie-out', planHour: plan => M.tieOutHour(plan) })
     ]);
     const ACTUAL_LINE_OPACITY = '.42'; // 실제 곡선(연하게). 계획 선은 진한 점선
     const PLAN_DASH = '6 4'; // 실제 곡선이 있는 계획 선
@@ -1685,8 +1687,10 @@
     function actualSummary(plan) {
       if (!actualOn()) return [];
       const window = M.actualWindow(plan);
-      const marks = M.actualMarks(M.actualConfig(plan), state.actual.data, window ? { start: window.start, end: window.end } : null);
-      return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).map(style => {
+      const planWall = hour => finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
+      const anchors = { ignition: planWall(finite(plan.ignitionHour) ? plan.ignitionHour : 0), tieIn: planWall(plan.tieInHour), tieOut: planWall(M.tieOutHour(plan)) };
+      const marks = M.actualMarks(M.actualConfig(plan), state.actual.data, window ? { start: window.start, end: window.end } : null, anchors);
+      return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).sort((a, b) => marks[a.key] - marks[b.key]).map(style => {
         const wall = marks[style.key], hour = style.planHour(plan), planned = finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
         const gap = Number.isFinite(planned) ? Math.round((wall - planned) / 60000) : null;
         const versus = gap === null ? '' : ` (계획 ${M.wallText(planned).slice(-5)} · ${Math.abs(gap) < 1 ? '계획대로' : `${waitLabel(Math.abs(gap))} ${gap > 0 ? '늦음' : '빠름'}`})`;

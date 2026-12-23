@@ -1102,13 +1102,19 @@
   }
   /* 실제 시점(사용자 12-23 10:06 'Coal 점화 · 연료전환완료 두 개로', 12시 실제 압력 값을 보고 유량·압력을 나눠 씀):
      값이 빈 분(자료 없음)은 앞 상태가 이어진 것으로 본다.
-     - 보일러 점화 = 유량이 생겨 5분 넘게 이어진 첫 구간의 시작(유량 TAG가 없으면 압력 0.1 초과)
-     - Coal 점화 = 점화 뒤 크게(범위 안 가장 큰 유량의 절반 넘게) 쓰던 유량이 처음 끊긴 분(그 뒤 잠깐씩 다시 켜도 그대로, 유량 TAG가 있을 때만)
+     - 보일러 점화 = 유량이 생겨 5분 넘게 이어진 구간의 시작(유량 TAG가 없으면 압력 0.1 초과).
+       그런 구간이 여럿이면 계획 점화 시각(anchors.ignition)에 가장 가까운 것 — 정지부터 그린 계획(12/22 #2 밸브 정비)은
+       정지 직후에도 Start-up 버너에 LNG를 써서(12/22 00:13~01:12) 첫 구간이 점화가 아님(실제 점화 18:10). anchors가 없으면 첫 구간
+     - Coal 점화 = 점화 뒤 크게(점화 뒤 가장 큰 유량의 절반 넘게) 쓰던 유량이 처음 끊긴 분(그 뒤 잠깐씩 다시 켜도 그대로, 유량 TAG가 있을 때만)
      - 연료전환완료 = 버너 입구 압력이 0 가까이 떨어져 끝까지 30분 넘게 이어진 구간의 시작(압력 TAG가 없으면 유량), 점화 뒤만
-     - Tie-in = MOV 닫힘 → 열림 첫 시각, Tie-out = 그 뒤 열림 → 닫힘
-     range = { start, end }(그래프 첫 칸 ~ 마지막 칸 시각)를 주면 그 밖의 값은 쓰지 않는다(그래프 끝 뒤 Tie-out 등은 안 나옴). 없으면 null */
+     - Tie-in = MOV 닫힘 → 열림, Tie-out = 열림 → 닫힘. 여럿이면 계획 시각(anchors.tieIn·tieOut)에 가장 가까운 것, 없으면 첫 번째.
+       정지부터 그린 계획은 Tie-out(12/21 23:56)이 Tie-in(12/23 00:07)보다 먼저
+     range = { start, end }(그래프 첫 칸 ~ 마지막 칸 시각)를 주면 그 밖의 값은 쓰지 않는다(그래프 끝 뒤 Tie-out 등은 안 나옴). 없으면 null
+     anchors = { ignition, tieIn, tieOut }(계획 시각, 벽시계 ms — 숫자가 아니면 안 씀) */
   const isPressureTag = tag => /CP\d/.test(tag);
-  function actualMarks(config, data, range = null) {
+  const nearestTo = (list, anchor) => !list.length ? null : !Number.isFinite(anchor) ? list[0]
+    : list.reduce((best, wall) => Math.abs(wall - anchor) < Math.abs(best - anchor) ? wall : best);
+  function actualMarks(config, data, range = null, anchors = null) {
     const inRange = points => range ? points.filter(([wall]) => wall >= range.start && wall <= range.end) : points;
     const series = tags => tags.length ? inRange(actualItemPoints({ tags }, data)) : [];
     const runs = (points, limit) => {
@@ -1127,13 +1133,14 @@
     const flowTags = config.marks.gas.filter(tag => !isPressureTag(tag)), pressTags = config.marks.gas.filter(isPressureTag);
     const fire = series(flowTags.length ? flowTags : pressTags), firePeak = peakOf(fire);
     const fireRuns = runs(fire, Math.max(flowTags.length ? ACTUAL_GAS_ON.flow : ACTUAL_GAS_ON.pressureFire, firePeak * ACTUAL_GAS_ON.share));
-    const firstOn = fireRuns.find((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !fireRuns[index - 1].state);
-    const ignition = firstOn ? firstOn.from : null;
+    const lit = fireRuns.filter((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !fireRuns[index - 1].state).map(run => run.from);
+    const ignition = nearestTo(lit, anchors?.ignition);
     let coal = null, fuelDone = null;
     if (ignition !== null) {
       if (flowTags.length) {
+        const mainPeak = peakOf(fire.filter(([wall]) => wall >= ignition)); // 점화 뒤 가장 큰 유량(정지 때 쓴 유량은 안 봄)
         let lastMain = ignition;
-        for (const [wall, value] of fire) if (wall >= ignition && value > firePeak * ACTUAL_GAS_ON.main) lastMain = wall;
+        for (const [wall, value] of fire) if (wall >= ignition && value > mainPeak * ACTUAL_GAS_ON.main) lastMain = wall;
         const off = fireRuns.find(run => !run.state && run.from > lastMain);
         coal = off ? off.from : null;
       }
@@ -1141,15 +1148,19 @@
       fuelDone = pressTags.length ? lastOff(runs(press, Math.max(ACTUAL_GAS_ON.pressureGone, peakOf(press) * ACTUAL_GAS_ON.share)), ignition) : lastOff(fireRuns, ignition);
     }
     const mov = runs(series(config.marks.mov), ACTUAL_MOV_ON - 1e-9);
-    const openIndex = mov.findIndex((run, index) => run.state && index > 0 && !mov[index - 1].state);
-    const tieIn = openIndex > 0 ? mov[openIndex].from : null;
-    const closeAfter = mov.findIndex((run, index) => !run.state && index > (openIndex > 0 ? openIndex : 0) && mov[index - 1]?.state);
-    return { ignition, coal, fuelDone, tieIn, tieOut: closeAfter > 0 ? mov[closeAfter].from : null };
+    const turned = open => mov.filter((run, index) => run.state === open && index > 0 && mov[index - 1].state !== open).map(run => run.from);
+    return { ignition, coal, fuelDone, tieIn: nearestTo(turned(true), anchors?.tieIn), tieOut: nearestTo(turned(false), anchors?.tieOut) };
   }
   /* 계획의 '연료전환완료' 시각: 주요 작업 메모에 '연료전환완료'(띄어 써도)를 적은 첫 hour. 없으면 null */
   function fuelDoneHour(plan) {
     const hit = Object.entries(plan?.events || {}).map(([hour, text]) => [Number(hour), String(text || '')])
       .filter(([hour, text]) => Number.isFinite(hour) && /연료\s*전환\s*완료/.test(text)).sort((a, b) => a[0] - b[0])[0];
+    return hit ? hit[0] : null;
+  }
+  /* 계획의 Tie-out 시각: 주요 작업 메모에 'Tie-out'(대소문자·띄어쓰기·'-' 상관없이)을 적은 첫 hour. 없으면 null(12/22 계획 -19 '#2 Tie-out 및 정지') */
+  function tieOutHour(plan) {
+    const hit = Object.entries(plan?.events || {}).map(([hour, text]) => [Number(hour), String(text || '')])
+      .filter(([hour, text]) => Number.isFinite(hour) && /tie\s*-?\s*out/i.test(text)).sort((a, b) => a[0] - b[0])[0];
     return hit ? hit[0] : null;
   }
   /* 표: 칸마다 계획 값과 그 시각 실제 값(차이 = 실제 − 계획) */
@@ -1170,6 +1181,6 @@
     columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, sandShown, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same,
     ACTUAL_TAG, ACTUAL_LIMITS, ACTUAL_SERIES, ACTUAL_COLORS, ACTUAL_SERIES_COLORS, ACTUAL_TAG_HINTS, actualDefaults, cleanActual, actualConfig, actualTags, actualStepTags, actualColor, actualShownItems,
-    actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, actualCompare
+    actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, tieOutHour, actualCompare
   });
 })(typeof globalThis === 'object' ? globalThis : this);
