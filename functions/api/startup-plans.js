@@ -145,9 +145,10 @@ function normalizeNoteBoxes(value) {
 }
 
 /* 실제 값 항목(STARTUP_ACTUAL_V1, 12-23): 그래프에 겹칠 DataPARC TAG 목록 + 실제 시점 TAG.
-   화면 GSStartupPlanModel.cleanActual과 같은 규칙. 이름·TAG가 다 빈 줄은 뺀다. 틀리면 null. */
+   화면 GSStartupPlanModel.cleanActual과 같은 규칙. 이름·TAG가 다 빈 줄은 뺀다. 틀리면 null.
+   marks.coal(12-23 V5, 연료 전환 = Coal Feeder 운전 TAG 4개까지)은 있을 때만 — 예전 저장본은 칸이 없음 */
 const ACTUAL_TAG = /^[A-Z0-9][A-Z0-9_-]{1,63}$/;
-const ACTUAL_LIMITS = { items: 12, itemTags: 4, markTags: 2, tags: 16, nameChars: 40, unitChars: 10 };
+const ACTUAL_LIMITS = { items: 12, itemTags: 4, markTags: 2, coalTags: 4, tags: 16, nameChars: 40, unitChars: 10 };
 const ACTUAL_COLOR_KEYS = ['teal', 'pink', 'brown', 'olive', 'sky', 'red'];
 function actualTagList(list, max) {
   if (!Array.isArray(list) || list.length > max) return null;
@@ -181,12 +182,13 @@ export function normalizeActual(input) {
     items.push(item);
   }
   const marksInput = input.marks ?? {};
-  if (!isObject(marksInput) || Object.keys(marksInput).some(key => !['gas', 'mov'].includes(key))) return null;
+  if (!isObject(marksInput) || Object.keys(marksInput).some(key => !['gas', 'mov', 'coal'].includes(key))) return null;
   const gas = actualTagList(marksInput.gas ?? [], ACTUAL_LIMITS.markTags), mov = actualTagList(marksInput.mov ?? [], ACTUAL_LIMITS.markTags);
-  if (!gas || !mov) return null;
-  const all = new Set([...items.flatMap(item => item.tags), ...gas, ...mov]);
+  const coal = marksInput.coal === undefined ? undefined : actualTagList(marksInput.coal, ACTUAL_LIMITS.coalTags);
+  if (!gas || !mov || coal === null) return null;
+  const all = new Set([...items.flatMap(item => item.tags), ...gas, ...mov, ...(coal || [])]);
   if (all.size > ACTUAL_LIMITS.tags) return null;
-  return { items, marks: { gas, mov } };
+  return { items, marks: coal === undefined ? { gas, mov } : { gas, mov, coal } };
 }
 
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
