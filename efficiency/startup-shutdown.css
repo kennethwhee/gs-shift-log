@@ -139,10 +139,12 @@
 .ssp-legend-actual > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .ssp-report-legend .ssp-legend-actual { display: inline-flex; gap: 8px; white-space: nowrap; }
 .ssp-legend-actual i.ssp-legend-plan-line, .ssp-legend-actual i.ssp-legend-actual-line { display: inline-block; width: 24px; height: 0; border-radius: 0; background: none; vertical-align: middle; }
-/* 계획 = 진한 선, 실제 = 연한 선(사용자 12-23 10:06) */
-.ssp-legend-actual i.ssp-legend-plan-line { border-top: 2.5px solid #334155; }
+/* 계획 = 진한 점선, 실제 = 연한 실선(사용자 12-23 10:06·11:53) */
+.ssp-legend-actual i.ssp-legend-plan-line { border-top: 2.5px dashed #334155; }
 .ssp-legend-actual i.ssp-legend-actual-line { border-top: 3px solid #334155; opacity: .38; }
 .ssp-legend-actual-item i { width: 18px; height: 3px; border-radius: 2px; opacity: .5; }
+.ssp-legend-actual-item.is-bar i { width: 10px; height: 10px; border-radius: 1px; opacity: .42; } /* 실제 발전량 막대 */
+.ssp-report-legend .ssp-legend-actual-item.is-bar i { width: 9px; height: 9px; opacity: .42; }
 .ssp-report-legend .ssp-legend-actual-item i { display: inline-block; width: 14px; height: 3px; margin-right: 5px; border-radius: 2px; vertical-align: middle; opacity: .5; }
 .ssp-actual-summary { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; margin: 2px 0 0; font-size: 12.5px; color: #334155; }
 .ssp-actual-sum { padding: 1px 8px; border-left: 3px solid var(--mark, #475569); border-radius: 3px; background: #f8fafc; }

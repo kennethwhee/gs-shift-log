@@ -946,7 +946,7 @@
      plan.actual = { items: [{ name, tags[], unit, axis, series?, color? }], marks: { gas: [TAG], mov: [TAG] } } — 없으면 호기 기본값.
      - series(계획 줄)에 연결한 항목은 그 계획 줄에 값이 있을 때만 그린다(계획으로 그린 곡선만). 연결 없이 추가한 항목은 늘 그린다.
      - TAG가 여럿이면 평균(Cyclone 출구 온도 좌·우).
-     - 시점(actualMarks): 가스 TAG(기본 = Start-up 버너 입구 LNG 압력, 사용자 12-23 10:06)로 보일러 점화·Coal 점화·연료전환완료,
+     - 시점(actualMarks): 가스 TAG = Start-up 버너 LNG 유량(-CAL)·버너 입구 압력(CP911)으로 보일러 점화·Coal 점화·연료전환완료,
        Main Steam Supply MOV 열림·닫힘으로 Tie-in·Tie-out.
      시각은 모두 벽시계 ms(한국 시각을 UTC처럼 읽은 값 — 표·0시 기준 시각과 같은 계산). */
   const ACTUAL_TAG = /^[A-Za-z0-9][A-Za-z0-9_-]{1,63}$/;
@@ -972,9 +972,12 @@
     ['104EK60CF901XQ01-CAL', '#1 START UP BNR LNG FLOW-CAL'], ['204EK60CF901XQ01-CAL', '#2 START UP BNR LNG FLOW-CAL'],
     ['106LBA01AA111XB04', '#1 MAIN STEAM SUPPLY MOV OPENED'], ['206LBA01AA111XB04', '#2 MAIN STEAM SUPPLY MOV OPENED']
   ].map(([tag, label]) => Object.freeze({ tag, label })));
-  /* 가스 켜짐 기준: TAG가 압력(KKS 측정 기호 CP)이면 ACTUAL_GAS_ON.pressure, 아니면(유량 CF 등) .flow 초과 — 그리고 범위 안 가장 큰 값의 share 초과.
-     main = Coal 점화를 볼 때 '크게 쓰던 가스'(가장 큰 값의 이 비율 초과) */
-  const ACTUAL_GAS_ON = Object.freeze({ pressure: 0.05, flow: 30, share: 0.005, main: 0.5 });
+  /* 가스 켜짐 기준(12/20 #2 실제 값으로 정함, 12-23 12시):
+     - 유량 TAG(-CAL 등): 30 Nm3/h 초과 = 버너에 불이 붙어 가스가 흐름 → 보일러 점화·Coal 점화
+     - 압력 TAG(KKS 측정 기호 CP, 버너 입구): 불 붙기 전 배관만 가압돼도 0.06~0.09(09:17~09:46), 18:34 유량이 끊긴 뒤에도 0.04~0.58로 남아
+       점화는 0.1 초과(유량 TAG가 없을 때만), 연료전환완료 = 0.02 이하(배관까지 막힘, 12/21 00:14에 0.001)
+     share = 범위 안 가장 큰 값의 이 비율 이하는 꺼짐(단위와 상관없이 잔값 거름), main = Coal 점화를 볼 때 '크게 쓰던 유량'(가장 큰 값의 이 비율 초과) */
+  const ACTUAL_GAS_ON = Object.freeze({ flow: 30, pressureFire: 0.1, pressureGone: 0.02, share: 0.005, main: 0.5 });
   const ACTUAL_MOV_ON = 0.5; // 열림 신호 1
   function actualDefaults(unit) {
     const n = unit === 'unit1' ? 1 : 2;
@@ -985,7 +988,7 @@
         { name: '#1 Load', tags: ['HICUM04BLR1'], unit: '%', axis: 'right', series: 'load1' },
         { name: '#2 Load', tags: ['HICUM04BLR2'], unit: '%', axis: 'right', series: 'load2' }
       ],
-      marks: { gas: [`${n}04EK60CP911XQ01`], mov: [`${n}06LBA01AA111XB04`] } // 가스 = BNR INLET LNG PRESS(12-23 10:06, 처음엔 유량 -CAL)
+      marks: { gas: [`${n}04EK60CF901XQ01-CAL`, `${n}04EK60CP911XQ01`], mov: [`${n}06LBA01AA111XB04`] } // 가스 = LNG 유량 + 버너 입구 압력(12-23)
     };
   }
   const actualTagText = value => String(value ?? '').trim().toUpperCase();
@@ -1097,41 +1100,47 @@
     }
     return null;
   }
-  /* 실제 시점(사용자 12-23 10:06 '가스 압력으로 보는 게 더 정확', 'Coal 점화 · 연료전환완료 두 개로'):
-     가스 켜짐 = 기준(ACTUAL_GAS_ON) 초과. 값이 빈 분(자료 없음)은 앞 상태가 이어진 것으로 본다.
-     - 보일러 점화 = 꺼져 있다가 켜져 5분 넘게 이어진 첫 구간의 시작
-     - Coal 점화 = 점화 뒤 크게(범위 안 가장 큰 값의 절반 넘게) 쓰던 가스가 처음 꺼진 분(그 뒤 잠깐씩 다시 켜도 그대로)
-     - 연료전환완료 = 점화 뒤 마지막으로 꺼져 끝까지 30분 넘게 꺼진 구간의 시작(그 뒤 다시 켜져 있으면 없음)
+  /* 실제 시점(사용자 12-23 10:06 'Coal 점화 · 연료전환완료 두 개로', 12시 실제 압력 값을 보고 유량·압력을 나눠 씀):
+     값이 빈 분(자료 없음)은 앞 상태가 이어진 것으로 본다.
+     - 보일러 점화 = 유량이 생겨 5분 넘게 이어진 첫 구간의 시작(유량 TAG가 없으면 압력 0.1 초과)
+     - Coal 점화 = 점화 뒤 크게(범위 안 가장 큰 유량의 절반 넘게) 쓰던 유량이 처음 끊긴 분(그 뒤 잠깐씩 다시 켜도 그대로, 유량 TAG가 있을 때만)
+     - 연료전환완료 = 버너 입구 압력이 0 가까이 떨어져 끝까지 30분 넘게 이어진 구간의 시작(압력 TAG가 없으면 유량), 점화 뒤만
      - Tie-in = MOV 닫힘 → 열림 첫 시각, Tie-out = 그 뒤 열림 → 닫힘
      range = { start, end }(그래프 첫 칸 ~ 마지막 칸 시각)를 주면 그 밖의 값은 쓰지 않는다(그래프 끝 뒤 Tie-out 등은 안 나옴). 없으면 null */
-  const gasKind = tags => tags.length && tags.every(tag => /CP\d/.test(tag)) ? 'pressure' : 'flow';
+  const isPressureTag = tag => /CP\d/.test(tag);
   function actualMarks(config, data, range = null) {
     const inRange = points => range ? points.filter(([wall]) => wall >= range.start && wall <= range.end) : points;
-    const series = tags => inRange(actualItemPoints({ tags }, data));
-    const runs = (points, on) => {
+    const series = tags => tags.length ? inRange(actualItemPoints({ tags }, data)) : [];
+    const runs = (points, limit) => {
       const list = [];
       for (const [wall, value] of points) {
-        const state = on(value), last = list[list.length - 1];
+        const state = value > limit, last = list[list.length - 1];
         if (last && last.state === state) last.to = wall; else list.push({ state, from: wall, to: wall });
       }
       return list;
     };
-    const gasPoints = series(config.marks.gas);
-    const peak = gasPoints.reduce((max, [, value]) => Math.max(max, value), 0);
-    const limit = Math.max(ACTUAL_GAS_ON[gasKind(config.marks.gas)], peak * ACTUAL_GAS_ON.share);
-    const gas = runs(gasPoints, value => value > limit);
-    const mov = runs(series(config.marks.mov), value => value >= ACTUAL_MOV_ON);
-    const firstOn = gas.find((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !gas[index - 1].state);
+    const peakOf = points => points.reduce((max, [, value]) => Math.max(max, value), 0);
+    const lastOff = (list, after) => {
+      const last = list[list.length - 1];
+      return last && !last.state && last.from > after && last.to - last.from >= 30 * 60000 && list[list.length - 2]?.state ? last.from : null;
+    };
+    const flowTags = config.marks.gas.filter(tag => !isPressureTag(tag)), pressTags = config.marks.gas.filter(isPressureTag);
+    const fire = series(flowTags.length ? flowTags : pressTags), firePeak = peakOf(fire);
+    const fireRuns = runs(fire, Math.max(flowTags.length ? ACTUAL_GAS_ON.flow : ACTUAL_GAS_ON.pressureFire, firePeak * ACTUAL_GAS_ON.share));
+    const firstOn = fireRuns.find((run, index) => run.state && run.to - run.from >= 5 * 60000 && index > 0 && !fireRuns[index - 1].state);
     const ignition = firstOn ? firstOn.from : null;
     let coal = null, fuelDone = null;
     if (ignition !== null) {
-      let lastMain = ignition;
-      for (const [wall, value] of gasPoints) if (wall >= ignition && value > peak * ACTUAL_GAS_ON.main) lastMain = wall;
-      const off = gas.find(run => !run.state && run.from > lastMain);
-      coal = off ? off.from : null;
-      const lastRun = gas[gas.length - 1];
-      fuelDone = lastRun && !lastRun.state && lastRun.from > ignition && lastRun.to - lastRun.from >= 30 * 60000 && gas[gas.length - 2]?.state ? lastRun.from : null;
+      if (flowTags.length) {
+        let lastMain = ignition;
+        for (const [wall, value] of fire) if (wall >= ignition && value > firePeak * ACTUAL_GAS_ON.main) lastMain = wall;
+        const off = fireRuns.find(run => !run.state && run.from > lastMain);
+        coal = off ? off.from : null;
+      }
+      const press = series(pressTags);
+      fuelDone = pressTags.length ? lastOff(runs(press, Math.max(ACTUAL_GAS_ON.pressureGone, peakOf(press) * ACTUAL_GAS_ON.share)), ignition) : lastOff(fireRuns, ignition);
     }
+    const mov = runs(series(config.marks.mov), ACTUAL_MOV_ON - 1e-9);
     const openIndex = mov.findIndex((run, index) => run.state && index > 0 && !mov[index - 1].state);
     const tieIn = openIndex > 0 ? mov[openIndex].from : null;
     const closeAfter = mov.findIndex((run, index) => !run.state && index > (openIndex > 0 ? openIndex : 0) && mov[index - 1]?.state);
