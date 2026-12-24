@@ -7,6 +7,11 @@
    DELETE /api/startup-plans?id=N&revision=R     삭제 표시(작성자 또는 최고관리자)
    GET    /api/startup-plans?id=N&history=1      저장 이력(최근 30번, 새것부터) — PLAN_HISTORY_V1
    GET    /api/startup-plans?id=N&revision=R     그 저장본의 계획(이력에서 불러오기)
+   팀 표준(SITUATION_PICKER_V1, 12-24 — [새 계획]에서 상황을 고를 때 보이는 '저장한 계획을 표준으로 등록'):
+   GET    /api/startup-plans?templates=startup   팀 표준 목록(계획 내용 없이)
+   GET    /api/startup-plans?template=N          팀 표준 1건(등록할 때의 계획 내용)
+   POST   /api/startup-plans?action=template     {sourceId, sourceRevision, situation, name, description, requestId} 저장된 계획을 그 저장본 그대로 등록
+   DELETE /api/startup-plans?template=N          삭제 표시(등록한 사람 또는 최고관리자)
 
    규칙
    - 로그인한 직원만 사용. 저장·삭제는 같은 사이트의 PC 화면 요청만 받는다.
@@ -19,6 +24,10 @@ import { authenticateEmployeeRequest } from '../_shared/employee-auth.js';
 
 const TABLE = 'startup_shutdown_plans';
 const HISTORY_TABLE = 'startup_shutdown_plan_revisions';
+const TEMPLATE_TABLE = 'startup_shutdown_templates';
+// 상황(SITUATION_PICKER_V1): 계획의 situation 칸과 팀 표준이 받는 key(화면 startup-plan-model.js SITUATIONS와 같음)
+const SITUATION_KEYS = { startup: ['cold', 'warm', 'hot'], shutdown: ['emergency', 'planned', 'standby'] };
+const TEMPLATE_LIMITS = { perKind: 60, nameChars: 40, descriptionChars: 200 };
 const HISTORY_KEEP = 30;
 const KINDS = ['startup', 'shutdown'];
 const UNITS = ['unit1', 'unit2'];
@@ -58,6 +67,8 @@ const validClock = value => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]
 const finiteIn = (value, min, max) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
 const integerIn = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const hourKey = key => /^-?\d{1,3}$/.test(key) && integerIn(Number(key), HOUR_MIN, HOUR_MAX);
+/* 상황 칸: 없거나 ''이면 없음(''), 그 종류의 key면 그대로, 아니면 null(거절) */
+const situationValue = (kind, value) => value === undefined || value === null || value === '' ? '' : SITUATION_KEYS[kind].includes(value) ? value : null;
 
 /* 칸 목록(hours): 칸을 지우거나 더한 계획만 보낸다. 오름차순 정수, 중복 없음, 처음·끝 = hourFrom·hourTo, 0시 칸 포함.
    없으면(undefined) 예전처럼 hourFrom~hourTo 전부. 형식이 틀리면 null. */
@@ -194,11 +205,13 @@ export function normalizeActual(input) {
 /* 화면에서 보낸 계획을 저장 형식으로 정리한다. 형식이 틀리면 null. */
 export function normalizePlan(input) {
   if (!isObject(input)) return null;
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'noteBoxes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks', 'actual'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'heating', 'series', 'events', 'notes', 'noteBoxes', 'sand', 'overview', 'fuelSwitchHour', 'ignitionHour', 'tieInHour', 'arrows', 'clockEdits', 'rateMarks', 'actual', 'situation'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title) return null;
   if (!UNITS.includes(input.unit)) return null;
+  const situation = situationValue('startup', input.situation); // 상황(SITUATION_PICKER_V1): 고른 계획만
+  if (situation === null) return null;
   const documentDate = input.documentDate ?? '';
   if (documentDate !== '' && !validDate(documentDate)) return null;
   const baseTime = input.baseTime ?? '';
@@ -330,7 +343,7 @@ export function normalizePlan(input) {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), heating, series, events, notes, noteBoxes,
     sand: { ...(anchorTime ? { anchorTime } : {}), openingStock, rows, reuse, memo }, overview, fuelSwitchHour, ignitionHour, tieInHour, arrows,
     ...(Object.keys(clockEdits).length ? { clockEdits } : {}), ...(input.rateMarks === false ? { rateMarks: false } : {}),
-    ...(actual ? { actual } : {})
+    ...(actual ? { actual } : {}), ...(situation ? { situation } : {})
   };
 }
 
@@ -408,10 +421,12 @@ export function normalizeShutdownPlan(source) {
     const { points, ...rest } = source;
     input = { ...rest, ...converted };
   }
-  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview', 'clockEdits', 'emergency'];
+  const allowed = ['title', 'unit', 'documentDate', 'baseTime', 'hourFrom', 'hourTo', 'hours', 'series', 'events', 'notes', 'bedAsh', 'arrows', 'overview', 'clockEdits', 'emergency', 'situation'];
   if (Object.keys(input).some(key => !allowed.includes(key))) return null;
   const title = cleanText(input.title, 100);
   if (!title || !UNITS.includes(input.unit)) return null;
+  const situation = situationValue('shutdown', input.situation); // 상황(SITUATION_PICKER_V1)
+  if (situation === null) return null;
   const documentDate = input.documentDate ?? '';
   if (documentDate !== '' && !validDate(documentDate)) return null;
   const baseTime = input.baseTime ?? '';
@@ -475,7 +490,7 @@ export function normalizeShutdownPlan(source) {
     title, unit: input.unit, documentDate, baseTime, hourFrom, hourTo, ...(hours ? { hours } : {}), series, events, notes, overview,
     bedAsh: { rows, surgeBin: { remaining, date: surgeDate, clock: surgeClock, note: surgeNote } }, arrows,
     ...(Object.keys(clockEdits).length ? { clockEdits } : {}),
-    ...(emergency ? { emergency } : {})
+    ...(emergency ? { emergency } : {}), ...(situation ? { situation } : {})
   };
 }
 const normalizeFor = (kind, plan) => kind === 'shutdown' ? normalizeShutdownPlan(plan) : normalizePlan(plan);
@@ -513,6 +528,26 @@ async function ensureTable(db) {
     saved_at TEXT NOT NULL,
     PRIMARY KEY (plan_id, revision)
   )`).run();
+  // 팀 표준(SITUATION_PICKER_V1): 등록할 때의 계획 내용을 그대로 둔다(원래 계획을 고치거나 지워도 표준은 그대로)
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ${TEMPLATE_TABLE} (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    situation TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    unit TEXT NOT NULL,
+    source_plan_id INTEGER,
+    source_revision INTEGER,
+    source_title TEXT NOT NULL DEFAULT '',
+    plan_json TEXT NOT NULL,
+    create_request_id TEXT NOT NULL UNIQUE,
+    created_by_id TEXT NOT NULL,
+    created_by_name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT,
+    deleted_by_id TEXT
+  )`).run();
+  await db.prepare(`CREATE INDEX IF NOT EXISTS idx_${TEMPLATE_TABLE}_kind ON ${TEMPLATE_TABLE}(kind, deleted_at, created_at DESC)`).run();
   readyDatabases.add(db);
 }
 
@@ -534,7 +569,8 @@ function summary(row) {
   return {
     id: Number(row.id), kind: row.kind, title: row.title, unit: row.unit, documentDate: row.document_date || '',
     revision: Number(row.revision), createdById: row.created_by_id, createdByName: row.created_by_name, createdAt: row.created_at,
-    updatedByName: row.updated_by_name, updatedAt: row.updated_at
+    updatedByName: row.updated_by_name, updatedAt: row.updated_at,
+    ...(SITUATION_KEYS[row.kind]?.includes(row.situation) ? { situation: row.situation } : {}) // 목록에서 상황 이름을 보여 줌(SITUATION_PICKER_V1)
   };
 }
 function detail(row) {
@@ -604,9 +640,12 @@ async function handleGet(context) {
     if (!item) return fail('저장된 계획 형식을 읽지 못했습니다.', 500);
     return json({ ok: true, item });
   }
+  if (params.has('template')) return getTemplate(db, params.get('template'));
+  if (params.has('templates')) return listTemplates(db, params.get('templates'));
   const kind = params.get('kind') || 'startup';
   if (!KINDS.includes(kind)) return fail('계획 종류를 확인해 주세요.', 400);
-  const result = await db.prepare(`SELECT id, kind, title, unit, document_date, revision, created_by_id, created_by_name, created_at, updated_by_name, updated_at
+  const result = await db.prepare(`SELECT id, kind, title, unit, document_date, revision, created_by_id, created_by_name, created_at, updated_by_name, updated_at,
+      json_extract(plan_json, '$.situation') AS situation
     FROM ${TABLE} WHERE kind = ? AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT 300`).bind(kind).all();
   return json({ ok: true, kind, items: (result?.results || []).map(summary) });
 }
@@ -715,14 +754,109 @@ async function handleDelete(context, user) {
   return json({ ok: true, id, deleted: true });
 }
 
+/* ---------------- 팀 표준(SITUATION_PICKER_V1) ---------------- */
+function templateSummary(row) {
+  return {
+    id: Number(row.id), kind: row.kind, situation: row.situation, name: row.name, description: row.description || '', unit: row.unit,
+    sourcePlanId: row.source_plan_id === null || row.source_plan_id === undefined ? null : Number(row.source_plan_id),
+    sourceRevision: row.source_revision === null || row.source_revision === undefined ? null : Number(row.source_revision),
+    sourceTitle: row.source_title || '', createdById: row.created_by_id, createdByName: row.created_by_name, createdAt: row.created_at
+  };
+}
+async function listTemplates(db, kind) {
+  if (!KINDS.includes(kind)) return fail('계획 종류를 확인해 주세요.', 400);
+  const result = await db.prepare(`SELECT id, kind, situation, name, description, unit, source_plan_id, source_revision, source_title, created_by_id, created_by_name, created_at
+    FROM ${TEMPLATE_TABLE} WHERE kind = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ${TEMPLATE_LIMITS.perKind}`).bind(kind).all();
+  return json({ ok: true, kind, items: (result?.results || []).map(templateSummary) });
+}
+async function getTemplate(db, value) {
+  const id = parseId(value);
+  if (!id) return fail('표준 번호를 확인해 주세요.', 400);
+  const row = await db.prepare(`SELECT * FROM ${TEMPLATE_TABLE} WHERE id = ? AND deleted_at IS NULL LIMIT 1`).bind(id).first();
+  if (!row) return fail('팀 표준을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+  let plan = null;
+  try { plan = normalizeFor(row.kind, JSON.parse(row.plan_json)); } catch { plan = null; }
+  if (!plan) return fail('팀 표준 형식을 읽지 못했습니다.', 500);
+  return json({ ok: true, item: { ...templateSummary(row), plan } });
+}
+/* 저장된 계획을 팀 표준으로: 화면에 열린 저장본(sourceRevision)과 서버 최신 저장본이 같을 때만(그 사이 다른 사람이 저장했으면 409).
+   같은 저장본·같은 상황은 한 번만. 기동·정지마다 TEMPLATE_LIMITS.perKind개까지 */
+async function handleTemplatePost(context, user) {
+  const guard = writeGuard(context.request);
+  if (guard) return guard;
+  const { body, error } = await readBody(context.request);
+  if (error) return error;
+  if (!isObject(body) || Object.keys(body).some(key => !['sourceId', 'sourceRevision', 'situation', 'name', 'description', 'requestId'].includes(key)) ||
+      !integerIn(body.sourceId, 1, 1e12) || !integerIn(body.sourceRevision, 1, 1e9) || !validRequestId(body.requestId)) return fail('등록할 계획과 저장 정보를 확인해 주세요.', 400);
+  const name = cleanText(body.name, TEMPLATE_LIMITS.nameChars);
+  const description = body.description === undefined ? '' : cleanText(body.description, TEMPLATE_LIMITS.descriptionChars);
+  if (!name) return fail(`표준 이름을 적어 주세요(${TEMPLATE_LIMITS.nameChars}자 이내).`, 400);
+  if (description === null || typeof body.situation !== 'string') return fail('상황과 설명을 확인해 주세요.', 400);
+  const db = context.env.DB;
+  await ensureTable(db);
+  const repeated = await db.prepare(`SELECT * FROM ${TEMPLATE_TABLE} WHERE create_request_id = ? LIMIT 1`).bind(body.requestId).first();
+  if (repeated) {
+    if (repeated.created_by_id !== user.employeeNo || Number(repeated.source_plan_id) !== body.sourceId || Number(repeated.source_revision) !== body.sourceRevision ||
+        repeated.situation !== body.situation || repeated.name !== name || (repeated.description || '') !== description) {
+      return fail('이미 다른 내용으로 처리된 등록 요청입니다.', 409, { code: 'REQUEST_CONFLICT' });
+    }
+    return json({ ok: true, item: templateSummary(repeated), replayed: true });
+  }
+  const source = await findLive(db, body.sourceId);
+  if (!source) return fail('계획을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
+  if (!SITUATION_KEYS[source.kind]?.includes(body.situation)) return fail('상황을 골라 주세요.', 400);
+  if (Number(source.revision) !== body.sourceRevision) {
+    return fail(`${source.updated_by_name}님이 그 사이 다시 저장했습니다. 최신 내용을 불러온 뒤 등록해 주세요.`, 409, { code: 'REVISION_CONFLICT', current: summary(source) });
+  }
+  let plan = null;
+  try { plan = normalizeFor(source.kind, JSON.parse(source.plan_json)); } catch { plan = null; }
+  if (!plan) return fail('저장된 계획 형식을 읽지 못했습니다.', 500);
+  const text = planJson({ ...plan, situation: body.situation });
+  if (!text) return fail('저장 내용이 너무 큽니다.', 413);
+  const same = await db.prepare(`SELECT name FROM ${TEMPLATE_TABLE} WHERE source_plan_id = ? AND source_revision = ? AND situation = ? AND deleted_at IS NULL LIMIT 1`)
+    .bind(body.sourceId, body.sourceRevision, body.situation).first();
+  if (same) return fail(`이 저장본은 이미 '${same.name}'(으)로 등록되어 있습니다.`, 409, { code: 'TEMPLATE_EXISTS' });
+  const count = await db.prepare(`SELECT COUNT(*) AS n FROM ${TEMPLATE_TABLE} WHERE kind = ? AND deleted_at IS NULL`).bind(source.kind).first();
+  if (Number(count?.n || 0) >= TEMPLATE_LIMITS.perKind) {
+    return fail(`팀 표준은 기동·정지마다 ${TEMPLATE_LIMITS.perKind}개까지입니다. 안 쓰는 표준을 지운 뒤 등록해 주세요.`, 400);
+  }
+  const by = await userName(db, user.employeeNo);
+  const at = new Date().toISOString();
+  await db.prepare(`INSERT INTO ${TEMPLATE_TABLE}(kind, situation, name, description, unit, source_plan_id, source_revision, source_title, plan_json,
+      create_request_id, created_by_id, created_by_name, created_at)
+    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(source.kind, body.situation, name, description, plan.unit, body.sourceId, body.sourceRevision, source.title, text,
+      body.requestId, user.employeeNo, by, at).run();
+  const saved = await db.prepare(`SELECT * FROM ${TEMPLATE_TABLE} WHERE create_request_id = ? LIMIT 1`).bind(body.requestId).first();
+  if (!saved) return fail('등록 완료를 확인하지 못했습니다.', 500);
+  return json({ ok: true, item: templateSummary(saved), replayed: false }, 201);
+}
+async function handleTemplateDelete(context, user) {
+  const guard = writeGuard(context.request);
+  if (guard) return guard;
+  const id = parseId(new URL(context.request.url).searchParams.get('template'));
+  if (!id) return fail('지울 표준을 확인해 주세요.', 400);
+  const db = context.env.DB;
+  await ensureTable(db);
+  const row = await db.prepare(`SELECT * FROM ${TEMPLATE_TABLE} WHERE id = ? AND deleted_at IS NULL LIMIT 1`).bind(id).first();
+  if (!row) return json({ ok: true, id, deleted: false });
+  if (row.created_by_id !== user.employeeNo && !user.isSuperAdmin) {
+    return fail(`등록한 사람(${row.created_by_name})이나 최고관리자만 지울 수 있습니다.`, 403);
+  }
+  const result = await db.prepare(`UPDATE ${TEMPLATE_TABLE} SET deleted_at = ?, deleted_by_id = ? WHERE id = ? AND deleted_at IS NULL`)
+    .bind(new Date().toISOString(), user.employeeNo, id).run();
+  return json({ ok: true, id, deleted: Number(result?.meta?.changes) === 1 });
+}
+
 async function route(context) {
   const auth = await authenticateEmployeeRequest(context);
   if (auth.error) return auth.error;
   const method = context.request.method;
+  const params = new URL(context.request.url).searchParams;
   if (method === 'GET') return handleGet(context);
-  if (method === 'POST') return handlePost(context, auth.user);
+  if (method === 'POST') return params.get('action') === 'template' ? handleTemplatePost(context, auth.user) : handlePost(context, auth.user);
   if (method === 'PUT') return handlePut(context, auth.user);
-  if (method === 'DELETE') return handleDelete(context, auth.user);
+  if (method === 'DELETE') return params.has('template') ? handleTemplateDelete(context, auth.user) : handleDelete(context, auth.user);
   return fail('지원하지 않는 요청 방식입니다.', 405);
 }
 
