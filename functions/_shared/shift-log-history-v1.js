@@ -11,7 +11,7 @@ export const SHIFT_LOG_HISTORY_KEEP_DAYS = 90;
 
 /* 저장할 때마다 바뀌는 값과, 따로 보관되는 첨부 목록은 '내용이 바뀌었는지' 비교에서 뺀다. */
 const NOT_CONTENT = new Set([
-  'updatedAt', 'lastModifiedBy', 'lastModifiedById', 'lastModifiedByRole', 'serverRevision', 'lastSaveId',
+  'updatedAt', 'lastModifiedBy', 'lastModifiedById', 'lastModifiedByRole', 'serverRevision', 'lastSaveId', 'writtenHereAt',
   'attachments', 'legacyAttachmentCount', 'attachmentLoadStatus', 'attachmentLoadError'
 ]);
 
