@@ -1,6 +1,7 @@
 import { normalizeDiaryVbeltAnnotations, validateDiaryVbeltTargets } from '../_shared/diary-vbelt-confirm-v1.js';
 import { protectedRequest } from "../_shared/attachment-access.js";
 import { hydrateLegacyShiftLogAttachments } from "../_shared/legacy-shift-log-attachments.js";
+import { recordShiftLogHistory } from "../_shared/shift-log-history-v1.js";
 /* =========================================================
   GS Shift Log 신규 업무일지 공용 저장 API
 
@@ -1180,6 +1181,23 @@ async function findLogByGroup(
     log
   );
 }
+
+/* 저장 식별값: 영문·숫자·-·_ 80자까지만 받는다. */
+function normalizeSaveId(
+  value
+) {
+  const saveId =
+    normalizeText(
+      value
+    );
+
+  return /^[\w-]{1,80}$/.test(
+    saveId
+  )
+    ? saveId
+    : "";
+}
+
 
 function removeServerOnlyFields(
   log
@@ -13063,6 +13081,16 @@ if (
       );
 
 
+    /*
+      저장 버튼을 누를 때마다 화면이 새로 만드는 값.
+      응답을 못 받은 저장을 다시 보냈을 때 '내가 방금 저장한 것'인지 알아보는 데만 쓴다.
+    */
+    const saveId =
+      normalizeSaveId(
+        body.saveId
+      );
+
+
     let existingLog =
       await findLogById(
         context.env.DB,
@@ -13145,6 +13173,10 @@ if (
 
           now
         );
+
+
+      createdLog.lastSaveId =
+        saveId;
 
 
       try {
@@ -13322,9 +13354,67 @@ if (
       }
     }
 
+    /* =====================================================
+      저장된 일지의 작성일·근무·보직은 바꿀 수 없다.
+
+      예전에는 원래 날짜·근무에 조용히 저장하고
+      정상 저장으로 안내해 다른 날 일지로 오해하기 쉬웠다.
+    ====================================================== */
+
+    if (
+      action ===
+        "save" &&
+      (
+        incomingLog.date !==
+          existingLog.date ||
+        incomingLog.shift !==
+          existingLog.shift ||
+        incomingLog.role !==
+          existingLog.role
+      )
+    ) {
+      return jsonResponse(
+        {
+          ok:
+            false,
+
+          message:
+            "저장된 업무일지의 작성일·근무·보직은 바꿀 수 없습니다. 창을 닫고 그 날짜의 업무일지를 새로 열어 주세요."
+        },
+        400
+      );
+    }
+
+
+    /*
+      저장은 됐는데 응답만 못 받은 화면이 다시 저장한 경우:
+      서버의 최신 내용이 바로 그 저장이면 충돌로 보지 않고 이어서 저장한다.
+    */
+    const continuesOwnSave =
+      action ===
+        "save" &&
+      Boolean(
+        existingLog.lastSaveId
+      ) &&
+      (
+        Array.isArray(
+          body.unconfirmedSaveIds
+        )
+          ? body.unconfirmedSaveIds
+          : []
+      )
+        .map(
+          normalizeSaveId
+        )
+        .includes(
+          existingLog.lastSaveId
+        );
+
+
   const effectiveExpectedRevision =
   action ===
-    "manual_migrate"
+    "manual_migrate" ||
+  continuesOwnSave
     ? Number(
         existingLog.serverRevision
       )
@@ -13433,6 +13523,42 @@ try {
   if (!String(error?.code || '').startsWith('VBELT_CONFIRMATION_')) throw error;
   return jsonResponse({ok:false,code:error.code,message:error.message},400);
 }
+
+
+/*
+  마지막 저장 식별값은 일반 저장에만 남긴다.
+  결재·동기화로 바뀐 뒤에는 예전 저장의 재시도로 보지 않는다.
+*/
+nextLog.lastSaveId =
+  action ===
+    "save"
+    ? saveId
+    : "";
+
+
+/*
+  저장·[동기화]로 내용이 바뀌기 직전의 일지를 보관한다.
+*/
+if (
+  [
+    "save",
+    "manual_migrate"
+  ].includes(
+    action
+  )
+) {
+  await recordShiftLogHistory(
+    context.env.DB,
+    {
+      existingLog,
+      nextLog,
+      user,
+      action,
+      now
+    }
+  );
+}
+
 
 const savedLog =
   await updateLog(
@@ -14261,6 +14387,22 @@ if (
     legacySuppression
   );
 }
+
+
+    /*
+      지우기 직전의 일지를 보관한다.
+    */
+    await recordShiftLogHistory(
+      context.env.DB,
+      {
+        existingLog,
+        user,
+        action:
+          "delete",
+        now:
+          new Date().toISOString()
+      }
+    );
 
 
     /* =====================================================
