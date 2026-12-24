@@ -12849,1355 +12849,6 @@ async function loadLegacyLogsForOperationStatusDate(
 }
 
 /* =========================================================
-  모든 보직의 전 근무 인계사항 조회
-
-  현재 근무 기준:
-  - N/S → 같은 날 D/S
-  - D/S → 전날 N/S
-
-  가져오는 항목:
-  - 인계사항
-  - TM 작업
-  - BM 발행
-  - BM 작업
-  - CM 발행
-
-  제외:
-  - TM 발행
-  - 비고
-
-  항목별 시간·구분·TAG·줄바꿈·출처 정보를
-  원본 그대로 유지한다.
-========================================================= */
-
-async function getPreviousShiftHandoverEntries(
-  roleValue,
-  dateValue,
-  shiftValue
-) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      roleValue
-    );
-
-
-  const allowedRoles = [
-    "파트장",
-    "TGO",
-    "BCO1",
-    "BCO2",
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  if (
-    !allowedRoles.includes(
-      normalizedRole
-    )
-  ) {
-    return null;
-  }
-
-
-  const previousContext =
-    getPreviousShiftContext(
-      dateValue,
-      shiftValue
-    );
-
-
-  if (
-    !previousContext
-  ) {
-    return null;
-  }
-
-
-  const normalizeShiftValue = (
-    value
-  ) => {
-    return String(
-      value ||
-      ""
-    )
-      .trim()
-      .toUpperCase()
-      .replace(
-        /\s+/g,
-        ""
-      )
-      .replaceAll(
-        "/",
-        ""
-      );
-  };
-
-
-  const getLogModifiedTime = (
-    sourceLog
-  ) => {
-    const parsedTime =
-      new Date(
-        sourceLog?.updatedAt ||
-        sourceLog?.createdAt ||
-        0
-      ).getTime();
-
-
-    return Number.isFinite(
-      parsedTime
-    )
-      ? parsedTime
-      : 0;
-  };
-
-
-  /*
-    저장 시점에 따라 구분명의
-    띄어쓰기가 다르더라도 같은 구분으로 처리한다.
-  */
-  const normalizeHandoverCategory = (
-    value
-  ) => {
-    const categoryText =
-      String(
-        value ||
-        "인계사항"
-      ).trim();
-
-
-    const compactCategory =
-      categoryText
-        .toUpperCase()
-        .replace(
-          /\s+/g,
-          ""
-        );
-
-
-    if (
-      !compactCategory ||
-      compactCategory ===
-        "인계사항" ||
-      compactCategory ===
-        "인계"
-    ) {
-      return "인계사항";
-    }
-
-
-    if (
-      compactCategory.includes(
-        "비고"
-      )
-    ) {
-      return "비고";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "TM발행"
-      )
-    ) {
-      return "TM 발행";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "TM작업"
-      )
-    ) {
-      return "TM 작업";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "BM발행"
-      )
-    ) {
-      return "BM 발행";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "BM작업"
-      )
-    ) {
-      return "BM 작업";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "CM발행"
-      )
-    ) {
-      return "CM 발행";
-    }
-
-
-    return (
-      categoryText ||
-      "인계사항"
-    );
-  };
-
-
-  /*
-    같은 날짜·근무·보직의 일지가 여러 개면
-    가장 최근에 수정된 일지를 사용한다.
-  */
-  const findLatestPreviousLog = (
-    sourceLogs
-  ) => {
-    const safeLogs =
-      Array.isArray(
-        sourceLogs
-      )
-        ? sourceLogs
-        : [];
-
-
-    return (
-      safeLogs
-        .filter(
-          sourceLog => {
-            return (
-              String(
-                sourceLog?.date ||
-                ""
-              ).trim() ===
-                previousContext.date &&
-
-              normalizeShiftValue(
-                sourceLog?.shift
-              ) ===
-                normalizeShiftValue(
-                  previousContext.shift
-                ) &&
-
-              normalizeMemberLogRole(
-                sourceLog?.role
-              ) ===
-                normalizedRole
-            );
-          }
-        )
-        .sort(
-          (
-            firstLog,
-            secondLog
-          ) => {
-            return (
-              getLogModifiedTime(
-                secondLog
-              ) -
-              getLogModifiedTime(
-                firstLog
-              )
-            );
-          }
-        )[0] ||
-      null
-    );
-  };
-
-
-  /*
-    업무일지 한 건에서 인계사항 영역에
-    표시되는 항목만 추출한다.
-
-    handoverEntries가 있으면 먼저 사용하고,
-    없으면 기존 entries 배열을 사용한다.
-  */
-  const collectHandoverEntries = (
-    sourceLog
-  ) => {
-    if (
-      !sourceLog ||
-      typeof sourceLog !==
-        "object"
-    ) {
-      return [];
-    }
-
-
-    const candidates = [];
-
-
-    const appendCandidate = (
-      entry,
-      entryIndex,
-      sourceCollection
-    ) => {
-      const sourceEntry =
-        entry &&
-        typeof entry ===
-          "object" &&
-        !Array.isArray(
-          entry
-        )
-          ? entry
-          : {
-              content:
-                String(
-                  entry ||
-                  ""
-                )
-            };
-
-
-      const category =
-        normalizeHandoverCategory(
-          sourceEntry.category ||
-          "인계사항"
-        );
-
-
-      /*
-        TM 발행은 위쪽 TM 발행 내역 영역이며,
-        비고는 아래쪽 비고 영역이므로 제외한다.
-      */
-      if (
-        category ===
-          "TM 발행" ||
-        category ===
-          "비고"
-      ) {
-        return false;
-      }
-
-
-      const rawContent =
-        String(
-          sourceEntry.content ||
-          sourceEntry.text ||
-          ""
-        )
-          .replace(
-            /\r\n/g,
-            "\n"
-          )
-          .replace(
-            /\r/g,
-            "\n"
-          )
-          .trim();
-
-
-      if (
-        !rawContent
-      ) {
-        return false;
-      }
-
-
-      /*
-        화면에서 자동으로 붙었던 번호만 제거한다.
-
-        항목 내부의 줄바꿈과
-        "- 하위 설명"은 그대로 유지한다.
-      */
-      const content =
-        rawContent
-          .replace(
-            /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
-            ""
-          )
-          .trim();
-
-
-      if (
-        !content
-      ) {
-        return false;
-      }
-
-
-      candidates.push({
-        time:
-          String(
-            sourceEntry.time ||
-            ""
-          ).trim(),
-
-        category,
-
-        tag:
-          String(
-            sourceEntry.tag ||
-            ""
-          )
-            .trim()
-            .toUpperCase(),
-
-        content,
-
-        attachmentName:
-          String(
-            sourceEntry.attachmentName ||
-            sourceEntry.fileName ||
-            ""
-          ).trim(),
-
-        importedFromRole:
-          normalizeMemberLogRole(
-            sourceEntry.importedFromRole ||
-            sourceEntry.sourceRole ||
-            normalizedRole
-          ),
-
-        importedFromAuthor:
-          String(
-            sourceEntry.importedFromAuthor ||
-            sourceLog.author ||
-            ""
-          ).trim(),
-
-        importedFromLogId:
-          String(
-            sourceEntry.importedFromLogId ||
-            sourceLog.id ||
-            ""
-          ).trim(),
-
-        importedFromEntryIndex:
-          sourceEntry
-            .importedFromEntryIndex,
-
-        entryIndex,
-
-        sourceCollection
-      });
-
-
-      return true;
-    };
-
-
-    /*
-      최신 분리 저장 배열 우선
-    */
-    if (
-      Array.isArray(
-        sourceLog.handoverEntries
-      )
-    ) {
-      sourceLog.handoverEntries.forEach(
-        (
-          entry,
-          entryIndex
-        ) => {
-          appendCandidate(
-            entry,
-            entryIndex,
-            "handoverEntries"
-          );
-        }
-      );
-    }
-
-
-    /*
-      분리 배열에서 항목을 찾지 못했을 때만
-      기존 entries 배열을 사용한다.
-    */
-    if (
-      !candidates.length &&
-      Array.isArray(
-        sourceLog.entries
-      )
-    ) {
-      sourceLog.entries.forEach(
-        (
-          entry,
-          entryIndex
-        ) => {
-          appendCandidate(
-            entry,
-            entryIndex,
-            "entries"
-          );
-        }
-      );
-    }
-
-
-    /*
-      handoverEntries와 entries에
-      같은 항목이 중복 저장된 경우 한 번만 사용한다.
-
-      구분·시간·TAG·내용 전체를
-      하나의 중복 확인 단위로 사용한다.
-    */
-    const uniqueEntryMap =
-      new Map();
-
-
-    candidates.forEach(
-      candidate => {
-        const uniqueKey = [
-          candidate.category,
-          candidate.time,
-          candidate.tag,
-          candidate.content
-        ]
-          .map(
-            value => {
-              return String(
-                value ||
-                ""
-              )
-                .normalize(
-                  "NFKC"
-                )
-                .replace(
-                  /[\u200B-\u200D\u2060\uFEFF]/g,
-                  ""
-                )
-                .replace(
-                  /\s+/g,
-                  " "
-                )
-                .trim()
-                .toUpperCase();
-            }
-          )
-          .join("||");
-
-
-        if (
-          !uniqueKey ||
-          uniqueEntryMap.has(
-            uniqueKey
-          )
-        ) {
-          return;
-        }
-
-
-        const rawImportedIndex =
-          candidate
-            .importedFromEntryIndex;
-
-
-        const importedFromEntryIndex =
-          rawImportedIndex === "" ||
-          rawImportedIndex === null ||
-          rawImportedIndex === undefined
-            ? null
-            : Number(
-                rawImportedIndex
-              );
-
-
-        uniqueEntryMap.set(
-          uniqueKey,
-          {
-            time:
-              candidate.time,
-
-            category:
-              candidate.category,
-
-            tag:
-              candidate.tag,
-
-            /*
-              여러 줄 내용도 한 항목으로 유지
-            */
-            content:
-              candidate.content,
-
-            attachmentName:
-              candidate.attachmentName,
-
-            importedFromRole:
-              candidate.importedFromRole ||
-              normalizedRole,
-
-            importedFromAuthor:
-              candidate.importedFromAuthor,
-
-            importedFromLogId:
-              candidate.importedFromLogId,
-
-            importedFromEntryIndex:
-              Number.isInteger(
-                importedFromEntryIndex
-              )
-                ? importedFromEntryIndex
-                : candidate.entryIndex,
-
-            source:
-              "previous-shift-handover",
-
-            sourceCollection:
-              candidate.sourceCollection,
-
-            inheritedFromDate:
-              previousContext.date,
-
-            inheritedFromShift:
-              previousContext.shift
-          }
-        );
-      }
-    );
-
-
-    return [
-      ...uniqueEntryMap.values()
-    ];
-  };
-
-
-  const createResult = (
-    sourceLog,
-    sourceType
-  ) => {
-    return {
-      role:
-        normalizedRole,
-
-      date:
-        previousContext.date,
-
-      shift:
-        previousContext.shift,
-
-      author:
-        String(
-          sourceLog?.author ||
-          ""
-        ).trim(),
-
-      sourceLogId:
-        String(
-          sourceLog?.id ||
-          ""
-        ).trim(),
-
-      source:
-        sourceType,
-
-      entries:
-        collectHandoverEntries(
-          sourceLog
-        )
-    };
-  };
-
-
-  /*
-    1. 현재 불러온 신규 업무일지에서 조회
-  */
-  const currentPreviousLog =
-    findLatestPreviousLog(
-      appState.logs
-    );
-
-
-  if (
-    currentPreviousLog
-  ) {
-    return createResult(
-      currentPreviousLog,
-      "current"
-    );
-  }
-
-
-  /*
-    2. D1 과거 업무일지에서 조회
-  */
-  const legacyLogs =
-    await loadLegacyLogsForOperationStatusDate(
-      previousContext.date
-    );
-
-
-  const legacyPreviousLog =
-    findLatestPreviousLog(
-      legacyLogs
-    );
-
-
-  if (
-    legacyPreviousLog
-  ) {
-    return createResult(
-      legacyPreviousLog,
-      "legacy"
-    );
-  }
-
-
-  return null;
-}
-
-/* =========================================================
-  버튼으로 전 근무 인계사항 가져오기
-
-  적용 방식:
-  - 같은 보직의 직전 근무 인계사항 조회
-  - 현재 작성한 항목은 그대로 유지
-  - 중복되지 않은 항목만 추가
-  - 시간·구분·TAG·줄바꿈 유지
-  - 자동 저장하지 않음
-========================================================= */
-
-async function loadPreviousShiftHandoverEntriesForCurrentEditor() {
-  const editorForm =
-    elements.logEditorForm;
-
-
-  const importButton =
-    document.getElementById(
-      "loadPreviousHandoverEntriesButton"
-    );
-
-
-  if (
-    !editorForm ||
-    !importButton
-  ) {
-    return;
-  }
-
-
-  const currentRole =
-    normalizeMemberLogRole(
-      elements.logRole?.value
-    );
-
-
-  const currentDate =
-    String(
-      elements.logDate?.value ||
-      ""
-    ).trim();
-
-
-  const currentShift =
-    String(
-      elements.logShift?.value ||
-      ""
-    )
-      .trim()
-      .toUpperCase();
-
-
-  const allowedRoles = [
-    "파트장",
-    "TGO",
-    "BCO1",
-    "BCO2",
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  if (
-    !allowedRoles.includes(
-      currentRole
-    ) ||
-    !currentDate ||
-    !currentShift
-  ) {
-    showToast(
-      "날짜·근무·보직 정보를 먼저 확인해 주세요."
-    );
-
-    return;
-  }
-
-
-  const normalizeShiftValue = (
-    value
-  ) => {
-    return String(
-      value ||
-      ""
-    )
-      .trim()
-      .toUpperCase()
-      .replace(
-        /\s+/g,
-        ""
-      )
-      .replaceAll(
-        "/",
-        ""
-      );
-  };
-
-
-  /*
-    저장 시점에 따라 구분명의
-    띄어쓰기가 달라도 같은 구분으로 처리한다.
-  */
-  const normalizeHandoverCategory = (
-    value
-  ) => {
-    const categoryText =
-      String(
-        value ||
-        "인계사항"
-      ).trim();
-
-
-    const compactCategory =
-      categoryText
-        .toUpperCase()
-        .replace(
-          /\s+/g,
-          ""
-        );
-
-
-    if (
-      !compactCategory ||
-      compactCategory ===
-        "인계사항" ||
-      compactCategory ===
-        "인계"
-    ) {
-      return "인계사항";
-    }
-
-
-    if (
-      compactCategory.includes(
-        "비고"
-      )
-    ) {
-      return "비고";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "TM발행"
-      )
-    ) {
-      return "TM 발행";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "TM작업"
-      )
-    ) {
-      return "TM 작업";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "BM발행"
-      )
-    ) {
-      return "BM 발행";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "BM작업"
-      )
-    ) {
-      return "BM 작업";
-    }
-
-
-    if (
-      compactCategory.startsWith(
-        "CM발행"
-      )
-    ) {
-      return "CM 발행";
-    }
-
-
-    return (
-      categoryText ||
-      "인계사항"
-    );
-  };
-
-
-  /*
-    한 항목 안의 줄바꿈은 유지하고
-    맨 앞에 저장된 기존 번호만 제거한다.
-  */
-  const normalizeHandoverContent = (
-    value
-  ) => {
-    return String(
-      value ||
-      ""
-    )
-      .replace(
-        /\r\n/g,
-        "\n"
-      )
-      .replace(
-        /\r/g,
-        "\n"
-      )
-      .trim()
-      .replace(
-        /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
-        ""
-      )
-      .trim();
-  };
-
-
-  /*
-    구분·시간·TAG·내용이 모두 같을 때만
-    동일한 항목으로 판단한다.
-  */
-  const createHandoverEntryKey = (
-    entry
-  ) => {
-    const category =
-      normalizeHandoverCategory(
-        entry?.category
-      );
-
-
-    const content =
-      normalizeHandoverContent(
-        entry?.content
-      );
-
-
-    if (
-      !content ||
-      category ===
-        "TM 발행" ||
-      category ===
-        "비고"
-    ) {
-      return "";
-    }
-
-
-    return [
-      category,
-
-      String(
-        entry?.time ||
-        ""
-      ).trim(),
-
-      String(
-        entry?.tag ||
-        ""
-      )
-        .trim()
-        .toUpperCase(),
-
-      content
-    ]
-      .map(
-        value => {
-          return String(
-            value ||
-            ""
-          )
-            .normalize(
-              "NFKC"
-            )
-            .replace(
-              /[\u200B-\u200D\u2060\uFEFF]/g,
-              ""
-            )
-            .replace(
-              /\s+/g,
-              " "
-            )
-            .trim()
-            .toUpperCase();
-        }
-      )
-      .join("||");
-  };
-
-
-  const requestedContextKey = [
-    currentRole,
-    currentDate,
-    normalizeShiftValue(
-      currentShift
-    )
-  ].join("||");
-
-
-  const requestToken =
-    createId();
-
-
-  appState.previousShiftHandoverRequestToken =
-    requestToken;
-
-
-  const originalButtonText =
-    String(
-      importButton.textContent ||
-      "이전일지 가져오기"
-    ).trim();
-
-
-  importButton.disabled =
-    true;
-
-  importButton.textContent =
-    "가져오는 중...";
-
-
-  try {
-    /*
-      화면을 연 뒤에 앞 근무자가 저장한 내용도 들어오도록
-      서버에서 다시 받은 다음 가져온다.
-    */
-    await window.GSDiarySafeSave?.refreshLogs(
-      currentDate
-    );
-
-
-    const previousHandoverResult =
-      await getPreviousShiftHandoverEntries(
-        currentRole,
-        currentDate,
-        currentShift
-      );
-
-
-    if (
-      appState
-        .previousShiftHandoverRequestToken !==
-      requestToken
-    ) {
-      return;
-    }
-
-
-    /*
-      조회 중 날짜·근무·보직이 변경되었다면
-      현재 작성창에는 반영하지 않는다.
-    */
-    const latestContextKey = [
-      normalizeMemberLogRole(
-        elements.logRole?.value
-      ),
-
-      String(
-        elements.logDate?.value ||
-        ""
-      ).trim(),
-
-      normalizeShiftValue(
-        elements.logShift?.value
-      )
-    ].join("||");
-
-
-    if (
-      requestedContextKey !==
-      latestContextKey
-    ) {
-      showToast(
-        "날짜·근무·보직이 변경되어 가져오기를 취소했습니다."
-      );
-
-      return;
-    }
-
-
-    const sourceEntries =
-      Array.isArray(
-        previousHandoverResult?.entries
-      )
-        ? previousHandoverResult.entries
-        : [];
-
-
-    if (
-      !sourceEntries.length
-    ) {
-      showToast(
-        `${currentRole} 전 근무 업무일지에 인계사항이 없습니다.`
-      );
-
-      return;
-    }
-
-
-    /*
-      현재 작성창에 이미 존재하는
-      인계사항 영역 항목을 수집한다.
-
-      TM 발행과 비고는 제외한다.
-    */
-    const existingEntryKeys =
-      new Set();
-
-
-    (
-      Array.isArray(
-        appState.editorEntries
-      )
-        ? appState.editorEntries
-        : []
-    )
-      .forEach(
-        entry => {
-          const uniqueKey =
-            createHandoverEntryKey(
-              entry
-            );
-
-
-          if (
-            uniqueKey
-          ) {
-            existingEntryKeys.add(
-              uniqueKey
-            );
-          }
-        }
-      );
-
-
-    const importedEntries = [];
-
-
-    sourceEntries.forEach(
-      (
-        entry,
-        entryIndex
-      ) => {
-        const category =
-          normalizeHandoverCategory(
-            entry?.category
-          );
-
-
-        const time =
-          String(
-            entry?.time ||
-            ""
-          ).trim();
-
-
-        const tag =
-          String(
-            entry?.tag ||
-            ""
-          )
-            .trim()
-            .toUpperCase();
-
-
-        const content =
-          normalizeHandoverContent(
-            entry?.content
-          );
-
-
-        const normalizedEntry = {
-          category,
-          time,
-          tag,
-          content
-        };
-
-
-        const uniqueKey =
-          createHandoverEntryKey(
-            normalizedEntry
-          );
-
-
-        if (
-          !content ||
-          !uniqueKey ||
-          existingEntryKeys.has(
-            uniqueKey
-          )
-        ) {
-          return;
-        }
-
-
-        existingEntryKeys.add(
-          uniqueKey
-        );
-
-
-        const rawImportedIndex =
-          entry
-            ?.importedFromEntryIndex;
-
-
-        const importedFromEntryIndex =
-          rawImportedIndex === "" ||
-          rawImportedIndex === null ||
-          rawImportedIndex === undefined
-            ? null
-            : Number(
-                rawImportedIndex
-              );
-
-
-        importedEntries.push({
-          id:
-            createId(),
-
-          /*
-            시간·구분·TAG·줄바꿈을
-            이전 일지 원본대로 유지한다.
-          */
-          time,
-
-          category,
-
-          tag,
-
-          content,
-          vBeltReplacement: window.GSDiaryVBeltConfirm?.resetCopiedAnnotation(entry, content),
-
-          attachmentName:
-            String(
-              entry?.attachmentName ||
-              ""
-            ).trim(),
-
-          importedFromRole:
-            normalizeMemberLogRole(
-              entry?.importedFromRole ||
-              previousHandoverResult?.role ||
-              currentRole
-            ),
-
-          importedFromAuthor:
-            String(
-              entry?.importedFromAuthor ||
-              previousHandoverResult?.author ||
-              ""
-            ).trim(),
-
-          importedFromLogId:
-            String(
-              entry?.importedFromLogId ||
-              previousHandoverResult
-                ?.sourceLogId ||
-              ""
-            ).trim(),
-
-          importedFromEntryIndex:
-            Number.isInteger(
-              importedFromEntryIndex
-            )
-              ? importedFromEntryIndex
-              : entryIndex,
-
-          source:
-            "previous-shift-handover",
-
-          sourceCollection:
-            String(
-              entry?.sourceCollection ||
-              ""
-            ).trim(),
-
-          inheritedFromDate:
-            String(
-              previousHandoverResult?.date ||
-              ""
-            ).trim(),
-
-          inheritedFromShift:
-            String(
-              previousHandoverResult?.shift ||
-              ""
-            )
-              .trim()
-              .toUpperCase()
-        });
-      }
-    );
-
-
-    if (
-      !importedEntries.length
-    ) {
-      showToast(
-        "전 근무 인계사항이 이미 모두 반영되어 있습니다."
-      );
-
-      return;
-    }
-
-
-    appState.editorEntries = [
-      ...(
-        Array.isArray(
-          appState.editorEntries
-        )
-          ? appState.editorEntries
-          : []
-      ),
-
-      ...importedEntries
-    ];
-
-
-    renderLogEntryTable();
-
-
-    showToast(
-      `${previousHandoverResult.date} ${previousHandoverResult.shift} ${currentRole} 인계사항 ${importedEntries.length}건을 가져왔습니다.`
-    );
-
-  } catch (error) {
-    console.error(
-      `${currentRole} 전 근무 인계사항 가져오기 실패:`,
-      error
-    );
-
-
-    showToast(
-      "전 근무 인계사항을 가져오지 못했습니다."
-    );
-
-  } finally {
-    if (
-      appState
-        .previousShiftHandoverRequestToken ===
-      requestToken
-    ) {
-      importButton.disabled =
-        false;
-
-      importButton.textContent =
-        originalButtonText;
-    }
-  }
-}
-
-/* =========================================================
   TO · BO1 · BO2 운전현황 자유 텍스트 정리
 
   제거:
@@ -14495,9 +13146,13 @@ async function getPreviousShiftOperationStatus(
           normalizedRole,
 
         date:
+          sourceLog.operationStatusInherited
+            ?.date ||
           previousContext.date,
 
         shift:
+          sourceLog.operationStatusInherited
+            ?.shift ||
           previousContext.shift,
 
         author:
@@ -14619,9 +13274,13 @@ async function getPreviousShiftOperationStatus(
         normalizedRole,
 
       date:
+        sourceLog.operationStatusInherited
+          ?.date ||
         previousContext.date,
 
       shift:
+        sourceLog.operationStatusInherited
+          ?.shift ||
         previousContext.shift,
 
       author:
@@ -16251,371 +14910,101 @@ function rebuildLegacyLeaderLogFromMemberLogs(
 }
 
 /* =========================================================
-  파트장 TM 발행 내역 중복 정리
+  같은 발행 내역인지
 
-  상위 보직:
-  TGO, BCO1, BCO2
-
-  하위 보직:
-  TO, BO1, BO2
-
-  상위·하위 보직의 TM 내용이
-  70% 이상 유사하면 상위 보직 항목만 유지한다.
+  - 구분(TM · BM · CM)이 같아야 한다.
+  - TAG가 서로 다르면 글까지 똑같을 때만 같은 발행이다.
+    "#1 BLR ... #A"와 "#2 BLR ... #A"처럼
+    설비만 다른 글은 비슷한 정도로는 구별되지 않는다.
 ========================================================= */
 
-function getUpperRoleForTmRole(
-  role
+function isSameIssueEntry(
+  firstEntry,
+  secondEntry,
+  similarity
 ) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      role
-    );
+  const letters = value =>
+    String(value || "")
+      .toUpperCase()
+      .replace(/^\s*\d+\s*[.)]\s*/, "")
+      .replace(/[^0-9A-Z가-힣]/g, "");
 
-  const upperRoleMap = {
-    TO:
-      "TGO",
+  if (letters(firstEntry?.category) !== letters(secondEntry?.category)) {
+    return false;
+  }
 
-    BO1:
-      "BCO1",
+  const firstTag = letters(firstEntry?.tag);
+  const secondTag = letters(secondEntry?.tag);
 
-    BO2:
-      "BCO2"
-  };
+  if (
+    firstTag &&
+    secondTag &&
+    !firstTag.includes(secondTag) &&
+    !secondTag.includes(firstTag)
+  ) {
+    return letters(firstEntry?.content) === letters(secondEntry?.content);
+  }
 
-  return (
-    upperRoleMap[
-      normalizedRole
-    ] ||
-    ""
-  );
+  return calculateLegacyContentSimilarity(
+    firstEntry?.content,
+    secondEntry?.content
+  ) >= similarity;
 }
+
+
+/* =========================================================
+  파트장 발행 내역(TM · BM · CM) 중복 정리
+
+  위 보직에 같은 발행이 있으면 아래 보직 것은 뺀다.
+  TGO > TO · BCO1 > BO1 · BCO2 > BO2 : 70% 이상 비슷할 때
+  BCO1 > BCO2 : 80% 이상 비슷할 때
+========================================================= */
 
 function filterLeaderTmEntriesByRoleHierarchy(
   entries
 ) {
-  const sourceEntries =
-    Array.isArray(
-      entries
-    )
-      ? entries
-      : [];
+  const sourceEntries = Array.isArray(entries) ? entries : [];
+  const roleOf = entry => normalizeMemberLogRole(entry?.importedFromRole);
 
+  const upperRoles = {
+    BCO2: ["BCO1", 0.8],
+    TO: ["TGO", 0.7],
+    BO1: ["BCO1", 0.7],
+    BO2: ["BCO2", 0.7]
+  };
 
-  /*
-    상위·하위 보직 비교 기준
+  const isRepeated = entry => {
+    const [upperRole, similarity] = upperRoles[roleOf(entry)] || [];
 
-    TGO  > TO
-    BCO1 > BO1
-    BCO2 > BO2
-  */
-  const memberSimilarityThreshold =
-    0.7;
-
-
-  /*
-    BCO 보직 간 비교 기준
-
-    BCO1 > BCO2
-  */
-  const bcoSimilarityThreshold =
-    0.8;
-
-
-  const upperRoles = [
-    "TGO",
-    "BCO1",
-    "BCO2"
-  ];
-
-
-  const lowerRoles = [
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
+    return Boolean(upperRole) &&
+      isIssueEntryCategory(entry?.category) &&
+      sourceEntries.some(upperEntry =>
+        roleOf(upperEntry) === upperRole &&
+        isSameIssueEntry(upperEntry, entry, similarity)
+      );
+  };
 
   /*
-    TM 발행이 아닌 항목은
-    중복 비교하지 않고 그대로 유지한다.
+    보여 주는 순서: 위 보직 발행 → 아래 보직 발행
+    → 파트장이 직접 쓴 발행 → 나머지 업무
   */
-  const nonTmEntries =
-    sourceEntries.filter(
-      (
-        entry
-      ) => {
-        return (
-          String(
-            entry.category ||
-            ""
-          ).trim() !==
-          "TM 발행"
-        );
-      }
-    );
+  const groupOf = entry => {
+    if (!isIssueEntryCategory(entry?.category)) {
+      return 3;
+    }
 
+    if (["TGO", "BCO1", "BCO2"].includes(roleOf(entry))) {
+      return 0;
+    }
 
-  /*
-    TM 발행 항목만 분리한다.
-  */
-  const tmEntries =
-    sourceEntries.filter(
-      (
-        entry
-      ) => {
-        return (
-          String(
-            entry.category ||
-            ""
-          ).trim() ===
-          "TM 발행"
-        );
-      }
-    );
+    return ["TO", "BO1", "BO2"].includes(roleOf(entry)) ? 1 : 2;
+  };
 
+  const keptEntries = sourceEntries.filter(entry => !isRepeated(entry));
 
-  /*
-    TGO·BCO1·BCO2 TM을 분리한다.
-  */
-  const upperTmEntries =
-    tmEntries.filter(
-      (
-        entry
-      ) => {
-        const sourceRole =
-          normalizeMemberLogRole(
-            entry.importedFromRole
-          );
-
-
-        return upperRoles.includes(
-          sourceRole
-        );
-      }
-    );
-
-
-  /*
-    BCO1 TM을 따로 준비한다.
-
-    BCO2와 80% 이상 중복되는지
-    비교할 때 사용한다.
-  */
-  const bco1TmEntries =
-    upperTmEntries.filter(
-      (
-        entry
-      ) => {
-        return (
-          normalizeMemberLogRole(
-            entry.importedFromRole
-          ) ===
-          "BCO1"
-        );
-      }
-    );
-
-
-  /*
-    BCO1 > BCO2 중복 제거
-
-    BCO2 TM 내용이 BCO1 TM과
-    80% 이상 유사하면 BCO2 TM을 제외한다.
-
-    TGO와 BCO1 TM은 그대로 유지한다.
-  */
-  const filteredUpperTmEntries =
-    upperTmEntries.filter(
-      (
-        entry
-      ) => {
-        const sourceRole =
-          normalizeMemberLogRole(
-            entry.importedFromRole
-          );
-
-
-        if (
-          sourceRole !==
-          "BCO2"
-        ) {
-          return true;
-        }
-
-
-        const bco2Content =
-          String(
-            entry.content ||
-            ""
-          ).trim();
-
-
-        const hasSimilarBco1Entry =
-          bco1TmEntries.some(
-            (
-              bco1Entry
-            ) => {
-              const bco1Content =
-                String(
-                  bco1Entry.content ||
-                  ""
-                ).trim();
-
-
-              const similarity =
-                calculateLegacyContentSimilarity(
-                  bco1Content,
-                  bco2Content
-                );
-
-
-              return (
-                similarity >=
-                bcoSimilarityThreshold
-              );
-            }
-          );
-
-
-        /*
-          BCO1과 중복되지 않는
-          BCO2 TM만 유지한다.
-        */
-        return !hasSimilarBco1Entry;
-      }
-    );
-
-
-  /*
-    TO·BO1·BO2 TM 중복 제거
-
-    TGO  > TO
-    BCO1 > BO1
-    BCO2 > BO2
-
-    대응하는 상위 보직과
-    70% 이상 유사하면 하위 보직 TM을 제외한다.
-  */
-  const filteredLowerTmEntries =
-    tmEntries.filter(
-      (
-        entry
-      ) => {
-        const lowerRole =
-          normalizeMemberLogRole(
-            entry.importedFromRole
-          );
-
-
-        if (
-          !lowerRoles.includes(
-            lowerRole
-          )
-        ) {
-          return false;
-        }
-
-
-        const upperRole =
-          getUpperRoleForTmRole(
-            lowerRole
-          );
-
-
-        const lowerContent =
-          String(
-            entry.content ||
-            ""
-          ).trim();
-
-
-        /*
-          BCO2가 BCO1과 중복되어
-          최종 목록에서 제외되더라도,
-          BO2와의 중복 판단에는 원래 BCO2 TM을 사용한다.
-
-          따라서 동일 계통의 중복 항목이
-          다시 BO2로 남는 것을 방지한다.
-        */
-        const hasSimilarUpperEntry =
-          upperTmEntries.some(
-            (
-              upperEntry
-            ) => {
-              const upperEntryRole =
-                normalizeMemberLogRole(
-                  upperEntry.importedFromRole
-                );
-
-
-              if (
-                upperEntryRole !==
-                upperRole
-              ) {
-                return false;
-              }
-
-
-              const upperContent =
-                String(
-                  upperEntry.content ||
-                  ""
-                ).trim();
-
-
-              const similarity =
-                calculateLegacyContentSimilarity(
-                  upperContent,
-                  lowerContent
-                );
-
-
-              return (
-                similarity >=
-                memberSimilarityThreshold
-              );
-            }
-          );
-
-
-        return !hasSimilarUpperEntry;
-      }
-    );
-
-
-  /*
-    출처 보직이 없는 기존 TM이나
-    파트장이 직접 작성한 TM은 그대로 유지한다.
-  */
-  const otherTmEntries =
-    tmEntries.filter(
-      (
-        entry
-      ) => {
-        const sourceRole =
-          normalizeMemberLogRole(
-            entry.importedFromRole
-          );
-
-
-        return (
-          !upperRoles.includes(
-            sourceRole
-          ) &&
-          !lowerRoles.includes(
-            sourceRole
-          )
-        );
-      }
-    );
-
-
-  return [
-    ...filteredUpperTmEntries,
-    ...filteredLowerTmEntries,
-    ...otherTmEntries,
-    ...nonTmEntries
-  ];
+  return [0, 1, 2, 3].flatMap(group =>
+    keptEntries.filter(entry => groupOf(entry) === group)
+  );
 }
 
 function calculateLegacyContentSimilarity(
@@ -18652,8 +17041,10 @@ function bindMemberLogImportEvents() {
       "click",
       () => {
         void runMemberLogImport(
-          () => importMemberLogByRole(
-            item.role
+          isOffline => runDiaryHandover(
+            "importMember",
+            item.role,
+            isOffline
           )
         );
       }
@@ -18669,11 +17060,34 @@ function bindMemberLogImportEvents() {
         "click",
         () => {
           void runMemberLogImport(
-            importAllMemberLogs
+            isOffline => runDiaryHandover(
+              "importAllMembers",
+              isOffline
+            )
           );
         }
       );
   }
+}
+
+
+/* =========================================================
+  이전일지 가져오기 · 팀원 취합
+  (maintenance/diary-handover-v1.js)
+========================================================= */
+
+function runDiaryHandover(
+  action,
+  ...values
+) {
+  if (window.GSDiaryHandover) {
+    return window.GSDiaryHandover[action](...values);
+  }
+
+  showToast(
+    "필요한 파일을 불러오지 못했습니다. 화면을 새로고침한 뒤 다시 눌러 주세요.",
+    4000
+  );
 }
 
 
@@ -18697,13 +17111,18 @@ async function runMemberLogImport(
   memberLogImportRunning = true;
 
   try {
-    await window.GSDiarySafeSave?.refreshLogs(elements.logDate?.value);
+    const refreshed =
+      await window.GSDiarySafeSave?.refreshLogs(elements.logDate?.value);
+
+    if (refreshed === "login") {
+      return;
+    }
 
     if (getCurrentOperationStatusRole() === "파트장") {
       renderOperationStatusCard();
     }
 
-    importLogs();
+    await importLogs(refreshed === "failed");
   } finally {
     memberLogImportRunning = false;
   }
@@ -18746,183 +17165,30 @@ function updateMemberLogImportSection() {
 
 function updateMemberLogImportStatus() {
   const importItems =
-    Array.isArray(
-      elements.memberLogImportItems
-    )
+    Array.isArray(elements.memberLogImportItems)
       ? elements.memberLogImportItems
       : [];
 
-
-  importItems.forEach(
-    (item) => {
-      if (
-        !item.button
-      ) {
-        return;
-      }
-
-
-      const normalizedRole =
-        normalizeMemberLogRole(
-          item.role
-        );
-
-
-      const memberLog =
-        findMemberLogByRole(
-          normalizedRole
-        );
-
-
-      item.button.classList.remove(
-        "is-imported",
-        "is-missing",
-        "has-new-entries"
+  importItems.forEach(({ role, button, status }) => {
+    const state =
+      button &&
+      window.GSDiaryHandover?.memberState(
+        normalizeMemberLogRole(role)
       );
 
-
-      /*
-        해당 보직 업무일지가 없는 경우
-      */
-      if (
-        !memberLog
-      ) {
-        item.button.classList.add(
-          "is-missing"
-        );
-
-
-        if (
-          item.status
-        ) {
-          item.status.textContent =
-            "작성된 업무일지 없음";
-        }
-
-
-        item.button.disabled =
-          false;
-
-        return;
-      }
-
-
-      /*
-        개별 버튼은 모든 보직의 전체 업무를 대상으로 한다.
-      */
-      const syncStatus =
-        getMemberLogSyncStatus(
-          memberLog,
-          normalizedRole,
-          {
-            mode:
-              "individual"
-          }
-        );
-
-
-      const author =
-        String(
-          memberLog.author ||
-          normalizedRole
-        ).trim();
-
-
-      /*
-        신규 내역이 생긴 경우
-      */
-      if (
-        syncStatus.newEntryCount >
-        0
-      ) {
-        item.button.classList.add(
-          "has-new-entries"
-        );
-
-
-        if (
-          item.status
-        ) {
-          item.status.textContent =
-            `${author} · 신규 ${syncStatus.newEntryCount}건`;
-        }
-
-
-        item.button.disabled =
-          false;
-
-        return;
-      }
-
-
-      /*
-        가져올 대상이 있고
-        전부 가져온 경우
-      */
-      if (
-        syncStatus.totalEntryCount >
-          0 &&
-        syncStatus.importedEntryCount ===
-          syncStatus.totalEntryCount
-      ) {
-        item.button.classList.add(
-          "is-imported"
-        );
-
-
-        if (
-          item.status
-        ) {
-          item.status.textContent =
-            `${author} · 동기화 완료`;
-        }
-
-
-        item.button.disabled =
-          false;
-
-        return;
-      }
-
-
-      /*
-        작성된 항목이 없는 경우
-      */
-      if (
-        syncStatus.totalEntryCount ===
-        0
-      ) {
-        if (
-          item.status
-        ) {
-          item.status.textContent =
-            `${author} · 등록된 내역 없음`;
-        }
-
-
-        item.button.disabled =
-          false;
-
-        return;
-      }
-
-
-      /*
-        아직 한 번도 가져오지 않은 경우
-      */
-      if (
-        item.status
-      ) {
-        item.status.textContent =
-          `${author} · 가져오기 가능 ${syncStatus.totalEntryCount}건`;
-      }
-
-
-      item.button.disabled =
-        false;
+    if (!state) {
+      return;
     }
-  );
 
+    button.classList.toggle("is-missing", state.kind === "missing");
+    button.classList.toggle("has-new-entries", state.kind === "new");
+    button.classList.toggle("is-imported", state.kind === "done");
+    button.disabled = false;
+
+    if (status) {
+      status.textContent = state.text;
+    }
+  });
 
   updateMemberLogImportCount();
 }
@@ -19173,238 +17439,6 @@ function resolveLogEntryId(
 }
 
 /* =========================================================
-  원본 항목 식별 키
-
-  우선순위:
-  1. 기존 고정 ID
-  2. 원본 일지 ID + 원본 항목 번호로 만든 보조 ID
-  3. 과거 데이터용 내용 비교 키
-========================================================= */
-
-function createSourceEntryKey(
-  memberLog,
-  sourceRole,
-  entry,
-  entryIndex
-) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      entry
-        ?.importedFromRole ||
-      sourceRole
-    );
-
-
-  /*
-    이전 근무에서 이어진 항목이면
-    최초 원본 정보를 계속 사용한다.
-  */
-  const sourceLogId =
-    String(
-      entry
-        ?.importedFromLogId ||
-      memberLog?.id ||
-      ""
-    ).trim();
-
-
-  const rawOriginalIndex =
-    entry
-      ?.importedFromEntryIndex;
-
-
-  const originalEntryIndex =
-    rawOriginalIndex === "" ||
-    rawOriginalIndex === null ||
-    rawOriginalIndex === undefined
-      ? null
-      : Number(
-          rawOriginalIndex
-        );
-
-
-  const numericEntryIndex =
-    entryIndex === "" ||
-    entryIndex === null ||
-    entryIndex === undefined
-      ? null
-      : Number(
-          entryIndex
-        );
-
-
-  const sourceEntryIndex =
-    Number.isInteger(
-      originalEntryIndex
-    ) &&
-    originalEntryIndex >= 0
-      ? originalEntryIndex
-      : (
-          Number.isInteger(
-            numericEntryIndex
-          ) &&
-          numericEntryIndex >= 0
-            ? numericEntryIndex
-            : null
-        );
-
-
-  const entryId =
-    String(
-      entry?.id ||
-      ""
-    ).trim();
-
-
-  /*
-    이미 고정 ID가 있으면
-    내용이나 배열 순서보다 ID를 우선한다.
-  */
-  if (
-    entryId
-  ) {
-    return [
-      "ID",
-      entryId
-    ].join(
-      "||"
-    );
-  }
-
-
-  /*
-    ID가 없는 과거 항목은
-    최초 원본 일지와 항목 번호로
-    가져오기 항목과 동일한 보조 ID를 계산한다.
-  */
-  if (
-    sourceLogId &&
-    sourceEntryIndex !== null
-  ) {
-    return [
-      "ID",
-
-      resolveLogEntryId(
-        entry,
-        sourceLogId,
-        sourceEntryIndex
-      )
-    ].join(
-      "||"
-    );
-  }
-
-
-  /*
-    출처 정보도 없는 과거 데이터만
-    기존 내용 비교 방식을 사용한다.
-  */
-  return [
-    "CONTENT",
-    normalizedRole,
-    createLogEntryImportKey(
-      entry
-    )
-  ].join(
-    "||"
-  );
-}
-
-
-/* =========================================================
-  현재 파트장 일지에 저장된 항목 식별 키
-========================================================= */
-
-
-
-
-/* =========================================================
-  현재 파트장 일지에 저장된 원본 식별 키
-========================================================= */
-
-function createImportedEntryUniqueKey(
-  entry
-) {
-  const sourceRole =
-    normalizeMemberLogRole(
-      entry.importedFromRole
-    );
-
-  const sourceLogId =
-    String(
-      entry.importedFromLogId || ""
-    ).trim();
-
-  const rawSourceIndex =
-    entry.importedFromEntryIndex;
-
-  const sourceIndex =
-    rawSourceIndex === "" ||
-    rawSourceIndex === null ||
-    rawSourceIndex === undefined
-      ? null
-      : Number(rawSourceIndex);
-
-  if (
-    sourceRole &&
-    sourceLogId &&
-    Number.isInteger(sourceIndex) &&
-    sourceIndex >= 0
-  ) {
-    return [
-      "SOURCE",
-      sourceRole,
-      sourceLogId,
-      sourceIndex
-    ].join("||");
-  }
-
-  return [
-    "CONTENT",
-    sourceRole,
-    createLogEntryImportKey(entry)
-  ].join("||");
-}
-
-
-/* =========================================================
-  일반 내용 비교 키
-========================================================= */
-
-function createLogEntryImportKey(entry) {
-  const time =
-    String(
-      entry?.time || ""
-    ).trim();
-
-  const category =
-    String(
-      entry?.category || ""
-    ).trim();
-
-  const tag =
-    String(
-      entry?.tag || ""
-    )
-      .trim()
-      .toUpperCase();
-
-  const content =
-    String(
-      entry?.content || ""
-    )
-      .trim()
-      .replace(/\s+/g, " ");
-
-  return [
-    time,
-    category,
-    tag,
-    content
-  ].join("||");
-}
-
-/* =========================================================
   가져오기용 내용 정규화
 ========================================================= */
 
@@ -19428,117 +17462,6 @@ function normalizeMemberImportContent(
       ""
     )
     .trim();
-}
-
-
-/* =========================================================
-  동일·유사 항목 판정
-
-  90% 이상 유사하면 같은 업무로 판단한다.
-========================================================= */
-
-function isSameOrSimilarMemberEntry(
-  firstEntry,
-  secondEntry,
-  threshold = 0.9
-) {
-  const firstCategory =
-    String(
-      firstEntry?.category ||
-      ""
-    ).trim();
-
-
-  const secondCategory =
-    String(
-      secondEntry?.category ||
-      ""
-    ).trim();
-
-
-  /*
-    서로 구분이 다르면
-    동일 항목으로 처리하지 않는다.
-  */
-  if (
-    firstCategory !==
-    secondCategory
-  ) {
-    return false;
-  }
-
-
-  const firstContent =
-    normalizeMemberImportContent(
-      firstEntry?.content
-    );
-
-
-  const secondContent =
-    normalizeMemberImportContent(
-      secondEntry?.content
-    );
-
-
-  if (
-    !firstContent ||
-    !secondContent
-  ) {
-    return false;
-  }
-
-
-  if (
-    firstContent ===
-    secondContent
-  ) {
-    return true;
-  }
-
-
-  const similarity =
-    calculateLegacyContentSimilarity(
-      firstEntry?.content,
-      secondEntry?.content
-    );
-
-
-  return (
-    similarity >=
-    threshold
-  );
-}
-
-
-/* =========================================================
-  원본 항목이 이미 가져와졌는지 확인
-========================================================= */
-
-function hasImportedMemberSourceEntry(
-  memberLog,
-  role,
-  entry,
-  entryIndex
-) {
-  const sourceKey =
-    createSourceEntryKey(
-      memberLog,
-      role,
-      entry,
-      entryIndex
-    );
-
-
-  return appState.editorEntries.some(
-    (currentEntry) => {
-      return (
-        createImportedEntryUniqueKey(
-          currentEntry
-        ) ===
-        sourceKey
-      );
-    }
-  );
 }
 
 
@@ -19844,10 +17767,7 @@ function getMemberLogEntriesForImport(
           ...entry,
 
           category:
-            "비고",
-
-          time:
-            ""
+            "비고"
         });
       }
     );
@@ -19881,19 +17801,30 @@ function getMemberLogEntriesForImport(
             );
 
 
+          /*
+            비고는 시간 칸이 없어 시간을 글 앞에 둔다.
+          */
+          if (
+            category ===
+              "비고"
+          ) {
+            return normalizeExistingLogEntryTime({
+              ...entry,
+              category
+            });
+          }
+
+
           return {
             ...entry,
 
             category,
 
             time:
-              category ===
-                "비고"
-                ? ""
-                : String(
-                    entry?.time ||
-                    ""
-                  ).trim(),
+              String(
+                entry?.time ||
+                ""
+              ).trim(),
 
             tag:
               String(
@@ -20025,228 +17956,6 @@ function getMemberLogEntriesForImport(
 }
 
 /* =========================================================
-  팀원 업무일지 가져오기 대상 최종본
-
-  개별 가져오기:
-  - 해당 보직의 TM·업무·비고 전체
-
-  일괄 취합:
-  - TGO·BCO1·BCO2: 전체
-  - TO·BO1·BO2: TM만
-========================================================= */
-
-function getImportableMemberEntries(
-  memberLog,
-  requestedRole,
-  options = {}
-) {
-  const {
-    mode =
-      "individual"
-  } = options;
-
-
-  const normalizedRole =
-    normalizeMemberLogRole(
-      requestedRole
-    );
-
-
-  const memberEntries =
-    getMemberLogEntriesForImport(
-      memberLog
-    );
-
-
-  const mappedEntries =
-    memberEntries.map(
-      (
-        entry,
-        entryIndex
-      ) => {
-        return {
-          entry,
-
-          entryIndex
-        };
-      }
-    );
-
-
-  /*
-    개별 버튼은 해당 보직 전체를 가져온다.
-  */
-  if (
-    mode ===
-    "individual"
-  ) {
-    return mappedEntries;
-  }
-
-
-  /*
-    일괄 취합에서 전체를 가져오는 보직
-  */
-  const fullImportRoles = [
-    "TGO",
-    "BCO1",
-    "BCO2"
-  ];
-
-
-  if (
-    fullImportRoles.includes(
-      normalizedRole
-    )
-  ) {
-    return mappedEntries;
-  }
-
-
-  /*
-    TO·BO1·BO2는 TM 발행만 가져온다.
-  */
-  return mappedEntries.filter(
-    ({
-      entry
-    }) => {
-      return (
-        String(
-          entry?.category ||
-          ""
-        ).trim() ===
-        "TM 발행"
-      );
-    }
-  );
-}
-
-
-/* =========================================================
-  보직별 가져오기 동기화 상태 계산
-========================================================= */
-
-function getMemberLogSyncStatus(
-  memberLog,
-  requestedRole,
-  options = {}
-) {
-  const {
-    mode =
-      "individual"
-  } = options;
-
-
-  const normalizedRole =
-    normalizeMemberLogRole(
-      requestedRole
-    );
-
-
-  const importableItems =
-    getImportableMemberEntries(
-      memberLog,
-      normalizedRole,
-      {
-        mode
-      }
-    );
-
-
-  let importedEntryCount =
-    0;
-
-  let newEntryCount =
-    0;
-
-
-  importableItems.forEach(
-    ({
-      entry,
-      entryIndex
-    }) => {
-      const isImportedBySource =
-        hasImportedMemberSourceEntry(
-          memberLog,
-          normalizedRole,
-          entry,
-          entryIndex
-        );
-
-
-      /*
-        원본 식별자가 없던 과거 데이터는
-        내용 유사도까지 함께 확인한다.
-      */
-      const isImportedByContent =
-        appState.editorEntries.some(
-          (currentEntry) => {
-            return (
-              normalizeMemberLogRole(
-                currentEntry
-                  .importedFromRole
-              ) ===
-                normalizedRole &&
-              isSameOrSimilarMemberEntry(
-                currentEntry,
-                entry,
-                0.9
-              )
-            );
-          }
-        );
-
-
-      if (
-        isImportedBySource ||
-        isImportedByContent
-      ) {
-        importedEntryCount +=
-          1;
-
-        return;
-      }
-
-
-      newEntryCount +=
-        1;
-    }
-  );
-
-
-  return {
-    totalEntryCount:
-      importableItems.length,
-
-    importedEntryCount,
-
-    newEntryCount
-  };
-}
-
-/* =========================================================
-  특정 보직의 가져온 내역 존재 여부
-========================================================= */
-
-function hasImportedEntriesFromRole(
-  role
-) {
-  const targetRole =
-    normalizeMemberLogRole(role);
-
-  return appState.editorEntries.some(
-    (entry) => {
-      return (
-        normalizeMemberLogRole(
-          entry.importedFromRole
-        ) === targetRole
-      );
-    }
-  );
-}
-
-
-/* =========================================================
   가져온 전체 건수 표시
 ========================================================= */
 
@@ -20268,972 +17977,6 @@ function updateMemberLogImportCount() {
 
   elements.memberLogImportCount.textContent =
     `가져온 내역 ${importedCount}건`;
-}
-
-/* =========================================================
-  특정 팀원 업무일지의 기존 가져오기 항목 제거
-
-  같은 원본 업무일지에서 가져온 항목을 먼저 제거한 뒤
-  최신 원본을 다시 가져와 보직 오분류를 바로잡는다.
-
-  파트장이 직접 입력한 항목과
-  다른 보직에서 가져온 항목은 유지한다.
-========================================================= */
-
-function removeImportedEntriesForMemberLog(
-  memberLog,
-  requestedRole
-) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      requestedRole
-    );
-
-
-  const sourceLogId =
-    String(
-      memberLog?.id ||
-      ""
-    ).trim();
-
-
-  const previousCount =
-    appState.editorEntries.length;
-
-
-  appState.editorEntries =
-    appState.editorEntries.filter(
-      (currentEntry) => {
-        const currentSourceRole =
-          normalizeMemberLogRole(
-            currentEntry
-              .importedFromRole
-          );
-
-
-        const currentSourceLogId =
-          String(
-            currentEntry
-              .importedFromLogId ||
-            ""
-          ).trim();
-
-
-        /*
-          파트장이 직접 입력한 내역은 유지한다.
-        */
-        if (
-          !currentSourceRole &&
-          !currentSourceLogId
-        ) {
-          return true;
-        }
-
-
-        /*
-          같은 원본 업무일지 ID에서 가져온 항목은 제거한다.
-
-          기존에 importedFromRole이 잘못 저장됐더라도
-          원본 ID 기준으로 찾아서 제거할 수 있다.
-        */
-        if (
-          sourceLogId &&
-          currentSourceLogId ===
-            sourceLogId
-        ) {
-          return false;
-        }
-
-
-        /*
-          과거 데이터 중 원본 업무일지 ID가 없었던 경우에는
-          보직 정보로 제거한다.
-        */
-        if (
-          !currentSourceLogId &&
-          currentSourceRole ===
-            normalizedRole
-        ) {
-          return false;
-        }
-
-
-        return true;
-      }
-    );
-
-
-  return (
-    previousCount -
-    appState.editorEntries.length
-  );
-}
-
-/* =========================================================
-  보직별 업무일지 가져오기 토글
-
-  첫 번째 클릭:
-  해당 보직 업무일지 전체 가져오기
-
-  동기화 완료 상태에서 다시 클릭:
-  해당 보직에서 가져온 업무 전체 제거
-
-  개별 버튼:
-  TGO·BCO1·BCO2·TO·BO1·BO2 전체 업무
-
-  일괄 취합:
-  별도의 importAllMemberLogs() 규칙 사용
-========================================================= */
-
-function importMemberLogByRole(
-  requestedRole,
-  options = {}
-) {
-  const {
-    silent = false,
-    deferRender = false,
-    mode = "individual"
-  } = options;
-
-
-  const normalizedRole =
-    normalizeMemberLogRole(
-      requestedRole
-    );
-
-
-  const memberLog =
-    findMemberLogByRole(
-      normalizedRole
-    );
-
-
-  if (!memberLog) {
-    if (!silent) {
-      showToast(
-        `${normalizedRole} 업무일지가 아직 작성되지 않았습니다.`
-      );
-    }
-
-
-    return {
-      role:
-        normalizedRole,
-
-      found:
-        false,
-
-      toggledOff:
-        false,
-
-      totalCount:
-        0,
-
-      addedCount:
-        0,
-
-      removedCount:
-        0,
-
-      skippedCount:
-        0
-    };
-  }
-
-
-  const importableItems =
-    getImportableMemberEntries(
-      memberLog,
-      normalizedRole,
-      {
-        mode
-      }
-    );
-
-
-  /*
-    현재 해당 보직의 동기화 상태를
-    기존 항목을 제거하기 전에 먼저 확인한다.
-  */
-  const syncStatus =
-    getMemberLogSyncStatus(
-      memberLog,
-      normalizedRole,
-      {
-        mode
-      }
-    );
-
-
-  /*
-    개별 가져오기 버튼에서만
-    다시 클릭하여 취소하는 기능을 사용한다.
-
-    모든 원본 항목이 이미 가져와진 상태일 때만
-    선택 해제로 판단한다.
-
-    신규 항목이 생겼거나 일부만 가져온 상태에서는
-    취소가 아니라 최신 상태로 동기화한다.
-  */
-  const shouldToggleOff =
-    mode ===
-      "individual" &&
-
-    syncStatus.totalEntryCount >
-      0 &&
-
-    syncStatus.importedEntryCount ===
-      syncStatus.totalEntryCount &&
-
-    syncStatus.newEntryCount ===
-      0;
-
-
-  if (
-    shouldToggleOff
-  ) {
-    const removedCount =
-      removeImportedEntriesForMemberLog(
-        memberLog,
-        normalizedRole
-      );
-
-
-    if (
-      !deferRender
-    ) {
-      sortImportedLogEntries();
-
-      renderLogEntryTable();
-
-      updateMemberLogImportStatus();
-    }
-
-
-    if (!silent) {
-      showToast(
-        `${normalizedRole} 업무일지 가져오기를 취소했습니다.`
-      );
-    }
-
-
-    return {
-      role:
-        normalizedRole,
-
-      found:
-        true,
-
-      toggledOff:
-        true,
-
-      totalCount:
-        importableItems.length,
-
-      addedCount:
-        0,
-
-      removedCount,
-
-      skippedCount:
-        0
-    };
-  }
-
-
-  /*
-    취소 상태가 아니면
-    기존 해당 보직 내역을 제거한 뒤
-    최신 원본 전체를 다시 가져온다.
-  */
-  const removedCount =
-    removeImportedEntriesForMemberLog(
-      memberLog,
-      normalizedRole
-    );
-
-
-  if (
-    !importableItems.length
-  ) {
-    if (
-      !deferRender
-    ) {
-      sortImportedLogEntries();
-
-      renderLogEntryTable();
-
-      updateMemberLogImportStatus();
-    }
-
-
-    if (!silent) {
-      showToast(
-        `${normalizedRole} 업무일지에 가져올 내역이 없습니다.`
-      );
-    }
-
-
-    return {
-      role:
-        normalizedRole,
-
-      found:
-        true,
-
-      toggledOff:
-        false,
-
-      totalCount:
-        0,
-
-      addedCount:
-        0,
-
-      removedCount,
-
-      skippedCount:
-        0
-    };
-  }
-
-
-  let addedCount =
-    0;
-
-  let skippedCount =
-    0;
-
-
-  importableItems.forEach(
-    ({
-      entry,
-      entryIndex
-    }) => {
-      const importedEntry =
-        createMemberImportedEntry(
-          memberLog,
-          normalizedRole,
-          entry,
-          entryIndex
-        );
-
-
-      /*
-        현재 요청한 보직을 강제로 기록한다.
-
-        원본 항목에 과거의 잘못된
-        importedFromRole 값이 있어도 복사하지 않는다.
-      */
-      importedEntry.importedFromRole =
-        normalizedRole;
-
-
-      importedEntry.importedFromAuthor =
-        String(
-          memberLog.author ||
-          ""
-        ).trim();
-
-
-      importedEntry.importedFromLogId =
-        String(
-          memberLog.id ||
-          ""
-        ).trim();
-
-
-      importedEntry.importedFromEntryIndex =
-        entryIndex;
-
-
-      /*
-        같은 보직 내부에서만 중복 검사한다.
-      */
-      const isDuplicate =
-        appState.editorEntries.some(
-          (currentEntry) => {
-            const currentRole =
-              normalizeMemberLogRole(
-                currentEntry
-                  .importedFromRole
-              );
-
-
-            if (
-              currentRole !==
-              normalizedRole
-            ) {
-              return false;
-            }
-
-
-            const currentSourceLogId =
-              String(
-                currentEntry
-                  .importedFromLogId ||
-                ""
-              ).trim();
-
-
-            const currentSourceIndex =
-              Number(
-                currentEntry
-                  .importedFromEntryIndex
-              );
-
-
-            /*
-              원본 일지 ID와 항목 번호가 같으면
-              같은 항목이다.
-            */
-            if (
-              currentSourceLogId &&
-              currentSourceLogId ===
-                importedEntry
-                  .importedFromLogId &&
-
-              Number.isInteger(
-                currentSourceIndex
-              ) &&
-
-              currentSourceIndex ===
-                Number(
-                  entryIndex
-                )
-            ) {
-              return true;
-            }
-
-
-            return isSameOrSimilarMemberEntry(
-              currentEntry,
-              importedEntry,
-              0.9
-            );
-          }
-        );
-
-
-      if (
-        isDuplicate
-      ) {
-        skippedCount +=
-          1;
-
-        return;
-      }
-
-
-      appState.editorEntries.push(
-        importedEntry
-      );
-
-
-      addedCount +=
-        1;
-    }
-  );
-
-
-  /*
-    혹시 일괄 취합 과정에서 호출된 경우
-    TM 상·하위 보직 중복 규칙을 적용한다.
-  */
-  if (
-    mode ===
-    "all"
-  ) {
-    appState.editorEntries =
-      filterLeaderTmEntriesByRoleHierarchy(
-        appState.editorEntries
-      );
-  }
-
-
-  if (
-    !deferRender
-  ) {
-    sortImportedLogEntries();
-
-    renderLogEntryTable();
-
-    updateMemberLogImportStatus();
-  }
-
-
-  if (!silent) {
-    if (
-      addedCount >
-      0
-    ) {
-      showToast(
-        `${normalizedRole} 업무일지 ${addedCount}건을 가져왔습니다.`
-      );
-
-    } else {
-      showToast(
-        `${normalizedRole} 업무일지가 최신 상태입니다.`
-      );
-    }
-  }
-
-
-  return {
-    role:
-      normalizedRole,
-
-    found:
-      true,
-
-    toggledOff:
-      false,
-
-    totalCount:
-      importableItems.length,
-
-    addedCount,
-
-    removedCount,
-
-    skippedCount
-  };
-}
-
-/* =========================================================
-  파트장 업무일지 일괄 취합 최종본
-
-  기존 취합 내역을 깨끗하게 비운 후
-  원본 업무일지 기준으로 다시 구성한다.
-
-  일괄 취합 범위:
-  - TGO  : 전체 업무
-  - BCO1 : 전체 업무
-  - BCO2 : 전체 업무
-  - TO   : TM 발행만
-  - BO1  : TM 발행만
-  - BO2  : TM 발행만
-
-  중요:
-  기존 TM은 출처 보직이 없어도 모두 제거한다.
-  그래야 과거 TM과 새 TM이 중복되지 않는다.
-========================================================= */
-
-function importAllMemberLogs() {
-  const fullImportRoles = [
-    "TGO",
-    "BCO1",
-    "BCO2"
-  ];
-
-
-  const tmOnlyRoles = [
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  const allMemberRoles = [
-    ...fullImportRoles,
-    ...tmOnlyRoles
-  ];
-
-
-  /* =====================================================
-    1. 파트장 직접 작성 내역 전체 보존
-
-    제거 대상:
-    - TGO·BCO1·BCO2·TO·BO1·BO2에서 가져온 항목
-    - 원본 팀원 업무일지 ID가 연결된 항목
-    - 기존 팀원 취합 표시가 있는 항목
-
-    유지 대상:
-    - 파트장이 직접 작성한 TM 발행
-    - 파트장이 직접 작성한 인계사항
-    - 파트장이 직접 작성한 비고
-    - source가 leader-manual인 항목
-  ====================================================== */
-
-  const leaderOwnEntries =
-    (
-      Array.isArray(
-        appState.editorEntries
-      )
-        ? appState.editorEntries
-        : []
-    ).filter(
-      entry => {
-        const sourceRole =
-          normalizeMemberLogRole(
-            entry?.importedFromRole
-          );
-
-
-        const sourceLogId =
-          String(
-            entry?.importedFromLogId ||
-            ""
-          ).trim();
-
-
-        const source =
-          String(
-            entry?.source ||
-            ""
-          ).trim();
-
-
-        /*
-          파트장이 직접 작성한 것으로
-          명확히 표시된 항목은 구분과 관계없이 유지한다.
-        */
-        if (
-          source ===
-          "leader-manual"
-        ) {
-          return true;
-        }
-
-
-        const isMemberRoleImport =
-          allMemberRoles.includes(
-            sourceRole
-          );
-
-
-        const isMemberSourceImport =
-          Boolean(
-            sourceLogId
-          ) &&
-          sourceRole !==
-            "파트장";
-
-
-        const isKnownMemberImport =
-          [
-            "member-import",
-            "legacy-member-copy"
-          ].includes(
-            source
-          );
-
-
-        /*
-          팀원 업무일지에서 가져온 항목만 제거한다.
-
-          파트장이 직접 작성한 항목은
-          TM 발행이라도 삭제하지 않는다.
-        */
-        return !(
-          isMemberRoleImport ||
-          isMemberSourceImport ||
-          isKnownMemberImport
-        );
-      }
-    );
-
-
-  const rebuiltImportedEntries =
-    [];
-
-
-  let foundLogCount =
-    0;
-
-  let rawImportedCount =
-    0;
-
-
-  /* =====================================================
-    2. 보직별 원본 업무일지 가져오기
-  ====================================================== */
-
-  const appendMemberLogEntries = (
-    requestedRole,
-    importMode
-  ) => {
-    const normalizedRole =
-      normalizeMemberLogRole(
-        requestedRole
-      );
-
-
-    const memberLog =
-      findMemberLogByRole(
-        normalizedRole
-      );
-
-
-    if (!memberLog) {
-      return;
-    }
-
-
-    foundLogCount +=
-      1;
-
-
-    const memberEntries =
-      Array.isArray(
-        memberLog.entries
-      )
-        ? memberLog.entries
-        : [];
-
-
-    /*
-      TGO·BCO1·BCO2는 전체 업무
-
-      TO·BO1·BO2는 TM 발행만
-    */
-    const importableEntries =
-      importMode ===
-      "full"
-        ? memberEntries
-        : memberEntries.filter(
-            (entry) => {
-              return (
-                String(
-                  entry.category ||
-                  ""
-                ).trim() ===
-                "TM 발행"
-              );
-            }
-          );
-
-
-    importableEntries.forEach(
-      (
-        sourceEntry,
-        sourceIndex
-      ) => {
-        const category =
-          String(
-            sourceEntry.category ||
-            "인계사항"
-          ).trim();
-
-
-        /*
-          일괄 취합 범위 재확인
-
-          하위 보직은 혹시 데이터가 잘못 들어 있어도
-          TM 발행 이외 항목을 절대로 가져오지 않는다.
-        */
-        if (
-          importMode ===
-            "tm-only" &&
-          category !==
-            "TM 발행"
-        ) {
-          return;
-        }
-
-
-        /*
-          기존 항목 ID와 최초 원본 출처 정보는
-          createMemberImportedEntry()에서 이미 확정한다.
-        */
-        const importedEntry =
-          createMemberImportedEntry(
-            memberLog,
-            normalizedRole,
-            sourceEntry,
-            sourceIndex
-          );
-
-
-        /*
-          같은 보직 안에서만 중복 검사한다.
-
-          다른 보직에 같은 업무 문장이 있어도
-          서로 다른 업무이므로 유지한다.
-        */
-        const isDuplicate =
-          rebuiltImportedEntries.some(
-            (currentEntry) => {
-              const currentRole =
-                normalizeMemberLogRole(
-                  currentEntry
-                    .importedFromRole
-                );
-
-
-              if (
-                currentRole !==
-                normalizedRole
-              ) {
-                return false;
-              }
-
-
-              const currentSourceLogId =
-                String(
-                  currentEntry
-                    .importedFromLogId ||
-                  ""
-                ).trim();
-
-
-              const currentSourceIndex =
-                Number(
-                  currentEntry
-                    .importedFromEntryIndex
-                );
-
-
-              if (
-                currentSourceLogId &&
-                currentSourceLogId ===
-                  importedEntry
-                    .importedFromLogId &&
-                Number.isInteger(
-                  currentSourceIndex
-                ) &&
-                currentSourceIndex ===
-                  sourceIndex
-              ) {
-                return true;
-              }
-
-
-              return isSameOrSimilarMemberEntry(
-                currentEntry,
-                importedEntry,
-                0.9
-              );
-            }
-          );
-
-
-        if (
-          isDuplicate
-        ) {
-          return;
-        }
-
-
-        rebuiltImportedEntries.push(
-          importedEntry
-        );
-
-
-        rawImportedCount +=
-          1;
-      }
-    );
-  };
-
-
-  /* =====================================================
-    3. 정해진 순서로 취합
-  ====================================================== */
-
-  fullImportRoles.forEach(
-    (role) => {
-      appendMemberLogEntries(
-        role,
-        "full"
-      );
-    }
-  );
-
-
-  tmOnlyRoles.forEach(
-    (role) => {
-      appendMemberLogEntries(
-        role,
-        "tm-only"
-      );
-    }
-  );
-
-
-  /* =====================================================
-    4. TM 상·하위 보직 중복 제거
-
-    TGO  > TO
-    BCO1 > BO1
-    BCO2 > BO2
-
-    유사도 70% 이상이면 상위 보직 TM만 유지한다.
-  ====================================================== */
-
-  const filteredImportedEntries =
-    filterLeaderTmEntriesByRoleHierarchy(
-      rebuiltImportedEntries
-    );
-
-
-  /* =====================================================
-    5. 파트장 직접 업무와 새 취합 결과 결합
-  ====================================================== */
-
-  appState.editorEntries = [
-    ...filteredImportedEntries,
-    ...leaderOwnEntries
-  ];
-
-
-  sortImportedLogEntries();
-
-  renderLogEntryTable();
-
-  updateMemberLogImportStatus();
-
-
-  /* =====================================================
-    6. 결과 안내
-  ====================================================== */
-
-  if (
-    foundLogCount ===
-    0
-  ) {
-    showToast(
-      "취합할 팀원 업무일지가 아직 작성되지 않았습니다."
-    );
-
-    return;
-  }
-
-
-  if (
-    rawImportedCount ===
-    0
-  ) {
-    showToast(
-      "취합할 팀원 업무내역이 없습니다."
-    );
-
-    return;
-  }
-
-
-  const finalTmCount =
-    filteredImportedEntries.filter(
-      (entry) => {
-        return (
-          String(
-            entry.category ||
-            ""
-          ).trim() ===
-          "TM 발행"
-        );
-      }
-    ).length;
-
-
-  const finalOrdinaryCount =
-    filteredImportedEntries.length -
-    finalTmCount;
-
-
-  showToast(
-    `TM ${finalTmCount}건, 업무 ${finalOrdinaryCount}건을 보직별로 다시 취합했습니다.`
-  );
 }
 
 /* =========================================================
@@ -23205,9 +19948,10 @@ function createOperationStatusFromLog(
       .filter(Boolean)
       .join("\n");
 
+  const inherited = log?.operationStatusInherited;
+
   return {
     role,
-
     type:
       operationItems.length
         ? getRepresentativeOperationStatusType(operationItems)
@@ -23222,9 +19966,9 @@ function createOperationStatusFromLog(
 
     items: operationItems,
 
-    updatedAt: String(log?.operationStatusUpdatedAt || log?.updatedAt || ""),
-
-    updatedBy: String(log?.operationStatusUpdatedBy || log?.author || "").trim()
+    updatedAt: String(log?.operationStatusUpdatedAt || (inherited ? "" : log?.updatedAt) || ""),
+    updatedBy: String(log?.operationStatusUpdatedBy || log?.author || "").trim(),
+    ...(inherited ? { inheritedFromDate: inherited.date, inheritedFromShift: inherited.shift } : {})
   };
 }
 
@@ -24998,6 +21742,29 @@ elements.leaderOperationStatusList.innerHTML =
 }
 
 /* =========================================================
+  BO1·BO2가 앞 근무 측정값을 고치지 않았으면
+  어느 근무 값인지 돌려준다. (12/23 N/S)
+
+  나머지 보직은 설비 상태를 적어
+  근무가 바뀌어도 그대로일 때가 많다.
+========================================================= */
+
+function getUnchangedOperationShift(
+  status = appState.currentOperationStatus,
+  role = getCurrentOperationStatusRole()
+) {
+  return ["BO1", "BO2"].includes(role) &&
+    !status?.updatedAt &&
+    status?.inheritedFromDate
+    ? formatOperationStatusShift(
+        status.inheritedFromDate,
+        status.inheritedFromShift
+      )
+    : "";
+}
+
+
+/* =========================================================
   현재 보직 운전현황 새로고침
 
   새 일지:
@@ -25146,9 +21913,9 @@ async function refreshOperationStatusForCurrentRole() {
 
       updatedBy: "",
 
-      inheritedFromDate: String(previousStatus.date || "").trim(),
-
-      inheritedFromShift: String(previousStatus.shift || "").trim().toUpperCase(),
+      /* 앞 근무도 고치지 않은 값이면 처음 적은 근무다. */
+      inheritedFromDate: String(previousStatus.inheritedFromDate || previousStatus.date || "").trim(),
+      inheritedFromShift: String(previousStatus.inheritedFromShift || previousStatus.shift || "").trim().toUpperCase(),
 
       inheritedFromAuthor: String(previousStatus.author || "").trim(),
 
@@ -31733,6 +28500,7 @@ function resetLogEditor() {
     "";
 
   appState.editorEntries = [];
+  appState.memberImportSeen = {};
 
   appState.editingEntryIndex =
     -1;
@@ -31812,6 +28580,51 @@ function normalizeExistingLogEntryTime(
         /\s+/g,
         ""
       );
+
+
+  /*
+    비고·지시사항은 시간 칸이 없다.
+    글 앞의 시간을 떼면 화면에서 사라지므로 그대로 두고,
+    예전 시스템에서 시간이 따로 떨어져 온 글은 다시 붙인다.
+  */
+  if (
+    categoryText.includes(
+      "비고"
+    ) ||
+    categoryText ===
+      "지시사항"
+  ) {
+    const content =
+      String(
+        sourceEntry.content ||
+        ""
+      )
+        .replace(
+          /\r\n?/g,
+          "\n"
+        )
+        .trim();
+
+
+    return {
+      ...sourceEntry,
+
+      time:
+        "",
+
+      tag:
+        originalTag,
+
+      content:
+        content &&
+        originalTime &&
+        !content.startsWith(
+          originalTime
+        )
+          ? `${originalTime} ${content}`
+          : content
+    };
+  }
 
 
   /*
@@ -32653,6 +29466,20 @@ const remarkEntries =
   ];
 
 
+  /*
+    어느 일지에서 가져온 줄인지와
+    파트장이 전에 취합한 줄 목록을 되살린다.
+  */
+  window.GSDiaryHandover?.restoreMarks(
+    appState.editorEntries,
+    log
+  );
+
+  appState.memberImportSeen =
+    log.memberImportSeen ||
+    {};
+
+
   appState.editingEntryIndex =
     -1;
 
@@ -33335,7 +30162,8 @@ function showCompactConfirm({
   confirmText = "확인",
   cancelText = "취소",
   singleButton = false,
-  multiline = false
+  multiline = false,
+  dismissResult = false
 } = {}) {
   return new Promise(
     (resolve) => {
@@ -33346,6 +30174,7 @@ function showCompactConfirm({
         .forEach(
           (element) => {
             element.remove();
+            element.endConfirm?.();
           }
         );
 
@@ -33521,6 +30350,21 @@ function showCompactConfirm({
       };
 
 
+      /*
+        다른 확인창이 떠서 이 창이 지워질 때도
+        기다리던 일을 끝낸다.
+      */
+      backdrop.endConfirm = () => {
+        if (isClosed) {
+          return;
+        }
+
+        isClosed = true;
+        document.removeEventListener("keydown", handleKeydown, true);
+        resolve(dismissResult);
+      };
+
+
       const handleKeydown = (
         event
       ) => {
@@ -33539,7 +30383,7 @@ function showCompactConfirm({
           event.stopPropagation();
 
           closeConfirm(
-            false
+            dismissResult
           );
 
           return;
@@ -33618,7 +30462,7 @@ function showCompactConfirm({
           event.stopPropagation();
 
           closeConfirm(
-            false
+            dismissResult
           );
         }
       );
@@ -38897,7 +35741,10 @@ const resolvedImportedFromRole =
               String(
                 entry?.source ||
                 ""
-              ).trim()
+              ).trim(),
+
+            ...window.GSDiaryHandover
+              ?.marksToSave(entry)
           };
         }
       )
@@ -39240,6 +36087,37 @@ const handoverEntries =
         ?.keepsSavedLeaderText !==
         true
         ? "members"
+        : undefined,
+
+    /*
+      앞 근무 값을 고치지 않고 저장하면
+      어느 근무 값인지 함께 남긴다.
+    */
+    operationStatusInherited:
+      savingRole !==
+        "파트장" &&
+      !appState.currentOperationStatus
+        ?.updatedAt &&
+      appState.currentOperationStatus
+        ?.inheritedFromDate
+        ? {
+            date:
+              appState.currentOperationStatus
+                .inheritedFromDate,
+            shift:
+              appState.currentOperationStatus
+                .inheritedFromShift
+          }
+        : undefined,
+
+    /*
+      파트장이 취합한 적이 있는 줄.
+      다시 취합할 때 지운 줄이 되살아나지 않게 한다.
+    */
+    memberImportSeen:
+      savingRole ===
+        "파트장"
+        ? appState.memberImportSeen
         : undefined,
 
       operationItems:
@@ -49891,6 +46769,15 @@ function openLogDetail(
     );
 
 
+  const unchangedOperationShift =
+    getUnchangedOperationShift(
+      createOperationStatusFromLog(
+        log
+      ),
+      detailOperationRole
+    );
+
+
   const createDetailOperationContentHtml =
     (
       content,
@@ -50065,6 +46952,10 @@ function openLogDetail(
                   : `${detailOperationRole} 운전현황`
               )}
             </strong>
+
+            ${unchangedOperationShift
+              ? `<span class="operation-inherited-note">${escapeHtml(unchangedOperationShift)} 값 그대로</span>`
+              : ""}
           </div>
 
 
@@ -61422,6 +58313,12 @@ saveCurrentLog =
   각각의 완료 문구 표시
 ========================================================= */
 
+const unchangedOperationShift =
+  savedStatus ===
+    "임시저장"
+    ? getUnchangedOperationShift()
+    : "";
+
 showToast(
   savedStatus ===
     "결재요청"
@@ -61430,8 +58327,15 @@ showToast(
         savedStatus ===
           "저장완료"
           ? "저장이 완료되었습니다."
-          : "저장이 되었습니다."
-      )
+          : (
+              unchangedOperationShift
+                ? `저장이 되었습니다. 운전현황은 아직 ${unchangedOperationShift} 값입니다.`
+                : "저장이 되었습니다."
+            )
+      ),
+  unchangedOperationShift
+    ? 3000
+    : undefined
 );
 
 
@@ -63609,40 +60513,18 @@ openLogEditor =
   전 근무 비고·인계사항 가져오기 버튼 연결
 ========================================================= */
 
-const loadPreviousRemarkEntriesButton =
-  document.getElementById(
-    "loadPreviousRemarkEntriesButton"
-  );
+document
+  .getElementById("loadPreviousRemarkEntriesButton")
+  ?.addEventListener("click", () => {
+    void runDiaryHandover("importPrevious", "remark");
+  });
 
+document
+  .getElementById("loadPreviousHandoverEntriesButton")
+  ?.addEventListener("click", () => {
+    void runDiaryHandover("importPrevious", "handover");
+  });
 
-const loadPreviousHandoverEntriesButton =
-  document.getElementById(
-    "loadPreviousHandoverEntriesButton"
-  );
-
-
-if (
-  loadPreviousRemarkEntriesButton
-) {
-  loadPreviousRemarkEntriesButton.addEventListener(
-    "click",
-    async () => {
-      await loadPreviousShiftRemarkEntriesForCurrentEditor();
-    }
-  );
-}
-
-
-if (
-  loadPreviousHandoverEntriesButton
-) {
-  loadPreviousHandoverEntriesButton.addEventListener(
-    "click",
-    async () => {
-      await loadPreviousShiftHandoverEntriesForCurrentEditor();
-    }
-  );
-}
 
 /* =========================================================
   삭제 클릭 시 legacy → D1 전환
@@ -80567,19 +77449,32 @@ async function handleMemberApprovalRequestClick(
   }
 
 
+  const unchangedOperationShift =
+    getUnchangedOperationShift();
+
+
   const shouldRequest =
     await showCompactConfirm({
       title:
         "결재요청",
 
       message:
-        "현재 업무일지를 결재요청 상태로 변경할까요?",
+        [
+          "현재 업무일지를 결재요청 상태로 변경할까요?",
+          unchangedOperationShift &&
+            `운전현황이 ${unchangedOperationShift} 값 그대로입니다.\n이번 근무 값으로 고치려면 [취소]를 눌러 주세요.`
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
 
       confirmText:
         "결재요청",
 
       cancelText:
-        "취소"
+        "취소",
+
+      multiline:
+        true
     });
 
 
@@ -85118,112 +82013,6 @@ function scheduleMemberFooterRefresh() {
 
 
       return importedEntry;
-    };
-
-
-  /* =====================================================
-    이전 근무 인계사항 가져오기
-
-    원본 업무일지의 제외 상태를 새 항목에 복원한다.
-  ====================================================== */
-
-  const originalLoadPreviousShiftHandover =
-    loadPreviousShiftHandoverEntriesForCurrentEditor;
-
-
-  loadPreviousShiftHandoverEntriesForCurrentEditor =
-    async function loadPreviousShiftHandoverWithNavigatorExclude() {
-      const beforeObjects =
-        new Set(
-          Array.isArray(
-            appState.editorEntries
-          )
-            ? appState.editorEntries
-            : []
-        );
-
-
-      await originalLoadPreviousShiftHandover();
-
-
-      /*
-        현재 불러온 업무일지 전체를
-        원본 항목 찾기용 맵으로 만든다.
-      */
-      const sourceMap =
-        new Map();
-
-
-      appState.logs.forEach(
-        log => {
-          collectNavigatorLogEntries(
-            log
-          ).forEach(
-            item => {
-              getNavigatorEntryKeys(
-                item.entry,
-                item.entryIndex
-              ).forEach(
-                key => {
-                  sourceMap.set(
-                    key,
-                    item.entry
-                  );
-                }
-              );
-            }
-          );
-        }
-      );
-
-
-      const addedEntries =
-        appState
-          .editorEntries
-          .filter(
-            entry => {
-              return !beforeObjects.has(
-                entry
-              );
-            }
-          );
-
-
-      addedEntries.forEach(
-        (
-          entry,
-          entryIndex
-        ) => {
-          const sourceEntry =
-            getNavigatorEntryKeys(
-              entry,
-              entryIndex
-            )
-              .map(
-                key => {
-                  return sourceMap.get(
-                    key
-                  );
-                }
-              )
-              .find(
-                Boolean
-              );
-
-
-          applyNavigatorExcludeFlag(
-            entry,
-            sourceEntry
-          );
-        }
-      );
-
-
-      if (
-        addedEntries.length
-      ) {
-        renderLogEntryTable();
-      }
     };
 
 
@@ -119444,92 +116233,6 @@ openLogDetail =
       return "handover";
     };
 
-
-  /* =====================================================
-    7번
-    이전 근무 인계사항 조회 전체 함수 덮어쓰기
-
-    이전 근무에서 가져오지 않는 항목:
-    - TM 발행
-    - BM 발행
-    - CM 발행
-    - 비고
-
-    가져오는 항목:
-    - 인계사항
-    - TM 작업
-    - BM 작업
-    - CM 작업
-  ====================================================== */
-
-  const getPreviousShiftHandoverEntriesBeforeIssueFix =
-    getPreviousShiftHandoverEntries;
-
-
-  getPreviousShiftHandoverEntries =
-    async function getPreviousShiftHandoverEntries(
-      roleValue,
-      dateValue,
-      shiftValue
-    ) {
-      const result =
-        await getPreviousShiftHandoverEntriesBeforeIssueFix(
-          roleValue,
-          dateValue,
-          shiftValue
-        );
-
-
-      if (
-        !result ||
-        typeof result !==
-          "object"
-      ) {
-        return result;
-      }
-
-
-      const filteredEntries =
-        (
-          Array.isArray(
-            result.entries
-          )
-            ? result.entries
-            : []
-        ).filter(
-          entry => {
-            const category =
-              String(
-                entry?.category ||
-                ""
-              ).trim();
-
-
-            return (
-              /*
-                모든 발행 내역 제외
-              */
-              !isIssueCategory(
-                category
-              ) &&
-
-              /*
-                비고 제외
-              */
-              category !==
-                "비고"
-            );
-          }
-        );
-
-
-      return {
-        ...result,
-
-        entries:
-          filteredEntries
-      };
-    };
 })();
 
 /* =========================================================
@@ -129387,6 +126090,15 @@ async function requestCurrentDetailShiftLogApproval() {
   }
 
 
+  const unchangedOperationShift =
+    getUnchangedOperationShift(
+      createOperationStatusFromLog(
+        targetLog
+      ),
+      normalizedRole
+    );
+
+
   const shouldRequest =
     window.confirm(
       [
@@ -129397,7 +126109,16 @@ async function requestCurrentDetailShiftLogApproval() {
           targetLog.shift
         )}`,
         `보직: ${targetLog.role || "-"}`,
-        `작성자: ${targetLog.author || "-"}`
+        `작성자: ${targetLog.author || "-"}`,
+        ...(
+          unchangedOperationShift
+            ? [
+                "",
+                `운전현황이 ${unchangedOperationShift} 값 그대로입니다.`,
+                "이번 근무 값으로 고치려면 [취소]를 눌러 주세요."
+              ]
+            : []
+        )
       ].join(
         "\n"
       )
@@ -129787,9 +126508,13 @@ function handleDetailApprovalPrimaryAction(
   }
 
 
+  /*
+    script.js는 화면을 다 읽은 뒤 실행되므로
+    기존 연결이 끝나는 DOMContentLoaded까지 기다린다.
+  */
   if (
-    document.readyState ===
-      "loading"
+    document.readyState !==
+      "complete"
   ) {
     document.addEventListener(
       "DOMContentLoaded",
@@ -205701,133 +202426,6 @@ document.addEventListener(
 
 
   /* =====================================================
-    파트장 직접 추가 항목 백업
-  ====================================================== */
-
-  function backupLeaderRoleManualEntries() {
-    const entries =
-      Array.isArray(
-        appState?.editorEntries
-      )
-        ? appState.editorEntries
-        : [];
-
-
-    return entries
-      .filter(
-        isLeaderRoleManualEntry
-      )
-      .map(
-        entry => {
-          return {
-            ...entry
-          };
-        }
-      );
-  }
-
-
-  /* =====================================================
-    파트장 직접 추가 항목 복원
-  ====================================================== */
-
-  function restoreLeaderRoleManualEntries(
-    backupEntries
-  ) {
-    if (
-      !Array.isArray(
-        backupEntries
-      ) ||
-      backupEntries.length ===
-        0
-    ) {
-      return 0;
-    }
-
-
-    if (
-      !Array.isArray(
-        appState.editorEntries
-      )
-    ) {
-      appState.editorEntries =
-        [];
-    }
-
-
-    const existingKeys =
-      new Set(
-        appState.editorEntries.map(
-          entry => {
-            return createLeaderRoleManualEntryKey(
-              entry
-            );
-          }
-        )
-      );
-
-
-    let restoredCount =
-      0;
-
-
-    backupEntries.forEach(
-      backupEntry => {
-        const key =
-          createLeaderRoleManualEntryKey(
-            backupEntry
-          );
-
-
-        if (
-          existingKeys.has(
-            key
-          )
-        ) {
-          return;
-        }
-
-
-        const role =
-          normalizeLeaderQuickAddRole(
-            backupEntry
-              .importedFromRole
-          );
-
-
-        appState.editorEntries.push({
-          ...backupEntry,
-
-          importedFromRole:
-            role,
-
-          importedFromLogId:
-            "",
-
-          importedFromEntryIndex:
-            null,
-
-          source:
-            LEADER_ROLE_MANUAL_SOURCE
-        });
-
-
-        existingKeys.add(
-          key
-        );
-
-
-        restoredCount +=
-          1;
-      }
-    );
-
-
-    return restoredCount;
-  }
-
-
-  /* =====================================================
     + 버튼 생성
   ====================================================== */
 
@@ -206613,67 +203211,6 @@ return;
   );
 
 
-  /* =====================================================
-    개별 최신화 보호
-
-    기존 최신화 과정에서
-    "BCO1 + 원본ID 없음" 같은 항목을
-    제거하려고 하더라도 다시 복원한다.
-  ====================================================== */
-
-  if (
-    typeof removeImportedEntriesForMemberLog ===
-      "function" &&
-    removeImportedEntriesForMemberLog
-      .__leaderRoleQuickAddProtected !==
-      true
-  ) {
-    const originalRemoveImportedEntriesForMemberLog =
-      removeImportedEntriesForMemberLog;
-
-
-    const protectedRemoveFunction =
-      function protectedRemoveImportedEntriesForMemberLog(
-        ...args
-      ) {
-        const backup =
-          backupLeaderRoleManualEntries();
-
-
-        const originalResult =
-          originalRemoveImportedEntriesForMemberLog
-            .apply(
-              this,
-              args
-            );
-
-
-        const restoredCount =
-          restoreLeaderRoleManualEntries(
-            backup
-          );
-
-
-        return Math.max(
-          0,
-          Number(
-            originalResult ||
-            0
-          ) -
-          restoredCount
-        );
-      };
-
-
-    protectedRemoveFunction
-      .__leaderRoleQuickAddProtected =
-      true;
-
-
-    removeImportedEntriesForMemberLog =
-      protectedRemoveFunction;
-  }
-
 /* =====================================================
   파트장 보직별 직접추가 항목
   자동 보직 재판정 방지
@@ -206777,109 +203314,6 @@ if (
   resolveDetailEntrySourceRole =
     protectedResolveDetailEntrySourceRole;
 }
-
-  /* =====================================================
-    일괄취합 보호
-  ====================================================== */
-
-  if (
-    typeof importAllMemberLogs ===
-      "function" &&
-    importAllMemberLogs
-      .__leaderRoleQuickAddProtected !==
-      true
-  ) {
-    const originalImportAllMemberLogs =
-      importAllMemberLogs;
-
-
-    const protectedImportAllFunction =
-      function protectedImportAllMemberLogs(
-        ...args
-      ) {
-        const backup =
-          backupLeaderRoleManualEntries();
-
-
-        const finishProtection =
-          result => {
-            const restoredCount =
-              restoreLeaderRoleManualEntries(
-                backup
-              );
-
-
-            if (
-              restoredCount >
-              0
-            ) {
-              if (
-                typeof sortImportedLogEntries ===
-                  "function"
-              ) {
-                sortImportedLogEntries();
-              }
-
-
-              if (
-                typeof renderLogEntryTable ===
-                  "function"
-              ) {
-                renderLogEntryTable();
-              }
-
-
-              if (
-                typeof updateMemberLogImportStatus ===
-                  "function"
-              ) {
-                updateMemberLogImportStatus();
-              }
-            }
-
-
-            return result;
-          };
-
-
-        const result =
-          originalImportAllMemberLogs
-            .apply(
-              this,
-              args
-            );
-
-
-        /*
-          현재 함수가 동기식이어도,
-          나중에 async로 바뀌어도 둘 다 대응한다.
-        */
-        if (
-          result &&
-          typeof result.then ===
-            "function"
-        ) {
-          return result.then(
-            finishProtection
-          );
-        }
-
-
-        return finishProtection(
-          result
-        );
-      };
-
-
-    protectedImportAllFunction
-      .__leaderRoleQuickAddProtected =
-      true;
-
-
-    importAllMemberLogs =
-      protectedImportAllFunction;
-  }
-
 
   /* =====================================================
     가져온 내역 건수
@@ -225169,13 +221603,21 @@ function removeDisplayedOverrides() {
             ) ||
             "파트장";
 
+          /*
+            TO·BO1·BO2는 발행 내역만 보여 준다.
+            파트장이 보직 버튼으로 가져왔거나
+            그 보직 칸에 직접 쓴 줄은 남긴다.
+          */
           if (
             ISSUE_ONLY_ROLES.includes(
               sourceRole
             ) &&
             !isIssueCategory(
               entry.category
-            )
+            ) &&
+            !entry.importedKey &&
+            entry.source !==
+              "leader-role-manual"
           ) {
             return null;
           }
@@ -248205,955 +244647,6 @@ if (
     true;
 
 
-  const INSTRUCTION_CATEGORY =
-    "지시사항";
-
-
-  const normalizeRole = (
-    value
-  ) => {
-    return typeof normalizeMemberLogRole ===
-      "function"
-      ? normalizeMemberLogRole(
-          value
-        )
-      : String(
-          value ||
-          ""
-        ).trim();
-  };
-
-
-  const normalizeShift = (
-    value
-  ) => {
-    return String(
-      value ||
-      ""
-    )
-      .trim()
-      .toUpperCase()
-      .replace(
-        /\s+/g,
-        ""
-      )
-      .replaceAll(
-        "/",
-        ""
-      );
-  };
-
-
-  const normalizeContent = (
-    value
-  ) => {
-    return String(
-      value ||
-      ""
-    )
-      .replace(
-        /\r\n/g,
-        "\n"
-      )
-      .replace(
-        /\r/g,
-        "\n"
-      )
-      .trim()
-      .replace(
-        /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
-        ""
-      )
-      .trim();
-  };
-
-
-  const createContentKey = (
-    value
-  ) => {
-    return normalizeContent(
-      value
-    )
-      .normalize(
-        "NFKC"
-      )
-      .replace(
-        /[\u200B-\u200D\u2060\uFEFF]/g,
-        ""
-      )
-      .replace(
-        /\s+/g,
-        " "
-      )
-      .trim()
-      .toUpperCase();
-  };
-
-
-  const getModifiedTime = (
-    sourceLog
-  ) => {
-    const parsedTime =
-      new Date(
-        sourceLog?.updatedAt ||
-        sourceLog?.createdAt ||
-        0
-      ).getTime();
-
-
-    return Number.isFinite(
-      parsedTime
-    )
-      ? parsedTime
-      : 0;
-  };
-
-
-  const findLatestPreviousLeaderLog = (
-    sourceLogs,
-    previousContext
-  ) => {
-    const safeLogs =
-      Array.isArray(
-        sourceLogs
-      )
-        ? sourceLogs
-        : [];
-
-
-    return (
-      safeLogs
-        .filter(
-          sourceLog => {
-            return (
-              String(
-                sourceLog?.date ||
-                ""
-              ).trim() ===
-                previousContext.date &&
-
-              normalizeShift(
-                sourceLog?.shift
-              ) ===
-                normalizeShift(
-                  previousContext.shift
-                ) &&
-
-              normalizeRole(
-                sourceLog?.role
-              ) ===
-                "파트장"
-            );
-          }
-        )
-        .sort(
-          (
-            firstLog,
-            secondLog
-          ) => {
-            return (
-              getModifiedTime(
-                secondLog
-              ) -
-              getModifiedTime(
-                firstLog
-              )
-            );
-          }
-        )[0] ||
-      null
-    );
-  };
-
-
-  const collectInstructionEntries = (
-    sourceLog,
-    previousContext
-  ) => {
-    if (
-      !sourceLog ||
-      typeof sourceLog !==
-        "object"
-    ) {
-      return [];
-    }
-
-
-    const candidates =
-      [];
-
-
-    const appendCandidate = (
-      rawEntry,
-      entryIndex,
-      sourceCollection
-    ) => {
-      const sourceEntry =
-        rawEntry &&
-        typeof rawEntry ===
-          "object" &&
-        !Array.isArray(
-          rawEntry
-        )
-          ? rawEntry
-          : {
-              content:
-                String(
-                  rawEntry ||
-                  ""
-                )
-            };
-
-
-      const content =
-        normalizeContent(
-          sourceEntry.content ||
-          sourceEntry.text ||
-          ""
-        );
-
-
-      if (
-        !content
-      ) {
-        return;
-      }
-
-
-      candidates.push({
-        entry:
-          sourceEntry,
-
-        content,
-
-        entryIndex,
-
-        sourceCollection
-      });
-    };
-
-
-    /*
-      1. 새 분리 저장 배열 우선
-    */
-    if (
-      Array.isArray(
-        sourceLog.instructionEntries
-      )
-    ) {
-      sourceLog.instructionEntries.forEach(
-        (
-          entry,
-          entryIndex
-        ) => {
-          appendCandidate(
-            entry,
-            entryIndex,
-            "instructionEntries"
-          );
-        }
-      );
-    }
-
-
-    /*
-      2. 분리 배열에 내용이 없으면
-         기존 entries에서 지시사항만 수집
-    */
-    if (
-      !candidates.length &&
-      Array.isArray(
-        sourceLog.entries
-      )
-    ) {
-      sourceLog.entries.forEach(
-        (
-          entry,
-          entryIndex
-        ) => {
-          if (
-            String(
-              entry?.category ||
-              ""
-            ).trim() !==
-              INSTRUCTION_CATEGORY
-          ) {
-            return;
-          }
-
-
-          appendCandidate(
-            entry,
-            entryIndex,
-            "entries"
-          );
-        }
-      );
-    }
-
-
-    const uniqueMap =
-      new Map();
-
-
-    candidates.forEach(
-      (
-        candidate
-      ) => {
-        const uniqueKey =
-          createContentKey(
-            candidate.content
-          );
-
-
-        if (
-          !uniqueKey ||
-          uniqueMap.has(
-            uniqueKey
-          )
-        ) {
-          return;
-        }
-
-
-        const sourceEntry =
-          candidate.entry;
-
-
-        uniqueMap.set(
-          uniqueKey,
-          {
-            id:
-              "",
-
-            time:
-              "",
-
-            category:
-              INSTRUCTION_CATEGORY,
-
-            tag:
-              "",
-
-            content:
-              candidate.content,
-
-            attachmentName:
-              "",
-
-            importedFromRole:
-              "파트장",
-
-            importedFromAuthor:
-              String(
-                sourceEntry
-                  ?.importedFromAuthor ||
-                sourceLog.author ||
-                ""
-              ).trim(),
-
-            importedFromLogId:
-              String(
-                sourceEntry
-                  ?.importedFromLogId ||
-                sourceLog.id ||
-                ""
-              ).trim(),
-
-            importedFromEntryIndex:
-              Number.isInteger(
-                candidate.entryIndex
-              )
-                ? candidate.entryIndex
-                : null,
-
-            /*
-              저장 시 파트장 직접 소유 항목 보호 로직을
-              그대로 사용한다.
-            */
-            source:
-              "leader-manual",
-
-            leaderTargetRole:
-              "파트장",
-
-            sourceCollection:
-              candidate.sourceCollection,
-
-            inheritedSource:
-              "previous-shift-instruction",
-
-            inheritedFromDate:
-              previousContext.date,
-
-            inheritedFromShift:
-              previousContext.shift
-          }
-        );
-      }
-    );
-
-
-    return [
-      ...uniqueMap.values()
-    ];
-  };
-
-
-  async function getPreviousShiftInstructionEntries(
-    dateValue,
-    shiftValue
-  ) {
-    const previousContext =
-      typeof getPreviousShiftContext ===
-        "function"
-        ? getPreviousShiftContext(
-            dateValue,
-            shiftValue
-          )
-        : null;
-
-
-    if (
-      !previousContext
-    ) {
-      return null;
-    }
-
-
-    /*
-      1. 현재 로딩된 신규 업무일지
-    */
-    const currentPreviousLog =
-      findLatestPreviousLeaderLog(
-        appState?.logs,
-        previousContext
-      );
-
-
-    if (
-      currentPreviousLog
-    ) {
-      return {
-        date:
-          previousContext.date,
-
-        shift:
-          previousContext.shift,
-
-        author:
-          String(
-            currentPreviousLog.author ||
-            ""
-          ).trim(),
-
-        sourceLogId:
-          String(
-            currentPreviousLog.id ||
-            ""
-          ).trim(),
-
-        entries:
-          collectInstructionEntries(
-            currentPreviousLog,
-            previousContext
-          )
-      };
-    }
-
-
-    /*
-      2. 기존 D1 과거 업무일지
-         함수가 존재하는 경우만 보조 조회
-    */
-    if (
-      typeof loadLegacyLogsForOperationStatusDate ===
-        "function"
-    ) {
-      const legacyLogs =
-        await loadLegacyLogsForOperationStatusDate(
-          previousContext.date
-        );
-
-
-      const legacyPreviousLog =
-        findLatestPreviousLeaderLog(
-          legacyLogs,
-          previousContext
-        );
-
-
-      if (
-        legacyPreviousLog
-      ) {
-        return {
-          date:
-            previousContext.date,
-
-          shift:
-            previousContext.shift,
-
-          author:
-            String(
-              legacyPreviousLog.author ||
-              ""
-            ).trim(),
-
-          sourceLogId:
-            String(
-              legacyPreviousLog.id ||
-              ""
-            ).trim(),
-
-          entries:
-            collectInstructionEntries(
-              legacyPreviousLog,
-              previousContext
-            )
-        };
-      }
-    }
-
-
-    return {
-      date:
-        previousContext.date,
-
-      shift:
-        previousContext.shift,
-
-      author:
-        "",
-
-      sourceLogId:
-        "",
-
-      entries:
-        []
-    };
-  }
-
-
-  async function loadPreviousShiftInstructionEntriesForCurrentEditor() {
-    const importButton =
-      document.getElementById(
-        "loadPreviousInstructionEntriesButton"
-      );
-
-
-    if (
-      !importButton
-    ) {
-      return;
-    }
-
-
-    const currentRole =
-      normalizeRole(
-        document.getElementById(
-          "logRole"
-        )?.value ||
-        ""
-      );
-
-
-    const currentDate =
-      String(
-        document.getElementById(
-          "logDate"
-        )?.value ||
-        ""
-      ).trim();
-
-
-    const currentShift =
-      String(
-        document.getElementById(
-          "logShift"
-        )?.value ||
-        ""
-      )
-        .trim()
-        .toUpperCase();
-
-
-    if (
-      currentRole !==
-        "파트장"
-    ) {
-      showToast(
-        "지시사항 이전일지 가져오기는 파트장 업무일지에서만 사용할 수 있습니다."
-      );
-
-      return;
-    }
-
-
-    if (
-      !currentDate ||
-      !currentShift
-    ) {
-      showToast(
-        "날짜와 근무 정보를 먼저 확인해 주세요."
-      );
-
-      return;
-    }
-
-
-    const requestedContextKey = [
-      currentRole,
-      currentDate,
-      normalizeShift(
-        currentShift
-      )
-    ].join(
-      "||"
-    );
-
-
-    const requestToken =
-      typeof createId ===
-        "function"
-        ? createId()
-        : (
-            "instruction-request-" +
-            Date.now()
-          );
-
-
-    appState
-      .previousShiftInstructionRequestToken =
-      requestToken;
-
-
-    const originalText =
-      String(
-        importButton.textContent ||
-        "이전일지 가져오기"
-      ).trim();
-
-
-    importButton.disabled =
-      true;
-
-    importButton.textContent =
-      "가져오는 중...";
-
-
-    try {
-      await window.GSDiarySafeSave?.refreshLogs(
-        currentDate
-      );
-
-
-      const previousResult =
-        await getPreviousShiftInstructionEntries(
-          currentDate,
-          currentShift
-        );
-
-
-      if (
-        appState
-          .previousShiftInstructionRequestToken !==
-        requestToken
-      ) {
-        return;
-      }
-
-
-      const latestContextKey = [
-        normalizeRole(
-          document.getElementById(
-            "logRole"
-          )?.value ||
-          ""
-        ),
-
-        String(
-          document.getElementById(
-            "logDate"
-          )?.value ||
-          ""
-        ).trim(),
-
-        normalizeShift(
-          document.getElementById(
-            "logShift"
-          )?.value ||
-          ""
-        )
-      ].join(
-        "||"
-      );
-
-
-      if (
-        requestedContextKey !==
-        latestContextKey
-      ) {
-        showToast(
-          "날짜·근무·보직이 변경되어 가져오기를 취소했습니다."
-        );
-
-        return;
-      }
-
-
-      const sourceEntries =
-        Array.isArray(
-          previousResult?.entries
-        )
-          ? previousResult.entries
-          : [];
-
-
-      if (
-        !sourceEntries.length
-      ) {
-        showToast(
-          `${previousResult?.date || ""} ${previousResult?.shift || ""} 파트장 업무일지에 지시사항이 없습니다.`
-            .trim()
-        );
-
-        return;
-      }
-
-
-      const existingKeys =
-        new Set();
-
-
-      (
-        Array.isArray(
-          appState.editorEntries
-        )
-          ? appState.editorEntries
-          : []
-      )
-        .filter(
-          entry => {
-            return (
-              String(
-                entry?.category ||
-                ""
-              ).trim() ===
-              INSTRUCTION_CATEGORY
-            );
-          }
-        )
-        .forEach(
-          entry => {
-            const key =
-              createContentKey(
-                entry?.content
-              );
-
-
-            if (
-              key
-            ) {
-              existingKeys.add(
-                key
-              );
-            }
-          }
-        );
-
-
-      const importedEntries =
-        [];
-
-
-      sourceEntries.forEach(
-        (
-          sourceEntry,
-          entryIndex
-        ) => {
-          const content =
-            normalizeContent(
-              sourceEntry?.content
-            );
-
-
-          const key =
-            createContentKey(
-              content
-            );
-
-
-          if (
-            !content ||
-            !key ||
-            existingKeys.has(
-              key
-            )
-          ) {
-            return;
-          }
-
-
-          existingKeys.add(
-            key
-          );
-
-
-          importedEntries.push({
-            ...sourceEntry,
-
-            id:
-              typeof createId ===
-                "function"
-                ? createId()
-                : (
-                    "instruction-import-" +
-                    Date.now() +
-                    "-" +
-                    entryIndex
-                  ),
-
-            time:
-              "",
-
-            category:
-              INSTRUCTION_CATEGORY,
-
-            tag:
-              "",
-
-            content,
-            vBeltReplacement: window.GSDiaryVBeltConfirm?.resetCopiedAnnotation(sourceEntry, content),
-
-            importedFromRole:
-              "파트장",
-
-            importedFromAuthor:
-              String(
-                sourceEntry
-                  ?.importedFromAuthor ||
-                previousResult?.author ||
-                ""
-              ).trim(),
-
-            importedFromLogId:
-              String(
-                sourceEntry
-                  ?.importedFromLogId ||
-                previousResult
-                  ?.sourceLogId ||
-                ""
-              ).trim(),
-
-            importedFromEntryIndex:
-              Number.isInteger(
-                sourceEntry
-                  ?.importedFromEntryIndex
-              )
-                ? sourceEntry
-                    .importedFromEntryIndex
-                : entryIndex,
-
-            source:
-              "leader-manual",
-
-            leaderTargetRole:
-              "파트장",
-
-            inheritedSource:
-              "previous-shift-instruction",
-
-            inheritedFromDate:
-              String(
-                previousResult?.date ||
-                ""
-              ).trim(),
-
-            inheritedFromShift:
-              String(
-                previousResult?.shift ||
-                ""
-              )
-                .trim()
-                .toUpperCase()
-          });
-        }
-      );
-
-
-      if (
-        !importedEntries.length
-      ) {
-        showToast(
-          "전 근무 지시사항이 이미 모두 반영되어 있습니다."
-        );
-
-        return;
-      }
-
-
-      appState.editorEntries = [
-        ...(
-          Array.isArray(
-            appState.editorEntries
-          )
-            ? appState.editorEntries
-            : []
-        ),
-
-        ...importedEntries
-      ];
-
-
-      if (
-        typeof sortImportedLogEntries ===
-          "function"
-      ) {
-        sortImportedLogEntries();
-      }
-
-
-      if (
-        typeof renderLogEntryTable ===
-          "function"
-      ) {
-        renderLogEntryTable();
-      }
-
-
-      showToast(
-        `${previousResult.date} ${previousResult.shift} 지시사항 ${importedEntries.length}건을 가져왔습니다.`
-      );
-
-    } catch (
-      error
-    ) {
-      console.error(
-        "전 근무 지시사항 가져오기 실패:",
-        error
-      );
-
-
-      showToast(
-        "전 근무 지시사항을 가져오지 못했습니다."
-      );
-
-    } finally {
-      if (
-        appState
-          .previousShiftInstructionRequestToken ===
-        requestToken
-      ) {
-        importButton.disabled =
-          false;
-
-        importButton.textContent =
-          originalText;
-      }
-    }
-  }
-
-
   function ensureInstructionPreviousButton() {
     const section =
       document.getElementById(
@@ -249224,7 +244717,9 @@ if (
 
     button.addEventListener(
       "click",
-      loadPreviousShiftInstructionEntriesForCurrentEditor
+      () => {
+        void runDiaryHandover("importPrevious", "instruction");
+      }
     );
 
 
@@ -250535,10 +246030,14 @@ if (
 
       importedFromRole:
         (
-          previousEntry?.importedFromLogId
+          previousEntry &&
+          (
+            isLeader ||
+            previousEntry.importedFromLogId
+          )
             ? normalizeRole(
                 previousEntry
-                  ?.importedFromRole ||
+                  .importedFromRole ||
                 currentRole
               )
             : currentRole
