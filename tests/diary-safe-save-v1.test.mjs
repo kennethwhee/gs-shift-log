@@ -120,6 +120,8 @@ test('내용이 바뀌는 저장·동기화·삭제 직전의 일지를 남기�
   log = (await s.save(log, { saveId: 'a-3' })).body.log;                                              // 바뀐 것 없음
   assert.deepEqual(s.history().map(row => [row.revision, row.lines, row.replaced_action, row.replaced_by]), [[1, ['첫 줄'], 'save', '시험가']]);
 
+  // 예전에 가져온 그대로인 일지만 [동기화]로 바뀐다(직접 쓴 일지는 tests/diary-sync-guard-v1.test.mjs)
+  s.raw.prepare("UPDATE shift_logs SET log_json=json_set(json_remove(log_json,'$.writtenHereAt'),'$.legacyDiaryId','POCHEON#1')").run();
   const synced = await s.save({ ...log, legacyDiaryId: 'POCHEON#1', entries: [line('l1', '예전 시스템 글')] }, { token: 'b', action: 'manual_migrate' });
   assert.equal(synced.status, 200, JSON.stringify(synced.body));
   assert.deepEqual(s.history().at(-1).lines, ['둘째 판']);
