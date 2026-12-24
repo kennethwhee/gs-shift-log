@@ -42,21 +42,21 @@
       <div class="ssp-toprow"><div class="ssp-planbar">
         <label class="ssp-plan-select">정지 계획<select data-ssd-list aria-label="저장된 정지 계획"></select></label>
         <div class="ssp-plan-buttons">
-          <button type="button" data-ssd-new>새 계획</button>
+          <button type="button" class="ssp-new-btn" data-ssd-new title="상황(긴급정비·계획정비·단순 정지)을 고르면 기준 커브가 채워진 새 계획이 열립니다">＋ 새 계획</button>
           <button type="button" class="ssd-emerg-new" data-ssd-emergency title="엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면&#10;Cyclone Out 온도(냉각속도 표)·발전량(Load Curve)·주요 작업 시각을 자동으로 계산합니다&#10;(새 계획 창이 긴급정비가 골라진 채로 열립니다)">긴급정비 커브</button>
-          <button type="button" data-ssd-reload>최신 내용 불러오기</button>
-          <button type="button" data-ssd-delete>삭제</button>
+          ${edit ? `<button type="button" class="ssp-phone-reload" data-ssd-reload title="최신 내용 불러오기" aria-label="최신 내용 불러오기">최신 내용 불러오기</button>
+          ${edit.editTools('ssd')}` : `<button type="button" data-ssd-reload>최신 내용 불러오기</button>
+          <button type="button" data-ssd-delete>삭제</button>`}
           <button type="button" class="ssp-primary" data-ssd-save>저장</button>
         </div>
       </div>
-      <div class="ssp-meta">
+      <div class="ssp-meta" role="group" aria-label="계획 정보">
         <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssd-meta="title" placeholder="예: [2025년 5월 계획예방정비] #1·2호기 Boiler Shut-down Curve"></label>
         ${M.SITUATIONS && shared.situationOptions ? `<label class="ssp-situ-field" title="어떤 상황의 정지 계획인지(목록·팀 표준에 보임). [새 계획]에서 고른 상황이 들어갑니다">상황<select data-ssd-meta="situation"><option value="">상황 없음</option>${shared.situationOptions('shutdown')}</select></label>` : ''}
         <label class="ssp-unit-field">호기<select data-ssd-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
         <label class="ssp-date-field">작성일<input type="date" data-ssd-meta="documentDate"></label>
       </div></div>
-      <div class="ssp-statusbar"><p class="ssp-status" data-ssd-status role="status" aria-live="polite"></p>
-        ${edit ? edit.editTools('ssd') : ''}</div>
+      <div class="ssp-statusbar"><p class="ssp-status" data-ssd-status role="status" aria-live="polite"></p></div>
       <div class="ssp-sub-tabs" role="tablist" aria-label="정지 계획 항목">
         <button type="button" role="tab" data-ssd-sub="curve" aria-selected="true">정지 커브</button>
         <button type="button" role="tab" data-ssd-sub="bedash" aria-selected="false">Bed Ash 배출</button>
@@ -118,6 +118,7 @@
       </section>`;
 
     const $ = name => pane.querySelector('[data-ssd-' + name + ']');
+    if (shared.bindMoreMenu) shared.bindMoreMenu(pane, 'ssd'); // [더보기] 메뉴(HEADER_SIMPLE_V1)
     // 휴대폰: 작은 글씨 계획 목록(기동과 같은 모양). 예전 기동 파일이 남아 있어도 멈추지 않게 없으면 건너뜀
     const picker = shared.planPicker ? shared.planPicker($('list')) : { sync() {}, close() {} };
     const state = {
@@ -160,7 +161,7 @@
       const busy = Boolean(state.saving || state.planRequest);
       $('save').disabled = busy || !shared.signedIn() || (!dirty && Boolean(state.current));
       $('delete').disabled = busy || !state.current;
-      $('reload').disabled = busy || !state.current;
+      pane.querySelectorAll('[data-ssd-reload]').forEach(button => { button.disabled = busy || !state.current; }); // 메뉴 + 휴대폰 ↻
       $('new').disabled = busy;
       $('list').disabled = busy;
       syncEditButtons();

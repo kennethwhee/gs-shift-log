@@ -228,12 +228,21 @@
   /* ---------------- 편집 도구(EDIT_TOOLS_V1, 기동·정지 공통) ----------------
      상태 줄 오른쪽: 되돌리기·다시 하기·복사해서 새로. 단축키 Ctrl+Z, Ctrl+Y(Ctrl+Shift+Z), Ctrl+S.
      그래프의 점·막대·작업 상자·노란 상자·화살표·주요 시점 글자를 누르면 그 값을 적는 칸으로 간다. */
+  /* 계획 줄 오른쪽 도구(HEADER_SIMPLE_V1, 12-24 사용자 '여기가 너무 복잡스럽고 처음 이용하는 사람 기준에서 어려울 것 같아 · 정지도 마찬가지'):
+     되돌리기·다시 하기는 작은 아이콘, 자주 쓰지 않는 일(최신 내용 불러오기·복사해서 새로·표준으로 등록·저장 이력·삭제)은 [더보기] 메뉴 안에 설명과 함께. */
   const editTools = prefix => `<div class="ssp-edit-tools" role="group" aria-label="편집 도구">
-            <button type="button" data-${prefix}-undo title="되돌리기 (Ctrl+Z)" aria-keyshortcuts="Control+Z">↶ 되돌리기</button>
-            <button type="button" data-${prefix}-redo title="다시 하기 (Ctrl+Y)" aria-keyshortcuts="Control+Y">↷ 다시 하기</button>
-            <button type="button" data-${prefix}-copy title="지금 계획을 복사해 새 계획으로 엽니다. 제목·0시 기준 시각을 고쳐 저장하면 새 계획이 되고, 원래 계획은 그대로 남습니다.">복사해서 새로</button>
-            <button type="button" class="ssp-template-btn" data-${prefix}-template title="저장된 이 계획을 팀 표준으로 등록합니다. 다른 사람도 [새 계획]에서 상황을 고르면 바로 씁니다." aria-haspopup="dialog">표준으로 등록</button>
-            <button type="button" data-${prefix}-history title="저장할 때마다 남는 이력을 보고, 예전 저장본을 불러옵니다" aria-haspopup="dialog" aria-expanded="false">저장 이력</button>
+            <button type="button" class="ssp-icon-btn" data-${prefix}-undo title="되돌리기 (Ctrl+Z)" aria-label="되돌리기" aria-keyshortcuts="Control+Z">↶</button>
+            <button type="button" class="ssp-icon-btn" data-${prefix}-redo title="다시 하기 (Ctrl+Y)" aria-label="다시 하기" aria-keyshortcuts="Control+Y">↷</button>
+            <div class="ssp-more">
+              <button type="button" class="ssp-more-btn" data-${prefix}-more aria-haspopup="true" aria-expanded="false" aria-controls="${prefix}MoreMenu">더보기</button>
+              <div class="ssp-more-menu" id="${prefix}MoreMenu" data-${prefix}-more-menu role="menu" aria-label="계획 더보기" hidden>
+                <button type="button" role="menuitem" data-${prefix}-reload title="서버에 저장된 이 계획을 다시 읽습니다(다른 사람이 고친 내용 포함)"><b>최신 내용 불러오기</b><small>다른 사람이 고친 내용까지 다시 읽기</small></button>
+                <button type="button" role="menuitem" data-${prefix}-copy title="지금 계획을 복사해 새 계획으로 엽니다. 제목·0시 기준 시각을 고쳐 저장하면 새 계획이 되고, 원래 계획은 그대로 남습니다."><b>복사해서 새로</b><small>이 계획을 바탕으로 새 계획 만들기</small></button>
+                <button type="button" role="menuitem" class="ssp-template-btn" data-${prefix}-template title="저장된 이 계획을 팀 표준으로 등록합니다. 다른 사람도 [새 계획]에서 상황을 고르면 바로 씁니다." aria-haspopup="dialog"><b>표준으로 등록</b><small>[새 계획]에서 팀이 바로 쓰게</small></button>
+                <button type="button" role="menuitem" data-${prefix}-history title="저장할 때마다 남는 이력을 보고, 예전 저장본을 불러옵니다" aria-haspopup="dialog" aria-expanded="false"><b>저장 이력</b><small>예전 저장본 보기·불러오기</small></button>
+                <button type="button" role="menuitem" class="ssp-danger" data-${prefix}-delete title="이 계획을 지웁니다"><b>삭제</b><small>이 계획 지우기</small></button>
+              </div>
+            </div>
             <div class="ssp-history-pop" data-${prefix}-history-pop role="dialog" aria-label="저장 이력" hidden></div>
           </div>`;
   /* 저장 이력(PLAN_HISTORY_V1) 목록: 새것부터. 지금 저장본은 표시만, 나머지는 [불러오기] */
@@ -242,6 +251,26 @@
             <span class="ssp-history-when">${escape(timeLabel(item.savedAt))}</span><span class="ssp-history-who">${escape(item.savedByName || '')}</span>
             ${item.revision === current ? '<em>지금 저장본</em>' : `<button type="button" data-history-load="${item.revision}">불러오기</button>`}</li>`).join('')}</ol>`;
   /* 이력 창: 밖을 누르거나 Esc면 닫는다 */
+  /* [더보기] 메뉴(HEADER_SIMPLE_V1): 누르면 열고, 메뉴 안 단추를 누르거나 밖을 누르거나 Esc면 닫는다 */
+  function bindMoreMenu(root, prefix) {
+    const button = root.querySelector(`[data-${prefix}-more]`), menu = root.querySelector(`[data-${prefix}-more-menu]`);
+    if (!button || !menu || button.dataset.moreBound === 'true') return;
+    button.dataset.moreBound = 'true';
+    const set = open => { menu.hidden = !open; button.setAttribute('aria-expanded', open ? 'true' : 'false'); };
+    button.addEventListener('click', () => set(menu.hidden));
+    menu.addEventListener('click', event => { if (event.target.closest('button')) set(false); });
+    document.addEventListener('pointerdown', event => { if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) set(false); }, true);
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !menu.hidden) { set(false); button.focus(); } });
+  }
+  /* 접힌 '승온율·주요 시점' 옆 한 줄 요약(HEADER_SIMPLE_V1): 예) 승온율 550℃까지 40℃/h · 그 외 80℃/h · 점화 0hr · 연료 전환 3hr · Tie-in 5hr */
+  function advSummary(plan) {
+    const heating = plan?.heating || {};
+    const zone = finite(heating.below) && finite(heating.pivot)
+      ? `승온율 ${finite(heating.from) ? `${heating.from}~${heating.pivot}℃` : `${heating.pivot}℃까지`} ${heating.below}℃/h${finite(heating.above) ? ` · 그 외 ${heating.above}℃/h` : ''}` : '';
+    const marks = [['ignitionHour', '점화'], ['fuelSwitchHour', '연료 전환'], ['tieInHour', 'Tie-in']]
+      .filter(([key]) => finite(plan?.[key])).map(([key, name]) => `${name} ${plan[key]}hr`);
+    return [zone, ...marks].filter(Boolean).join(' · ') || '정하지 않음';
+  }
   function bindPopover(pop, button) {
     const close = () => { pop.hidden = true; button.setAttribute('aria-expanded', 'false'); };
     document.addEventListener('pointerdown', event => { if (!pop.hidden && !pop.contains(event.target) && !button.contains(event.target)) close(); }, true);
@@ -1374,28 +1403,30 @@
         <div class="ssp-toprow"><div class="ssp-planbar">
           <label class="ssp-plan-select">기동 계획<select data-ssp-list aria-label="저장된 기동 계획"></select></label>
           <div class="ssp-plan-buttons">
-            <button type="button" data-ssp-new>새 계획</button>
-            <button type="button" data-ssp-reload>최신 내용 불러오기</button>
-            <button type="button" data-ssp-delete>삭제</button>
+            <button type="button" class="ssp-new-btn" data-ssp-new title="상황(Cold·Warm·Hot)을 고르면 기준 커브가 채워진 새 계획이 열립니다">＋ 새 계획</button>
+            <button type="button" class="ssp-phone-reload" data-ssp-reload title="최신 내용 불러오기" aria-label="최신 내용 불러오기">최신 내용 불러오기</button>
+            ${editTools('ssp')}
             <button type="button" class="ssp-primary" data-ssp-save>저장</button>
           </div>
         </div>
-        <div class="ssp-meta">
+        <div class="ssp-meta" role="group" aria-label="계획 정보">
           <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssp-meta="title" placeholder="예: #2 BLR FBHE S/H 2-2 Start-Up Curve (Tube Rupture)"></label>
           ${M.SITUATIONS ? `<label class="ssp-situ-field" title="어떤 상황의 기동 계획인지(목록·팀 표준에 보임). [새 계획]에서 고른 상황이 들어갑니다">상황<select data-ssp-meta="situation"><option value="">상황 없음</option>${situationOptions('startup')}</select></label>` : ''}
           <label class="ssp-unit-field">호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
           <label class="ssp-date-field">작성일<input type="date" data-ssp-meta="documentDate"></label>
         </div></div>
-        <div class="ssp-statusbar"><p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p>
-          ${editTools('ssp')}</div>
+        <div class="ssp-statusbar"><p class="ssp-status" data-ssp-status role="status" aria-live="polite"></p></div>
         <div class="ssp-sub-tabs" role="tablist" aria-label="기동 계획 항목">
           <button type="button" role="tab" data-ssp-sub="curve" aria-selected="true">기동 커브</button>
           <button type="button" role="tab" data-ssp-sub="sand" aria-selected="false">유동사 입고 계획</button>
         </div>
         <section data-ssp-subpane="curve">
-          <div class="ssp-curve-settings">
-            <label>0시 기준 시각<input type="datetime-local" data-ssp-meta="baseTime" step="60"></label>
-            <label>표시 시간<span class="ssp-range"><input type="number" data-ssp-meta="hourFrom" min="-48" max="0" step="1" aria-label="시작 hour"><span>~</span><input type="number" data-ssp-meta="hourTo" min="1" max="168" step="1" aria-label="마지막 hour"><span>hr</span></span></label>
+          <div class="ssp-curve-settings" data-ssp-curve-settings>
+            <label title="보통 보일러 점화 시각을 0시로 둡니다">0시 기준 시각<input type="datetime-local" data-ssp-meta="baseTime" step="60"></label>
+            <label title="그래프·표에 보일 hour 범위(0시 기준)">표시 시간<span class="ssp-range"><input type="number" data-ssp-meta="hourFrom" min="-48" max="0" step="1" aria-label="시작 hour"><span>~</span><input type="number" data-ssp-meta="hourTo" min="1" max="168" step="1" aria-label="마지막 hour"><span>hr</span></span></label>
+            <button type="button" class="ssp-adv-toggle" data-ssp-adv-toggle aria-expanded="false" aria-controls="sspAdvSettings" title="승온율 기준과 보일러 점화·연료 전환·Tie-in hour를 고칩니다">승온율·주요 시점</button>
+            <span class="ssp-adv-summary" data-ssp-adv-summary></span>
+            <div class="ssp-adv" id="sspAdvSettings" data-ssp-adv>
             <fieldset class="ssp-heating" title="구간 승온율은 앞 시간 온도가 시작 온도 이상 · 끝 온도 미만일 때 적용합니다. 시작 온도를 비우면 처음부터 끝 온도까지입니다."><legend>승온율 기준 (Cyclone Outlet Temp)</legend>
               <span><input type="number" data-ssp-heating="below" min="1" max="500" step="1" aria-label="구간 승온율">℃/h 구간</span>
               <span class="ssp-heating-range"><input type="number" data-ssp-heating="from" min="0" max="1500" step="1" placeholder="처음" aria-label="구간 시작 온도(비우면 처음부터)">℃ ~ <input type="number" data-ssp-heating="pivot" min="0" max="1500" step="1" aria-label="구간 끝 온도">℃</span>
@@ -1405,6 +1436,7 @@
               <label>보일러 점화<span class="ssp-range"><input type="number" data-ssp-meta="ignitionHour" min="-48" max="168" step="1" placeholder="예: 0" aria-label="보일러 점화 hour"><span>hr</span></span></label>
               <label title="이 hour에 그래프 세로 점선 '연료 전환'도 그립니다. 유동사 입고 계획 출력의 '연료 전환 전 투입' 합계도 이 hour까지 더합니다">연료 전환<span class="ssp-range"><input type="number" data-ssp-meta="fuelSwitchHour" min="-48" max="168" step="1" placeholder="예: 9" aria-label="연료 전환 hour"><span>hr</span></span></label>
               <label>Tie-in<span class="ssp-range"><input type="number" data-ssp-meta="tieInHour" min="-48" max="168" step="1" placeholder="예: 16" aria-label="Tie-in hour"><span>hr</span></span></label>
+            </div>
             </div>
           </div>
           <div class="ssp-actual-bar" data-ssp-actual-bar>
@@ -1475,6 +1507,17 @@
     </div>`;
 
     const $ = name => panel.querySelector('[data-ssp-' + name + ']');
+    /* HEADER_SIMPLE_V1: [더보기] 메뉴, 승온율·주요 시점 접기(처음엔 접음 — 펴 두면 이 PC가 기억) */
+    bindMoreMenu(panel, 'ssp');
+    const ADV_OPEN_KEY = 'gsShiftLog.startup.advOpen';
+    function setAdvOpen(open, remember = true) {
+      $('curve-settings').classList.toggle('is-adv-open', open);
+      $('adv-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (remember) { try { localStorage.setItem(ADV_OPEN_KEY, open ? '1' : '0'); } catch { /* 기억 못 해도 화면은 그대로 */ } }
+    }
+    let advOpen = false;
+    try { advOpen = localStorage.getItem(ADV_OPEN_KEY) === '1'; } catch { /* 기본은 접힘 */ }
+    setAdvOpen(advOpen, false);
     const picker = planPicker($('list'));
     const state = {
       top: 'startup', sub: 'curve', list: [], listLoaded: false, listRequest: null, planRequest: null, saving: false,
@@ -1526,6 +1569,8 @@
     function setMessage(message, kind = '') { state.message = message; state.messageKind = kind; renderStatus(); }
     function renderStatus() {
       history.note(editGroup); // 바뀐 내용이 있으면 되돌리기 단계로 남긴다(모든 입력이 여기를 지난다)
+      const advText = $('adv-summary');
+      if (advText) advText.textContent = advSummary(state.plan);
       const dirty = isDirty();
       let text = state.message;
       let kind = state.messageKind;
@@ -1551,7 +1596,7 @@
       $('savebar-save').textContent = barKind === 'error' ? '다시 저장' : '저장';
       $('savebar-save').disabled = busy;
       $('delete').disabled = busy || !state.current;
-      $('reload').disabled = busy || !state.current;
+      panel.querySelectorAll('[data-ssp-reload]').forEach(button => { button.disabled = busy || !state.current; }); // 메뉴 + 휴대폰 ↻
       $('new').disabled = busy;
       $('list').disabled = busy;
       syncEditButtons();
@@ -3323,6 +3368,7 @@
       if (!button || !panel.contains(button) || button.disabled) return;
       if (button.dataset.sspTop) selectTop(button.dataset.sspTop);
       else if (button.dataset.sspSub) selectSub(button.dataset.sspSub);
+      else if (button.hasAttribute('data-ssp-adv-toggle')) setAdvOpen(!$('curve-settings').classList.contains('is-adv-open'));
       else if (button.hasAttribute('data-ssp-undo')) stepHistory(true);
       else if (button.hasAttribute('data-ssp-redo')) stepHistory(false);
       else if (button.hasAttribute('data-ssp-copy')) copyPlan();
@@ -3586,7 +3632,7 @@
       reportDoc, reportFoot, reportBottom, printDoc, previewDoc, savePdf, pdfName, kstText, shortDate,
       arrowTable, arrowSection, arrowMarkers, arrowSvg, arrowFillSvg, pickArrowStyle, arrowStyleFocus, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError,
-      editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag,
+      editTools, bindMoreMenu, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag,
       placeValueLabels, valueLabelSvg, fitPlanSelect,
       situationDialog, templateDialog, situationMade, situationName, situationOptions, syncTemplateButton });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.

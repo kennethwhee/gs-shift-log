@@ -10,17 +10,9 @@
     height: calc(100vh - 16px) !important; height: calc(100dvh - 16px) !important; max-height: none !important; }
   html body #efficiencyTeamModal[data-ssp-wide="true"] #efficiencyStartupShutdownView .ssp { max-width: none; }
 }
-/* 넓은 창: 계획 선택·제목·호기·작성일·버튼을 한 줄로 모아 그래프가 위로 올라오게 한다. */
+/* 넓은 창: 제목 줄 여백을 줄여 그래프가 위로 올라오게 한다(계획 줄 배치는 아래 HEADER_SIMPLE_V1). */
 @media screen and (min-width: 1500px) {
   #efficiencyTeamModal[data-ssp-wide="true"] .ssp-heading { padding: 6px 0 8px; margin-bottom: 10px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-toprow { display: flex; align-items: flex-end; gap: 10px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-toprow > .ssp-planbar,
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-toprow > .ssp-meta { display: contents; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { order: 1; flex: 0 1 360px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-title-field { order: 2; flex: 1 1 260px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-unit-field { order: 3; flex: 0 0 110px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-date-field { order: 4; flex: 0 0 165px; }
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-buttons { order: 5; flex: none; flex-wrap: nowrap; }
 }
 
 .ssp { --ssp-ink: #1e293b; --ssp-muted: #53627b; --ssp-line: #dfe5ee; --ssp-accent: #c2410c; --ssp-blue: #3d56c6;
@@ -880,7 +872,7 @@
    고른 계획은 제목만 보인다(fitPlanSelect). */
 .ssp .ssp-plan-select select { font-size: 12.5px; }
 @media screen and (min-width: 1500px) {
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { flex: 1 1 360px; max-width: 440px; }
+  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-plan-select { flex: 1 1 380px; max-width: 600px; }
 }
 
 /* STARTUP_MENU_GROUP_V1·V2 (12-18): 효율팀 메뉴 '기동/정지' 아래 소메뉴 CURVE · 절차서(소메뉴는 아이콘 없이 글자만).
@@ -1007,9 +999,6 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 
 /* SITUATION_PICKER_V1(12-24): [새 계획] → '어떤 상황인가요?' 창(기동·정지 공통), [표준으로 등록] 창, 제목 옆 상황 칸 */
 .ssp-meta:has(.ssp-situ-field) { grid-template-columns: minmax(0, 1fr) 160px 120px 170px; }
-@media screen and (min-width: 1500px) {
-  #efficiencyTeamModal[data-ssp-wide="true"] .ssp-situ-field { order: 2; flex: 0 0 140px; }
-}
 .ssp .ssp-edit-tools .ssp-template-btn { border-color: #c7d2fe; color: #3048b4; font-weight: 650; }
 .ssp .ssp-edit-tools .ssp-template-btn:hover:not(:disabled) { background: #eef2ff; border-color: #a5b4fc; }
 .ssp.ssp-situ-layer { position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; max-width: none; margin: 0; padding: 16px; background: rgba(15, 23, 42, .55); }
@@ -1209,3 +1198,64 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssp .ssp-situ-follow:hover:not(:disabled) { background: #ffedd5; border-color: #fb923c; }
 .ssp .ssp-situ-actions button.ssp-primary.is-warn { background: #ea580c; border-color: #ea580c; }
 .ssp .ssp-situ-actions button.ssp-primary.is-warn:hover:not(:disabled) { background: #c2410c; }
+
+/* HEADER_SIMPLE_V1 (12-24): 계획 줄을 처음 쓰는 사람도 알기 쉽게 — 사용자 '여기가 너무 복잡스럽고 처음 이용하는 사람 기준에서 어려울 것 같아 · 정지도 마찬가지'.
+   1줄 [기동 계획 ▼][＋ 새 계획] ··· [↶][↷][더보기 ▾][저장] — 자주 쓰지 않는 일은 [더보기] 메뉴(설명 한 줄씩)
+   2줄 계획 정보(제목·상황·호기·작성일): 연한 상자, 이름표는 칸 왼쪽
+   탭은 상자 대신 밑줄, 커브 설정은 0시·표시 시간만 늘 보이고 승온율 기준·주요 시점은 [승온율·주요 시점]으로 접고 한 줄 요약.
+   휴대폰(보기 전용)은 예전 모양 그대로: 메뉴·편집 도구 숨김, ↻(최신 내용 불러오기)만, 주요 시점 칸은 늘 보임. */
+.ssp .ssp-phone-reload { display: none; }
+@media screen and (min-width: 769px) {
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-toprow { display: grid; gap: 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-planbar { display: flex; align-items: center; justify-content: flex-start; gap: 10px; flex-wrap: wrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-select { display: flex; align-items: center; gap: 8px; flex: 1 1 380px; max-width: 600px; white-space: nowrap; color: #40516b; font-size: 14px; font-weight: 700; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-select select { flex: 1 1 auto; width: auto; min-width: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-buttons { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; flex-wrap: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-new-btn { border-color: #b8c6ee; color: #3048b4; font-weight: 700; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-new-btn:hover:not(:disabled) { background: #eef2ff; border-color: #94a7e6; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-plan-buttons > .ssp-edit-tools { margin-left: auto; gap: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-edit-tools .ssp-icon-btn { width: 36px; min-width: 36px; min-height: 36px; padding: 0; font-size: 18px; line-height: 1; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-edit-tools .ssp-more-btn { min-height: 36px; padding: 5px 12px; font-size: 14px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-btn::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 1px 3px 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-btn[aria-expanded="true"] { background: #f1f5f9; border-color: #b9c5d8; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-more { position: relative; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-more-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 40; display: grid; gap: 1px; width: 268px; padding: 5px; border: 1px solid #d6deea; border-radius: 9px; background: #fff; box-shadow: 0 12px 30px rgba(15, 23, 42, .16); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu button { display: grid; justify-items: start; gap: 1px; width: 100%; min-height: 0; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; line-height: 1.3; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu button b { color: #1e293b; font-size: 14px; font-weight: 650; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu button small { color: #64748b; font-size: 12px; font-weight: 450; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu button:hover:not(:disabled) { background: #f1f5f9; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu button:disabled { opacity: .45; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu .ssp-template-btn b { color: #3048b4; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu .ssp-danger { margin-top: 4px; border-top: 1px solid #edf1f6; border-radius: 0 0 6px 6px; padding-top: 9px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu .ssp-danger b { color: #dc2626; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-more-menu .ssp-danger:hover:not(:disabled) { background: #fef2f2; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta { display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap; margin: 0; padding: 7px 12px; border: 1px solid #e6ebf2; border-radius: 8px; background: #f8fafc; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta label { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: #53627b; font-size: 13px; font-weight: 650; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta .ssp-title-field { flex: 1 1 380px; min-width: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta .ssp-title-field input { flex: 1 1 auto; width: auto; min-width: 0; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta select { min-width: 128px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-meta input[type="date"] { width: 162px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-toprow + .ssp-statusbar { margin: 3px 2px 2px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-statusbar .ssp-status { min-height: 20px; }
+  /* 탭: 상자 대신 밑줄 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-sub-tabs { gap: 4px; margin: 2px 0 12px; padding: 0; border-bottom: 1px solid var(--ssp-line); }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sub-tabs button { min-width: 0; min-height: 40px; margin-bottom: -1px; padding: 6px 18px 5px; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; box-shadow: none; color: #53627b; font-size: 15px; font-weight: 650; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sub-tabs button[aria-selected="true"] { border-bottom-color: var(--ssp-tab-line); background: transparent; color: var(--ssp-tab-ink); box-shadow: none; font-weight: 750; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-sub-tabs button:hover:not(:disabled):not([aria-selected="true"]) { border-bottom-color: #cbd5e1; background: transparent; color: #1e293b; }
+  /* 커브 설정: 이름표는 칸 왼쪽, 승온율 기준·주요 시점은 접기 */
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings { align-items: center; gap: 10px 18px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings > label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-adv-toggle { min-height: 34px; padding: 4px 12px; border-color: #d6deea; color: #40516c; font-size: 13.5px; font-weight: 650; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-adv-toggle::before { content: "▸"; display: inline-block; width: 12px; margin-right: 4px; color: #64748b; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings.is-adv-open .ssp-adv-toggle { background: #f1f5f9; border-color: #b9c5d8; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings.is-adv-open .ssp-adv-toggle::before { content: "▾"; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-adv-summary { min-width: 0; color: #53627b; font-size: 13px; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings:not(.is-adv-open) > .ssp-adv { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-curve-settings.is-adv-open > .ssp-adv-summary { display: none; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-adv { display: flex; align-items: flex-end; gap: 12px 18px; flex: 1 1 100%; flex-wrap: wrap; padding: 8px 12px; border: 1px solid #e6ebf2; border-radius: 8px; background: #f8fafc; }
+}
+@media (max-width: 768px) {
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-phone-reload { display: inline-block !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-adv { display: contents !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-adv-toggle, .ssp-adv-summary) { display: none !important; }
+}
