@@ -69,7 +69,45 @@ test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones ke
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v58/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v59/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v60/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v19/);
   }
+});
+
+// ESC_LAYER_V1 (12-24 라이브 확인): [더보기]·[저장 이력]에서 Esc를 누르면 그 창만 닫히고 효율팀 창은 그대로
+test('Esc closes only the 더보기 menu or the 저장 이력 box, never the 효율팀 window behind it', () => {
+  const source = ['bindMoreMenu', 'bindPopover'].map(name => view.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))[0]).join('\n');
+  const listeners = [];
+  const doc = { addEventListener: (type, fn, capture = false) => listeners.push({ type, fn, capture: Boolean(capture) }) };
+  const press = key => { // capture 먼저, 멈추면 bubble(효율팀 창의 Esc)은 못 받는다
+    const event = { key, stopped: false, defaultPrevented: false, stopPropagation() { this.stopped = true; }, preventDefault() { this.defaultPrevented = true; } };
+    for (const phase of [true, false]) for (const item of listeners) if (item.type === 'keydown' && item.capture === phase && !event.stopped) item.fn(event);
+    return event;
+  };
+  let windowClosed = 0, focused = null;
+  doc.addEventListener('keydown', event => { if (event.key === 'Escape') windowClosed += 1; }); // script.js가 먼저 단 효율팀 창 Esc
+  const el = (extra = {}) => ({ dataset: {}, attrs: {}, handlers: {}, hidden: false, setAttribute(name, value) { this.attrs[name] = value; },
+    addEventListener(type, fn) { this.handlers[type] = fn; }, contains(node) { return node === this; }, focus() { focused = this; }, closest: () => null, ...extra });
+  const moreBtn = el(), menu = el({ hidden: true }), more = el({ querySelector: selector => (selector === '.ssp-more-btn' ? moreBtn : null) });
+  const historyBtn = el({ closest: selector => (selector === '[hidden]' ? (menu.hidden ? menu : null) : selector === '.ssp-more' ? more : null) });
+  const root = { querySelector: selector => ({ '[data-ssp-more]': moreBtn, '[data-ssp-more-menu]': menu })[selector] || null };
+  const { bindMoreMenu, bindPopover } = new Function('document', `${source}; return { bindMoreMenu, bindPopover };`)(doc);
+  bindMoreMenu(root, 'ssp');
+  moreBtn.handlers.click();
+  assert.equal(menu.hidden, false, 'menu opened');
+  const first = press('Escape');
+  assert.equal(menu.hidden, true, 'Esc closes the menu');
+  assert.equal(focused, moreBtn, 'focus back on 더보기');
+  assert.equal(windowClosed, 0, 'the 효율팀 window stays open');
+  assert.equal(first.defaultPrevented, true);
+  const pop = el({ hidden: false });
+  bindPopover(pop, historyBtn);
+  focused = null;
+  press('Escape');
+  assert.equal(pop.hidden, true, 'Esc closes the 저장 이력 box');
+  assert.equal(focused, moreBtn, '저장 이력 sits in the closed menu → focus goes to 더보기');
+  assert.equal(windowClosed, 0, 'the 효율팀 window still stays open');
+  press('Escape');
+  assert.equal(windowClosed, 1, 'with nothing open, Esc closes the 효율팀 window as before');
+  for (const name of ['bindMoreMenu', 'bindPopover']) assert.match(view.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))[0], /document\.addEventListener\('keydown', event => \{[\s\S]*?event\.stopPropagation\(\);[\s\S]*?\}, true\);/);
 });
