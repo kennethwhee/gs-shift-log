@@ -19,6 +19,8 @@ import { BOUNDARY_RECOVERY_PREFIX, ensureBoundaryRecoverySchema, loadBoundaryRec
   validateBoundaryRecoveryView, boundaryRecoveryQueueStatements, validBoundaryRecoveryReuse,
   findBoundaryRecoveryRequest } from "../_shared/blower-boundary-recovery-v1.js";
 import bedAshMinuteContract from "../../efficiency/bed-ash-minute-contract.js";
+import { AUTO_RETRY_MARK, DAY_CLOSED_REQUEST_TYPES, dayNotReadyMessage, fillSteamHalves, shouldRetryOnce } from "../_shared/ois-request-rules-v1.js";
+import { SOLAR_KEYS, addDays as shiftSolarDay, toDailyMap, withoutShiftedSolar } from "../_shared/solar-day-align-v1.js";
 
 "use strict";
 /* COFIRING_API_BUILD_FINGERPRINT_V1 */
@@ -13596,6 +13598,41 @@ async function findMorningMeetingAutoHistoryResets(
   - 브라우저의 API 요청 횟수는 증가하지 않는다.
 ========================================================= */
 
+/*
+  SOLAR_DAY_ALIGN_V1: 전날 최종 엑셀을 붙일 때 하루 밀려 저장된 태양광은 그 날짜 값으로 보여 주지 않는다.
+  저장된 줄은 그대로 두고(전날의 확정 누적으로 쓴다), 화면은 그날 TO 입력값과 누적으로 채운다.
+*/
+async function readToSolarDaily(
+  database,
+  startDate,
+  endDate
+) {
+  try {
+    const queryResult = await database
+      .prepare("SELECT target_date, values_json FROM to_night_power_daily WHERE target_date >= ? AND target_date <= ?")
+      .bind(shiftSolarDay(startDate, -1), endDate)
+      .all();
+    return toDailyMap(queryResult?.results);
+  } catch {
+    return new Map();
+  }
+}
+
+
+async function withAlignedSolar(
+  database,
+  items
+) {
+  const dates = items.filter(item => item?.values?.powerSolar !== undefined).map(item => item.targetDate).sort();
+  if (dates.length < 1) return items;
+  const toDaily = await readToSolarDaily(database, dates[0], dates[dates.length - 1]);
+  return toDaily.size < 1 ? items : items.map(item => {
+    const values = withoutShiftedSolar(item?.targetDate, item?.values, toDaily);
+    return values === item?.values ? item : { ...item, values };
+  });
+}
+
+
 async function findMorningMeetingAutoHistoryOverrides(
   database,
   startDate,
@@ -13875,6 +13912,11 @@ async function saveMorningMeetingAutoHistoryOverride(
     );
   }
 
+  // SOLAR_DAY_ALIGN_V1: 태양광을 새로 저장할 때 하루 밀린 옛 태양광이 섞여 남지 않게 한다.
+  if (SOLAR_KEYS.some(key => Object.prototype.hasOwnProperty.call(normalizedValues, key))) {
+    existingValues = withoutShiftedSolar(targetDate, existingValues, await readToSolarDaily(database, targetDate, targetDate));
+  }
+
   const mergedValues = {
     ...existingValues,
     ...normalizedValues
@@ -14053,7 +14095,7 @@ async function saveMorningMeetingAutoHistoryOverride(
     ok: true,
 
     item:
-      savedItem,
+      (await withAlignedSolar(database, [savedItem]))[0],
 
     message:
       `${targetDate} 자동수치 수정값을 저장했습니다.`
@@ -15885,10 +15927,13 @@ async function handleMorningMeetingAutoHistoryOverridesGet(
 
 
   const items =
-    await findMorningMeetingAutoHistoryOverrides(
+    await withAlignedSolar(
       context.env.DB,
-      startDate,
-      endDate
+      await findMorningMeetingAutoHistoryOverrides(
+        context.env.DB,
+        startDate,
+        endDate
+      )
     );
 
 
@@ -16211,6 +16256,11 @@ async function handleCompletedHistoryGet(
           savedKey
         )
       ) {
+        // OIS_REQUEST_RULES_V1: 증기는 나중 조회에서 빠진 반쪽(생산량 또는 판매량)을 앞선 완료 결과에서 이어 쓴다.
+        if (requestType === "steam_status") {
+          const latest = items.find(item => item.requestType === requestType && item.targetDate === convertedItem.targetDate);
+          if (latest) latest.result = fillSteamHalves(latest.result, convertedItem.result);
+        }
         return;
       }
 
@@ -16256,7 +16306,10 @@ async function handleCompletedHistoryGet(
     추가로 보내지 않기 위한 구조다.
   */
   const overrides =
-    await overridesPromise;
+    await withAlignedSolar(
+      context.env.DB,
+      await overridesPromise
+    );
   await applySteamCoalRuleToItems(context.env.DB, items);
 
   return jsonResponse({
@@ -17280,6 +17333,10 @@ async function createLimestoneUsageBatchRequest(
   }
 
 
+  const notReady = dayNotReadyMessage(endDate);
+  if (notReady) return jsonResponse({ ok: false, code: "OIS_DAY_NOT_READY", message: notReady }, 400);
+
+
   await expireOldRequests(
     context.env.DB
   );
@@ -17335,6 +17392,8 @@ async function createLimestoneUsageBatchRequest(
       );
 
 
+    // 화면을 닫아 상태만 '대기'로 남은 지난 작업이면 새로 계산한다.
+    if (["pending", "processing"].includes(existingProgress?.batch?.status)) {
     return jsonResponse({
       ok:
         true,
@@ -17347,6 +17406,7 @@ async function createLimestoneUsageBatchRequest(
       message:
         "같은 기간의 사용량 계산을 이미 진행하고 있습니다."
     });
+    }
   }
 
 
@@ -21778,6 +21838,12 @@ async function createUserRequest(
   }
 
 
+  // OIS_REQUEST_RULES_V1: 하루가 끝나야 나오는 자료를 미리 눌러 OIS를 헛돌리지 않는다.
+  if (DAY_CLOSED_REQUEST_TYPES.includes(requestType)) {
+    const notReady = dayNotReadyMessage(targetDate);
+    if (notReady) return jsonResponse({ ok: false, code: "OIS_DAY_NOT_READY", message: notReady }, 400);
+  }
+
   // BED_MATERIAL_AUTO_V1: OIS 1시간 값은 지난 시간만 있으므로 미래 날짜는 받지 않는다.
   if (requestType === "bed_material_level") {
     const todayKst = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -24685,6 +24751,43 @@ async function failAgentRequest(
     parseBlowerRuntimeProbeCreateGroupRequestId(
       requestId
     );
+
+
+  // OIS_REQUEST_RULES_V1: 화면 전환·응답 읽기가 한 번 어긋난 실패는 사용자에게 돌려주지 않고 같은 요청을 한 번 더 대기시킨다.
+  if (!groupMetadata) {
+    const failedRow = await context.env.DB
+      .prepare("SELECT id, request_type, status, error_message FROM ois_data_requests WHERE id = ? LIMIT 1")
+      .bind(requestId)
+      .first();
+
+    if (shouldRetryOnce(failedRow, errorMessage)) {
+      const retryResult = await context.env.DB
+        .prepare(`
+          UPDATE ois_data_requests
+          SET status = 'pending', started_at = NULL, agent_id = '',
+            error_message = ?, expires_at = ?, updated_at = ?
+          WHERE id = ? AND status = 'processing' AND substr(error_message, 1, ?) <> ?
+        `)
+        .bind(
+          `${AUTO_RETRY_MARK} · ${errorMessage}`.slice(0, 1000),
+          new Date(Date.parse(now) + REQUEST_TIMEOUT_MINUTES * 60 * 1000).toISOString(),
+          now,
+          requestId,
+          AUTO_RETRY_MARK.length,
+          AUTO_RETRY_MARK
+        )
+        .run();
+
+      if (Number(retryResult?.meta?.changes) === 1) {
+        return jsonResponse({
+          ok: true,
+          retried: true,
+          item: await findRequestById(context.env.DB, requestId),
+          message: "OIS 화면이 잠깐 어긋나 같은 조회를 한 번 더 합니다."
+        });
+      }
+    }
+  }
 
 
   const groupedFailure =

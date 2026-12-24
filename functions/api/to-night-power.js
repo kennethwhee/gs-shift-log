@@ -5,12 +5,14 @@
  * historical baseline/fallback. Cumulative values are derived, never persisted
  * into the TO table, so legacy synchronization still cannot clear manual input.
  */
+import { addDays as shiftDay, cumulativeFromOfficial, officialCumulatives, toDailyMap } from '../_shared/solar-day-align-v1.js';
 const FIELDS = Object.freeze(['generatorEcmsGen1', 'ismartReception', 'epowerTransmission', 'solarDailyGeneration']);
 const CAPABILITIES = Object.freeze({partialValues: true, clearFields: true});
 const INPUT_POSITIONS = Object.freeze(['TO', 'BCO1', 'BCO2', 'TGO']);
 const TABLE = 'to_night_power_daily';
 const AUDIT = 'to_night_power_audit';
 const HISTORY = 'morning_meeting_auto_history_overrides';
+const CARD = 'morning_meeting_card_overrides';
 const MAX_VALUE = 1e12;
 const MAX_CUMULATIVE = MAX_VALUE * 366;
 const response = (body, status = 200) => Response.json(body, {status, headers: {
@@ -88,17 +90,6 @@ function solarFromToRow(row) {
     return validValues(values) ? storedNumber(values.solarDailyGeneration, MAX_VALUE) : null;
   } catch { return null; }
 }
-async function loadSolarRows(db, start, date) {
-  const toRows = await tableExists(db, TABLE)
-    ? (await db.prepare(`SELECT target_date, values_json FROM ${TABLE}
-        WHERE target_date >= ? AND target_date <= ? ORDER BY target_date ASC`).bind(start, date).all()).results || []
-    : [];
-  const historyRows = await tableExists(db, HISTORY)
-    ? (await db.prepare(`SELECT target_date, values_json FROM ${HISTORY}
-        WHERE target_date >= ? AND target_date <= ? ORDER BY target_date ASC`).bind(start, date).all()).results || []
-    : [];
-  return {toRows, historyRows};
-}
 function deriveOneCumulative(date, kind, toRows, historyRows) {
   const start = periodStart(date, kind);
   const cumulativeKey = kind === 'monthly' ? 'powerSolarMonthly' : 'powerSolarYearly';
@@ -151,14 +142,38 @@ function deriveOneCumulative(date, kind, toRows, historyRows) {
   }
   return null;
 }
-async function deriveSolarCumulative(db, date, item) {
-  if (!item) return null;
-  const yearStart = periodStart(date, 'yearly');
-  const {toRows, historyRows} = await loadSolarRows(db, yearStart, date);
-  return {
-    monthly: deriveOneCumulative(date, 'monthly', toRows, historyRows),
-    yearly: deriveOneCumulative(date, 'yearly', toRows, historyRows)
+// SOLAR_DAY_ALIGN_V1: 최종 엑셀·카드에 확정한 누적이 있으면 거기서 이어서 센다.
+// 하루 밀려 저장된 줄은 본래 날짜로 읽는다. 확정값이 없으면 예전처럼 TO 일일 합으로 센다.
+async function loadSolarSources(db, yearStart, date) {
+  const from = shiftDay(yearStart, -1), to = shiftDay(date, 1);
+  const read = async (table, columns, extra = '') => await tableExists(db, table)
+    ? (await db.prepare(`SELECT ${columns} FROM ${table}
+        WHERE target_date >= ? AND target_date <= ?${extra} ORDER BY target_date ASC`).bind(from, to).all()).results || []
+    : [];
+  const [toRows, historyRows, cardRows] = await Promise.all([
+    read(TABLE, 'target_date, values_json'),
+    read(HISTORY, '*'),
+    read(CARD, 'target_date, values_json, is_active, updated_at', " AND card_key = 'power'")
+  ]);
+  const toDaily = toDailyMap(toRows);
+  const inYear = row => row.target_date >= yearStart && row.target_date <= date;
+  return {toDaily, official: officialCumulatives(historyRows, cardRows, toDaily),
+    toRows: toRows.filter(inYear), historyRows: historyRows.filter(inYear)};
+}
+async function solarFields(db, date, item) {
+  if (!item) return {solarCumulative: null, solarBasis: null};
+  const {toDaily, official, toRows, historyRows} = await loadSolarSources(db, periodStart(date, 'yearly'), date);
+  const derive = kind => {
+    if (!toDaily.has(date)) return {total: null, from: null};
+    const continued = cumulativeFromOfficial(date, kind, toDaily, official);
+    const total = storedNumber(continued ? roundEnergy(continued.total) : null);
+    return total !== null ? {total, from: continued.from}
+      : {total: deriveOneCumulative(date, kind, toRows, historyRows), from: null};
   };
+  const monthly = derive('monthly'), yearly = derive('yearly');
+  // solarBasis: 어느 날의 확정 누적에서 이어 센 값인지(없으면 null = TO 일일 합).
+  return {solarCumulative: {monthly: monthly.total, yearly: yearly.total},
+    solarBasis: {monthlyFrom: monthly.from, yearlyFrom: yearly.from}};
 }
 async function ensureSchema(db) {
   await db.batch([
@@ -190,7 +205,7 @@ export async function onRequestGet(context) {
     const row = await tableExists(db) ? await db.prepare(`SELECT * FROM ${TABLE} WHERE target_date = ?`).bind(date).first() : null;
     const item = itemFromRow(row, date);
     return response({ok: true, capabilities: CAPABILITIES, targetDate: date, shift: 'NS', role: 'TO', unit: 'kWh',
-      canEdit: Boolean(authority), sourceLog: authority, item, solarCumulative: await deriveSolarCumulative(db, date, item)});
+      canEdit: Boolean(authority), sourceLog: authority, item, ...await solarFields(db, date, item)});
   } catch (error) { return handleError(error); }
 }
 export async function onRequestPost(context) {
@@ -275,6 +290,6 @@ export async function onRequestPost(context) {
     const item = itemFromRow(results[3]?.results?.[0], date);
     if (!item) throw new Error('Saved power record missing');
     return response({ok: true, capabilities: CAPABILITIES, targetDate: date, shift: 'NS', role: 'TO', unit: 'kWh', canEdit: true,
-      sourceLog: authority, item, solarCumulative: await deriveSolarCumulative(db, date, item)});
+      sourceLog: authority, item, ...await solarFields(db, date, item)});
   } catch (error) { return handleError(error); }
 }

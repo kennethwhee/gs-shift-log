@@ -544,8 +544,27 @@ function normalizeWeatherCondition(
     );
 
 
+  // 눈·비/눈은 "비"로 묶지 않는다(최종 엑셀·카드에 그대로 "눈"으로 나온다).
   if (
-    /(비|소나기|빗방울|눈|진눈깨비)/.test(
+    /(진눈깨비|비\s*\/\s*눈|눈\s*\/\s*비)/.test(
+      condition
+    )
+  ) {
+    return "비/눈";
+  }
+
+
+  if (
+    /눈/.test(
+      condition
+    )
+  ) {
+    return "눈";
+  }
+
+
+  if (
+    /(비|소나기|빗방울)/.test(
       condition
     )
   ) {
@@ -576,7 +595,297 @@ function normalizeWeatherCondition(
 }
 
 
-function parseWeatherForecast(
+/* =========================================================
+  WEATHER_NURI_JSON_V1
+  날씨누리가 2026-11-27 무렵 바뀌어 시간별 예보가 표(ul data-date)가 아니라
+  스크립트 안 rawDailyItems 배열(JSON)로 온다.
+
+  [{ date, tmnText, tmxText,
+     items: [{ time: "09시", weatherText, temp, reh }] }]
+
+  - 09시 값을 쓴다. 09시가 지나 목록에서 빠졌으면 그날 12시까지 가장 가까운 시각.
+  - 최저/최고 글자가 비면 그날 시간별 기온에서 구한다.
+========================================================= */
+
+function extractRawDailyItems(
+  sourceHtml
+) {
+  const marker =
+    /\brawDailyItems\s*=\s*(?=\[)/.exec(
+      sourceHtml
+    );
+
+
+  if (
+    !marker
+  ) {
+    return [];
+  }
+
+
+  const startIndex =
+    marker.index +
+    marker[0].length;
+
+
+  let depth =
+    0;
+
+
+  let insideString =
+    false;
+
+
+  for (
+    let index =
+      startIndex;
+    index <
+      sourceHtml.length;
+    index += 1
+  ) {
+    const character =
+      sourceHtml[index];
+
+
+    if (
+      insideString
+    ) {
+      if (
+        character ===
+          "\\"
+      ) {
+        index += 1;
+      } else if (
+        character ===
+          "\""
+      ) {
+        insideString =
+          false;
+      }
+
+      continue;
+    }
+
+
+    if (
+      character ===
+        "\""
+    ) {
+      insideString =
+        true;
+    } else if (
+      character ===
+        "[" ||
+      character ===
+        "{"
+    ) {
+      depth += 1;
+    } else if (
+      character ===
+        "]" ||
+      character ===
+        "}"
+    ) {
+      depth -= 1;
+
+      if (
+        depth ===
+          0
+      ) {
+        try {
+          const items =
+            JSON.parse(
+              sourceHtml.slice(
+                startIndex,
+                index + 1
+              )
+            );
+
+
+          return Array.isArray(
+            items
+          )
+            ? items
+            : [];
+        } catch {
+          return [];
+        }
+      }
+    }
+  }
+
+
+  return [];
+}
+
+
+function readRawDailyForecast(
+  sourceHtml,
+  targetDate
+) {
+  const days =
+    extractRawDailyItems(
+      sourceHtml
+    ).filter(
+      (day) =>
+        normalizeText(
+          day?.date
+        ) ===
+          targetDate &&
+        Array.isArray(
+          day?.items
+        )
+    );
+
+
+  // 단기·중기 예보가 같은 날짜로 겹치면 시간별 값이 있는 쪽을 쓴다.
+  for (
+    const day of
+    days
+  ) {
+    const hours =
+      day.items
+        .map(
+          (item) => ({
+            hour:
+              Number(
+                /^(\d{1,2})시$/.exec(
+                  normalizeText(
+                    item?.time
+                  )
+                )?.[1] ??
+                  NaN
+              ),
+            condition:
+              decodeHtmlEntities(
+                item?.weatherText
+              ),
+            temperature:
+              numberOrNull(
+                item?.temp
+              ),
+            humidity:
+              numberOrNull(
+                item?.reh
+              )
+          })
+        )
+        .filter(
+          (item) =>
+            Number.isInteger(
+              item.hour
+            )
+        );
+
+
+    const selected =
+      hours.find(
+        (item) =>
+          item.hour ===
+            9
+      ) ||
+      hours
+        .filter(
+          (item) =>
+            item.hour >
+              9 &&
+            item.hour <=
+              12
+        )
+        .sort(
+          (
+            left,
+            right
+          ) =>
+            left.hour -
+            right.hour
+        )[0];
+
+
+    if (
+      !selected
+    ) {
+      continue;
+    }
+
+
+    const temperatures =
+      hours
+        .map(
+          (item) =>
+            item.temperature
+        )
+        .filter(
+          (value) =>
+            value !==
+              null
+        );
+
+
+    const readDailyTemperature =
+      (
+        value,
+        fallback
+      ) => {
+        const matched =
+          /-?\d+(?:\.\d+)?/.exec(
+            normalizeText(
+              value
+            )
+          );
+
+
+        if (
+          matched
+        ) {
+          return Number(
+            matched[0]
+          );
+        }
+
+
+        return temperatures.length
+          ? fallback(
+              ...temperatures
+            )
+          : null;
+      };
+
+
+    return {
+      hour:
+        String(
+          selected.hour
+        ).padStart(
+          2,
+          "0"
+        ) +
+        ":00",
+      sourceCondition:
+        selected.condition,
+      temperature:
+        selected.temperature,
+      humidity:
+        selected.humidity,
+      minimumTemperature:
+        readDailyTemperature(
+          day.tmnText,
+          Math.min
+        ),
+      maximumTemperature:
+        readDailyTemperature(
+          day.tmxText,
+          Math.max
+        )
+    };
+  }
+
+
+  return null;
+}
+
+
+function readLegacyHtmlForecast(
   sourceHtml,
   targetDate
 ) {
@@ -602,36 +911,66 @@ function parseWeatherForecast(
   }
 
 
-  const sourceCondition =
-    extractWeatherTitle(
-      hourlyBlock
+  return {
+    hour:
+      FORECAST_TIME,
+    sourceCondition:
+      extractWeatherTitle(
+        hourlyBlock
+      ),
+    temperature:
+      extractTemperature(
+        hourlyBlock
+      ),
+    humidity:
+      extractHumidity(
+        hourlyBlock
+      ),
+    minimumTemperature:
+      extractClassNumber(
+        dailyHeadBlock,
+        "minval"
+      ),
+    maximumTemperature:
+      extractClassNumber(
+        dailyHeadBlock,
+        "maxval"
+      )
+  };
+}
+
+
+export function parseWeatherForecast(
+  sourceHtml,
+  targetDate
+) {
+  const forecast =
+    readRawDailyForecast(
+      sourceHtml,
+      targetDate
+    ) ||
+    readLegacyHtmlForecast(
+      sourceHtml,
+      targetDate
     );
 
 
-  const temperature =
-    extractTemperature(
-      hourlyBlock
-    );
+  if (
+    !forecast
+  ) {
+    return null;
+  }
 
 
-  const humidity =
-    extractHumidity(
-      hourlyBlock
-    );
-
-
-  const minimumTemperature =
-    extractClassNumber(
-      dailyHeadBlock,
-      "minval"
-    );
-
-
-  const maximumTemperature =
-    extractClassNumber(
-      dailyHeadBlock,
-      "maxval"
-    );
+  const {
+    hour,
+    sourceCondition,
+    temperature,
+    humidity,
+    minimumTemperature,
+    maximumTemperature
+  } =
+    forecast;
 
 
   if (
@@ -655,8 +994,9 @@ function parseWeatherForecast(
 
     targetDate,
 
+    // 저장 열쇠(forecastHour)는 09:00 그대로 두고, 실제로 읽은 시각은 forecastTime에 남긴다.
     forecastTime:
-      `${targetDate}T${FORECAST_TIME}:00+09:00`,
+      `${targetDate}T${hour}:00+09:00`,
 
     forecastHour:
       FORECAST_TIME,
