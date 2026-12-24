@@ -1466,13 +1466,194 @@
       notes: '재기동 조건(CFBC Boiler 기동 운전지침서 Rev.3): Bed 온도 650℃ 넘음·정지 8시간 이내 = Hot Start / 350~650℃·8~48시간 = Warm Start / 350℃ 미만·48시간 넘음 = Cold Start · 터빈은 HP·IP 메탈 온도(CTO)로 따로 봄'
     })
   });
+  /* 실적 표준(HISTORY_V1) — 12-24 사용자 '기동 및 정지 커브는 24년부터 진행한 실적을 확인하여 기본 양식을 만들어 주면 돼 / 내가 준 태그번호로 확인해 보면 알 수 있을 거야'.
+     2024-01 이후 교대 업무일지(BCO1·BCO2·TO·파트장)로 기동·정지를 찾고, 그 날짜의 DataPARC 1분 값(사용자 TAG)을 읽어 만든 시간별 값.
+     기동: 0시 = 보일러 점화(LNG 유량 30 넘게 1시간 이상 이어진 첫 시각). 점화 → 연료전환완료(LNG 0) → Tie-in(Main Steam Supply MOV 열림) → Full Load(그 호기 Load 88%)
+       각 단계를 여러 건의 중간 길이로 맞춰 늘이고 줄인 뒤 시간별 중간값(그래서 주요 시점과 커브가 맞는다).
+     정지: 0시 = Tie-out(Main Steam Supply MOV 닫힘) 또는 소화 — 시간별 중간값.
+     값: temp = 그 호기 Cyclone Outlet 좌·우 평균, load = 그 호기 BLR Master(HICUM04BLRn), other = 다른 호기(비면 null), output = 발전량(MKA10CE001-XE01_V2).
+     값 배열은 hours와 같은 순서, null = 빈 칸. 아래 HISTORY_BEGIN~END는 실적 분석 스크립트가 만든 값(손으로 고치지 말 것) */
+  // HISTORY_BEGIN
+  const HISTORY_STANDARDS = Object.freeze({
+    cold: Object.freeze({
+      kind: "startup", situation: "cold", name: "실적 표준", detail: "2024~ 실적 5건 중간값 · 연료전환완료 7h → Tie-in 12h → Full Load 14h",
+      hours: [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+      temp: [42, 40, 59, 143, 224, 300, 380, 477, 517, 581, 618, 679, 702, 744, 732, 800, 845, 856, 846],
+      load: [0, 0, 1, 9, 14, 19, 24, 27, 29, 26, 30, 31, 31, 35, 31, 54, 90, 95, 94],
+      other: [92, 91, 93, 92, 92, 92, 92, 93, 90, 88, 88, 84, 84, 72, 70, 77, 91, 95, 94],
+      output: [73, 72, 71, 73, 71, 69, 68, 68, 64, 69, 66, 62, 70, 63, 61, 113, 154, 169, 170],
+      milestones: {"ignitionHour": 0, "fuelSwitchHour": 7, "tieInHour": 12},
+      rateMarks: false,
+      events: {
+        "-2": "Drum 수세 · Coal·Bio 잔탄 제거 · 유동사(Bed Material) 투입",
+        "-1": "Draft System 기동(SA·PA Fan, FBHE·Seal Pot Blower) · Purge",
+        "0": "Start-Up Burner 점화 (#B → #C → #D → #A)",
+        "2": "Demi → Feed Water 전환 · Burner 추가 점화",
+        "4": "Main Steam 30 barg · Main Steam Drain Close",
+        "6": "SCR Ammonia 기동 · Coal Feeder 기동(연료 전환 시작)",
+        "7": "연료전환완료 (LNG Burner 소화)",
+        "8": "SDA Atomizer 투입",
+        "11": "Steam Blowing · Main Steam 응축수 Drain · Bio·유기성 최소(Tie-in 준비)",
+        "12": "Tie-in (Main Steam 130 barg · 510℃)",
+        "13": "Bio System 기동 · 부하 상승",
+        "14": "C.C Mode 전환 · Full Load (170 MW)"
+      },
+      overview: [
+        "기준: 2024년 이후 Cold 기동 실적 5건(DataPARC 1분 값) 시간별 중간값 — 2025-10-21 #2 · 2025-10-26 #2 · 2025-12-10 #2 · 2026-06-05 #1 · 2026-12-20 #2",
+        "0시 = Start-Up Burner 점화(LNG 유량이 1시간 넘게 이어진 첫 시각) · 연료전환완료 = LNG 0 · Tie-in = Main Steam Supply MOV 열림 · Full Load = 그 호기 Load 88%",
+        "실적 걸린 시간(중간값): 연료전환완료 7.3h · Tie-in 11.8h · Full Load 13.9h (빠른 실적 6.5/8.7/10.2h, 느린 실적 14.5/18.3/20.1h)",
+        "다른 호기 운전 중(Load 약 90%)에 한 호기를 기동한 실적 — 다른 호기 Load·발전량도 실적 중간값입니다",
+        "Cyclone 출구 승온은 실적에서 시간당 약 80℃(승온율 기준 550℃ 미만 40℃/h보다 빠름) — 승온율 초과 표시는 꺼 두었습니다(표 위 체크로 켤 수 있음)"
+      ],
+      cases: [{"event": "2025-10-21-cold", "unit": "unit2", "ignition": "2025-10-21 14:19", "fuelDoneH": 7.32, "tieInH": 11.77, "fullLoadH": 13.6, "stopHours": 87.5, "bed": 98}, {"event": "2025-10-26", "unit": "unit2", "ignition": "2025-10-26 06:23", "fuelDoneH": 6.67, "tieInH": 8.7, "fullLoadH": 10.2, "stopHours": 68.2, "bed": 111}, {"event": "2025-12-10-cold", "unit": "unit2", "ignition": "2025-12-10 02:21", "fuelDoneH": 6.52, "tieInH": 10.08, "fullLoadH": 13.92, "stopHours": 131.8, "bed": 63}, {"event": "2026-06-05-cold", "unit": "unit1", "ignition": "2026-06-05 02:14", "fuelDoneH": 10.77, "tieInH": 16.78, "fullLoadH": 18.28, "stopHours": 300.9, "bed": 41}, {"event": "2026-12-20-cold", "unit": "unit2", "ignition": "2026-12-20 09:47", "fuelDoneH": 14.45, "tieInH": 18.28, "fullLoadH": 20.12, "stopHours": 200.7, "bed": 75}]
+    }),
+    warm: Object.freeze({
+      kind: "startup", situation: "warm", name: "실적 표준", detail: "2024~ 실적 2건 중간값 · 연료전환완료 3h → Tie-in 5h → Full Load 7h",
+      hours: [-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      temp: [320, 314, 277, 394, 493, 591, 649, 684, 762, 829, 840, 844],
+      load: [0, 0, 2, 19, 27, 32, 28, 29, 55, 91, 94, 92],
+      other: [92, 92, 92, 90, 90, 88, 78, 72, 82, 93, 94, 92],
+      output: [60, 64, 67, 66, 63, 62, 60, 64, 110, 153, 170, 170],
+      milestones: {"ignitionHour": 0, "fuelSwitchHour": 3, "tieInHour": 5},
+      rateMarks: false,
+      events: {
+        "-1": "Draft System 기동 · Purge",
+        "0": "Start-Up Burner 점화",
+        "1": "Burner 추가 점화 · 승온",
+        "2": "Coal Feeder 기동(연료 전환 시작) · Bio·유기성 정지(Tie-in 대비)",
+        "3": "연료전환완료 (LNG Burner 소화)",
+        "4": "Main Steam 응축수 Drain · 부하 조정(Tie-in 준비)",
+        "5": "Tie-in (Main Steam 130 barg)",
+        "6": "Bio System 기동 · 부하 상승",
+        "7": "Full Load (170 MW)"
+      },
+      overview: [
+        "기준: 2024년 이후 Warm 기동 실적 2건(DataPARC 1분 값) 시간별 중간값 — 2025-02-20 #1 · 2026-12-22 #2",
+        "0시 = Start-Up Burner 점화(LNG 유량이 1시간 넘게 이어진 첫 시각) · 연료전환완료 = LNG 0 · Tie-in = Main Steam Supply MOV 열림 · Full Load = 그 호기 Load 88%",
+        "실적 걸린 시간(중간값): 연료전환완료 3.3h · Tie-in 5.0h · Full Load 6.7h (빠른 실적 2.3/4.0/5.5h, 느린 실적 4.3/6.0/8.0h)",
+        "정지 약 18시간 뒤 재기동한 실적 — 정지 시간으로는 Warm(8~48시간)이지만 Bed 온도는 점화 때 145~193℃였습니다(Bottle up 중 Bed 온도가 빨리 내려감)",
+        "다른 호기 운전 중 실적 — 다른 호기 Load·발전량도 실적 중간값 · 승온율 초과 표시는 꺼 두었습니다",
+        "2025-06-01·06-02 재기동은 O/H 직후 시운전 중 Plant 재기동(터빈 정지, 두 보일러 함께 기동)이라 넣지 않았습니다"
+      ],
+      cases: [{"event": "2025-02-20-warm", "unit": "unit1", "ignition": "2025-02-20 20:06", "fuelDoneH": 2.25, "tieInH": 4.0, "fullLoadH": 5.5, "stopHours": 18.3, "bed": 193}, {"event": "2026-12-22-warm", "unit": "unit2", "ignition": "2026-12-22 18:10", "fuelDoneH": 4.25, "tieInH": 5.95, "fullLoadH": 7.95, "stopHours": 18.2, "bed": 145}]
+    }),
+    hot: Object.freeze({
+      kind: "startup", situation: "hot", name: "실적 표준", detail: "2024-06-10 Plant 트립 → Bottle up 3시간 뒤 재기동 실적 · Lag Tie-in 5h → Full Load 7h",
+      hours: [-3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+      temp: [648, 658, 630, 529, 557, 678, 745, 742, 830, 855, 872, 873, 870],
+      load: [0, 0, 0, 3, 24, 27, 30, 29, 59, 74, 92, 96, 86],
+      other: [0, 0, 0, 0, 4, 21, 32, 28, 28, 34, 79, 96, 86],
+      output: [0, 0, 0, 0, 0, 0, 0, 0, 41, 90, 132, 155, 154],
+      milestones: {"ignitionHour": 0, "fuelSwitchHour": 2, "tieInHour": 5},
+      rateMarks: false,
+      events: {
+        "-3": "TBN 비상정지 → Coal Feeder Trip · Draft 정지 · Bottle up",
+        "0": "Lead 보일러 Start-Up Burner 점화",
+        "1": "Lag 보일러 Start-Up Burner 점화",
+        "2": "연료전환완료 (Lead, LNG → Coal)",
+        "3": "Lead Main Steam MOV Open · TBN Start(Rolling)",
+        "4": "TBN Synchro(계통 병입)",
+        "5": "Lag 보일러 Tie-in",
+        "7": "Full Load"
+      },
+      overview: [
+        "기준: 2024-06-10 Plant 트립(TBN 비상정지로 보일러 2대 Coal Feeder Trip) → Bottle up 3시간 → 재기동 실적 1건(DataPARC 1분 값)",
+        "선택한 호기 = 먼저 점화하는 Lead 보일러(실적 #1), 다른 호기 = 1시간 뒤 점화한 Lag 보일러(실적 #2) · 0시 = Lead Start-Up Burner 점화",
+        "실적 걸린 시간: 연료전환완료 2.1h · Lead MOV Open 2.5h · TBN Synchro 4.2h · Lag Tie-in 5.3h · Full Load 약 7h",
+        "점화 때 Cyclone 출구 593℃ · Bed 284℃(Bottle up 중 Bed 온도가 빨리 내려감) · 승온율 초과 표시는 꺼 두었습니다"
+      ],
+      cases: [{"event": "2024-06-10-hot", "unit": "unit1", "ignition": "2024-06-10 22:44", "fuelDoneH": 2.13, "tieInH": 2.48, "fullLoadH": 6.82, "stopHours": 3.3, "bed": 284}]
+    }),
+    emergency: Object.freeze({
+      kind: "shutdown", situation: "emergency", name: "실적 표준", detail: "2024~ 실적 5건 중간값 · Tie-out 뒤 강제 냉각 · 12h 175℃ → 24h 93℃",
+      hours: [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32, 40, 48],
+      temp: [869, 866, 871, 875, 826, 567, 519, 475, 396, 349, 307, 261, 237, 215, 197, 185, 175, 155, 126, 108, 93, 75, 64, 51, 53],
+      load: [93, 93, 93, 95, 27, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      other: [93, 93, 93, 95, 94, 94, 90, 94, 94, 94, 94, 96, 94, 94, 93, 93, 91, 91, 92, 95, 95, 94, 94, 94, 92],
+      output: [170, 170, 170, 170, 101, 68, 68, 71, 73, 75, 76, 70, 75, 72, 72, 71, 71, 71, 72, 75, 74, 75, 74, 75, 69],
+      events: {
+        "-1": "설비 이상 확인 · 정지 결정",
+        "0": "Tie-out (Main Steam MOV Close) · Coal Feeder 정지 → 보일러 정지",
+        "1": "강제 냉각 시작 · Bed Ash Cooler 3대 배출 · Atomizer 취외 · SCR 정지",
+        "2": "Feed Water·Main Steam MOV E/Q Close · Ring Header Drain Open",
+        "6": "SA·PA Fan 외기 → 내기 Damper 전환",
+        "8": "FBHE Manhole 개방 · FBHE 유동사 배출 시작",
+        "12": "Initial Filling Valve Open → Drum 충수·배수로 강제 냉각",
+        "20": "FBHE 유동사 배출 완료 · 내부 점검(고온이면 냉각 뒤)",
+        "28": "PA·SA Fan 정지 · 연소실 Bed 진공카 배출"
+      },
+      overview: [
+        "기준: 2024년 이후 설비 이상으로 세우고 강제 냉각한 정지 실적 5건(DataPARC 1분 값) 시간별 중간값 — 2025-10-17 #2 · 2025-10-23 #2 · 2025-12-04 #2 · 2026-05-23 #1 · 2026-12-12 #2",
+        "0시 = Tie-out(Main Steam Supply MOV 닫힘) · 선택한 호기 = 정지한 보일러, 다른 호기 = 계속 운전한 보일러(Load 약 95%)",
+        "Cyclone 출구(중간값): 0시 826℃ → 2h 519 → 6h 307 → 12h 175 → 24h 93 → 48h 53℃",
+        "정비하려고 세운 정지는 강제 냉각(Draft·Bed Ash Cooler·Drum 충수)으로 빨리 식음 — 다시 기동하려고 Bottle up으로 둔 정지는 [단순 정지·재기동 대기] 실적 표준"
+      ],
+      cases: [{"event": "2025-10-17-emergency", "unit": "unit2", "zero": "2025-10-17 22:48"}, {"event": "2025-10-23-emergency", "unit": "unit2", "zero": "2025-10-23 10:08"}, {"event": "2025-12-04-trip", "unit": "unit2", "zero": "2025-12-04 14:30"}, {"event": "2026-05-23-mft", "unit": "unit1", "zero": "2026-05-23 13:21"}, {"event": "2026-12-12-emergency", "unit": "unit2", "zero": "2026-12-12 01:03"}]
+    }),
+    planned: Object.freeze({
+      kind: "shutdown", situation: "planned", name: "실적 표준", detail: "2024~ 실적 3건 중간값 · 감발 → Lag Tie-out → Lead 소화 → 강제 냉각 · 24h 126℃",
+      hours: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16, 20, 24, 28, 32],
+      temp: [884, 883, 882, 882, 850, 847, 682, 651, 624, 604, 585, 566, 548, 531, 515, 498, 477, 406, 353, 300, 245, 176, 126, 100, 83],
+      load: [96, 94, 96, 73, 39, 47, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      other: [96, 87, 64, 19, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      output: [170, 169, 150, 80, 42, 27, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      events: {
+        "-5": "Lead 보일러 전환 · TBN Follow · 부하 감발 시작",
+        "-4": "Lag Coal Feeder Empty(차례로 정지)",
+        "-3": "Lag Start-Up Burner 점화 · Lag Tie-out",
+        "-2": "Lag 소화 · Lag Draft 정지",
+        "-1": "Lead Coal Feeder Empty · Lead Start-Up Burner 점화",
+        "0": "TBN Shut Down · Lead 소화 & Bottle up · SCR·Draft 정지(자연 냉각)",
+        "9": "강제 냉각 시작 (Draft System 기동)",
+        "12": "외기 Damper 전환 · 급수(Initial Filling)로 냉각 강화",
+        "14": "Combustor·FBHE·CID Manhole 개방",
+        "24": "Drum 배수·충수로 식힘 · Bed Ash 배출",
+        "32": "FBHE·Seal Pot 유동사 배출 시작"
+      },
+      overview: [
+        "기준: 2024년 이후 계획예방정비 Plant 정지 실적 3건(DataPARC 1분 값) 시간별 중간값 — 2024-04-30 #2 · 2025-05-01 #2 · 2026-04-10 #1",
+        "0시 = 마지막 보일러(Lead) 소화(Start-Up Burner 끝, 버너를 못 쓴 2025년은 Load 0) · 선택한 호기 = Lead, 다른 호기 = 먼저 Tie-out한 Lag · 발전량은 터빈까지 정지",
+        "부하 감발 약 5시간 → Lag Tie-out(약 -3h) → TBN Shut Down·Lead 소화(0시) → 자연 냉각 → 강제 냉각(실적 3·9·15h 뒤 Draft 기동, 중간 9h) · Cyclone 출구 0시 682℃ → 12h 353 → 24h 126 → 32h 83℃",
+        "주요 작업 시각은 세 실적 업무일지 시각의 중간값입니다 — 2024년은 21:26 터빈 Trip(HPT Pressure Ratio LL) 뒤 Lead를 Bypass로 23:40까지 운전, 2025년은 Lead Start-Up Burner 점화 불가로 Coal Feeder 정지(연료 차단)로 세움"
+      ],
+      cases: [{"event": "2024-04-30-planned", "unit": "unit2", "zero": "2024-04-30 23:40"}, {"event": "2025-05-01-planned", "unit": "unit2", "zero": "2025-05-01 21:51"}, {"event": "2026-04-10-planned", "unit": "unit1", "zero": "2026-04-11 00:08"}]
+    }),
+    standby: Object.freeze({
+      kind: "shutdown", situation: "standby", name: "실적 표준", detail: "2024~ 실적 2건 중간값 · 강제 냉각 없이 Bottle up · 18h 293℃에서 재기동",
+      hours: [-4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+      temp: [852, 846, 862, 861, 757, 572, 532, 489, 466, 443, 413, 385, 365, 347, 333, 320, 331, 334, 330, 326, 322, 316, 293],
+      load: [66, 67, 68, 50, 16, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      other: [93, 92, 93, 94, 82, 90, 90, 90, 90, 90, 90, 92, 93, 92, 93, 92, 92, 91, 92, 92, 92, 92, 92],
+      output: [146, 148, 150, 139, 88, 65, 67, 67, 67, 66, 66, 61, 61, 59, 59, 61, 59, 58, 59, 60, 60, 63, 67],
+      events: {
+        "-2": "부하 감발",
+        "0": "Tie-out · Coal Feeder 정지 → 보일러 정지 · Bottle up(강제 냉각 안 함)",
+        "1": "Bottle up 보온 유지 · 재기동 대기",
+        "18": "재기동 — 실적 2건 모두 약 18시간 뒤 다시 점화(Warm Start)"
+      },
+      notes: "재기동 조건(CFBC Boiler 기동 운전지침서 Rev.3): Bed 온도 650℃ 넘음·정지 8시간 이내 = Hot / 350~650℃·8~48시간 = Warm / 350℃ 미만·48시간 넘음 = Cold — 실적에서는 Bottle up 중 Bed 온도가 빨리 내려가(재점화 때 145~193℃) 정지 시간이 실제 기동 방식과 더 잘 맞았습니다",
+      overview: [
+        "기준: 2024년 이후 세운 뒤 강제 냉각 없이 Bottle up으로 두었다가 다시 기동한 실적 2건(DataPARC 1분 값) 시간별 중간값 — 2025-02-20 #1 · 2026-12-22 #2",
+        "0시 = Tie-out(Main Steam Supply MOV 닫힘) · 선택한 호기 = 정지한 보일러, 다른 호기 = 계속 운전",
+        "Cyclone 출구(중간값): 0시 757℃ → 6h 413 → 12h 331 → 18h 293℃ — 정지 8~48시간이면 [Warm Start] 실적 표준으로 재기동",
+        "2025-05-31·06-01 정지는 O/H 직후 시운전 중 Plant 정지(터빈 정지, 두 보일러가 Load 약 30%에서 함께 정지)라 한 보일러만 세운 실적과 모양이 달라 넣지 않았습니다"
+      ],
+      cases: [{"event": "2025-02-20-emergency", "unit": "unit1", "zero": "2025-02-20 01:49"}, {"event": "2026-12-22-standby", "unit": "unit2", "zero": "2026-12-21 23:56"}]
+    })
+  });
+  // HISTORY_END
   /* [새 계획] 창에 보이는 기준 목록(상황 카드 안 첫 줄들) */
+  // 실적 표준(HISTORY_V1)을 상황 카드의 첫 줄로 — [새 계획] 창의 '추천'도 이것을 먼저 골라 둔다
+  const historyItems = kind => Object.entries(HISTORY_STANDARDS).filter(([, spec]) => spec.kind === kind)
+    .map(([key, spec]) => Object.freeze({ key: `history:${key}`, situation: spec.situation, name: spec.name, detail: spec.detail }));
   const STANDARDS = Object.freeze({
     startup: Object.freeze([
+      ...historyItems('startup'),
       Object.freeze({ key: 'procedure:cold', situation: 'cold', name: '절차서 표준', detail: '20/10/29 #2 보일러 운전 데이터 · 0시 = Burner B 점화 · Full Load까지 15.5시간' }),
       Object.freeze({ key: 'procedure:hot', situation: 'hot', name: '절차서 표준', detail: '20/10/16 #1 보일러 트립 후 재기동 데이터 · Full Load까지 5.5시간' })
     ]),
     shutdown: Object.freeze([
+      ...historyItems('shutdown'),
       Object.freeze({ key: 'excel:emergency', situation: 'emergency', name: '엑셀 표준 긴급정비 커브', detail: '정지 시간·호기만 넣으면 Cyclone 온도·발전량·주요 작업 시각 자동 계산' }),
       Object.freeze({ key: 'procedure:planned', situation: 'planned', name: '절차서 표준', detail: '감발 → 소화·Bottle up → 강제 냉각 → FBHE Sand 배출(58시간)' }),
       Object.freeze({ key: 'procedure:standby', situation: 'standby', name: '절차서 정지 구간', detail: '감발 → 소화·Bottle up, 강제 냉각 없이 6시간 · 재기동 조건 표시' })
@@ -1490,6 +1671,30 @@
     if (item.key === 'planned') return `[${month ? month + ' ' : ''}계획정비] ${unit} Boiler Shut-down Curve`;
     return `${base ? `[${month} ${Number(base.slice(8, 10))}일] ` : ''}${unit} Boiler Shut-down Curve (${item.word})`;
   }
+  /* 실적 표준으로 새 계획(HISTORY_V1): 시간별 값을 그대로 칸에 — load는 고른 호기, other는 다른 호기 줄 */
+  function historyPlan(spec, target, today, base) {
+    if (!spec) return null;
+    const shutdown = spec.kind === 'shutdown';
+    const plan = shutdown ? newShutdownPlan(target, today) : newPlan(target, today);
+    plan.baseTime = base;
+    setHours(plan, spec.hours.slice());
+    const fill = values => Object.fromEntries((values || []).map((value, index) => [String(spec.hours[index]), value])
+      .filter(([, value]) => isFiniteNumber(value)));
+    const own = target === 'unit1' ? 'load1' : 'load2', other = target === 'unit1' ? 'load2' : 'load1';
+    plan.series.temp = fill(spec.temp);
+    plan.series[own] = fill(spec.load);
+    plan.series[other] = fill(spec.other);
+    plan.series.output = fill(spec.output);
+    plan.events = Object.fromEntries(Object.entries(spec.events || {}).map(([hour, text]) => [String(hour), text]));
+    plan.overview = (spec.overview || []).join('\n');
+    if (spec.notes) plan.notes = spec.notes;
+    if (!shutdown && Array.isArray(spec.noteBoxes)) plan.noteBoxes = spec.noteBoxes.map(box => ({ hour: box.hour, text: box.text }));
+    if (spec.milestones) Object.assign(plan, spec.milestones);
+    if (!shutdown && spec.rateMarks === false) plan.rateMarks = false;
+    plan.situation = spec.situation;
+    plan.title = situationTitle(spec.kind, plan);
+    return plan;
+  }
   /* 절차서·엑셀 기준으로 새 계획: key = 'procedure:cold' | 'procedure:hot' | 'procedure:planned' | 'procedure:standby' | 'excel:emergency' */
   function standardPlan(key, { unit = 'unit2', today = '', baseTime = '' } = {}) {
     const target = unit === 'unit1' ? 'unit1' : 'unit2', base = isBaseTime(baseTime) ? baseTime : '';
@@ -1498,6 +1703,7 @@
       plan.situation = 'emergency';
       return plan;
     }
+    if (String(key || '').startsWith('history:')) return historyPlan(HISTORY_STANDARDS[String(key).slice(8)], target, today, base);
     const spec = PROCEDURE_STANDARDS[String(key || '').replace(/^procedure:/, '')];
     if (!spec || !String(key).startsWith('procedure:')) return null;
     const shutdown = spec.kind === 'shutdown', points = PROCEDURE_POINTS[spec.points];
@@ -1845,7 +2051,7 @@
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same,
     ACTUAL_TAG, ACTUAL_LIMITS, ACTUAL_SERIES, ACTUAL_COLORS, ACTUAL_SERIES_COLORS, ACTUAL_TAG_HINTS, actualDefaults, cleanActual, actualConfig, actualTags, actualStepTags, actualColor, actualShownItems,
     actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare,
-    SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
+    SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, HISTORY_STANDARDS, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
     CONDITION_AMBIENT, BOILER_LIMITS, START_MODES, slowerMode, boilerMode, boilerModeByHours, TURBINE_CURVES, turbineCurve, CONDITION_TAGS, CONDITION_TAG_FIELDS, cleanConditionTags, conditionTagList,
     runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice, unitStartCondition, startReason
   });
