@@ -1276,3 +1276,25 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp .ssp-adv { display: contents !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-adv-toggle, .ssp-adv-summary) { display: none !important; }
 }
+
+/* CHECK_FIRST_V1(12-24 17:50 사용자 '현재 기동 조건을 알 수 없어서 확인을 한번 하고 갈 수 있게'): 새 기동 계획 창 — 저장된 값이 30분 넘게 지났거나 없으면 고르기 전에 '먼저 지금 조건 확인' 칸 */
+.ssp-situ-box.is-gate :is(.ssp-situ-rows, [data-situ-create], [data-situ-back]) { display: none; }
+.ssp-situ-box.is-gate .ssp-situ-actions { flex: 1 1 auto; }
+.ssp .ssp-situ-skip { margin-right: auto; }
+.ssp-situ-skip[hidden] { display: none; }
+.ssp-situ-gate { display: grid; gap: 8px; padding: 18px 20px; border: 1px solid #fed7aa; border-left: 5px solid #ea580c; border-radius: 10px; background: #fff7ed; }
+.ssp-situ-gate[hidden] { display: none; }
+.ssp-situ-gate-head { color: #9a3412; font-size: 16px; font-weight: 800; line-height: 1.45; }
+.ssp-situ-gate-head small { color: #9a6b4f; font-size: 12.5px; font-weight: 600; }
+.ssp-situ-gate :is(.ssp-situ-gate-was, .ssp-situ-gate-note, .ssp-situ-gate-help) { color: #475569; font-size: 13.5px; line-height: 1.55; }
+.ssp-situ-gate-was small { color: #64748b; font-size: 12px; }
+.ssp-situ-gate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
+.ssp-situ-gate-actions small { color: #7c5a3a; font-size: 12.5px; }
+.ssp .ssp-situ-gate-actions [data-situ-check] { min-height: 38px; padding: 4px 16px; font-weight: 750; }
+.ssp-situ-gate.is-busy { border-color: #bfdbfe; border-left-color: #2563eb; background: #eff6ff; }
+.ssp-situ-gate.is-busy .ssp-situ-gate-head { display: flex; align-items: center; gap: 10px; color: #1d4ed8; }
+.ssp-situ-gate.is-busy .ssp-situ-gate-head::before { content: ''; flex: none; width: 15px; height: 15px; border: 2.5px solid #bfdbfe; border-top-color: #2563eb; border-radius: 50%; animation: ssp-situ-spin .9s linear infinite; }
+@keyframes ssp-situ-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ssp-situ-gate.is-busy .ssp-situ-gate-head::before { animation: none; } }
+.ssp-situ-check-stale { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 2px; color: #9a3412; font-size: 13px; font-weight: 650; }
+.ssp-situ-check-stale small { color: #7c5a3a; font-weight: 500; }

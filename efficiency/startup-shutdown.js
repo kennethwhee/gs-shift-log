@@ -643,20 +643,23 @@
     let templates = null, templateError = '', busy = false, reco = '', picked = false; // picked: 직접 고른 뒤에는 '추천'이 고른 것을 바꾸지 않음
     // START_PICK_V1: 확인 단계 · 기동 조건 탭 판단(snapshot) · 고른 호기의 지금 조건 · 사용자가 호기를 바꿨는지 · 처음에 정지한 호기로 맞췄는지
     let confirming = false, condition = null, current = null, unitTouched = false, unitMoved = false;
+    let gate = ''; // CHECK_FIRST_V1: '' | 'ask'(확인할까요?) | 'checking'(회사 PC가 읽는 중) | 'failed'(확인 못 함)
     const C = shutdown ? null : root.GSStartupCondition;
     const word = shutdown ? '정지' : '기동';
     const finder = shutdown ? '' : `<div class="ssp-situ-row ssp-situ-finder" role="group" aria-label="지금 조건" aria-live="polite">
             <span class="ssp-situ-label">지금 조건</span>
             <div class="ssp-situ-now-box">
               <div class="ssp-situ-now-main"><p class="ssp-situ-now" data-situ-now><span data-situ-now-text>지금 조건을 읽는 중…</span></p><p class="ssp-situ-reco" data-situ-reco></p></div>
-              <div class="ssp-situ-now-side"><small data-situ-now-time></small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>새로 가져오기</button></div>
+              <div class="ssp-situ-now-side"><small data-situ-now-time></small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>지금 조건 확인</button></div>
             </div>
           </div>`;
     const copyText = item => [item.title, situationName(item.situation), unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
+    const PICK_TITLE = `새 ${word} 계획 — 어떤 상황인가요?`, PICK_SUB = '상황과 기준을 고르면 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.';
     const { form, close } = openLayer(`
-        <header class="ssp-situ-head"><div><h3>새 ${word} 계획 — 어떤 상황인가요?</h3>
-          <p>상황과 기준을 고르면 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.</p></div>
+        <header class="ssp-situ-head"><div><h3>${PICK_TITLE}</h3>
+          <p>${PICK_SUB}</p></div>
           <button type="button" class="ssp-situ-x" data-situ-close aria-label="닫기" title="닫기 (Esc)">×</button></header>
+        ${shutdown ? '' : '<section class="ssp-situ-gate" data-situ-gate hidden aria-live="polite" aria-label="지금 조건 확인"></section>'}
         <div class="ssp-situ-rows">
           ${finder}
           <div class="ssp-situ-row"><span class="ssp-situ-label" id="sspSituKindLabel">상황</span>
@@ -679,7 +682,7 @@
         <section class="ssp-situ-confirm" data-situ-confirm hidden aria-label="만들기 전 확인"></section>
         <p class="ssp-situ-error" data-situ-error role="alert" hidden></p>
         <footer class="ssp-situ-foot">
-          <span class="ssp-situ-actions"><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기</button><button type="button" data-situ-close>취소</button><button type="submit" class="ssp-primary" data-situ-create disabled>${shutdown ? '만들기' : '다음 →'}</button></span>
+          <span class="ssp-situ-actions"><button type="button" class="ssp-situ-skip" data-situ-skip hidden>확인 없이 고르기</button><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기</button><button type="button" data-situ-close>취소</button><button type="submit" class="ssp-primary" data-situ-create disabled>${shutdown ? '만들기' : '다음 →'}</button></span>
         </footer>`, { label: `새 ${word} 계획 — 상황 고르기`, returnFocus,
       onEscape: () => { if (!confirming) return false; backToPick(); return true; }, onClose: () => root.removeEventListener('gs-startup-condition-change', onConditionChange) });
     const $ = name => form.querySelector(`[data-situ-${name}]`);
@@ -822,7 +825,7 @@
       const text = $('now-text'), time = $('now-time'), refresh = $('refresh'), recoBox = $('reco'), report = condition?.report || null;
       refresh.hidden = !(C?.fetch && condition?.canFetch);
       refresh.disabled = Boolean(condition?.busy);
-      refresh.textContent = condition?.busy ? '가져오는 중…' : '새로 가져오기';
+      refresh.textContent = condition?.busy ? '확인 중…' : '지금 조건 확인';
       refresh.title = '회사 PC가 DataPARC에서 지금 값을 읽어 옵니다(날짜마다 약 1~2분) — [기동 조건] 탭의 [DataPARC에서 가져오기]와 같습니다';
       box.classList.remove('is-stale', 'is-empty');
       recoBox.innerHTML = '';
@@ -857,16 +860,72 @@
       if (fresh) applyUnitCondition(); else paintNow();
       if (confirming) renderConfirm();
     }
-    function onConditionChange(event) { if (form.isConnected) applySnapshot(event.detail); }
+    function onConditionChange(event) {
+      if (!form.isConnected) return;
+      applySnapshot(event.detail);
+      if (gate === 'checking' && !event.detail?.busy) root.setTimeout(finishCheck, 0); // 마지막 판단(analyse)까지 끝난 뒤에 본다
+      else paintGate();
+    }
     function startCondition(firstFocus) {
       paintNow(true);
       Promise.resolve(C.latest()).then(snap => {
         if (!form.isConnected) return;
         applySnapshot(snap, true);
-        root.addEventListener('gs-startup-condition-change', onConditionChange); // 그 뒤 바뀌면([새로 가져오기] 진행·끝) 따라감 — 창을 닫으면 onClose가 뺌
+        root.addEventListener('gs-startup-condition-change', onConditionChange); // 그 뒤 바뀌면([지금 조건 확인] 진행·끝) 따라감 — 창을 닫으면 onClose가 뺌
+        if (!picked && needsCheck(snap)) { setGate(snap.busy ? 'checking' : 'ask'); (snap.busy ? $('skip') : $('check'))?.focus(); return; } // CHECK_FIRST_V1
         const selected = form.querySelector('input[name="situ-kind"]:checked');
         if (selected && !picked && document.activeElement === firstFocus) selected.focus(); // 아직 아무것도 안 눌렀으면 골라 둔 상황 타일로
       }).catch(() => { if (form.isConnected) { condition = null; paintNow(); } });
+    }
+
+    /* ---------------- 먼저 지금 조건 확인(CHECK_FIRST_V1, 기동만) ----------------
+       사용자 12-24 17:50 '새 계획을 입력하려는데 현재 기동 조건을 알 수 없어서 확인을 한번 하고 갈 수 있게':
+       저장된 DataPARC 값이 30분 넘게 지났거나 없으면 고르기 전에 이 칸만 보인다. [지금 조건 확인하기] = 회사 PC가 DataPARC에서 읽음
+       ([기동 조건] 탭 [DataPARC에서 가져오기]와 같음 — 회사 PC 일은 누를 때만). 끝나면 고르기로 넘어가 지금 조건으로 골라 둔다.
+       [확인 없이 고르기]·[기다리지 않고 고르기]로 건너뛰어도 되고, 확인 단계에도 오래된 값이면 [지금 조건 확인]이 있다 */
+    const behindHours = report => { const end = report ? latestEnd(report) : null; return finite(end) ? (M.nowWall() - end) / 3600000 : null; };
+    const isFresh = report => { const hours = behindHours(report); return hours !== null && hours <= 0.5; }; // null(값 없음)은 '오래됨'
+    const needsCheck = snap => Boolean(C?.fetch && snap?.canFetch) && !isFresh(snap.report);
+    const focusPick = () => (form.querySelector('input[name="situ-kind"]:checked') || form.querySelector('input[name="situ-kind"]') || $('unit')).focus();
+    function setGate(next) {
+      gate = next;
+      form.classList.toggle('is-gate', Boolean(gate));
+      $('gate').hidden = !gate; $('skip').hidden = !gate;
+      const [title, sub] = headText();
+      if (gate) { title.textContent = `새 ${word} 계획 — 먼저 지금 조건을 확인할까요?`; sub.textContent = '보일러·터빈이 지금 어떤 상태인지 알아야 Cold·Warm·Hot 중 맞는 Start-up을 골라 둘 수 있습니다.'; }
+      else if (!confirming) { title.textContent = PICK_TITLE; sub.textContent = PICK_SUB; }
+      paintGate(); paint();
+    }
+    function paintGate() {
+      if (!gate) return;
+      const box = $('gate'), report = condition?.report || null, behind = behindHours(report), end = report ? latestEnd(report) : null;
+      const age = !report ? '저장된 DataPARC 값이 없습니다'
+        : finite(behind) ? `저장된 값이 ${escape(spanText(behind))} 전 값입니다 <small>(값 기준 ${escape(M.wallText(end))})</small>` : '저장된 값의 시각을 알 수 없습니다';
+      const was = report && report.advice?.kind !== 'nodata' ? `<p class="ssp-situ-gate-was">그 값으로는 ${conditionHtml(current, report, { mark: false })}</p>` : '';
+      const help = '회사 PC가 DataPARC에서 오늘 값을 읽어 옵니다(약 1~2분, [기동 조건] 탭의 [DataPARC에서 가져오기]와 같음)';
+      box.classList.toggle('is-busy', gate === 'checking');
+      box.innerHTML = gate === 'checking'
+        ? `<p class="ssp-situ-gate-head">지금 조건을 확인하는 중…</p>
+          <p class="ssp-situ-gate-note">${escape(condition?.busy && condition?.note ? condition.note : '회사 PC에 요청하는 중')}</p>
+          <p class="ssp-situ-gate-help">${help}. 기다리지 않고 골라도 되고, 끝나면 지금 조건이 바로 반영됩니다.</p>`
+        : `<p class="ssp-situ-gate-head">⚠ ${gate === 'failed' ? '지금 조건을 확인하지 못했습니다' : age}</p>
+          ${gate === 'failed' ? `${condition?.note ? `<p class="ssp-situ-gate-note">${escape(condition.note)}</p>` : ''}<p class="ssp-situ-gate-was">${age}</p>` : was}
+          <div class="ssp-situ-gate-actions"><button type="button" class="ssp-primary" data-situ-check>${gate === 'failed' ? '다시 확인하기' : '지금 조건 확인하기'}</button><small>${help}</small></div>`;
+      $('skip').textContent = gate === 'checking' ? '기다리지 않고 고르기' : '확인 없이 고르기';
+    }
+    async function runCheck() {
+      if (!C?.fetch) return;
+      setGate('checking');
+      try { await C.fetch(); } catch (_) { /* 상태 글(note)이 알려 줌 */ }
+      finishCheck();
+    }
+    function finishCheck() {
+      if (gate !== 'checking' || !form.isConnected) return;
+      const snap = C.snapshot();
+      if (snap.busy) return; // 다른 곳([기동 조건] 탭)에서 읽는 중 — 끝나면 이벤트로 다시
+      applySnapshot(snap);
+      if (isFresh(snap.report)) { setGate(''); focusPick(); } // 새 값 → 고르기(지금 조건으로 골라 둠)
+      else { setGate('failed'); $('check')?.focus(); }
     }
 
     /* ---------------- 확인 단계(START_PICK_V1, 기동만): 고른 것 · 호기 · 0시 · 지금 조건과 같은지 ---------------- */
@@ -884,6 +943,15 @@
         return { situation: key, name: key ? '빈 계획으로 시작' : '빈 계획', detail: key ? `${situationName(key)} 상황만 표시 — 커브·주요 작업은 직접 채웁니다` : '상황 없이 처음부터' };
       }
       return { situation: '', name: '', detail: '' };
+    }
+    /* 확인 단계에서도 값이 30분 넘게 지났으면(또는 없으면) 알림 + [지금 조건 확인](CHECK_FIRST_V1) */
+    function staleNote(report) {
+      if (isFresh(report)) return '';
+      const behind = behindHours(report);
+      const can = Boolean(C?.fetch && condition?.canFetch);
+      const text = condition?.busy ? `지금 조건을 확인하는 중… <small>${escape(condition.note || '')}</small>`
+        : !finite(behind) ? '저장된 DataPARC 값이 없어 지금 조건을 모릅니다.' : `⚠ ${escape(spanText(behind))} 전 값으로 판단했습니다 — 지금과 다를 수 있습니다.`;
+      return `<p class="ssp-situ-check-stale">${text}${can ? ` <button type="button" class="ssp-situ-refresh" data-situ-refresh${condition?.busy ? ' disabled' : ''}>${condition?.busy ? '확인 중…' : '지금 조건 확인'}</button>` : ''}</p>`;
     }
     function renderConfirm() {
       const info = chosenInfo(), unit = $('unit').value, base = $('base').value;
@@ -907,14 +975,16 @@
         <div class="ssp-situ-check is-${verdict}" role="status">
           <p class="ssp-situ-check-head">${head}</p>
           <p>${verdict === 'none' ? why : basis}</p>
+          ${staleNote(report)}
           ${verdict === 'warn' ? `<p>고른 상황은 <b>${escape(item.name)}</b>입니다. 맞는지 확인하세요.</p><button type="button" class="ssp-situ-follow" data-situ-follow>추천대로 ${escape(recoItem.name)}로 바꾸기</button>` : ''}
         </div>`;
       $('create').classList.toggle('is-warn', verdict === 'warn');
     }
     const headText = () => [form.querySelector('.ssp-situ-head h3'), form.querySelector('.ssp-situ-head p')];
     function enterConfirm() {
-      if (shutdown || busy || !chosen() || $('create').disabled) return;
+      if (shutdown || busy || gate || !chosen() || $('create').disabled) return;
       confirming = true;
+      picked = true; // 확인 단계까지 온 기준은 사용자가 고른 것 — 그 뒤 [지금 조건 확인]으로 새 값이 와도 바꾸지 않고 '다릅니다'로 알림(CHECK_FIRST_V1)
       form.classList.add('is-confirm');
       $('confirm').hidden = false; $('back').hidden = false;
       const [title, sub] = headText();
@@ -929,8 +999,8 @@
       $('confirm').hidden = true; $('back').hidden = true;
       $('create').classList.remove('is-warn');
       const [title, sub] = headText();
-      title.textContent = `새 ${word} 계획 — 어떤 상황인가요?`;
-      sub.textContent = '상황을 고르면 기준 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.';
+      title.textContent = PICK_TITLE;
+      sub.textContent = PICK_SUB;
       paint();
       (form.querySelector('input[name="situ"]:checked') || form.querySelector('input[name="situ-kind"]') || $('unit')).focus();
     }
@@ -958,6 +1028,8 @@
       if (remove) { event.preventDefault(); void removeTemplate(remove.dataset.situTplDelete); return; }
       if (event.target.closest('[data-situ-back]')) { event.preventDefault(); backToPick(); return; }
       if (event.target.closest('[data-situ-refresh]')) { event.preventDefault(); void C?.fetch?.(); return; }
+      if (event.target.closest('[data-situ-check]')) { event.preventDefault(); void runCheck(); return; } // CHECK_FIRST_V1
+      if (event.target.closest('[data-situ-skip]')) { event.preventDefault(); setGate(''); focusPick(); return; }
       if (event.target.closest('[data-situ-follow]')) { // 확인 단계에서 추천대로 바꾸기
         event.preventDefault();
         const first = reco ? firstBasis(reco) : null;
