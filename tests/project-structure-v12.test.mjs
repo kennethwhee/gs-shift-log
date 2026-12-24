@@ -8,7 +8,7 @@ import { collectWebAssets, RETIRED_ASSETS } from '../scripts/build-web.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-const names = ['createImportedEntryUniqueKey', 'openFacilityNavigator', 'findSearchResultLogById',
+const names = ['openFacilityNavigator', 'findSearchResultLogById',
   'getCurrentShiftLogPermissionType', 'updateLogEditorActionButtons', 'canCurrentUserEditShiftLog',
   'formatEfficiencyDailyWorkDisplayDate'];
 
@@ -35,7 +35,6 @@ function harness(file, overrides = {}) {
   const sandbox = {
     user, buttons, currentSearchResultLogs: [], appState: { logs: [] },
     normalizeMemberLogRole: role => String(role || '').trim(),
-    createLogEntryImportKey: entry => String(entry.content || '').trim(),
     getCurrentShiftLogUserIdentity: () => user,
     getShiftLogEditorSubmitButton: () => buttons.submit,
     elements: { saveDraftButton: buttons.draft, requestApprovalButton: buttons.request },
@@ -57,14 +56,6 @@ function harness(file, overrides = {}) {
 }
 
 for (const file of ['script.js', 'mobile-app/mobile-runtime-v14.js']) {
-  test(file + ': imported source index zero is stable; blank or invalid indices use content identity', () => {
-    const { api } = harness(file);
-    const entry = { importedFromRole: '파트장', importedFromLogId: ' log-1 ', importedFromEntryIndex: 0, content: '기록' };
-    assert.equal(api.createImportedEntryUniqueKey(entry), 'SOURCE||파트장||log-1||0');
-    for (const value of ['', null, undefined, -1, 'bad']) {
-      assert.equal(api.createImportedEntryUniqueKey({ ...entry, importedFromEntryIndex: value }), 'CONTENT||파트장||기록');
-    }
-  });
   test(file + ': log search prefers the current search result and falls back to loaded records', () => {
     const { api } = harness(file);
     const found = { id: 'A', value: 'search' }, loaded = { id: 'B', value: 'loaded' };

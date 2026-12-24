@@ -31,6 +31,7 @@ function detailHtml(log) {
     normalizeMemberLogRole: value => value, getStatusClass: () => 'is-approved',
     collectLogEntriesForDisplay: () => [], sortDetailEntriesByTime: entries => entries,
     parseOperationStatusRowsForDisplay: () => [],
+    createOperationStatusFromLog: () => null, getUnchangedOperationShift: () => '',
     bindDetailAttachmentPreviewEvents: () => {}, openModal: () => {}, showToast: () => {},
     createDetailAttachmentPreviewCardHtml: item => `<a href="${escapeHtml(item.url)}">${escapeHtml(item.name)}</a>`
   });

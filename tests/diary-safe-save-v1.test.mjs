@@ -233,6 +233,7 @@ test('운전현황은 나만 고쳤을 때만 내 값을 쓴다', () => {
 /* ───────── PC · 휴대폰 연결 ───────── */
 
 const pc = read('script.js'), mobile = read('mobile-app/mobile-runtime-v14.js');
+const handover = read('maintenance/diary-handover-v1.js');
 const pcHtml = read('index.html'), mobileHtml = read('mobile-app/index.html');
 const compact = text => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, '').replace(/,(?=[)}\]])/g, '');
 
@@ -260,8 +261,8 @@ for (const [name, source] of [['PC', compact(pc)], ['휴대폰', compact(mobile)
     assert.match(source, /diaryContextEntryDrafts=\{hasPending:.*?,clear:.*?,blockSave:.*?,exportPending:.*?,restorePending:/);
   });
   test(`${name}: 4.5층 · 10:20처럼 숫자가 이어지는 글의 앞 숫자를 떼지 않는다`, () => {
-    const rules = [...(name === 'PC' ? pc : mobile).matchAll(/\/\^(?:\\s\*)?\(\?:\\d\+\\s\*\[\.\)\\-:：?\](\(\?!\\d\))?\\s\*\|\[①②③④⑤⑥⑦⑧⑨⑩\]\\s\*\)\/u?/g)];
-    assert.equal(rules.length, 8);
+    const rules = [...`${name === 'PC' ? pc : mobile}\n${handover}`.matchAll(/\/\^(?:\\s\*)?\(\?:\\d\+\\s\*\[\.\)\\-:：?\](\(\?!\\d\))?\\s\*\|\[①②③④⑤⑥⑦⑧⑨⑩\]\\s\*\)\/u?/g)];
+    assert.equal(rules.length, 6);
     for (const [rule, guard] of rules) {
       assert.ok(guard, rule);
       const pattern = new RegExp(rule.slice(1, rule.lastIndexOf('/')), 'u');
@@ -280,4 +281,8 @@ test('휴대폰 실행 파일 주소는 세 곳이 같다', () => {
   const urls = [...mobileHtml.matchAll(/\/mobile-app\/mobile-runtime-v14\.js\?[^"]+/g)].map(match => match[0].replaceAll('&amp;', '&'));
   assert.equal(urls.length, 3);
   assert.equal(new Set(urls).size, 1);
+});
+
+test('PC 상세보기 [결재요청]은 다른 연결이 끝난 뒤에 묶는다', () => {
+  assert.match(compact(pc), /if\(document\.readyState!=="complete"\)\{document\.addEventListener\("DOMContentLoaded",startDetailRequestApprovalFinal,/);
 });
