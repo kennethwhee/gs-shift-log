@@ -260,7 +260,8 @@
     button.addEventListener('click', () => set(menu.hidden));
     menu.addEventListener('click', event => { if (event.target.closest('button')) set(false); });
     document.addEventListener('pointerdown', event => { if (!menu.hidden && !menu.contains(event.target) && !button.contains(event.target)) set(false); }, true);
-    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !menu.hidden) { set(false); button.focus(); } });
+    // Esc는 이 메뉴만 닫는다(ESC_LAYER_V1): 먼저 받아(capture) 멈춰야 효율팀 창의 Esc(document)까지 가지 않는다
+    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !menu.hidden) { event.preventDefault(); event.stopPropagation(); set(false); button.focus(); } }, true);
   }
   /* 접힌 '승온율·주요 시점' 옆 한 줄 요약(HEADER_SIMPLE_V1): 예) 승온율 550℃까지 40℃/h · 그 외 80℃/h · 점화 0hr · 연료 전환 3hr · Tie-in 5hr */
   function advSummary(plan) {
@@ -274,7 +275,12 @@
   function bindPopover(pop, button) {
     const close = () => { pop.hidden = true; button.setAttribute('aria-expanded', 'false'); };
     document.addEventListener('pointerdown', event => { if (!pop.hidden && !pop.contains(event.target) && !button.contains(event.target)) close(); }, true);
-    document.addEventListener('keydown', event => { if (event.key === 'Escape' && !pop.hidden) { close(); button.focus(); } });
+    // Esc는 이 창만 닫는다(ESC_LAYER_V1). [저장 이력]이 닫힌 [더보기] 메뉴 안에 있으면 [더보기]로 돌아간다
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || pop.hidden) return;
+      event.preventDefault(); event.stopPropagation(); close();
+      (button.closest('[hidden]') ? button.closest('.ssp-more')?.querySelector('.ssp-more-btn') : button)?.focus();
+    }, true);
     return close;
   }
   /* 칸을 다시 그려도 같은 칸을 찾을 수 있게 data- 속성으로 고른다(되돌리기 뒤 커서 자리, 입력 묶음 이름) */
