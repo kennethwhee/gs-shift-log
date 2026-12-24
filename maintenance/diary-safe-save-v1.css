@@ -1,0 +1,45 @@
+/* 업무일지 작성창 맨 위 안내줄 (되살린 글 · 합친 글 · 이미 있는 일지) */
+.diary-safe-notice {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 12px; padding: 10px 14px;
+  border: 1px solid #f59e0b; border-radius: 10px;
+  background: #fffbeb; color: #92400e;
+  font-size: 13px; line-height: 1.55; word-break: keep-all;
+}
+.diary-safe-notice__text { display: grid; gap: 1px; min-width: 0; }
+.diary-safe-notice__text strong { font-size: 13.5px; font-weight: 700; }
+.diary-safe-notice__text pre {
+  max-height: 120px; margin: 5px 0 0; padding: 7px 10px; overflow: auto;
+  border-radius: 7px; background: #fff; color: #334155;
+  font: inherit; white-space: pre-wrap;
+}
+.diary-safe-notice button {
+  flex: 0 0 auto; height: 32px; padding: 0 12px;
+  border: 1px solid #f59e0b; border-radius: 8px; background: #fff;
+  color: #92400e; font: inherit; font-weight: 600; cursor: pointer;
+}
+.diary-safe-notice button:hover { background: #fef3c7; }
+
+/* 운전현황: 이번 근무에 아직 고치지 않은 앞 근무 값 */
+#logEditorModal #operationStatusSection #operationStatusUpdatedAt.is-inherited {
+  color: #b45309; font-size: 12px !important; line-height: 1.5;
+}
+
+/* 파트장 운전현황: 이번 근무 일지가 아직 없는 보직 */
+.leader-operation-source-note {
+  margin: 8px 0 0; color: #b45309; font-size: 12px; line-height: 1.5; word-break: keep-all;
+}
+
+@media (max-width: 640px) {
+  .diary-safe-notice { flex-direction: column; align-items: stretch; gap: 8px; }
+  .diary-safe-notice button { height: 38px; }
+
+  /* 파트장 운전현황: 내용이 "2호기 보…"처럼 잘리지 않게 줄을 바꿔 모두 보여 준다. */
+  #logEditorModal #operationStatusSingleView[hidden] { display: none !important; }
+  #logEditorModal .leader-operation-line { grid-template-columns: 58px 1px 112px 7px minmax(0, 1fr) !important; }
+  #logEditorModal .leader-operation-line__content { overflow: visible !important; white-space: normal !important; }
+}
+
+@media print {
+  .diary-safe-notice { display: none; }
+}
