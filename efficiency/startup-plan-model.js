@@ -1805,7 +1805,8 @@
      - 추세: 정지 뒤 최근 6시간 1분 값(5분 간격)으로 T = Ta + A·e^(−t/τ)(Ta 25℃)를 ln(T − Ta) 직선으로 맞춰, 지금 식는 속도가 이어질 때
        경계 온도에 닿는 시각을 5분 간격으로 찾는다. 정지 직후 30분(정지 뒤 시간의 1/3까지)은 급히 떨어지는 구간이라 뺀다
        (12/22 #2 정지 실제 Cyclone 출구 값으로 맞춰 봄: 350℃ 아래 실제 06:43 — 04:00에 06:43, 05:00에 06:57, 06:00에 06:53으로 예측).
-       식는 중이 아니면(최근 1시간 −0.3℃/h보다 덜 내려감) 예측하지 않음. R² 0.8 미만이거나 1.5시간보다 짧게 맞춘 추세는 '흔들림'으로 표시 */
+       식는 중이 아니면(최근 1시간 −0.3℃/h보다 덜 내려감) 예측하지 않음. R² 0.8 미만이거나 1.5시간보다 짧게 맞춘 추세는 '흔들림'으로 표시
+     CONDITION_CALC_V1(12-24 18:4x 사용자 결정 — 아래 '기동 조건 계산'): 보일러 판단은 Plant 정지 시간으로 바꾸고 Bed 온도는 참고, 터빈 예측은 과거 계획정비 식는 모양으로 바꿈 */
   const CONDITION_AMBIENT = 25;
   const BOILER_LIMITS = Object.freeze({ hot: 650, warm: 350, hotHours: 8, warmHours: 48 });
   const START_MODES = Object.freeze({
@@ -1943,82 +1944,193 @@
     }
     return out;
   }
+  /* ---------------- 기동 조건 계산(CONDITION_CALC_V1, 12-24) ----------------
+     사용자 12-24 18:10 '현재 상태에서 몇 시간 뒤에 기동하면 터빈 Casing 온도와 Bed 온도를 예측해 기동 조건이 몇인지 + 몇 시간 뒤 정지했을 때
+     몇 시간 뒤 기동하면 기동 조건이 뭔지'. 18:4x 사용자 결정(물음 카드 '정지 시간으로'): 보일러 기동 구분 = Plant 정지 시간(Hot < 8 · Warm 8~48 · Cold > 48시간),
+     Bed(Combustor Bottom) 온도는 참고 — 2024년 이후 정지 17번 모두 Bed TAG가 정지 1시간 안에 350℃ 아래로 떨어졌고(유동이 멈추면 가라앉은 Bed 위 온도로 보임),
+     업무일지 재기동 6번(트립 3·4시간 뒤 Hot, 11.7~18.3시간 뒤 Warm)은 모두 정지 시간 기준과 맞음.
+     식는 모양 = 과거 실적(DataPARC 10분 평균)의 비율 r(t) = (T − 25)/(T정지 − 25) 중간값 [정지 뒤 시간, 비율]:
+     - 터빈 HP·IP Casing: 계획정비 Plant 정지 3번(2024-04-30 21:30 · 2025-05-01 22:00 · 2026-04-10 23:30, 발전 2MW 이하 = 정지) 0~48시간.
+       하나씩 빼고 만든 모양으로 맞춰 보면 HP 평균 ±4℃(최대 10℃) · IP 평균 ±12℃(최대 39℃ — 2024-04-30은 IP가 더 천천히 식음).
+       예전 '최근 6시간 지수 추세'는 정지 6시간째에 24시간 뒤 HP를 54~61℃ 낮게 봄 → 터빈 예측은 이 모양으로 바꿈.
+       48시간 넘으면 36~48시간 기울기로 연장(실제는 더 천천히 식을 수 있음 — 지침서 Turning Gear 120℃까지 약 120시간)
+     - 보일러 Bed·Cyclone 출구(참고): 자연 냉각(Fan 정지) — 재기동 대기 3번 · 트립 2번 · 2025-02-20 · 계획정비 5번(강제 냉각 전까지) 0~8시간,
+       넘으면 Bed τ 20시간 · Cyclone τ 29시간으로 연장. 정지 2·4·6시간째에서 4~12시간 뒤를 맞춰 보면(정지 16번) 최근 6시간 지수 추세보다 이쪽이 맞음 —
+       Bed 평균 오차 29℃(추세 56℃), 재기동 대기 4번만 보면 Bed 26℃(60℃) · Cyclone 39℃(76℃). Fan을 돌려 식히면(정비) 실제가 훨씬 빨리 식음
+     예측: 정지 뒤 시간 t를 알면 T(t + Δ) = 25 + (T(t) − 25)·r(t + Δ)/r(t). 모르면 흔한 정지 온도(stop)에서 지금 온도가 되는 t를 찾아 이어 감.
+     식는 중이 아니면(최근 1시간 −0.3℃/h보다 덜 내려감 — 데우는 중 등) 지금 값 그대로 */
+  const frozenPoints = list => Object.freeze(list.map(point => Object.freeze(point)));
+  const COOLING = Object.freeze({
+    hp: Object.freeze({ stop: 470, tail: 0.0207, points: frozenPoints([[0.5, 0.977], [1, 0.96], [1.5, 0.943], [2, 0.927], [3, 0.893], [4, 0.86], [5, 0.829], [6, 0.8], [7, 0.777], [8, 0.756],
+      [10, 0.718], [12, 0.685], [14, 0.655], [16, 0.628], [18, 0.602], [20, 0.578], [22, 0.554], [24, 0.531], [27, 0.498], [30, 0.467], [33, 0.438], [36, 0.408], [39, 0.381], [42, 0.357], [45, 0.337], [48, 0.318]]) }),
+    ip: Object.freeze({ stop: 435, tail: 0.017, points: frozenPoints([[0.5, 0.994], [1, 0.987], [1.5, 0.979], [2, 0.972], [3, 0.952], [4, 0.928], [5, 0.901], [6, 0.875], [7, 0.852], [8, 0.831],
+      [10, 0.792], [12, 0.759], [14, 0.731], [16, 0.705], [18, 0.682], [20, 0.66], [22, 0.638], [24, 0.617], [27, 0.587], [30, 0.557], [33, 0.529], [36, 0.5], [39, 0.473], [42, 0.449], [45, 0.428], [48, 0.408]]) }),
+    bed: Object.freeze({ stop: 800, tail: 0.05, points: frozenPoints([[0.25, 0.588], [0.5, 0.455], [1, 0.377], [1.5, 0.345], [2, 0.325], [3, 0.296], [4, 0.279], [6, 0.249], [8, 0.239]]) }),
+    cyclone: Object.freeze({ stop: 820, tail: 0.035, points: frozenPoints([[0.25, 0.868], [0.5, 0.866], [1, 0.845], [1.5, 0.827], [2, 0.806], [3, 0.776], [4, 0.724], [5, 0.695], [6, 0.663], [8, 0.607]]) })
+  });
+  /* 정지 뒤 hours시간의 비율(0시간 = 1). 끝 점 뒤는 tail(1/h)로 지수 연장 */
+  function coolRatio(kind, hours) {
+    const curve = COOLING[kind];
+    if (!curve || !isFiniteNumber(hours)) return null;
+    if (hours <= 0) return 1;
+    let previous = [0, 1];
+    for (const point of curve.points) {
+      if (hours <= point[0]) return previous[1] + (point[1] - previous[1]) * (hours - previous[0]) / (point[0] - previous[0]);
+      previous = point;
+    }
+    return previous[1] * Math.exp(-curve.tail * (hours - previous[0]));
+  }
+  /* 그 비율이 되는 정지 뒤 시간(coolRatio를 거꾸로) */
+  function coolHours(kind, ratio) {
+    const curve = COOLING[kind];
+    if (!curve || !isFiniteNumber(ratio)) return null;
+    if (ratio >= 1) return 0;
+    if (ratio <= 0) return Infinity;
+    let previous = [0, 1];
+    for (const point of curve.points) {
+      if (ratio >= point[1]) return previous[0] + (previous[1] - ratio) / (previous[1] - point[1]) * (point[0] - previous[0]);
+      previous = point;
+    }
+    return previous[0] + Math.log(previous[1] / ratio) / curve.tail;
+  }
+  /* 지금 온도 value(정지 뒤 hours시간 — 모르면 null)에서 ahead시간 뒤 온도. basis = stop(정지 뒤 시간으로) | shift(흔한 정지 온도로 시간을 찾음) */
+  function coolAhead(kind, { value, hours = null, ahead = 0 } = {}) {
+    const curve = COOLING[kind];
+    if (!curve || !isFiniteNumber(value) || !isFiniteNumber(ahead)) return null;
+    if (value <= CONDITION_AMBIENT) return { value, hours, basis: 'ambient', extrapolated: false };
+    const known = isFiniteNumber(hours) && hours >= 0;
+    const from = known ? hours : coolHours(kind, Math.min(1, (value - CONDITION_AMBIENT) / (curve.stop - CONDITION_AMBIENT)));
+    const to = from + Math.max(0, ahead);
+    return { value: CONDITION_AMBIENT + (value - CONDITION_AMBIENT) * coolRatio(kind, to) / coolRatio(kind, from), hours: to, basis: known ? 'stop' : 'shift',
+      extrapolated: to > curve.points[curve.points.length - 1][0] };
+  }
+  const notCooling = fit => Boolean(fit) && !fit.ok && fit.reason === '식는 중이 아님';
+  /* 정지한 보일러의 hoursAhead시간 뒤 온도(참고): 자연 냉각 실적 모양. 운전 중·식는 중이 아니면 지금 값 */
+  function boilerTempAt(item, hoursAhead) {
+    if (!item || !isFiniteNumber(item.value)) return null;
+    if (item.run?.running !== false || !(hoursAhead > 0) || notCooling(item.fit)) return item.value;
+    return coolAhead(item.source === 'bed' ? 'bed' : 'cyclone', { value: item.value, hours: item.stoppedHours, ahead: hoursAhead })?.value ?? null;
+  }
+  /* 정지한 터빈의 hoursAhead시간 뒤 HP·IP(과거 계획정비 식는 모양). 운전 중·값 없음·식는 중이 아닌 쪽은 지금 값 그대로 */
+  function turbineTempsAt(turbine, hoursAhead) {
+    let extrapolated = false;
+    const side = key => {
+      const value = turbine?.[key]?.value;
+      if (!isFiniteNumber(value)) return null;
+      if (turbine.run?.running !== false || !(hoursAhead > 0) || notCooling(turbine[key].fit)) return value;
+      const next = coolAhead(key, { value, hours: turbine.stoppedHours, ahead: hoursAhead });
+      extrapolated = extrapolated || next.extrapolated;
+      return next.value;
+    };
+    const hp = side('hp'), ip = side('ip');
+    return { hp, ip, extrapolated };
+  }
+  /* 예상 곡선(그래프 점선): at(시간) → 값, end부터 step분 간격, 주변 온도 + 10℃ 또는 horizon까지 */
+  function predictPoints(at, end, horizonHours, stepMinutes = 15) {
+    if (!isFiniteNumber(end)) return [];
+    const out = [];
+    for (let minute = 0; minute <= horizonHours * 60; minute += stepMinutes) {
+      const value = at(minute / 60);
+      if (!isFiniteNumber(value)) break;
+      out.push([end + minute * 60000, value]);
+      if (value < CONDITION_AMBIENT + 10) break;
+    }
+    return out;
+  }
   const lastTime = points => points?.length ? points[points.length - 1][0] : null;
-  /* 보일러·터빈 판단 + 바뀌는 시각 + 추천. data = actualMerge(parts), wall = 지금(벽시계 ms) */
+  const sourceName = source => source === 'bed' ? 'Bed' : 'Cyclone 출구';
+  /* 보일러·터빈 판단 + 바뀌는 시각 + 추천. data = actualMerge(parts), wall = 지금(벽시계 ms).
+     보일러 mode = 정지 시간(basis hours). 정지 시각을 모르면(분석 기간 내내 꺼짐) 기간이 48시간 넘으면 Cold, 아니면 온도로 대신(basis temp).
+     changes = 판단이 바뀌는 시각(정지 8·48시간), tempChanges = 온도가 650·350℃ 아래로 가는 시각(참고) */
   function conditionReport(data, { wall = nowWall(), tags = CONDITION_TAGS, horizonHours = 168 } = {}) {
     const series = list => list?.length ? actualItemPoints({ tags: list }, data) : [];
     const boilers = ['unit1', 'unit2'].map(unit => {
-      const set = tags[unit], bed = series(set.bed), cyclone = series(set.cyclone);
+      const set = tags[unit], bed = series(set.bed), cyclone = series(set.cyclone), master = series(set.master);
       const source = bed.length ? 'bed' : cyclone.length ? 'cyclone' : '';
       const temp = source === 'bed' ? bed : cyclone;
-      const run = runState(series(set.master), 1);
-      const end = lastTime(temp);
-      const fit = end !== null && run.known && !run.running ? coolingFit(temp, { end, from: fitFrom(run.stoppedAt, end) }) : null;
-      const value = fit?.current ?? (end !== null ? actualValueAt(temp, end) : null);
-      const mode = boilerMode(value);
+      const run = runState(master, 1);
+      const end = lastTime(temp) ?? lastTime(master); // 온도 값이 없으면 Master 끝 시각(정지 시간은 그래도 셈)
+      const stopped = run.known && run.running === false;
+      const fit = temp.length && stopped ? coolingFit(temp, { end, from: fitFrom(run.stoppedAt, end) }) : null;
+      const value = fit?.current ?? (temp.length ? actualValueAt(temp, lastTime(temp)) : null);
       const stoppedHours = run.stoppedAt !== null && end !== null ? (end - run.stoppedAt) / 3600000 : null;
-      const changes = fit?.ok ? conditionChanges(hours => ({ key: boilerMode(fitTempAt(fit, hours)) }), end, horizonHours)
-        .map(change => ({ ...change, label: change.to.key === 'warm' ? `${source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${BOILER_LIMITS.hot}℃ 아래` : `${source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${BOILER_LIMITS.warm}℃ 아래` })) : [];
-      const hourMarks = run.stoppedAt !== null && end !== null ? [[BOILER_LIMITS.hotHours, 'warm'], [BOILER_LIMITS.warmHours, 'cold']]
-        .map(([hours, to]) => ({ at: run.stoppedAt + hours * 3600000, hours: (run.stoppedAt + hours * 3600000 - end) / 3600000, to: { key: to }, label: `Plant 정지 ${hours}시간` }))
-        .filter(mark => mark.hours > 0) : [];
-      return { unit, source, points: temp, end, run, fit, value, mode, byHours: boilerModeByHours(stoppedHours), stoppedHours, changes, hourMarks,
-        projection: fit?.ok ? projectionPoints(fit, end, Math.min(horizonHours, (changes.at(-1)?.hours || 6) + 6)) : [] };
+      const offHours = stopped && run.stoppedAt === null && isFiniteNumber(run.offSince) && end !== null ? (end - run.offSince) / 3600000 : null; // 기간 내내 꺼짐 = 적어도 이만큼
+      const byHours = boilerModeByHours(stoppedHours) || (offHours > BOILER_LIMITS.warmHours ? 'cold' : ''), byTemp = boilerMode(value);
+      const basis = byHours ? 'hours' : byTemp ? 'temp' : '';
+      const item = { unit, source, points: temp, end, run, fit, value, mode: byHours || byTemp, basis, byHours, byTemp, stoppedHours, offHours };
+      const tempAt = hours => boilerTempAt(item, hours);
+      const tempChanges = stopped && isFiniteNumber(value) && end !== null ? conditionChanges(hours => ({ key: boilerMode(tempAt(hours)) }), end, horizonHours)
+        .map(change => ({ ...change, label: `${sourceName(source)} ${change.to.key === 'warm' ? BOILER_LIMITS.hot : BOILER_LIMITS.warm}℃ 아래` })) : [];
+      const hourChanges = stopped && run.stoppedAt !== null && end !== null ? [[BOILER_LIMITS.hotHours, 'hot', 'warm'], [BOILER_LIMITS.warmHours, 'warm', 'cold']]
+        .map(([hours, from, to]) => ({ at: run.stoppedAt + hours * 3600000, hours: (run.stoppedAt + hours * 3600000 - end) / 3600000, from: { key: from }, to: { key: to }, label: `정지 ${hours}시간` }))
+        .filter(change => change.hours > 0) : [];
+      item.changes = basis === 'temp' ? tempChanges : hourChanges;
+      item.tempChanges = basis === 'temp' ? [] : tempChanges; // 참고(판단 아님)
+      item.projection = stopped && isFiniteNumber(value) ? predictPoints(tempAt, end, 12) : [];
+      return item;
     });
     const set = tags.turbine, hp = series(set.hp), ip = series(set.ip);
     const run = runState(series(set.power), 2);
     const end = Math.max(lastTime(hp) ?? -Infinity, lastTime(ip) ?? -Infinity);
     const turbineEnd = Number.isFinite(end) ? end : null;
-    const fitOf = points => turbineEnd !== null && points.length && run.known && !run.running ? coolingFit(points, { end: turbineEnd, from: fitFrom(run.stoppedAt, turbineEnd) }) : null;
+    const stopped = run.known && run.running === false;
+    const fitOf = points => turbineEnd !== null && points.length && stopped ? coolingFit(points, { end: turbineEnd, from: fitFrom(run.stoppedAt, turbineEnd) }) : null;
     const hpFit = fitOf(hp), ipFit = fitOf(ip);
     const hpValue = hpFit?.current ?? (hp.length ? actualValueAt(hp, lastTime(hp)) : null), ipValue = ipFit?.current ?? (ip.length ? actualValueAt(ip, lastTime(ip)) : null);
     const curve = turbineCurve(hpValue, ipValue);
-    const predict = (fit, value, hours) => fit?.ok ? fitTempAt(fit, hours) : value; // 추세가 없는 쪽은 지금 값 그대로
-    const canPredict = Boolean(hpFit?.ok || ipFit?.ok) && curve;
-    const turbineChanges = canPredict ? conditionChanges(hours => turbineCurve(predict(hpFit, hpValue, hours), predict(ipFit, ipValue, hours)), turbineEnd, horizonHours) : [];
-    const horizon = Math.min(horizonHours, (turbineChanges.at(-1)?.hours || 12) + 12);
     const turbine = { source: hp.length || ip.length ? 'metal' : '', end: turbineEnd, run, hp: { points: hp, fit: hpFit, value: hpValue }, ip: { points: ip, fit: ipFit, value: ipValue },
       curve, mode: curve?.mode || '', stoppedHours: run.stoppedAt !== null && turbineEnd !== null ? (turbineEnd - run.stoppedAt) / 3600000 : null,
-      changes: turbineChanges.map(change => ({ ...change, label: turbineChangeLabel(change, hpFit, ipFit, hpValue, ipValue) })),
-      projection: { hp: projectionPoints(hpFit, turbineEnd, horizon), ip: projectionPoints(ipFit, turbineEnd, horizon) } };
-    const report = { wall, boilers, turbine };
+      basis: stopped && curve ? (run.stoppedAt !== null ? 'stop' : 'shift') : '' };
+    const temps = hours => turbineTempsAt(turbine, hours);
+    const turbineChanges = stopped && curve ? conditionChanges(hours => { const at = temps(hours); return turbineCurve(at.hp, at.ip); }, turbineEnd, horizonHours) : [];
+    const horizon = Math.min(horizonHours, 96, (turbineChanges.at(-1)?.hours || 12) + 12);
+    turbine.changes = turbineChanges.map(change => ({ ...change, label: turbineChangeLabel(change, temps) }));
+    turbine.projection = { hp: stopped && hp.length ? predictPoints(hours => temps(hours).hp, turbineEnd, horizon) : [], ip: stopped && ip.length ? predictPoints(hours => temps(hours).ip, turbineEnd, horizon) : [] };
+    const ends = [...boilers.map(item => item.end), turbineEnd].filter(isFiniteNumber);
+    const report = { wall, end: ends.length ? Math.max(...ends) : null, boilers, turbine };
     report.advice = conditionAdvice(report);
     return report;
   }
   /* 커브가 바뀌는 까닭: 그 시각에 어느 쪽이 경계를 지났는지 */
-  function turbineChangeLabel(change, hpFit, ipFit, hpValue, ipValue) {
-    const at = hours => [hpFit?.ok ? fitTempAt(hpFit, hours) : hpValue, ipFit?.ok ? fitTempAt(ipFit, hours) : ipValue];
-    const [hpBefore, ipBefore] = at(Math.max(0, change.hours - 5 / 60)), [hpAfter, ipAfter] = at(change.hours);
+  function turbineChangeLabel(change, temps) {
+    const before = temps(Math.max(0, change.hours - 5 / 60)), after = temps(change.hours);
     const limits = { N5: [130, 130], N4: [160, 200], N3: [380, 310], N2: [410, 380], N1: [450, 400] }[change.from.key] || [];
     const crossed = [];
-    if (isFiniteNumber(limits[0]) && isFiniteNumber(hpBefore) && hpBefore >= limits[0] && hpAfter < limits[0]) crossed.push(`HP ${limits[0]}℃ 아래`);
-    if (isFiniteNumber(limits[1]) && isFiniteNumber(ipBefore) && ipBefore >= limits[1] && ipAfter < limits[1]) crossed.push(`IP ${limits[1]}℃ 아래`);
+    if (isFiniteNumber(limits[0]) && isFiniteNumber(before.hp) && before.hp >= limits[0] && after.hp < limits[0]) crossed.push(`HP ${limits[0]}℃ 아래`);
+    if (isFiniteNumber(limits[1]) && isFiniteNumber(before.ip) && before.ip >= limits[1] && after.ip < limits[1]) crossed.push(`IP ${limits[1]}℃ 아래`);
     return crossed.join(' · ') || `${change.from.key} → ${change.to.key}`;
   }
-  /* 추천: 터빈 운전 중이면 정지 보일러(가장 뜨거운 것)를 기동해 Tie-in, 터빈도 정지면 Plant 기동 = Lead(가장 뜨거운 보일러)와 터빈 중 느린 쪽 */
-  function conditionAdvice(report) {
-    const stopped = report.boilers.filter(item => item.run.known && item.run.running === false && item.mode)
-      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
-    const turbine = report.turbine;
-    if (!report.boilers.some(item => item.run.known)) return { kind: 'nodata', situation: '', unit: '' };
+  /* Lead 순서: 빠른 Start-up(Hot → Warm → Cold) → 늦게 정지한 쪽 → 뜨거운 쪽 */
+  const leadOrder = (a, b) => (START_MODES[b.mode]?.rank ?? -1) - (START_MODES[a.mode]?.rank ?? -1)
+    || (a.hours ?? Infinity) - (b.hours ?? Infinity) || (b.temp ?? -Infinity) - (a.temp ?? -Infinity);
+  /* 추천: 터빈 운전 중이면 정지 보일러(Lead 순서 첫째)를 기동해 Tie-in, 터빈도 정지면 Plant 기동 = Lead와 터빈 중 느린 쪽.
+     items = [{ unit, state: running|stopped|nodata, mode, hours, temp }], turbine = { state, curve, mode }, prefer = 먼저 볼 호기 */
+  function startAdvice(items, turbine, prefer = '') {
+    if (!items.some(item => item.state !== 'nodata')) return { kind: 'nodata', situation: '', unit: '' };
+    const stopped = items.filter(item => item.state === 'stopped' && item.mode).sort(leadOrder);
     if (!stopped.length) return { kind: 'running', situation: '', unit: '' };
-    const lead = stopped[0];
-    if (turbine.run.running) return { kind: 'boiler', situation: lead.mode, unit: lead.unit, boiler: lead.mode, turbine: '' };
+    const lead = stopped.find(item => item.unit === prefer) || stopped[0];
+    if (turbine.state === 'running') return { kind: 'boiler', situation: lead.mode, unit: lead.unit, boiler: lead.mode, turbine: '' };
     const overall = turbine.curve ? slowerMode(lead.mode, turbine.mode) : lead.mode;
-    return { kind: 'plant', situation: overall, unit: lead.unit, boiler: lead.mode, turbine: turbine.mode, curve: turbine.curve?.key || '',
+    return { kind: 'plant', situation: overall, unit: lead.unit, boiler: lead.mode, turbine: turbine.mode || '', curve: turbine.curve?.key || '',
       limitedBy: turbine.curve && overall !== lead.mode ? 'turbine' : turbine.curve && overall !== turbine.mode ? 'boiler' : '' };
+  }
+  const runOf = run => !run?.known ? 'nodata' : run.running ? 'running' : 'stopped';
+  function conditionAdvice(report) {
+    const items = report.boilers.map(item => ({ unit: item.unit, state: runOf(item.run), mode: item.mode, hours: item.stoppedHours ?? item.offHours, temp: item.value }));
+    return startAdvice(items, { state: report.turbine.run.running ? 'running' : 'stopped', curve: report.turbine.curve, mode: report.turbine.mode });
   }
   /* 상황 고르기 창(START_PICK_V1): 고른 호기를 지금 기동한다면 — conditionReport 판단을 호기 하나로.
      kind = nodata(값 없음) | running(그 보일러 운전 중) | novalue(정지했지만 온도 없음 → 정지 시간만) | boiler(터빈 운전 중 → 기동 뒤 Tie-in) | plant(터빈도 정지 → 보일러·터빈 중 느린 쪽) */
   function unitStartCondition(report, unit) {
     const boiler = report?.boilers?.find(item => item.unit === unit);
     if (!boiler || !boiler.run?.known) return { kind: 'nodata', unit, situation: '' };
-    const base = { unit, boiler, hours: boiler.stoppedHours, temp: boiler.value, source: boiler.source, end: boiler.end };
+    const base = { unit, boiler, hours: boiler.stoppedHours, temp: boiler.value, source: boiler.source, end: boiler.end, basis: boiler.basis };
     if (boiler.run.running) return { ...base, kind: 'running', situation: '' };
-    if (!boiler.mode) { // 온도 값이 없으면 정지 시각부터 지금까지로(온도 끝 시각이 없어서)
+    if (!isFiniteNumber(boiler.value)) { // 온도 값이 없으면 정지 시간만
       const hours = isFiniteNumber(boiler.stoppedHours) ? boiler.stoppedHours
         : isFiniteNumber(boiler.run.stoppedAt) && isFiniteNumber(report.wall) ? Math.max(0, report.wall - boiler.run.stoppedAt) / 3600000 : null;
-      return { ...base, hours, kind: 'novalue', situation: boilerModeByHours(hours) };
+      return { ...base, hours, kind: 'novalue', situation: boilerModeByHours(hours) || (boiler.offHours > BOILER_LIMITS.warmHours ? 'cold' : '') };
     }
     const turbine = report.turbine, plant = Boolean(turbine?.run?.known) && turbine.run.running === false;
     const curve = plant ? turbine.curve : null;
@@ -2026,18 +2138,67 @@
     return { ...base, kind: plant ? 'plant' : 'boiler', situation, boilerMode: boiler.mode, turbineMode: curve?.mode || '', curve: curve?.key || '',
       turbineKnown: Boolean(turbine?.run?.known), limitedBy: curve && situation !== boiler.mode ? 'turbine' : '' };
   }
-  /* 창의 추천 까닭(START_PICK_V1): 'Cyclone 출구 350~650℃ · 정지 시간으로는 Hot Start(참고) · 터빈 N4 Warm Start → 느린 터빈 기준' */
+  /* 창의 추천 까닭: '정지 8~48시간 · 터빈 N4 Warm Start → 느린 터빈 기준'. 정지 시각을 모르면 온도로 */
   function startReason(cond) {
     if (!cond?.situation) return '';
     const name = key => situationOf('startup', key)?.name || '';
     const tempRange = mode => mode === 'hot' ? '650℃ 넘음' : mode === 'warm' ? '350~650℃' : '350℃ 미만';
     const hourRange = mode => mode === 'hot' ? '8시간 이내' : mode === 'warm' ? '8~48시간' : '48시간 넘음';
     if (cond.kind === 'novalue') return `온도 값 없음 · 정지 ${hourRange(cond.situation)}`;
-    const parts = [`${cond.source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${tempRange(cond.boilerMode)}`];
-    const byHours = boilerModeByHours(cond.hours);
-    if (byHours && byHours !== cond.boilerMode) parts.push(`정지 시간으로는 ${name(byHours)}(참고)`);
+    const parts = [cond.basis === 'temp' ? `정지 시각 모름 · ${sourceName(cond.source)} ${tempRange(cond.boilerMode)}` : `정지 ${hourRange(cond.boilerMode)}`];
     if (cond.kind === 'plant') parts.push(cond.curve ? `터빈 ${cond.curve} ${name(cond.turbineMode)}${cond.limitedBy === 'turbine' ? ' → 느린 터빈 기준' : ''}` : '터빈 메탈 온도 없음');
     return parts.join(' · ');
+  }
+  /* 계산 칸(CONDITION_CALC_V1): 시각 at의 보일러 하나·터빈 */
+  const CALC_MAX_HOURS = 168;
+  const calcHours = value => { const number = Number(value); return isFiniteNumber(number) ? Math.min(CALC_MAX_HOURS, Math.max(0, number)) : 0; };
+  function boilerForecast(item, at) {
+    const base = { unit: item.unit, source: item.source };
+    if (!item.run?.known) return { ...base, state: 'nodata' };
+    if (item.run.running) return { ...base, state: 'running', temp: item.value };
+    const hours = isFiniteNumber(item.run.stoppedAt) ? (at - item.run.stoppedAt) / 3600000 : null;
+    const minHours = hours === null && isFiniteNumber(item.run.offSince) ? (at - item.run.offSince) / 3600000 : null;
+    const temp = isFiniteNumber(item.end) ? boilerTempAt(item, (at - item.end) / 3600000) : null;
+    const byHours = boilerModeByHours(hours) || (minHours > BOILER_LIMITS.warmHours ? 'cold' : ''), byTemp = boilerMode(temp);
+    return { ...base, state: 'stopped', planned: false, hours: hours ?? minHours, known: hours !== null, temp, byHours, byTemp, mode: byHours || byTemp, basis: byHours ? 'hours' : byTemp ? 'temp' : '' };
+  }
+  function turbineForecast(turbine, at) {
+    if (!turbine?.run?.known) return { state: 'nodata', curve: null, mode: '' };
+    if (turbine.run.running) return { state: 'running', curve: null, mode: '' };
+    const temps = isFiniteNumber(turbine.end) ? turbineTempsAt(turbine, (at - turbine.end) / 3600000) : { hp: null, ip: null, extrapolated: false };
+    const curve = turbineCurve(temps.hp, temps.ip);
+    return { state: 'stopped', planned: false, hours: isFiniteNumber(turbine.run.stoppedAt) ? (at - turbine.run.stoppedAt) / 3600000 : null,
+      hp: temps.hp, ip: temps.ip, extrapolated: temps.extrapolated, curve, mode: curve?.mode || '' };
+  }
+  /* ① 지금(마지막 값 시각 report.end)부터 hours시간 뒤 기동하면 */
+  function startForecast(report, { hours = 0 } = {}) {
+    const base = report?.end;
+    if (!isFiniteNumber(base)) return { kind: 'nodata', situation: '', unit: '', boilers: [], turbine: { state: 'nodata', curve: null, mode: '' } };
+    const ahead = calcHours(hours), at = base + ahead * 3600000;
+    const boilers = report.boilers.map(item => boilerForecast(item, at)), turbine = turbineForecast(report.turbine, at);
+    return { ...startAdvice(boilers, turbine), base, at, hours: ahead, boilers, turbine }; // 추천의 boiler·turbine(글자)보다 설비 값이 뒤에
+  }
+  /* ② stopIn시간 뒤 정지(scope = plant | unit1 | unit2) → 정지 후 after시간 뒤 기동하면. 지금 운전 중인 설비는 지금 값에서 자연 냉각 실적 모양으로,
+     이미 정지한 설비는 그 정지 시각 그대로. 보일러 하나만 세워도 남은 보일러가 없으면 터빈도 같이 섬 */
+  function restartForecast(report, { stopIn = 0, after = 0, scope = 'plant' } = {}) {
+    const base = report?.end;
+    if (!isFiniteNumber(base)) return { kind: 'nodata', situation: '', unit: '', boilers: [], turbine: { state: 'nodata', curve: null, mode: '' } };
+    const wait = calcHours(stopIn), off = calcHours(after), stopAt = base + wait * 3600000, at = stopAt + off * 3600000;
+    const units = scope === 'unit1' || scope === 'unit2' ? [scope] : ['unit1', 'unit2'];
+    const boilers = report.boilers.map(item => {
+      if (!(item.run?.known && item.run.running && units.includes(item.unit))) return boilerForecast(item, at);
+      const temp = item.source && isFiniteNumber(item.value) ? coolAhead(item.source, { value: item.value, hours: 0, ahead: off }).value : null;
+      const mode = boilerModeByHours(off);
+      return { unit: item.unit, source: item.source, state: 'stopped', planned: true, hours: off, known: true, temp, byHours: mode, byTemp: boilerMode(temp), mode, basis: 'hours' };
+    });
+    const t = report.turbine, keeps = boilers.some(item => item.state === 'running');
+    let turbine;
+    if (t?.run?.known && t.run.running && (units.length === 2 || !keeps)) {
+      const side = key => isFiniteNumber(t[key].value) ? coolAhead(key, { value: t[key].value, hours: 0, ahead: off }) : null;
+      const hp = side('hp'), ip = side('ip'), curve = turbineCurve(hp?.value ?? null, ip?.value ?? null);
+      turbine = { state: 'stopped', planned: true, hours: off, hp: hp?.value ?? null, ip: ip?.value ?? null, extrapolated: Boolean(hp?.extrapolated || ip?.extrapolated), curve, mode: curve?.mode || '' };
+    } else turbine = turbineForecast(t, at);
+    return { ...startAdvice(boilers, turbine, units.length === 1 ? units[0] : ''), base, stopAt, at, stopIn: wait, after: off, scope: units.length === 2 ? 'plant' : units[0], boilers, turbine };
   }
 
   root.GSStartupPlanModel = Object.freeze({
@@ -2053,6 +2214,7 @@
     actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare,
     SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, HISTORY_STANDARDS, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
     CONDITION_AMBIENT, BOILER_LIMITS, START_MODES, slowerMode, boilerMode, boilerModeByHours, TURBINE_CURVES, turbineCurve, CONDITION_TAGS, CONDITION_TAG_FIELDS, cleanConditionTags, conditionTagList,
-    runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice, unitStartCondition, startReason
+    runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice, unitStartCondition, startReason,
+    COOLING, coolRatio, coolHours, coolAhead, boilerTempAt, turbineTempsAt, predictPoints, startAdvice, CALC_MAX_HOURS, startForecast, restartForecast
   });
 })(typeof globalThis === 'object' ? globalThis : this);

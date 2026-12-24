@@ -7,7 +7,10 @@
    - [이 상황으로 새 기동 계획] → 기동 탭 상황 고르기 창(추천 상황·호기·정지 시간·온도가 들어간 채)
    - TAG 설정은 이 PC에만 저장(localStorage). 기본값 = 사용자 TAG(12-24 08:55): Bed `104/204HHC10CT901XQ01`(Combustor Bottom), 터빈 `MAA10CT045-XE01_V2`·`MAB10CT045-XE01_V2`
    - START_PICK_V1(12-24 12:12 사용자 '현재 조건을 보고 자동으로 스타트업이 선택되고 재차 확인하며 만드는 것'): 새 기동 계획 창이 쓰는 root.GSStartupCondition
-     latest() = 저장된 값만 읽은 판단(2분 안에 읽었으면 그대로), fetch() = [DataPARC에서 가져오기]와 같음, 바뀔 때마다 'gs-startup-condition-change' */
+     latest() = 저장된 값만 읽은 판단(2분 안에 읽었으면 그대로), fetch() = [DataPARC에서 가져오기]와 같음, 바뀔 때마다 'gs-startup-condition-change'
+   - CONDITION_CALC_V1(12-24 18:10 사용자 '몇 시간 뒤 기동하면 터빈 Casing·Bed 온도를 예측해 기동 조건 + 몇 시간 뒤 정지했다가 몇 시간 뒤 기동하면'):
+     [기동 조건 계산] 칸 두 개(M.startForecast · M.restartForecast — 회사 PC 일 없음, 휴대폰도 됨). 18:4x 사용자 결정으로 보일러 판단 = 정지 시간(8·48시간),
+     Bed 온도는 참고(정지 1시간 안에 350℃ 아래로 떨어짐), 터빈 예측 = 과거 계획정비 3번 식는 모양(모델 COOLING) */
 (function (root) {
   'use strict';
   const M = root.GSStartupPlanModel;
@@ -50,14 +53,15 @@
       catch (_) { return M.cleanConditionTags({}); }
     };
     const readDays = () => { try { const value = Number(root.localStorage?.getItem(DAYS_KEY)); return [1, 2, 3, 5, 7].includes(value) ? value : 2; } catch (_) { return 2; } };
-    const state = { tags: readTags(), days: readDays(), parts: [], data: null, report: null, job: null, note: '', kind: '', seq: 0, fetchSeq: 0 };
+    const state = { tags: readTags(), days: readDays(), parts: [], data: null, report: null, job: null, note: '', kind: '', seq: 0, fetchSeq: 0,
+      calc: { hours: 6, scope: 'plant', stopIn: 0, after: 12 } };
     let loadedAt = 0; // 저장된 값을 마지막으로 읽은 때(Date.now) — 상황 고르기 창이 2분 안이면 다시 안 읽음
 
     pane.innerHTML = `
       <div class="ssc">
         <div class="ssc-head">
           <div class="ssc-title"><h4>지금 기동하면 어떤 Start-up?</h4>
-            <p>보일러 Bed 온도·터빈 HP/IP 메탈 온도와 식는 추세로 판단합니다 · 기준: CFBC Boiler 기동 운전지침서 Rev.3, 터빈 CTO(Siemens)</p></div>
+            <p>보일러는 정지 시간, 터빈은 HP/IP 메탈 온도로 판단합니다(Bed 온도는 참고) · 기준: CFBC Boiler 기동 운전지침서 Rev.3, 터빈 CTO(Siemens)</p></div>
           <div class="ssc-tools">
             <label>분석 기간<select data-ssc-days aria-label="분석 기간">${[[1, '오늘'], [2, '최근 2일'], [3, '최근 3일'], [5, '최근 5일'], [7, '최근 7일']]
               .map(([value, text]) => `<option value="${value}">${text}</option>`).join('')}</select></label>
@@ -69,6 +73,23 @@
         <section class="ssc-settings" id="sscSettings" data-ssc-settings-box hidden aria-label="기동 조건 TAG 설정"></section>
         <section class="ssc-advice" data-ssc-advice aria-live="polite"></section>
         <div class="ssc-cards" data-ssc-cards></div>
+        <section class="ssc-calc" data-ssc-calc aria-label="기동 조건 계산">
+          <div class="ssc-calc-head"><h5>기동 조건 계산</h5><p>보일러 = 정지 시간 · 터빈 = HP/IP 메탈 온도 예측(과거 계획정비 3번이 식은 모양) · Bed 온도는 참고</p></div>
+          <div class="ssc-calc-grid">
+            <article class="ssc-calc-box">
+              <h6>몇 시간 뒤 기동하면</h6>
+              <div class="ssc-calc-ask"><span>지금부터</span><input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="6" data-ssc-calc-hours aria-label="몇 시간 뒤 기동"><span>시간 뒤 기동</span></div>
+              <div class="ssc-calc-out" data-ssc-calc-out="start" aria-live="polite"></div>
+            </article>
+            <article class="ssc-calc-box">
+              <h6>정지했다가 다시 기동하면</h6>
+              <div class="ssc-calc-ask"><select data-ssc-calc-scope aria-label="정지할 설비"><option value="plant">Plant 전체(보일러 2대·터빈)</option><option value="unit1">#1 보일러만</option><option value="unit2">#2 보일러만</option></select>
+                <input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="0" data-ssc-calc-stop aria-label="몇 시간 뒤 정지"><span>시간 뒤 정지 →</span>
+                <span>정지 후</span><input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="12" data-ssc-calc-after aria-label="정지 후 몇 시간 뒤 기동"><span>시간 뒤 기동</span></div>
+              <div class="ssc-calc-out" data-ssc-calc-out="restart" aria-live="polite"></div>
+            </article>
+          </div>
+        </section>
         <div class="ssc-charts">
           <figure class="ssc-chart" data-ssc-chart="boiler"></figure>
           <figure class="ssc-chart" data-ssc-chart="turbine"></figure>
@@ -83,16 +104,19 @@
       const curves = [...M.TURBINE_CURVES].sort((a, b) => a.key.localeCompare(b.key));
       return `<div class="ssc-rule-grid">
           <table class="ssc-rule"><caption>보일러 Start-up 구분 <small>15 CFBC Boiler 기동 운전지침서 Rev.3(2025-06-30) 3.4</small></caption>
-            <thead><tr><th>구분</th><th>Bed Material 온도</th><th>Plant 정지 시간</th><th>HP/IP 터빈 케이싱</th></tr></thead>
-            <tbody><tr><th>${chip('cold')}</th><td>350℃ 미만</td><td>48시간 넘음</td><td>HP &lt; 160, IP &lt; 200℃</td></tr>
-              <tr><th>${chip('warm')}</th><td>350 ~ 650℃</td><td>8 ~ 48시간</td><td>HP 160~410, IP 200~380℃</td></tr>
-              <tr><th>${chip('hot')}</th><td>650℃ 넘음</td><td>8시간 이내</td><td>HP &gt; 410, IP &gt; 380℃</td></tr></tbody></table>
+            <thead><tr><th>구분</th><th>Plant 정지 시간 <small>(판단)</small></th><th>Bed Material 온도 <small>(참고)</small></th><th>HP/IP 터빈 케이싱</th></tr></thead>
+            <tbody><tr><th>${chip('cold')}</th><td>48시간 넘음</td><td>350℃ 미만</td><td>HP &lt; 160, IP &lt; 200℃</td></tr>
+              <tr><th>${chip('warm')}</th><td>8 ~ 48시간</td><td>350 ~ 650℃</td><td>HP 160~410, IP 200~380℃</td></tr>
+              <tr><th>${chip('hot')}</th><td>8시간 이내</td><td>650℃ 넘음</td><td>HP &gt; 410, IP &gt; 380℃</td></tr></tbody></table>
           <table class="ssc-rule"><caption>터빈 기동 커브 <small>CTO 8.a — HP·IP 중 더 느린 커브 · 시간은 38 기동 지침서</small></caption>
             <thead><tr><th>커브</th><th>메탈 온도</th><th>Run-up</th><th>100% 부하</th></tr></thead>
             <tbody>${curves.map(curve => `<tr><th>${chip(curve.mode, curve.key)}</th><td>${escape(curve.when)}</td><td>${curve.runup}분</td><td>${curve.full}분${curve.done ? ` <small>(완료 ${curve.done}분)</small>` : ''}</td></tr>`).join('')}</tbody></table>
         </div>
-        <p class="ssc-rule-note">판단은 온도가 기준입니다(33 TBN Trip 지침서: 복구 기동은 Combustor 온도에 따라). Plant 정지 시간은 참고로 함께 보여 줍니다. 예측은 지금 식는 속도가 이어진다고 볼 때의 값이라
-          Fan을 세우거나 다시 돌리는 등 냉각 방식이 바뀌면 달라집니다(12/22 #2 정지 때 11시 뒤 Cyclone 출구 온도가 다시 오름). 예전 기동 절차서 엑셀(2021)의 정지 시간 기준(96·56·12시간)은 지침서로 바꿨습니다.</p>`;
+        <p class="ssc-rule-note">보일러는 Plant 정지 시간으로 판단합니다(12-24 결정). Bed(Combustor Bottom) 온도는 2024년 이후 정지 17번 모두 정지 1시간 안에 350℃ 아래로 떨어져서
+          업무일지의 실제 재기동(트립 3·4시간 뒤 Hot, 12~18시간 뒤 Warm 6번)과 맞지 않아 참고로만 보여 줍니다. Hot Start라도 Coal 투입은 Combustor 650℃ 넘을 때(33 TBN Trip 지침서).
+          터빈은 HP·IP 메탈 온도로 CTO 커브를 고르고, 앞으로의 온도는 계획정비 Plant 정지 3번(2024-04-30 · 2025-05-01 · 2026-04-10)이 식은 모양으로 예측합니다
+          (맞춰 보면 HP ±10℃, IP ±40℃ 안 · 48시간 넘으면 추세 연장이라 실제는 더 천천히 식을 수 있음). Bed·Cyclone 온도 예측은 Fan을 세운 자연 냉각 실적(재기동 대기·트립 등)의 모양이라
+          Fan을 돌려 식히면 훨씬 빨리 식습니다. 예전 기동 절차서 엑셀(2021)의 정지 시간 기준(96·56·12시간)은 지침서로 바꿨습니다.</p>`;
     }
 
     /* ---------------- 값 읽기 ---------------- */
@@ -187,7 +211,7 @@
     /* ---------------- 판단·그리기 ---------------- */
     function analyse() {
       state.report = state.data ? M.conditionReport(state.data, { wall: M.nowWall(), tags: state.tags }) : null;
-      renderAdvice(); renderCards(); renderCharts(); renderTimeline();
+      renderAdvice(); renderCards(); renderCalc(); renderCharts(); renderTimeline();
       changed();
     }
     /* 상황 고르기 창(startup-shutdown.js, START_PICK_V1)이 지금 조건을 쓸 때. 회사 PC 일은 fetch()만(사용자가 누를 때) */
@@ -217,31 +241,28 @@
       }
       if (advice.kind === 'running') {
         box.className = 'ssc-advice is-running';
-        box.innerHTML = `<p><strong>보일러 두 대 모두 운전 중</strong> — 지금 기동할 보일러가 없습니다. 보일러가 서면 Bed 온도와 정지 시간으로 다음 기동 구분을 계산합니다.</p>`;
+        box.innerHTML = `<p><strong>보일러 두 대 모두 운전 중</strong> — 지금 기동할 보일러가 없습니다. 보일러가 서면 정지 시간(과 터빈 메탈 온도)으로 다음 기동 구분을 계산합니다. 미리 보려면 아래 [기동 조건 계산]을 쓰세요.</p>`;
         return;
       }
       const lead = report.boilers.find(item => item.unit === advice.unit), turbine = report.turbine;
       const changes = [...(lead?.changes || []).map(change => ({ ...change, who: unitName(lead.unit) })),
         ...(advice.kind === 'plant' ? turbine.changes.map(change => ({ ...change, who: '터빈' })) : [])].sort((a, b) => a.at - b.at);
-      const overallAt = hours => {
-        const boilerKey = lead?.fit?.ok ? M.boilerMode(M.fitTempAt(lead.fit, hours)) : lead?.mode;
-        if (advice.kind !== 'plant' || !turbine.curve) return boilerKey;
-        const at = (fit, value) => fit?.ok ? M.fitTempAt(fit, hours) : value;
-        return M.slowerMode(boilerKey, M.turbineCurve(at(turbine.hp.fit, turbine.hp.value), at(turbine.ip.fit, turbine.ip.value))?.mode);
-      };
-      const next = changes.find(change => overallAt(change.hours) !== advice.situation);
+      const overallAt = at => M.startForecast(report, { hours: (at - report.end) / 3600000 }).situation; // 그때 기동하면(계산 칸과 같은 판단)
+      const next = changes.find(change => overallAt(change.at + 60000) !== advice.situation);
       const title = advice.kind === 'plant' ? `Plant ${modeName(advice.situation)}` : `${unitName(advice.unit)} ${modeName(advice.situation)}`;
+      const stopText = item => item?.basis === 'temp' ? `${item.source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${temp(item.value)}(정지 시각 모름 — 온도로)`
+        : finite(item?.stoppedHours) ? `정지 ${spanText(item.stoppedHours)}째` : finite(item?.offHours) ? `정지 ${spanText(item.offHours)} 넘음` : '';
       const detail = advice.kind === 'plant'
-        ? `${unitName(advice.unit)}(Lead 추천 — 정지한 보일러 중 가장 뜨거움) ${modeName(advice.boiler)} · 터빈 ${advice.curve ? `${advice.curve} ${modeName(advice.turbine)}` : '메탈 온도 없음'}${advice.limitedBy === 'turbine' ? ' — 터빈 조건이 더 느려 터빈 기준' : advice.limitedBy === 'boiler' ? ' — 보일러 조건이 더 느림' : ''}`
-        : `터빈 운전 중 → ${unitName(advice.unit)} 기동 뒤 Tie-in${report.boilers.filter(item => item.run.running === false).length > 1 ? ' · 정지한 보일러 중 가장 뜨거운 쪽' : ''}`;
+        ? `${unitName(advice.unit)}(Lead) ${stopText(lead)} ${modeName(advice.boiler)} · 터빈 ${advice.curve ? `${advice.curve} ${modeName(advice.turbine)}` : '메탈 온도 없음'}${advice.limitedBy === 'turbine' ? ' — 터빈 조건이 더 느려 터빈 기준' : advice.limitedBy === 'boiler' ? ' — 보일러 조건이 더 느림' : ''}`
+        : `${unitName(advice.unit)} ${stopText(lead)} · 터빈 운전 중 → 기동 뒤 Tie-in${report.boilers.filter(item => item.run.running === false).length > 1 ? ' · 정지한 보일러 중 가장 늦게 선 쪽' : ''}`;
       const stale = staleText(report);
       box.className = `ssc-advice is-${advice.situation}`;
       box.innerHTML = `<div class="ssc-advice-main">
           <p class="ssc-advice-kicker">지금 기동하면 ${stale ? `<em>${escape(stale)}</em>` : ''}</p>
           <p class="ssc-advice-title">${chip(advice.situation, title)}${advice.kind === 'plant' && advice.curve ? chip(turbine.mode, `터빈 ${advice.curve}`) : ''}</p>
           <p class="ssc-advice-detail">${escape(detail)}</p>
-          <p class="ssc-advice-next">${next ? `앞으로: <strong>${changeText(next)}</strong> ${escape(next.who)} ${escape(next.label)} → ${chip(overallAt(next.hours + 1 / 60))}`
-            : lead?.fit?.ok || turbine.hp.fit?.ok || turbine.ip.fit?.ok ? '앞으로: 지금 식는 속도로는 7일 안에 구분이 바뀌지 않습니다.' : '앞으로: 식는 추세가 없어 바뀌는 시각을 계산하지 않았습니다.'}</p>
+          <p class="ssc-advice-next">${next ? `앞으로: <strong>${changeText(next)}</strong> ${escape(next.who)} ${escape(next.label)} → ${chip(overallAt(next.at + 60000))}`
+            : advice.situation === 'cold' ? '앞으로: 이미 Cold Start라 더 바뀌지 않습니다.' : '앞으로: 7일 안에 구분이 바뀌지 않습니다.'}</p>
         </div>
         ${isPhone() ? '' : `<button type="button" class="ssp-primary" data-ssc-plan>이 상황으로 새 기동 계획</button>`}`;
     }
@@ -259,18 +280,21 @@
         const run = item.run, fit = item.fit;
         const status = !run.known ? '<span class="ssc-run is-unknown">상태 모름</span>'
           : run.running ? '<span class="ssc-run is-on">운전 중</span>'
-            : run.stoppedAt ? `<span class="ssc-run is-off">정지 ${escape(spanText(item.stoppedHours))}째</span>` : '<span class="ssc-run is-off">정지(분석 기간 전부터)</span>';
-        const label = item.source === 'bed' ? 'Bed 온도 <small>(Combustor Bottom)</small>' : item.source === 'cyclone' ? 'Cyclone 출구 온도' : '온도';
+            : run.stoppedAt ? `<span class="ssc-run is-off">정지 ${escape(spanText(item.stoppedHours))}째</span>`
+              : `<span class="ssc-run is-off">정지(분석 기간 전부터${finite(item.offHours) ? ` · ${escape(spanText(item.offHours))} 넘음` : ''})</span>`;
+        const label = item.source === 'bed' ? 'Bed 온도 <small>(Combustor Bottom · 참고)</small>' : item.source === 'cyclone' ? 'Cyclone 출구 온도 <small>(참고)</small>' : '온도';
         const next = run.running === false ? nextChange(item) : null;
-        const trend = run.running ? '' : fit?.ok ? `${M.format(fit.rate, 1)}℃/h · 추세 ${M.fitShaky(fit) ? '<em>흔들림</em>' : '맞음'}` : fit?.reason ? escape(fit.reason) : '';
+        const trend = run.running ? '' : finite(fit?.rate) ? `최근 1시간 ${M.format(fit.rate, 1)}℃/h` : fit?.reason ? escape(fit.reason) : '';
+        const why = item.basis === 'hours' ? `정지 시간 기준${item.byTemp && item.byTemp !== item.mode ? ` · 온도로는 ${escape(modeName(item.byTemp))}(참고)` : ''}`
+          : item.basis === 'temp' ? '정지 시각을 몰라 온도로 판단 — 분석 기간을 늘려 보세요' : '';
         return `<article class="ssc-card is-${item.unit}${run.running ? ' is-running' : ''}">
             <header><h5>${unitName(item.unit)}</h5>${status}</header>
             ${item.source ? `<p class="ssc-value"><span>${label}${item.source === 'cyclone' ? ' <small title="Bed(Combustor Bottom) 온도 값이 없어 Cyclone 출구 온도로 대신 봅니다">(Bed 값 없음 — 대신)</small>' : ''}</span><b>${temp(item.value)}</b></p>`
               : '<p class="ssc-missing">온도 값이 없습니다 — [DataPARC에서 가져오기] 뒤에도 비어 있으면 TAG 설정을 확인하세요.</p>'}
-            ${run.running ? '' : `<p class="ssc-modes">${chip(item.mode)}${item.byHours && item.byHours !== item.mode ? `<small>정지 시간으로는 ${escape(modeName(item.byHours))}(참고)</small>` : ''}</p>`}
+            ${run.running ? '' : `<p class="ssc-modes">${chip(item.mode)}${why ? `<small>${why}</small>` : ''}</p>`}
             ${trend ? `<p class="ssc-trend">${trend}</p>` : ''}
             ${next ? `<p class="ssc-next">→ ${chip(next.to.key)} ${changeText(next)}<br><small>${escape(next.label)}</small></p>` : ''}
-            ${run.stoppedAt ? `<p class="ssc-foot">정지 ${escape(shortWall(run.stoppedAt))}${item.hourMarks.map(mark => ` · ${escape(mark.label)} ${escape(shortWall(mark.at))}`).join('')}</p>` : ''}
+            ${run.stoppedAt ? `<p class="ssc-foot">정지 ${escape(shortWall(run.stoppedAt))}</p>` : ''}
           </article>`;
       };
       const t = report.turbine, run = t.run, tags = state.tags.turbine;
@@ -285,7 +309,7 @@
             : `<p class="ssc-value two"><span>HP 메탈</span><b>${temp(t.hp.value)}</b><span>IP 메탈</span><b>${temp(t.ip.value)}</b></p>`}
           ${t.curve ? `<p class="ssc-modes">${chip(t.curve.mode, `${t.curve.key} · ${modeName(t.curve.mode)}`)}<small>Run-up ${t.curve.runup}분 · 100% 부하 ${t.curve.full}분</small></p>` : ''}
           ${!run.running && (t.hp.fit?.ok || t.ip.fit?.ok) ? `<p class="ssc-trend">HP ${fitText(t.hp.fit) || '—'} · IP ${fitText(t.ip.fit) || '—'}</p>` : ''}
-          ${next ? `<p class="ssc-next">→ ${chip(next.to.mode, `${next.to.key} ${modeName(next.to.mode)}`)} ${changeText(next)}<br><small>${escape(next.label)}</small></p>` : ''}
+          ${next ? `<p class="ssc-next">→ ${chip(next.to.mode, `${next.to.key} ${modeName(next.to.mode)}`)} ${changeText(next)}<br><small>${escape(next.label)} · 과거 계획정비 3번이 식은 모양으로 예측</small></p>` : ''}
           ${run.stoppedAt ? `<p class="ssc-foot">발전 정지 ${escape(shortWall(run.stoppedAt))}</p>` : ''}
         </article>`;
       box.innerHTML = report.boilers.map(boilerCard).join('') + turbineCard;
@@ -297,23 +321,81 @@
         for (const item of report.boilers) {
           if (item.run.running !== false) continue;
           for (const change of item.changes) rows.push({ at: change.at, hours: change.hours, who: unitName(item.unit), what: change.label, to: chip(change.to.key) });
-          for (const mark of item.hourMarks) rows.push({ at: mark.at, hours: mark.hours, who: unitName(item.unit), what: mark.label, to: `<span class="ssc-ref">참고 ${escape(modeName(mark.to.key))}</span>`, ref: true });
+          for (const change of item.tempChanges || []) rows.push({ at: change.at, hours: change.hours, who: unitName(item.unit), what: change.label, to: `<span class="ssc-ref">참고 · 온도로는 ${escape(modeName(change.to.key))}</span>`, ref: true });
         }
         if (report.turbine.run.running === false) for (const change of report.turbine.changes) {
           rows.push({ at: change.at, hours: change.hours, who: '터빈', what: change.label, to: chip(change.to.mode, `${change.to.key} ${modeName(change.to.mode)}`) });
         }
       }
       rows.sort((a, b) => a.at - b.at);
-      // 두 보일러의 같은 참고 시각(Plant 정지 8·48시간)은 한 줄로
+      // 두 보일러가 같은 시각에 섰으면(정지 8·48시간이 같음) 한 줄로
       for (let index = rows.length - 1; index > 0; index -= 1) {
         const row = rows[index], before = rows[index - 1];
-        if (row.ref && before.ref && row.at === before.at && row.what === before.what) { before.who = '#1·#2 보일러'; rows.splice(index, 1); }
+        if (Boolean(row.ref) === Boolean(before.ref) && row.at === before.at && row.what === before.what && row.to === before.to && /보일러$/.test(row.who) && /보일러$/.test(before.who)) { before.who = '#1·#2 보일러'; rows.splice(index, 1); }
       }
-      box.innerHTML = rows.length ? `<h5>앞으로 바뀌는 시각 <small>지금 식는 속도가 이어질 때 · 판단은 온도, 정지 시간은 참고</small></h5>
+      box.innerHTML = rows.length ? `<h5>앞으로 바뀌는 시각 <small>보일러 = 정지 시간 · 터빈 = 메탈 온도 예측 · 회색 = 온도(참고)</small></h5>
           <table><thead><tr><th>예상 시각</th><th>남은 시간</th><th>대상</th><th>내용</th><th>바뀐 뒤</th></tr></thead>
           <tbody>${rows.map(row => `<tr${row.ref ? ' class="is-ref"' : ''}><td>${escape(shortWall(row.at))}</td><td>${escape(spanText(row.hours))}</td><td>${escape(row.who)}</td><td>${escape(row.what)}</td><td>${row.to}</td></tr>`).join('')}</tbody></table>`
-        : report ? '<p class="ssc-none">앞으로 바뀌는 시각이 없습니다(운전 중이거나 식는 추세가 없음).</p>' : '';
+        : report ? '<p class="ssc-none">앞으로 바뀌는 시각이 없습니다(운전 중이거나 이미 Cold).</p>' : '';
     }
+
+    /* ---------------- 기동 조건 계산(CONDITION_CALC_V1) — 회사 PC 일 없음 ---------------- */
+    function calcRows(result) {
+      const boilerRow = item => {
+        const name = `<th>${unitName(item.unit)}</th>`;
+        if (item.state === 'nodata') return `<tr>${name}<td colspan="2" class="is-muted">값 없음</td></tr>`;
+        if (item.state === 'running') return `<tr>${name}<td>운전 중</td><td class="is-temp">—</td></tr>`;
+        const hours = finite(item.hours) ? `정지 ${escape(spanText(item.hours))}${item.known === false ? ' 넘음' : ''}${item.planned ? '' : '째'}` : '정지';
+        const basis = item.basis === 'temp' ? ' <small>(정지 시각 모름 — 온도로)</small>' : '';
+        const tempCell = finite(item.temp) ? `<span>${item.source === 'bed' ? 'Bed' : 'Cyclone'} ≈ ${escape(temp(item.temp))}</span> <small>참고</small>` : '<small>온도 없음</small>';
+        return `<tr>${name}<td>${hours} → ${chip(item.mode)}${basis}</td><td class="is-temp">${tempCell}</td></tr>`;
+      };
+      const t = result.turbine, name = '<th>터빈</th>';
+      const turbineRow = t.state === 'nodata' ? `<tr>${name}<td colspan="2" class="is-muted">값 없음</td></tr>`
+        : t.state === 'running' ? `<tr>${name}<td>운전 중 → 기동 뒤 Tie-in</td><td class="is-temp">—</td></tr>`
+          : `<tr>${name}<td>${finite(t.hours) ? `정지 ${escape(spanText(t.hours))}${t.planned ? '' : '째'} → ` : ''}${t.curve ? chip(t.curve.mode, `${t.curve.key} ${modeName(t.curve.mode)}`) : '<small>메탈 온도 없음</small>'}</td>
+              <td class="is-temp">${finite(t.hp) || finite(t.ip) ? `<span>HP ${escape(temp(t.hp))}</span> · <span>IP ${escape(temp(t.ip))}</span>${t.extrapolated ? ' <small>(48시간 넘음 — 연장)</small>' : ''}` : '—'}</td></tr>`;
+      return `<table class="ssc-calc-table"><tbody>${result.boilers.map(boilerRow).join('')}${turbineRow}</tbody></table>`;
+    }
+    function calcHtml(result, kind) {
+      if (!state.report || result.kind === 'nodata') return `<p class="ssc-none">값이 없어 계산할 수 없습니다 — ${isPhone() ? 'PC에서 [DataPARC에서 가져오기]를 누르면' : '[DataPARC에서 가져오기]를 누르면'} 계산합니다.</p>`;
+      const when = kind === 'start' ? `${shortWall(result.at)} 기동` : `정지 ${shortWall(result.stopAt)} → 기동 ${shortWall(result.at)}`;
+      const behind = (state.report.wall - result.base) / 60000;
+      const basis = behind > 20 ? ` · 값 기준 ${shortWall(result.base)}부터` : '';
+      if (result.kind === 'running') {
+        return `<p class="ssc-calc-result"><small>${escape(when)}${escape(basis)}</small></p><p class="ssc-calc-note">${kind === 'start'
+          ? '그때도 보일러 두 대 모두 운전 중이라 기동할 보일러가 없습니다 — ‘정지했다가 다시 기동하면’ 칸으로 계산하세요.' : '세울 보일러가 없습니다(정지할 설비를 확인하세요).'}</p>${calcRows(result)}`;
+      }
+      const title = result.kind === 'plant' ? `Plant ${modeName(result.situation)}` : `${unitName(result.unit)} ${modeName(result.situation)}`;
+      const notes = [];
+      if (result.limitedBy === 'turbine') notes.push(`터빈 ${result.curve}이 더 느려 터빈 기준`);
+      else if (result.limitedBy === 'boiler') notes.push('보일러가 더 느려 보일러 기준');
+      if (kind === 'restart' && result.scope !== 'plant') {
+        const picked = result.boilers.find(item => item.unit === result.scope);
+        if (picked && picked.state === 'stopped' && !picked.planned) notes.push(`${unitName(result.scope)}는 이미 정지 중 — 그 정지 시각으로 셈`);
+        if (result.kind === 'plant' && result.turbine.planned) notes.push('남은 보일러가 없어 터빈도 같이 정지');
+      }
+      if (kind === 'restart' && result.scope === 'plant' && !result.boilers.some(item => item.planned)) notes.push('이미 모두 정지 — 정지 시각 그대로 셈');
+      return `<p class="ssc-calc-result">${chip(result.situation, title)}<small>${escape(when)}${escape(basis)}</small></p>
+        ${calcRows(result)}
+        ${notes.length ? `<p class="ssc-calc-note">${escape(notes.join(' · '))}</p>` : ''}`;
+    }
+    function renderCalc() {
+      const report = state.report, calc = state.calc;
+      const start = report ? M.startForecast(report, { hours: calc.hours }) : { kind: 'nodata' };
+      const restart = report ? M.restartForecast(report, { stopIn: calc.stopIn, after: calc.after, scope: calc.scope }) : { kind: 'nodata' };
+      pane.querySelector('[data-ssc-calc-out="start"]').innerHTML = calcHtml(start, 'start');
+      pane.querySelector('[data-ssc-calc-out="restart"]').innerHTML = calcHtml(restart, 'restart');
+    }
+    pane.querySelector('[data-ssc-calc]').addEventListener('input', event => {
+      const field = event.target, number = field.value === '' ? 0 : Math.min(M.CALC_MAX_HOURS, Math.max(0, Number(field.value) || 0));
+      if (field.matches('[data-ssc-calc-hours]')) state.calc.hours = number;
+      else if (field.matches('[data-ssc-calc-stop]')) state.calc.stopIn = number;
+      else if (field.matches('[data-ssc-calc-after]')) state.calc.after = number;
+      else if (field.matches('[data-ssc-calc-scope]')) state.calc.scope = ['plant', 'unit1', 'unit2'].includes(field.value) ? field.value : 'plant';
+      else return;
+      renderCalc();
+    });
 
     /* ---------------- 그래프(시간축 선 그래프, 점선 = 예상) ---------------- */
     function thin(points, limit = 700) {
@@ -358,36 +440,39 @@
       });
       return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" preserveAspectRatio="xMidYMid meet">${out.join('')}</svg>`;
     }
-    const legend = items => `<figcaption>${items.map(item => `<span><i style="background:${item.color}"></i>${escape(item.label)}</span>`).join('')}<span class="is-dash"><i></i>예상(지금 식는 속도)</span></figcaption>`;
+    const legend = (items, dash = '예상') => `<figcaption>${items.map(item => `<span><i style="background:${item.color}"></i>${escape(item.label)}</span>`).join('')}<span class="is-dash"><i></i>${escape(dash)}</span></figcaption>`;
     function renderCharts() {
       const report = state.report, boilerBox = pane.querySelector('[data-ssc-chart="boiler"]'), turbineBox = pane.querySelector('[data-ssc-chart="turbine"]');
       const width = Math.round((boilerBox.clientWidth || pane.clientWidth || 1000));
       if (!report) { boilerBox.innerHTML = ''; turbineBox.innerHTML = ''; return; }
-      const zones = [{ from: M.BOILER_LIMITS.hot, to: 900, color: MODE_COLORS.hot, label: 'Hot' }, { from: M.BOILER_LIMITS.warm, to: M.BOILER_LIMITS.hot, color: MODE_COLORS.warm, label: 'Warm' },
-        { from: 0, to: M.BOILER_LIMITS.warm, color: MODE_COLORS.cold, label: 'Cold' }];
+      // 보일러 판단은 정지 시간 — 온도 그래프의 650·350℃ 선은 지침서 Bed 기준(참고)
+      const boilerLines = [{ y: M.BOILER_LIMITS.hot, color: MODE_COLORS.hot, label: '650 참고' }, { y: M.BOILER_LIMITS.warm, color: MODE_COLORS.cold, label: '350 참고' }];
       const boilerSeries = [], boilerMarks = [];
       for (const item of report.boilers) {
         if (!item.points.length) continue;
         boilerSeries.push({ points: item.points, color: LINE_COLORS[item.unit] });
         if (item.projection.length) boilerSeries.push({ points: item.projection, color: LINE_COLORS[item.unit], dash: true });
-        for (const change of item.changes) boilerMarks.push({ at: change.at, value: change.to.key === 'warm' ? M.BOILER_LIMITS.hot : M.BOILER_LIMITS.warm, color: LINE_COLORS[item.unit],
-          label: `${item.unit === 'unit1' ? '#1' : '#2'} ${shortWall(change.at).slice(-5)} ${modeName(change.to.key).replace(' Start', '')}` });
+        for (const change of item.basis === 'temp' ? item.changes : item.tempChanges || []) {
+          if (change.hours > 12) continue; // 점선(12시간) 밖
+          const limit = change.to.key === 'warm' ? M.BOILER_LIMITS.hot : M.BOILER_LIMITS.warm;
+          boilerMarks.push({ at: change.at, value: limit, color: LINE_COLORS[item.unit], label: `${item.unit === 'unit1' ? '#1' : '#2'} ${shortWall(change.at).slice(-5)} ${limit}↓` });
+        }
       }
-      const source = report.boilers.some(item => item.source === 'cyclone') ? ' <small>(Bed 값이 없는 호기는 Cyclone 출구 온도)</small>' : ' <small>(Bed = Combustor Bottom)</small>';
-      boilerBox.innerHTML = boilerSeries.length ? `<h5>보일러 온도${source}</h5>${chartSvg({ series: boilerSeries, zones, marks: boilerMarks, now: report.wall, width })}${legend(report.boilers.filter(item => item.points.length).map(item => ({ color: LINE_COLORS[item.unit], label: `${unitName(item.unit)} ${item.source === 'bed' ? 'Bed' : 'Cyclone 출구'}` })))}`
+      const source = report.boilers.some(item => item.source === 'cyclone') ? ' <small>(Bed 값이 없는 호기는 Cyclone 출구 · 판단은 정지 시간, 온도는 참고)</small>' : ' <small>(Bed = Combustor Bottom · 판단은 정지 시간, 온도는 참고)</small>';
+      boilerBox.innerHTML = boilerSeries.length ? `<h5>보일러 온도${source}</h5>${chartSvg({ series: boilerSeries, lines: boilerLines, marks: boilerMarks, now: report.wall, width })}${legend(report.boilers.filter(item => item.points.length).map(item => ({ color: LINE_COLORS[item.unit], label: `${unitName(item.unit)} ${item.source === 'bed' ? 'Bed' : 'Cyclone 출구'}` })), '예상(Fan을 세운 자연 냉각 실적 모양)')}`
         : '<h5>보일러 온도</h5><p class="ssc-none">보일러 온도 값이 없습니다.</p>';
       const t = report.turbine;
       const turbineSeries = [];
       if (t.hp.points.length) turbineSeries.push({ points: t.hp.points, color: LINE_COLORS.hp }, ...(t.projection.hp.length ? [{ points: t.projection.hp, color: LINE_COLORS.hp, dash: true }] : []));
       if (t.ip.points.length) turbineSeries.push({ points: t.ip.points, color: LINE_COLORS.ip }, ...(t.projection.ip.length ? [{ points: t.projection.ip, color: LINE_COLORS.ip, dash: true }] : []));
       const lines = [{ y: 410, color: LINE_COLORS.hp, label: 'HP 410 Hot' }, { y: 160, color: LINE_COLORS.hp, label: 'HP 160 Cold' }, { y: 380, color: LINE_COLORS.ip, label: 'IP 380 Hot' }, { y: 200, color: LINE_COLORS.ip, label: 'IP 200 Cold' }];
-      const marks = t.changes.map(change => {
-        const hp = t.hp.fit?.ok ? M.fitTempAt(t.hp.fit, change.hours) : t.hp.value, ip = t.ip.fit?.ok ? M.fitTempAt(t.ip.fit, change.hours) : t.ip.value;
+      const marks = t.changes.filter(change => change.hours <= 96).map(change => {
+        const { hp, ip } = M.turbineTempsAt(t, change.hours);
         const byHp = /HP/.test(change.label);
         return { at: change.at, value: (byHp ? hp : ip) ?? hp ?? ip ?? 0, color: byHp ? LINE_COLORS.hp : LINE_COLORS.ip, label: `${shortWall(change.at).slice(-5)} → ${change.to.key}` };
       });
       turbineBox.innerHTML = turbineSeries.length ? `<h5>터빈 메탈 온도</h5>${chartSvg({ series: turbineSeries, lines, marks, now: report.wall, yMax: 600, width })}${legend([
-        ...(t.hp.points.length ? [{ color: LINE_COLORS.hp, label: 'HP 메탈' }] : []), ...(t.ip.points.length ? [{ color: LINE_COLORS.ip, label: 'IP 메탈' }] : [])])}`
+        ...(t.hp.points.length ? [{ color: LINE_COLORS.hp, label: 'HP 메탈' }] : []), ...(t.ip.points.length ? [{ color: LINE_COLORS.ip, label: 'IP 메탈' }] : [])], '예상(과거 계획정비 3번이 식은 모양)')}`
         : `<h5>터빈 메탈 온도</h5><p class="ssc-none">${!state.tags.turbine.hp.length && !state.tags.turbine.ip.length ? 'HP·IP 메탈 온도 TAG를 넣으면 여기에 그립니다.' : '터빈 메탈 온도 값이 없습니다.'}</p>`;
     }
 
@@ -441,7 +526,7 @@
       const lead = report.boilers.find(item => item.unit === advice.unit);
       const reason = advice.kind === 'plant'
         ? `기동 조건 판단: Plant ${modeName(advice.situation)} (보일러 ${modeName(advice.boiler)}, 터빈 ${advice.curve || '—'})`
-        : `기동 조건 판단: ${unitName(advice.unit)} ${modeName(advice.situation)} (${lead?.source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${temp(lead?.value)})`;
+        : `기동 조건 판단: ${unitName(advice.unit)} ${modeName(advice.situation)} (${finite(lead?.stoppedHours) ? `정지 ${spanText(lead.stoppedHours)}` : `${lead?.source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${temp(lead?.value)}`})`;
       root.GSStartupShutdown.openStartupSituation({ unit: advice.unit, returnFocus: button,
         hint: { situation: advice.situation, reason, hours: finite(lead?.stoppedHours) ? Math.round(lead.stoppedHours * 10) / 10 : null, temp: finite(lead?.value) ? Math.round(lead.value) : null } });
     }
