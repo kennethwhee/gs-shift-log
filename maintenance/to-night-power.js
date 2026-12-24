@@ -144,6 +144,15 @@
     if (!validNumber(number)) throw new Error('입력 가능한 숫자 범위를 확인해 주세요.');
     return number;
   }
+  // POWER_INPUT_CHECK_V1 (2026-12-25): 9/25~12/24 91일 동안 송전량은 발전량의 74~88%였다.
+  // 벗어난 이틀(10/2 발전 40,592,584 · 12/14 송전 346,697)은 자릿수를 잘못 넣은 것으로 보인다. 막지 않고 묻기만 한다.
+  function powerWarning(values) {
+    const made = values?.generatorEcmsGen1, sent = values?.epowerTransmission;
+    if (validNumber(made) && made > 0 && made < 20000) return `발전량이 ${made.toLocaleString('ko-KR')} kWh입니다. MWh로 적지 않았는지 확인해 주세요.`;
+    if (!validNumber(made) || !validNumber(sent) || made === 0) return '';
+    const percent = Math.round(sent / made * 1000) / 10;
+    return percent >= 60 && percent <= 95 ? '' : `송전량이 발전량의 ${percent}%입니다(보통 74~88%).`;
+  }
   function normalizePayload(payload, date) {
     if (!dateValid(date) || payload?.ok !== true || payload.targetDate !== date ||
         payload.shift !== 'NS' || payload.role !== 'TO' || payload.unit !== 'kWh' ||
@@ -213,7 +222,7 @@
           ...(validCumulative(result.solarCumulative?.yearly) ? {solarYearlyCumulative: result.solarCumulative.yearly} : {})
         })};
   }
-  if (typeof module === 'object' && module.exports) module.exports = {FIELDS, dateValid, parseInput, normalizePayload, acceptRefresh, mergeValues};
+  if (typeof module === 'object' && module.exports) module.exports = {FIELDS, dateValid, parseInput, powerWarning, normalizePayload, acceptRefresh, mergeValues};
   if (!root?.document || root.toNightPower) return;
   const doc = root.document, cache = new Map(), pending = new Map();
   let session = '', generation = 0, selectionStamp = '', uiQueued = false, meetingQueued = false;
@@ -527,6 +536,13 @@
       say('저장된 숫자를 미입력으로 바꾸는 기능이 아직 서버에 반영되지 않았습니다. 현재 입력값은 유지됩니다. 웹 배포 완료 후 새로고침하고 다시 입력해 주세요.', true);
       return;
     }
+    const warning = powerWarning(values);
+    if (warning && typeof root.confirm === 'function' &&
+        !root.confirm(`${warning}\n숫자의 자릿수를 확인해 주세요. 그대로 저장할까요?`)) {
+      say('저장하지 않았습니다. 숫자를 확인한 뒤 다시 저장해 주세요.', true);
+      form.elements.namedItem('generatorEcmsGen1').focus();
+      return;
+    }
     setBusy(true); say('저장하고 있습니다.');
     try {
       const payload = await request(state.date, {body: {targetDate: state.date, shift: 'NS', role: 'TO', values,
@@ -749,7 +765,7 @@
     if (entry?.status !== 'ready') throw new Error('TO 전력 저장자료를 확인하지 못했습니다. 전력 카드에서 재조회 후 다시 생성해 주세요.');
     return mergeValues(dailyData, entry.payload, date);
   }
-  root.toNightPower = {version: '20261019-partial-input-v2', targetDate, renderMeeting, refreshMeeting, ensureForWorkbook, valuesForWorkbook,
+  root.toNightPower = {version: '20261019-partial-input-v2', inputWarning: powerWarning, targetDate, renderMeeting, refreshMeeting, ensureForWorkbook, valuesForWorkbook,
     refreshDuty: () => { selectionStamp = ''; queueUI(); }};
   function init() {
     // GS_SELECTED_DATE_DELETE_V8_TO_RESET_REPAINT

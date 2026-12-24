@@ -517,6 +517,25 @@
     return Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 1e-9);
   }
 
+  // POWER_UNIT_CHECK_V1 (2026-12-25): 10/7·12/2에 최종 엑셀 단위(MWh)로 적은 4,061.3이 kWh 칸에 그대로 저장됐다.
+  // 하루 발전량·송전량은 백만 kWh 단위라, 2만보다 작은 값이면 저장 전에 한 번 묻는다.
+  async function convertMwhInput(values) {
+    const small = (key, limit) => values[key] > 0 && values[key] < limit;
+    const keys = ["generatorEcmsGen1", "epowerTransmission"].filter(key => small(key, 20000));
+    if (!keys.length || typeof root.showCompactConfirm !== "function") return;
+    if (small("ismartReception", 20)) keys.push("ismartReception");
+    const converted = key => Math.round(values[key] * 1000 * 1000) / 1000;
+    const label = key => CARDS.power.fields.find(field => field[0] === key)?.[2] || key;
+    const approved = await root.showCompactConfirm({
+      title: "MWh로 적으셨나요?",
+      message: "이 카드는 kWh로 저장합니다.\n" +
+        keys.map(key => `${label(key)} ${values[key].toLocaleString("ko-KR")} → ${converted(key).toLocaleString("ko-KR")} kWh`).join("\n") +
+        "\n1,000배로 바꿔 저장할까요?",
+      confirmText: "바꿔 저장", cancelText: "그대로 저장", multiline: true
+    });
+    if (approved) for (const key of keys) values[key] = converted(key);
+  }
+
   async function commitEdit(cardKey) {
     const context = editing;
     if (!context || context.cardKey !== cardKey) return;
@@ -541,6 +560,7 @@
         const total = parseInput(steamInput("steamSales")?.value, false);
         if (total !== null) values.steamSales = total;
       }
+      if (cardKey === "power") await convertMwhInput(values);
       const current = itemFor(date, cardKey);
       if (!Object.keys(values).length) {
         await restoreOverride(date, cardKey, current.revision);

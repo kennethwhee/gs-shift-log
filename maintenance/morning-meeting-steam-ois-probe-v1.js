@@ -314,8 +314,23 @@
     (document.head || document.documentElement).appendChild(style);
   }
 
+  /* STEAM_SALES_TIME_V1 (2026-12-25)
+   * 판매량(8Bar·34Bar)은 다음 날 새벽 4시쯤에야 OIS에 올라온다(02:40까지 없음, 04:06부터 있음).
+   * 새벽 1시 조회에서는 늘 빈칸이라, 언제 다시 누르면 되는지 카드에 알려 준다. 스스로 다시 조회하지는 않는다. */
+  function salesChipState(result, now = Date.now()) {
+    if (result?.productionComplete !== true || result?.salesComplete === true) return null;
+    const date = text(result.sourceDate || result.targetDate);
+    const readyAt = Date.parse(date + "T04:00:00+09:00") + 86400000;
+    if (!Number.isFinite(readyAt)) return null;
+    return now < readyAt
+      ? { kind: "pending", text: "새벽 4시쯤 올라옴",
+        title: "판매량은 보통 다음 날 새벽 4시쯤 OIS에 올라옵니다. 그 뒤 이 카드의 ↻를 누르면 생산량은 그대로 두고 판매량이 채워집니다." }
+      : { kind: "pending", text: "↻ 누르면 채워짐",
+        title: "조회할 때는 판매량이 OIS에 없었습니다. 지금은 올라와 있을 시간이니 이 카드의 ↻를 눌러 주세요. 생산량은 그대로 유지됩니다." };
+  }
+
   function renderCoalChips(state) {
-    for (const key of ["unitOneProduction", "unitTwoProduction", "totalProduction"]) {
+    for (const key of ["unitOneProduction", "unitTwoProduction", "totalProduction", "steamSales"]) {
       const value = document.getElementById(VALUE_IDS[key]);
       const row = value?.parentElement;
       if (!row) continue;
@@ -330,7 +345,7 @@
         ensureCoalChipStyle();
         chip = document.createElement("em");
         chip.className = COAL_CHIP_CLASS;
-        value.insertAdjacentElement("beforebegin", chip);
+        row.insertBefore(chip, value);
       }
       if (chip.hidden) chip.hidden = false;
       if (chip.dataset.kind !== wanted.kind) chip.dataset.kind = wanted.kind;
@@ -837,7 +852,8 @@ function applySourceOwnership() {
       }
 
       const coalState = coalChipState(lastResult);
-      renderCoalChips(coalState);
+      const salesChip = salesChipState(lastResult);
+      renderCoalChips(salesChip ? { ...coalState, chips: { ...coalState?.chips, steamSales: salesChip } } : coalState);
       const errors = [
         text(lastResult?.productionError),
         text(lastResult?.salesError),
