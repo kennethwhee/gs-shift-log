@@ -25,10 +25,16 @@
   color: #b45309; font-size: 12px !important; line-height: 1.5;
 }
 
+/* 상세보기 운전현황: 이번 근무에 고치지 않은 앞 근무 값 */
+.operation-inherited-note { color: #b45309; font-size: 12px; font-weight: 600; }
+
 /* 파트장 운전현황: 이번 근무 일지가 아직 없는 보직 */
 .leader-operation-source-note {
   margin: 8px 0 0; color: #b45309; font-size: 12px; line-height: 1.5; word-break: keep-all;
 }
+
+/* 작성창 · 상세보기가 열려 있는 동안에는 운영 알림이 [임시저장] · [결재요청] · [닫기]를 덮지 않게 숨긴다. 창을 닫으면 다시 보인다. */
+html body:has(:is(#logEditorModal, #logDetailModal).is-open) :is(#mainNotificationRail, #mainNotificationRailLauncher) { display: none !important; }
 
 @media (max-width: 640px) {
   .diary-safe-notice { flex-direction: column; align-items: stretch; gap: 8px; }

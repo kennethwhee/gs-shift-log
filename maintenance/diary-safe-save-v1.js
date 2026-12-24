@@ -170,6 +170,7 @@
       isSubstitute: elements.logIsSubstitute?.checked === true,
       entries: clone(Array.isArray(appState.editorEntries) ? appState.editorEntries : []),
       operation: readOperation(identity.role),
+      memberImportSeen: identity.role === '파트장' ? clone(appState.memberImportSeen || {}) : undefined,
       pending: [
         ...(diaryContextEntryDrafts?.exportPending?.() || []),
         ...quickAddRows().map(row => ({
@@ -387,6 +388,7 @@
     const operation = mergeOperation(base.operation, draft.operation, saved.operation);
 
     appState.editorEntries = merged.entries;
+    if (draft.memberImportSeen) appState.memberImportSeen = { ...appState.memberImportSeen, ...draft.memberImportSeen };
     if (operation === 'mine') {
       appState.currentOperationStatus = { ...draft.operation, updatedAt: draft.operation.updatedAt || draft.savedAt };
       renderOperationStatusCard();
@@ -447,7 +449,7 @@
     endSession();
     diaryContextEntryDrafts?.clear?.();
     const log = findLog(state);
-    await openLogEditor(log, log ? null : { date: state.date, shift: state.shift, role: state.role, team: state.team });
+    await openLogEditor(log, log ? null : { date: state.date, shift: state.shift, role: state.role, team: state.team, isMyDraft: true });
   }
 
   /* 저장된 일지를 다시 열고 지금 쓴 글을 합친다. 고른 첨부파일도 유지한다. */
@@ -509,9 +511,20 @@
     let target = log;
 
     if (!log || !isReadOnlyLegacyShiftLog(log)) {
-      const date = text(log?.date || preset?.date) || formatInputDate(appState.selectedDate);
-      const state = await refreshLogs(date);
+      let date = text(log?.date || preset?.date) || formatInputDate(appState.selectedDate);
+      let state = await refreshLogs(date);
       if (state === 'login') return null;
+
+      if (!log && !preset?.isMyDraft) {
+        const chosen = await window.GSDiaryHandover?.chooseShift(preset);
+        if (chosen === null) return null;                       // 어느 근무를 쓸지 고르지 않음
+        preset = chosen || preset;
+        if (chosen && chosen.date !== date) {
+          date = chosen.date;
+          state = await refreshLogs(date);
+          if (state === 'login') return null;
+        }
+      }
 
       if (state === 'fresh' && log) {
         target = findLog(log);
@@ -607,7 +620,7 @@
   async function resumeDraft(draft) {
     if (await refreshLogs(draft.date) === 'login') return;
     const log = findLog(draft);
-    await openLogEditor(log, log ? null : { date: draft.date, shift: draft.shift, role: draft.role, team: draft.team });
+    await openLogEditor(log, log ? null : { date: draft.date, shift: draft.shift, role: draft.role, team: draft.team, isMyDraft: true });
   }
 
   /* 화면이 준비되고 다른 창이 없을 때 한 번만 묻는다. */
