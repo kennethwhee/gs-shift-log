@@ -3,6 +3,7 @@ import { protectedRequest } from "../_shared/attachment-access.js";
 import { hydrateLegacyShiftLogAttachments } from "../_shared/legacy-shift-log-attachments.js";
 import { recordShiftLogHistory } from "../_shared/shift-log-history-v1.js";
 import { isWrittenHere, markWrittenHere, clearWrittenHere } from "../_shared/diary-sync-guard-v1.js";
+import { streamShiftLogList } from "../_shared/shift-log-list-v1.js";
 /* =========================================================
   GS Shift Log 신규 업무일지 공용 저장 API
 
@@ -12393,6 +12394,60 @@ async function updateLog(
 }
 
 
+/* 목록 순서: 최근 날짜부터, 같은 날은 N/S 먼저, 같은 근무는 보직 순서 */
+const SHIFT_LOG_LIST_ORDER = `
+  ORDER BY
+    work_date DESC,
+    CASE shift
+      WHEN 'NS' THEN 1
+      WHEN 'DS' THEN 2
+      ELSE 9
+    END,
+    CASE role
+      WHEN '파트장' THEN 1
+      WHEN 'TGO' THEN 2
+      WHEN 'BCO1' THEN 3
+      WHEN 'BCO2' THEN 4
+      WHEN 'TO' THEN 5
+      WHEN 'BO1' THEN 6
+      WHEN 'BO2' THEN 7
+      ELSE 99
+    END
+`;
+
+
+async function readShiftLogRows(
+  database,
+  queryText,
+  bindValues
+) {
+  const result =
+    await database
+      .prepare(
+        queryText
+      )
+      .bind(
+        ...bindValues
+      )
+      .all();
+
+  /*
+    못 읽은 것을 '일지 없음'으로 보내지 않는다.
+  */
+  if (
+    !Array.isArray(
+      result?.results
+    )
+  ) {
+    throw new Error(
+      "SHIFT_LOG_ROWS_UNAVAILABLE"
+    );
+  }
+
+  return result.results;
+}
+
+
 async function handleGet(
   context
 ) {
@@ -12492,116 +12547,86 @@ async function handleGet(
       );
     }
 
-    let queryText = `
-      SELECT
-        *
-      FROM shift_logs
-      WHERE 1 = 1
-    `;
+    /*
+      며칠씩 읽어 바로 내보낸다.
+      날짜 하나를 물은 것이 아니면 일지가 있는 날짜부터 찾는다.
+    */
+    const database =
+      context.env.DB;
 
-    const bindValues = [];
+    const conditions = [
+      ["work_date >= ?", from],
+      ["work_date <= ?", to],
+      ["shift = ?", shift]
+    ].filter(
+      ([, value]) => value
+    );
 
-    if (
+    const dates =
       date
-    ) {
-      queryText += `
-        AND work_date = ?
-      `;
+        ? [date]
+        : (
+            await readShiftLogRows(
+              database,
+              `
+                SELECT DISTINCT work_date
+                FROM shift_logs
+                ${conditions.length ? "WHERE " + conditions.map(([text]) => text).join(" AND ") : ""}
+                ORDER BY work_date DESC
+              `,
+              conditions.map(
+                ([, value]) => value
+              )
+            )
+          ).map(
+            row => row.work_date
+          );
 
-      bindValues.push(
-        date
-      );
-    } else {
-      if (
-        from
-      ) {
-        queryText += `
-          AND work_date >= ?
-        `;
+    const readLogs =
+      async (
+        firstDate,
+        lastDate
+      ) => {
+        const rows =
+          await readShiftLogRows(
+            database,
+            `
+              SELECT
+                *
+              FROM shift_logs
+              WHERE
+                work_date >= ?
+                AND work_date <= ?
+                ${shift ? "AND shift = ?" : ""}
+              ${SHIFT_LOG_LIST_ORDER}
+            `,
+            shift
+              ? [firstDate, lastDate, shift]
+              : [firstDate, lastDate]
+          );
 
-        bindValues.push(
-          from
+        return attachShiftLogAttachments(
+          database,
+          rows.map(
+            convertRowToLog
+          )
         );
+      };
+
+    return new Response(
+      await streamShiftLogList(
+        dates,
+        readLogs
+      ),
+      {
+        headers: {
+          "Content-Type":
+            "application/json",
+          "Cache-Control":
+            "no-store"
+        }
       }
-
-      if (
-        to
-      ) {
-        queryText += `
-          AND work_date <= ?
-        `;
-
-        bindValues.push(
-          to
-        );
-      }
-    }
-
-    if (
-      shift
-    ) {
-      queryText += `
-        AND shift = ?
-      `;
-
-      bindValues.push(
-        shift
-      );
-    }
-
-    queryText += `
-      ORDER BY
-        work_date DESC,
-        CASE shift
-          WHEN 'NS' THEN 1
-          WHEN 'DS' THEN 2
-          ELSE 9
-        END,
-        CASE role
-          WHEN '파트장' THEN 1
-          WHEN 'TGO' THEN 2
-          WHEN 'BCO1' THEN 3
-          WHEN 'BCO2' THEN 4
-          WHEN 'TO' THEN 5
-          WHEN 'BO1' THEN 6
-          WHEN 'BO2' THEN 7
-          ELSE 99
-        END
-      LIMIT 10000
-    `;
-
-    const result =
-      await context.env.DB
-        .prepare(
-          queryText
-        )
-        .bind(
-          ...bindValues
-        )
-        .all();
-
-const logs =
-  await attachShiftLogAttachments(
-    context.env.DB,
-
-    (
-      Array.isArray(
-        result.results
-      )
-        ? result.results
-        : []
-    ).map(
-      convertRowToLog
-    )
-  );
-
-    return jsonResponse({
-      ok:
-        true,
-      logs,
-      totalCount:
-        logs.length
-    });
+    );
 
   } catch (error) {
     console.error(
