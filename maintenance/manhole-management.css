@@ -11,18 +11,35 @@
   padding: 0 10px;
   border: 1px solid #cbd6e1;
   border-radius: 999px;
+  color: #25374e;
   font-size: 11px;
   font-weight: 900;
+  gap: 6px;
+}
+
+/* 도면의 맨홀 칸과 같은 모양·색 */
+.manhole-legend::before {
+  box-sizing: border-box;
+  width: 17px;
+  height: 10px;
+  border: 1px solid #171717;
+  content: "";
 }
 
 .manhole-legend.is-open {
   background: transparent;
-  color: #d3212b;
+}
+
+.manhole-legend.is-open::before {
+  background: #f5dc16;
 }
 
 .manhole-legend.is-close {
   background: #edf0f3;
-  color: #5f6874;
+}
+
+.manhole-legend.is-close::before {
+  background: #6f7782;
 }
 
 .manhole-summary {

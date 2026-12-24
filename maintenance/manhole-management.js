@@ -1007,7 +1007,7 @@
     if (elements.diagramHint) {
       elements.diagramHint.textContent =
         isUnit2
-          ? "1호기 원본 위치도 임시 복제본입니다. Open은 노란색, Close는 진한 회색, 미선택은 연회색 맨홀로 표시합니다."
+          ? "1호기 원본 위치도 임시 복제본입니다. Open은 노란색, Close는 진한 회색 맨홀로 표시합니다."
           : "관리 목록 상태에 따라 맨홀 색상이 바뀝니다. Open은 노란색, Close는 진한 회색입니다.";
     }
 
