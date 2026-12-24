@@ -2,6 +2,7 @@ import { normalizeDiaryVbeltAnnotations, validateDiaryVbeltTargets } from '../_s
 import { protectedRequest } from "../_shared/attachment-access.js";
 import { hydrateLegacyShiftLogAttachments } from "../_shared/legacy-shift-log-attachments.js";
 import { recordShiftLogHistory } from "../_shared/shift-log-history-v1.js";
+import { isWrittenHere, markWrittenHere, clearWrittenHere } from "../_shared/diary-sync-guard-v1.js";
 /* =========================================================
   GS Shift Log 신규 업무일지 공용 저장 API
 
@@ -13123,6 +13124,25 @@ if (
 }
 
 
+/*
+  [동기화]는 직접 쓴 일지, 가져온 뒤 여기서 고치거나 결재한 일지를 바꾸지 않는다.
+  새로고침하지 않은 옛 화면은 이 응답을 '이미 있는 일지'로 받아 그대로 보여 준다.
+*/
+if (
+  existingLog &&
+  action ===
+    "manual_migrate" &&
+  isWrittenHere(
+    existingLog
+  )
+) {
+  return createConflictResponse(
+    existingLog,
+    "GS Shift Log에 직접 쓴 업무일지라 그대로 두었습니다."
+  );
+}
+
+
     const now =
       new Date()
         .toISOString();
@@ -13177,6 +13197,23 @@ if (
 
       createdLog.lastSaveId =
         saveId;
+
+
+      if (
+        action ===
+          "save"
+      ) {
+        markWrittenHere(
+          createdLog,
+          null,
+          now
+        );
+
+      } else {
+        clearWrittenHere(
+          createdLog
+        );
+      }
 
 
       try {
@@ -13534,6 +13571,26 @@ nextLog.lastSaveId =
     "save"
     ? saveId
     : "";
+
+
+/*
+  저장·결재는 '여기서 손댄 일지'로 남기고, [동기화]로 다시 가져온 일지에서는 지운다.
+*/
+if (
+  action ===
+    "manual_migrate"
+) {
+  clearWrittenHere(
+    nextLog
+  );
+
+} else {
+  markWrittenHere(
+    nextLog,
+    existingLog,
+    now
+  );
+}
 
 
 /*
