@@ -36,6 +36,13 @@
 /* 작성창 · 상세보기가 열려 있는 동안에는 운영 알림이 [임시저장] · [결재요청] · [닫기]를 덮지 않게 숨긴다. 창을 닫으면 다시 보인다. */
 html body:has(:is(#logEditorModal, #logDetailModal).is-open) :is(#mainNotificationRail, #mainNotificationRailLauncher) { display: none !important; }
 
+/* [동기화] 보직 선택창: 여기서 쓴 일지가 있어 바꾸지 않는 보직 */
+.current-shift-sync-role-list label.is-kept { border-color: #e2e8f0; background: #f1f5f9; cursor: not-allowed; }
+.current-shift-sync-role-list label.is-kept span { color: #94a3b8; }
+.diary-sync-kept-tag { margin-left: auto; color: #b45309; font-size: 11px; font-style: normal; font-weight: 700; white-space: nowrap; }
+.current-shift-sync-role-dialog__body > .diary-sync-kept-note { margin: 10px 0 0; color: #b45309; font-size: 12px; font-weight: 500; line-height: 1.5; word-break: keep-all; }
+#confirmCurrentShiftSyncRoleButton:disabled, #selectAllCurrentShiftSyncRolesButton:disabled { opacity: .45; cursor: not-allowed; }
+
 @media (max-width: 640px) {
   .diary-safe-notice { flex-direction: column; align-items: stretch; gap: 8px; }
   .diary-safe-notice button { height: 38px; }
