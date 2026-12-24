@@ -512,6 +512,9 @@
       "\uC624\uB298 \uC5C5\uBB34\uC77C\uC9C0\uB97C \uBD88\uB7EC\uC624\uB294 \uC911..."
     );
 
+    const date =
+      getSelectedDateIso();
+
     const serverLogs =
       await withTimeout(
         originalLoadSharedShiftLogsFromServer(
@@ -528,27 +531,24 @@
         ? serverLogs.length
         : 0;
 
-    const preservedLegacyLogs =
-      (
-        typeof isReadOnlyLegacyShiftLog ===
-          "function"
+    /*
+      첫 목록이 늦게 오는 사이 날짜를 옮겼을 수 있다.
+      이 날짜만 바꾸고 옮긴 날짜의 일지는 지우지 않는다.
+    */
+    replaceSharedShiftLogsInRange(
+      Array.isArray(
+        serverLogs
       )
-        ? appState.logs.filter(
-            isReadOnlyLegacyShiftLog
-          )
-        : [];
+        ? serverLogs
+        : [],
+      {
+        from:
+          date,
 
-    appState.logs = [
-      ...(
-        Array.isArray(
-          serverLogs
-        )
-          ? serverLogs
-          : []
-      ),
-
-      ...preservedLegacyLogs
-    ];
+        to:
+          date
+      }
+    );
 
   }
 
