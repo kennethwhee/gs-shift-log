@@ -358,7 +358,7 @@ test('screen: [새 계획] opens the situation picker in both tabs, [표준으�
   assert.match(view, /request\(`\$\{API\}\?templates=\$\{group\}`/);
   assert.match(view, /request\(`\$\{API\}\?template=\$\{encodeURIComponent\(value\.slice\(4\)\)\}`/);
   assert.match(view, /request\(`\$\{API\}\?action=template`/);
-  assert.match(view, /M\.recommendStart\(\{ stoppedHours: read\(\$\('hours'\)\), furnaceTemp: read\(\$\('temp'\)\) \}\)/);
+  assert.match(view, /current = report \? M\.unitStartCondition\(report, \$\('unit'\)\.value\) : null;/, '추천 = 기동 조건 탭 판단(START_PICK_V1 — 손 입력 칸은 뺌)');
   assert.match(view, /function situationDialog\(\{[^}]*hint = null, onCreate \}\)/, '기동 조건 탭이 판단을 넘겨 열 수 있음');
   assert.match(view, /else if \(button\.hasAttribute\('data-ssp-new'\)\) openSituation\(button\);/);
   assert.match(view, /else if \(button\.hasAttribute\('data-ssp-template'\)\) openTemplate\(button\);/);
@@ -384,9 +384,9 @@ test('screen: [새 계획] opens the situation picker in both tabs, [표준으�
   assert.match(part, /\.ssp-situ-cards \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v41/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v57/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v42/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v58/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v18/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v56/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v57/);
   }
 });
