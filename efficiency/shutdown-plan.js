@@ -2,12 +2,14 @@
    - [정지 커브] 기동과 같은 방식: 0시 기준 시각 + hour 칸에 발전량·Cyclone Out Temp·Day Silo Weight·#1/#2 Boiler Load·주요 작업 입력 → 그래프
      (2시간 간격처럼 띄엄띄엄 적어도 선은 빈칸을 건너 이어 그림)
    - [Bed Ash 배출] Bed Material Bin / Bed Ash Silo Level과 배출량 기록, Bed Ash Surge Bin 최종 잔량
-   - [긴급정비 커브](EMERGENCY_CURVE_V1, 12-23): 엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면 발전량·Cyclone Out Temp·주요 작업을
+   - 긴급정비 커브(EMERGENCY_CURVE_V1, 12-23): 엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면 발전량·Cyclone Out Temp·주요 작업을
      자동 계산(M.emergencyCalc). 정지 호기 Load·온도 보정·냉각속도 표·주요 작업 온도·Load Curve를 고치면 바로 다시 계산
    - 실제 값(DataPARC 1분 값, 기동과 같은 요청 startup_actual_minute): Cyclone 출구 온도·발전량·#1·#2 Load를 연하게 겹치고(계획은 점선),
      표에 실제·차이 줄, 긴급정비는 작업 온도에 실제로 닿은 시각
    - 상황 고르기(SITUATION_PICKER_V1, 12-24): [새 계획] → 긴급정비·계획정비·재기동 대기 / 팀 표준 / 지난 계획 복사(startup-shutdown.js 공통 창).
-     [긴급정비 커브]는 같은 창을 긴급정비가 골라진 채로 연다. [표준으로 등록]은 저장된 계획을 팀 표준으로
+     [표준으로 등록]은 저장된 계획을 팀 표준으로.
+     PICKER_TIDY_V1(12-24 17:21 사용자 '새 계획을 누르면 긴급정비가 있는데 굳이 긴급정비 버튼을 누를 필요가 없지'): 따로 있던 [긴급정비 커브] 단추를 뺌 —
+     [새 계획] → 긴급정비 정지 → '엑셀 표준 긴급정비 커브'(자동 계산)
    저장은 /api/startup-plans (kind=shutdown). 로그인·요청 방식은 startup-shutdown.js와 같이 쓴다. */
 (function (root) {
   'use strict';
@@ -43,7 +45,6 @@
         <label class="ssp-plan-select">정지 계획<select data-ssd-list aria-label="저장된 정지 계획"></select></label>
         <div class="ssp-plan-buttons">
           <button type="button" class="ssp-new-btn" data-ssd-new title="상황(긴급정비·계획정비·단순 정지)을 고르면 기준 커브가 채워진 새 계획이 열립니다">＋ 새 계획</button>
-          <button type="button" class="ssd-emerg-new" data-ssd-emergency title="엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면&#10;Cyclone Out 온도(냉각속도 표)·발전량(Load Curve)·주요 작업 시각을 자동으로 계산합니다&#10;(새 계획 창이 긴급정비가 골라진 채로 열립니다)">긴급정비 커브</button>
           ${edit ? `<button type="button" class="ssp-phone-reload" data-ssd-reload title="최신 내용 불러오기" aria-label="최신 내용 불러오기">최신 내용 불러오기</button>
           ${edit.editTools('ssd')}` : `<button type="button" data-ssd-reload>최신 내용 불러오기</button>
           <button type="button" data-ssd-delete>삭제</button>`}
@@ -907,15 +908,6 @@
       renderEmergency(); syncAutoCells(); renderChart(); renderStatus();
       if (message) setMessage(message, 'dirty');
     }
-    /* 새 긴급정비 커브: 엑셀 칸(-4 ~ 32hr)·Load·기준 표 그대로, 정지 시간을 넣으면 제목·시각이 따라온다.
-       상황 고르기 창이 있으면 그 창을 긴급정비가 골라진 채로 연다(정지 시간·호기를 창에서 바로 — SITUATION_PICKER_V1) */
-    function newEmergency(button) {
-      if (shared.situationDialog && M.standardPlan) { openSituation(button, 'std:excel:emergency'); return; }
-      if (!confirmDiscard('긴급정비 커브를 새로 만들면')) return;
-      applyPlan(null, M.newEmergencyPlan(state.plan.unit || 'unit2', todayKst(), ''));
-      setMessage(EMERGENCY_MADE, 'dirty');
-      $('meta="baseTime"').focus();
-    }
     const EMERGENCY_MADE = '긴급정비 커브: 정지 시간(0시)과 호기를 넣으면 Cyclone Out 온도·발전량·주요 작업 시각이 자동으로 계산됩니다 · 정지 호기 Load·온도 보정·기준 표도 고칠 수 있습니다';
     /* [새 계획] → 상황 고르기 창(기동 탭과 같은 창). 만든 계획은 '저장 전' */
     function openSituation(button, preselect = '') {
@@ -1237,7 +1229,6 @@
       else if (button.hasAttribute('data-ssd-delete')) void remove();
       else if (button.hasAttribute('data-ssd-new')) openSituation(button);
       else if (button.hasAttribute('data-ssd-template')) openTemplate(button);
-      else if (button.hasAttribute('data-ssd-emergency')) newEmergency(button);
       else if (button.hasAttribute('data-ssd-actual-fetch')) void fetchActual();
       else if (button.dataset.ssdEmergAdd && state.plan.emergency) {
         const name = button.dataset.ssdEmergAdd, spec = EMERG_TABLES[name], rows = state.plan.emergency[name] = state.plan.emergency[name] || [];

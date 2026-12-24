@@ -608,7 +608,10 @@
      창을 열면 기동 조건 탭(startup-condition.js)의 판단(저장된 DataPARC 값, GET)으로 — 호기 = 정지한 보일러(둘 다면 더 뜨거운 쪽),
      그 호기의 정지 시간·온도, 터빈도 서 있으면 터빈 커브까지(M.unitStartCondition) → 추천 카드의 첫 기준을 골라 둔다(직접 고르면 그대로).
      12:33 사용자 '정지 후 [ ]시간 · Bed 온도 [ ] 칸은 필요 없지 않나' → 손으로 넣던 '조건으로 찾기' 칸을 빼고 '지금 조건' 줄 아래에 추천과 그 까닭만 보인다.
-     [다음 →] → 확인 단계(고른 것 · 호기 · 0시 · 지금 조건과 같은지/다른지, 다르면 [추천대로 바꾸기]) → [이대로 만들기]. Esc·[← 다시 고르기] = 고르기로 */
+     [다음 →] → 확인 단계(고른 것 · 호기 · 0시 · 지금 조건과 같은지/다른지, 다르면 [추천대로 바꾸기]) → [이대로 만들기]. Esc·[← 다시 고르기] = 고르기로
+     PICKER_TIDY_V1(12-24 17:21 사용자 '위 아래 정리정돈이 안 되어 보여'): 왼쪽 이름 칸에 줄을 맞춘 한 장 —
+     지금 조건 / 상황(타일 3개) / 기준(고른 상황의 실적·절차서·엑셀·팀 표준 목록) / 다른 방법(지난 계획 복사·빈 계획) / 호기·0시, 아래 [취소][다음 →].
+     타일을 누르면 그 상황의 첫 기준까지 골라져 예전처럼 한 번에 된다(name="situ-kind"는 화면용, 만들 것은 그대로 name="situ") */
   const situationName = key => [...(M.SITUATIONS?.startup || []), ...(M.SITUATIONS?.shutdown || [])].find(item => item.key === key)?.name || '';
   const situationOptions = kind => (M.SITUATIONS?.[kind] || []).map(item => `<option value="${item.key}">${escape(item.name)}</option>`).join('');
   const monthDay = iso => { const time = Date.parse(iso); if (!Number.isFinite(time)) return ''; const day = new Date(time + 9 * 3600000); return `${day.getUTCMonth() + 1}/${day.getUTCDate()}`; };
@@ -642,28 +645,40 @@
     let confirming = false, condition = null, current = null, unitTouched = false, unitMoved = false;
     const C = shutdown ? null : root.GSStartupCondition;
     const word = shutdown ? '정지' : '기동';
-    const finder = shutdown ? '' : `<div class="ssp-situ-finder" role="group" aria-label="지금 조건" aria-live="polite">
-          <p class="ssp-situ-now" data-situ-now><b>지금 조건</b><span data-situ-now-text>지금 조건을 읽는 중…</span></p>
-          <p class="ssp-situ-now-foot"><span class="ssp-situ-reco" data-situ-reco></span><small data-situ-now-time></small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>새로 가져오기</button></p>
-        </div>`;
+    const finder = shutdown ? '' : `<div class="ssp-situ-row ssp-situ-finder" role="group" aria-label="지금 조건" aria-live="polite">
+            <span class="ssp-situ-label">지금 조건</span>
+            <div class="ssp-situ-now-box">
+              <div class="ssp-situ-now-main"><p class="ssp-situ-now" data-situ-now><span data-situ-now-text>지금 조건을 읽는 중…</span></p><p class="ssp-situ-reco" data-situ-reco></p></div>
+              <div class="ssp-situ-now-side"><small data-situ-now-time></small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>새로 가져오기</button></div>
+            </div>
+          </div>`;
     const copyText = item => [item.title, situationName(item.situation), unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
     const { form, close } = openLayer(`
         <header class="ssp-situ-head"><div><h3>새 ${word} 계획 — 어떤 상황인가요?</h3>
-          <p>상황을 고르면 기준 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.</p></div>
+          <p>상황과 기준을 고르면 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.</p></div>
           <button type="button" class="ssp-situ-x" data-situ-close aria-label="닫기" title="닫기 (Esc)">×</button></header>
-        ${finder}
-        <div class="ssp-situ-cards" data-situ-cards></div>
-        <div class="ssp-situ-more">
-          <label class="ssp-situ-opt is-copy"><input type="radio" name="situ" value="copy"${list.length ? '' : ' disabled'}><span><b>지난 계획 복사</b><small>${list.length ? '저장된 계획을 새 호기·0시로' : '저장된 계획이 없습니다'}</small></span></label>
-          <select data-situ-copy aria-label="복사할 ${word} 계획"${list.length ? '' : ' disabled'}>${list.map(item => `<option value="${escape(item.id)}">${escape(copyText(item))}</option>`).join('')}</select>
-          <label class="ssp-situ-opt is-plain"><input type="radio" name="situ" value="blank:"><span><b>빈 계획</b><small>상황 없이 처음부터</small></span></label>
+        <div class="ssp-situ-rows">
+          ${finder}
+          <div class="ssp-situ-row"><span class="ssp-situ-label" id="sspSituKindLabel">상황</span>
+            <div class="ssp-situ-cards" data-situ-cards role="radiogroup" aria-labelledby="sspSituKindLabel"></div></div>
+          <div class="ssp-situ-row"><span class="ssp-situ-label">기준</span>
+            <div class="ssp-situ-bases" data-situ-bases></div></div>
+          <div class="ssp-situ-row"><span class="ssp-situ-label">다른 방법</span>
+            <div class="ssp-situ-more">
+              <label class="ssp-situ-opt is-copy" title="저장된 계획을 새 호기·0시로 복사합니다"><input type="radio" name="situ" value="copy"${list.length ? '' : ' disabled'}><b>지난 계획 복사</b></label>
+              <select data-situ-copy aria-label="복사할 ${word} 계획"${list.length ? '' : ' disabled'}>${list.length ? list.map(item => `<option value="${escape(item.id)}">${escape(copyText(item))}</option>`).join('') : '<option value="">저장된 계획이 없습니다</option>'}</select>
+              <label class="ssp-situ-opt is-plain"><input type="radio" name="situ" value="blank:"><b>빈 계획</b><small>상황 없이 처음부터</small></label>
+            </div></div>
+          <div class="ssp-situ-row"><span class="ssp-situ-label">호기·0시</span>
+            <div class="ssp-situ-made">
+              <label>호기<select data-situ-unit><option value="unit1"${unit === 'unit1' ? ' selected' : ''}>1호기</option><option value="unit2"${unit === 'unit1' ? '' : ' selected'}>2호기</option></select></label>
+              <label>보일러 ${shutdown ? '정지' : '점화'} (0시)<input type="datetime-local" step="60" data-situ-base></label>
+              <span class="ssp-situ-hint">0시는 비워 두고 나중에 적어도 됩니다</span>
+            </div></div>
         </div>
         <section class="ssp-situ-confirm" data-situ-confirm hidden aria-label="만들기 전 확인"></section>
         <p class="ssp-situ-error" data-situ-error role="alert" hidden></p>
         <footer class="ssp-situ-foot">
-          <label>호기<select data-situ-unit><option value="unit1"${unit === 'unit1' ? ' selected' : ''}>1호기</option><option value="unit2"${unit === 'unit1' ? '' : ' selected'}>2호기</option></select></label>
-          <label>보일러 ${shutdown ? '정지' : '점화'} (0시)<input type="datetime-local" step="60" data-situ-base></label>
-          <span class="ssp-situ-hint">0시는 비워 두고 나중에 적어도 됩니다</span>
           <span class="ssp-situ-actions"><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기</button><button type="button" data-situ-close>취소</button><button type="submit" class="ssp-primary" data-situ-create disabled>${shutdown ? '만들기' : '다음 →'}</button></span>
         </footer>`, { label: `새 ${word} 계획 — 상황 고르기`, returnFocus,
       onEscape: () => { if (!confirming) return false; backToPick(); return true; }, onClose: () => root.removeEventListener('gs-startup-condition-change', onConditionChange) });
@@ -671,48 +686,73 @@
     const radios = () => [...form.querySelectorAll('input[name="situ"]')];
     const chosen = () => radios().find(input => input.checked)?.value || '';
     const check = value => { const input = radios().find(item => item.value === value && !item.disabled); if (input) input.checked = true; return Boolean(input); };
+    const tiles = () => [...form.querySelectorAll('input[name="situ-kind"]')];
+    const firstBasis = key => form.querySelector(`[data-situ-basis="${key}"] input[name="situ"]:not(:disabled)`); // 상황 타일을 누르면 골라지는 기준(목록 첫 줄)
     function teamRows(key) {
       if (templates === null) return '<p class="ssp-situ-none">팀 표준을 불러오는 중…</p>';
       return templates.filter(item => item.situation === key).map(item => `<div class="ssp-situ-opt is-team">
-              <label><input type="radio" name="situ" value="tpl:${escape(item.id)}"><span><b><i>팀 표준</i>${escape(item.name)}</b>
-                <small>${escape([item.description, `${unitLabel(item.unit)} 계획`, `${item.createdByName || ''} ${monthDay(item.createdAt)} 등록`.trim()].filter(Boolean).join(' · '))}</small></span></label>
+              <label><input type="radio" name="situ" value="tpl:${escape(item.id)}"><b><i>팀 표준</i>${escape(item.name)}</b>
+                <small>${escape([item.description, `${unitLabel(item.unit)} 계획`, `${item.createdByName || ''} ${monthDay(item.createdAt)} 등록`.trim()].filter(Boolean).join(' · '))}</small></label>
               <button type="button" class="ssp-situ-del" data-situ-tpl-delete="${escape(item.id)}" title="이 팀 표준 지우기 (등록한 사람·최고관리자)" aria-label="팀 표준 ${escape(item.name)} 지우기">×</button></div>`).join('');
     }
     function renderCards() {
-      const keep = chosen();
-      $('cards').innerHTML = items.map(item => {
+      const keep = chosen(), keepKind = tiles().find(input => input.checked)?.value || '';
+      $('cards').innerHTML = items.map(item => `<label class="ssp-situ-card is-${item.key}" data-situ-card="${item.key}">
+            <input type="radio" name="situ-kind" value="${item.key}" aria-label="${escape(item.name)} · ${escape(item.sub)}">
+            <span class="ssp-situ-name"><b>${escape(item.name)}</b><em class="ssp-situ-badge" hidden>추천</em></span>
+            <span class="ssp-situ-sub">${escape(item.sub)}</span>
+            <span class="ssp-situ-when">${escape(item.when)}</span></label>`).join('');
+      $('bases').innerHTML = `<p class="ssp-situ-bases-empty" data-situ-bases-empty>위에서 상황을 고르면 그 상황에 쓸 기준이 여기 나옵니다.</p>${items.map(item => {
         const own = standards.filter(std => std.situation === item.key);
         const team = templates ? templates.filter(row => row.situation === item.key) : [];
-        return `<section class="ssp-situ-card is-${item.key}" data-situ-card="${item.key}" role="group" aria-label="${escape(item.name)} · ${escape(item.sub)}">
-            <div class="ssp-situ-name"><b>${escape(item.name)}</b><span>${escape(item.sub)}</span><em class="ssp-situ-badge" hidden>추천</em></div>
-            <p class="ssp-situ-when">${escape(item.when)}</p>
-            <div class="ssp-situ-options">
-              ${own.map(std => `<label class="ssp-situ-opt"><input type="radio" name="situ" value="std:${std.key}"><span><b>${escape(std.name)}</b><small>${escape(std.detail)}</small></span></label>`).join('')}
+        return `<div class="ssp-situ-basis is-${item.key}" data-situ-basis="${item.key}" role="radiogroup" aria-label="${escape(item.name)} 기준" hidden>
+              ${own.map(std => `<label class="ssp-situ-opt"><input type="radio" name="situ" value="std:${std.key}"><b>${escape(std.name)}</b><small>${escape(std.detail)}</small></label>`).join('')}
               ${teamRows(item.key)}
               ${!own.length && templates !== null && !team.length ? '<p class="ssp-situ-none">아직 팀 표준이 없습니다. 이 상황으로 만든 계획을 저장한 뒤 [표준으로 등록]하면 다음부터 여기 나옵니다.</p>' : ''}
-              ${!own.length ? `<label class="ssp-situ-opt is-blank"><input type="radio" name="situ" value="blank:${item.key}"><span><b>빈 계획으로 시작</b><small>${escape(item.name)} 상황만 표시</small></span></label>` : ''}
-            </div></section>`;
-      }).join('');
+              ${!own.length ? `<label class="ssp-situ-opt is-blank"><input type="radio" name="situ" value="blank:${item.key}"><b>빈 계획으로 시작</b><small>${escape(item.name)} 상황만 표시</small></label>` : ''}
+            </div>`;
+      }).join('')}`;
       if (keep) check(keep);
+      if (!chosen() && keepKind) tiles().forEach(input => { input.checked = input.value === keepKind; });
       paint();
     }
+    /* 고른 기준 → 그 상황 타일, 지난 계획 복사·빈 계획(상황 없이) → 타일 없음. 기준이 아직 없으면 타일은 그대로 */
+    function syncKind() {
+      const holder = radios().find(input => input.checked)?.closest('[data-situ-basis]');
+      if (holder) tiles().forEach(input => { input.checked = input.value === holder.dataset.situBasis; });
+      else if (chosen()) tiles().forEach(input => { input.checked = false; });
+      return tiles().find(input => input.checked)?.value || '';
+    }
     function paint() {
-      const value = chosen();
+      const value = chosen(), kindKey = syncKind();
       form.querySelectorAll('[data-situ-card]').forEach(card => {
-        card.classList.toggle('is-chosen', Boolean(card.querySelector('input[name="situ"]:checked')));
+        card.classList.toggle('is-chosen', card.dataset.situCard === kindKey);
         card.classList.toggle('is-reco', card.dataset.situCard === reco);
         card.querySelector('.ssp-situ-badge').hidden = card.dataset.situCard !== reco;
       });
+      form.querySelectorAll('[data-situ-basis]').forEach(box => { box.hidden = box.dataset.situBasis !== kindKey; });
+      $('bases-empty').hidden = Boolean(kindKey);
+      $('bases-empty').textContent = value === 'copy' ? '지난 계획을 복사해 만듭니다 — 기준은 고르지 않아도 됩니다.'
+        : value === 'blank:' ? '상황 없이 빈 계획으로 만듭니다.' : '위에서 상황을 고르면 그 상황에 쓸 기준이 여기 나옵니다.';
       form.querySelectorAll('.ssp-situ-opt').forEach(opt => opt.classList.toggle('is-on', Boolean(opt.querySelector('input:checked'))));
       $('create').disabled = busy || !value || (value === 'copy' && !$('copy').value);
       $('create').textContent = busy ? '만드는 중…' : shutdown ? '만들기' : confirming ? '이대로 만들기' : '다음 →';
     }
+    /* 상황 타일 → 그 상황의 첫 기준(이미 그 상황의 기준을 골랐으면 그대로) */
+    function pickKind(key) {
+      const holder = radios().find(input => input.checked)?.closest('[data-situ-basis]');
+      if (holder?.dataset.situBasis === key) return;
+      const first = firstBasis(key);
+      radios().forEach(input => { input.checked = input === first; });
+      tiles().forEach(input => { input.checked = input.value === key; });
+    }
     function recommend() {
       reco = current?.situation && M.situationOf('startup', current.situation) ? current.situation : '';
-      // 직접 고르기 전에는 추천 카드의 첫 기준을 골라 둔다(호기·값이 바뀌면 따라 바뀜, 추천이 없어지면 풂)
+      // 직접 고르기 전에는 추천 상황 타일과 그 첫 기준을 골라 둔다(호기·값이 바뀌면 따라 바뀜, 추천이 없어지면 풂)
       if (!picked) {
-        const first = reco ? form.querySelector(`[data-situ-card="${reco}"] input[name="situ"]`) : null;
+        const first = reco ? firstBasis(reco) : null;
         radios().forEach(input => { input.checked = input === first; });
+        if (!first) tiles().forEach(input => { input.checked = false; });
       }
       paint();
     }
@@ -824,8 +864,8 @@
         if (!form.isConnected) return;
         applySnapshot(snap, true);
         root.addEventListener('gs-startup-condition-change', onConditionChange); // 그 뒤 바뀌면([새로 가져오기] 진행·끝) 따라감 — 창을 닫으면 onClose가 뺌
-        const selected = form.querySelector('input[name="situ"]:checked');
-        if (selected && !picked && document.activeElement === firstFocus) selected.focus(); // 아직 아무것도 안 눌렀으면 골라 둔 기준으로
+        const selected = form.querySelector('input[name="situ-kind"]:checked');
+        if (selected && !picked && document.activeElement === firstFocus) selected.focus(); // 아직 아무것도 안 눌렀으면 골라 둔 상황 타일로
       }).catch(() => { if (form.isConnected) { condition = null; paintNow(); } });
     }
 
@@ -892,7 +932,7 @@
       title.textContent = `새 ${word} 계획 — 어떤 상황인가요?`;
       sub.textContent = '상황을 고르면 기준 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.';
       paint();
-      (form.querySelector('input[name="situ"]:checked') || $('unit')).focus();
+      (form.querySelector('input[name="situ"]:checked') || form.querySelector('input[name="situ-kind"]') || $('unit')).focus();
     }
     async function removeTemplate(id) {
       const item = (templates || []).find(row => String(row.id) === String(id));
@@ -906,6 +946,7 @@
     form.addEventListener('change', event => {
       if (event.target.matches('[data-situ-copy]')) { check('copy'); picked = true; }
       if (event.target.matches('input[name="situ"]')) picked = true;
+      if (event.target.matches('input[name="situ-kind"]')) { pickKind(event.target.value); picked = true; } // 상황 타일(PICKER_TIDY_V1)
       if (!shutdown && event.target.matches('[data-situ-unit]')) { // 호기를 바꾸면 그 호기의 지금 조건으로 다시(START_PICK_V1)
         unitTouched = true; unitMoved = false;
         if (condition) applyUnitCondition();
@@ -919,31 +960,31 @@
       if (event.target.closest('[data-situ-refresh]')) { event.preventDefault(); void C?.fetch?.(); return; }
       if (event.target.closest('[data-situ-follow]')) { // 확인 단계에서 추천대로 바꾸기
         event.preventDefault();
-        const first = reco ? form.querySelector(`[data-situ-card="${reco}"] input[name="situ"]`) : null;
+        const first = reco ? firstBasis(reco) : null;
         if (first) { first.checked = true; picked = true; paint(); renderConfirm(); $('create').focus(); }
       }
     });
     form.addEventListener('dblclick', event => {
-      if (confirming || !event.target.closest('.ssp-situ-opt') || !chosen() || $('create').disabled) return;
+      if (confirming || !event.target.closest('.ssp-situ-opt, .ssp-situ-card') || !chosen() || $('create').disabled) return;
       if (shutdown) void create(); else enterConfirm();
     });
     form.addEventListener('submit', event => { event.preventDefault(); if (shutdown || confirming) void create(); else enterConfirm(); });
     renderCards();
     if (preselect && check(preselect)) { picked = true; paint(); $('base').focus(); }
     else if (C?.latest) { // 지금 조건으로 골라 두기(START_PICK_V1) — 기동 조건 탭에서 연 경우도 같은 판단
-      const firstFocus = form.querySelector('input[name="situ"]') || $('unit');
+      const firstFocus = form.querySelector('input[name="situ-kind"]') || $('unit');
       firstFocus.focus();
       startCondition(firstFocus);
     } else if (hint?.situation && !shutdown) { // 예전 기동 조건 파일(판단 API 없음)에서 연 경우: 넘겨받은 판단으로 골라 둠
       reco = M.situationOf('startup', hint.situation) ? hint.situation : '';
       $('now-text').textContent = hint.reason || '';
-      const first = reco ? form.querySelector(`[data-situ-card="${reco}"] input[name="situ"]`) : null;
+      const first = reco ? firstBasis(reco) : null;
       if (first) first.checked = true;
       paint();
-      (first || $('unit')).focus();
+      (form.querySelector('input[name="situ-kind"]:checked') || $('unit')).focus();
     } else {
       if (!shutdown) form.querySelector('.ssp-situ-finder').hidden = true; // 판단할 값이 없으면 상자를 숨기고 카드 조건으로 직접 고름
-      (form.querySelector('input[name="situ"]') || $('unit')).focus();
+      (form.querySelector('input[name="situ-kind"]') || $('unit')).focus();
     }
     request(`${API}?templates=${group}`, { method: 'GET' }).then(payload => {
       templates = Array.isArray(payload.items) ? payload.items : [];

@@ -905,10 +905,8 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
     background: #ffead9; border-color: #eea56f; box-shadow: 0 3px 10px rgba(194, 65, 12, .12); }
 }
 
-/* EMERGENCY_CURVE_V1: 정지 커브 > [긴급정비 커브] — 엑셀 '표준 긴급정비 커브'의 자동 계산(발전량·Cyclone Out Temp·주요 작업)과
+/* EMERGENCY_CURVE_V1: 정지 커브 > 긴급정비 커브([새 계획] → 긴급정비 정지 → 엑셀 표준, PICKER_TIDY_V1부터 따로 있던 단추는 없음) — 엑셀 '표준 긴급정비 커브'의 자동 계산(발전량·Cyclone Out Temp·주요 작업)과
    기준 표(냉각속도·주요 작업 온도·Load Curve). 계산 칸은 회색 읽기 전용, 온도 보정 칸(엑셀 15행)은 연노랑, 고친 칸은 주황 모서리. */
-.ssp .ssd-emerg-new { border-color: #f5b5ad; background: #fff5f4; color: #b42318; font-weight: 700; }
-.ssp .ssd-emerg-new:hover:not(:disabled) { border-color: #f08b7e; background: #fee4e2; }
 .ssd-emerg-badge { align-self: flex-end; margin-bottom: 7px; padding: 3px 10px; border: 1px solid #fecdca; border-radius: 999px; background: #fef3f2; color: #b42318; font-size: 12.5px; font-weight: 700; white-space: nowrap; cursor: help; }
 .ssd-auto-tag { margin-left: 4px; padding: 0 5px; border-radius: 6px; background: #eef2f7; color: #53627b; font-size: 10.5px; font-style: normal; font-weight: 700; vertical-align: 1px; }
 .ssp-grid td.is-auto input { background: rgba(100, 116, 139, .08); color: #334155; cursor: default; }
@@ -976,9 +974,9 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssd-emerg-strip tr:nth-child(2) td { color: #b45309; font-weight: 700; }
 .ssd-emerg-strip td.is-first { background: #fff4ec; font-weight: 800; }
 .ssd-emerg-strip small { color: #64748b; font-size: 9px; }
-/* 휴대폰: 보기 전용 — 예상 시각·참고만, 기준 표·[긴급정비 커브]·표준값/끄기는 PC에서. 빈 온도 보정 줄은 숨김 */
+/* 휴대폰: 보기 전용 — 예상 시각·참고만, 기준 표·표준값/끄기는 PC에서. 빈 온도 보정 줄은 숨김 */
 @media screen and (max-width: 768px) {
-  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssd-emergency], .ssd-emerg-edit, .ssd-emerg-actions) { display: none !important; }
+  html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssd-emerg-edit, .ssd-emerg-actions) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp-grid tr.ssd-row-corr:not(.has-value) { display: none !important; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg-badge { margin-bottom: 3px; padding: 1px 7px; font-size: 10.5px; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssd-emerg { margin: 6px 0 8px; padding: 6px 8px 8px; border-radius: 6px; }
@@ -1009,38 +1007,54 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssp-situ-head h3 { font-size: 19px; font-weight: 800; color: #1e293b; }
 .ssp-situ-head p { margin-top: 3px; color: var(--ssp-muted); font-size: 13.5px; }
 .ssp .ssp-situ-x { flex: none; width: 36px; min-height: 36px; padding: 0; font-size: 22px; line-height: 1; }
-.ssp-situ-finder { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 8px 12px; border: 1px solid #dfe5ee; border-radius: 8px; background: #f8fafc; font-size: 13.5px; }
-.ssp-situ-reco { flex: 1 1 260px; color: #64748b; font-size: 13px; }
-.ssp-situ-reco.is-found { color: #9a3412; font-weight: 700; }
-.ssp-situ-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
-.ssp-situ-card { --situ: #3d56c6; display: grid; align-content: start; gap: 6px; min-width: 0; margin: 0; padding: 10px 12px 12px; border: 1px solid #dfe5ee; border-top: 4px solid var(--situ); border-radius: 10px; background: #fff; }
-.ssp-situ-card.is-cold { --situ: #2563eb; } .ssp-situ-card.is-warm { --situ: #d97706; } .ssp-situ-card.is-hot { --situ: #dc2626; }
-.ssp-situ-card.is-emergency { --situ: #b42318; } .ssp-situ-card.is-planned { --situ: #3d56c6; } .ssp-situ-card.is-standby { --situ: #0f766e; }
-.ssp-situ-card.is-chosen { border-color: var(--situ); box-shadow: 0 0 0 2px color-mix(in srgb, var(--situ) 22%, transparent); }
-.ssp-situ-card.is-reco { background: #fffbeb; }
-.ssp-situ-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
-.ssp-situ-name b { color: var(--situ); font-size: 17px; font-weight: 800; }
-.ssp-situ-name span { color: #334155; font-size: 13.5px; font-weight: 650; }
+/* PICKER_TIDY_V1(12-24 17:21 사용자 '위 아래 정리정돈이 안 되어 보여'): 왼쪽 이름 칸(지금 조건·상황·기준·다른 방법·호기·0시)에 줄을 맞춘 한 장 */
+.ssp-situ-rows { display: grid; gap: 14px; }
+.ssp-situ-row { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 12px; align-items: start; }
+.ssp-situ-label { padding-top: 10px; color: #475569; font-size: 13px; font-weight: 750; white-space: nowrap; }
+.ssp-situ-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ssp-situ-card { --situ: #3d56c6; position: relative; display: grid; align-content: start; gap: 3px; min-width: 0; margin: 0; padding: 10px 12px 11px; border: 1px solid #dfe5ee; border-left: 4px solid var(--situ); border-radius: 10px; background: #fff; cursor: pointer; }
+.ssp-situ-card > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ssp-situ-card:hover { border-color: color-mix(in srgb, var(--situ) 45%, #dfe5ee); }
+.ssp-situ-card:has(> input:focus-visible) { outline: 2px solid var(--situ); outline-offset: 2px; }
+.ssp-situ-card.is-chosen { border-color: var(--situ); background: color-mix(in srgb, var(--situ) 7%, #fff); box-shadow: 0 0 0 1px var(--situ); }
+:is(.ssp-situ-card, .ssp-situ-basis).is-cold { --situ: #2563eb; } :is(.ssp-situ-card, .ssp-situ-basis).is-warm { --situ: #d97706; } :is(.ssp-situ-card, .ssp-situ-basis).is-hot { --situ: #dc2626; }
+:is(.ssp-situ-card, .ssp-situ-basis).is-emergency { --situ: #b42318; } :is(.ssp-situ-card, .ssp-situ-basis).is-planned { --situ: #3d56c6; } :is(.ssp-situ-card, .ssp-situ-basis).is-standby { --situ: #0f766e; }
+.ssp-situ-name { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.ssp-situ-name b { color: var(--situ); font-size: 16.5px; font-weight: 800; }
+.ssp-situ-sub { color: #334155; font-size: 13px; font-weight: 650; }
 .ssp-situ-badge { margin-left: auto; padding: 1px 8px; border-radius: 999px; background: #f59e0b; color: #fff; font-size: 12px; font-style: normal; font-weight: 800; }
-.ssp-situ-when { padding: 4px 8px; border-radius: 6px; background: #f6f8fb; color: #475569; font-size: 12.5px; line-height: 1.45; }
-.ssp-situ-options { display: grid; gap: 6px; }
-.ssp-situ-opt { display: flex; align-items: flex-start; gap: 8px; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; cursor: pointer; }
-.ssp-situ-opt:hover { border-color: #b9c5d8; background: #f8fafc; }
-.ssp-situ-opt.is-on { border-color: var(--situ, #3d56c6); background: color-mix(in srgb, var(--situ, #3d56c6) 7%, #fff); }
-.ssp-situ-opt input[type="radio"] { flex: none; width: 17px; height: 17px; margin: 2px 0 0; accent-color: var(--situ, #3d56c6); }
-.ssp-situ-opt > span, .ssp-situ-opt label > span { display: grid; gap: 1px; min-width: 0; }
+.ssp-situ-when { color: #64748b; font-size: 12px; line-height: 1.45; }
+/* 기준: 고른 상황의 목록 하나(줄마다 ○ 이름 · 설명) */
+.ssp-situ-bases-empty { margin: 0; padding: 11px 14px; border: 1px dashed #d5dde8; border-radius: 10px; color: #94a3b8; font-size: 13px; }
+.ssp-situ-basis { --situ: #3d56c6; display: grid; border: 1px solid #dfe5ee; border-radius: 10px; overflow: hidden; background: #fff; }
+:is(.ssp-situ-basis, .ssp-situ-bases-empty)[hidden] { display: none; }
+.ssp-situ-basis > * + * { border-top: 1px solid #eef2f7; }
+.ssp-situ-opt, .ssp-situ-opt.is-team > label { display: grid; grid-template-columns: 18px minmax(110px, 170px) minmax(0, 1fr); align-items: center; gap: 2px 10px; padding: 9px 12px; cursor: pointer; }
+.ssp-situ-opt { background: #fff; }
+.ssp-situ-opt:hover { background: #f8fafc; }
+.ssp-situ-opt.is-on { background: color-mix(in srgb, var(--situ, #3d56c6) 8%, #fff); box-shadow: inset 3px 0 0 var(--situ, #3d56c6); }
+.ssp .ssp-situ-opt input[type="radio"] { width: 16px; height: 16px; min-height: 0; margin: 0; padding: 0; accent-color: var(--situ, #3d56c6); }
 .ssp-situ-opt b { color: #1e293b; font-size: 14px; font-weight: 750; }
 .ssp-situ-opt b i { margin-right: 6px; padding: 0 6px; border-radius: 4px; background: #eef2ff; color: #3048b4; font-size: 11.5px; font-style: normal; font-weight: 800; vertical-align: 1px; }
-.ssp-situ-opt small { color: #64748b; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.ssp-situ-opt.is-team { padding: 0; cursor: default; }
-.ssp-situ-opt.is-team label { display: flex; align-items: flex-start; gap: 8px; flex: 1; min-width: 0; padding: 7px 9px; cursor: pointer; }
-.ssp .ssp-situ-opt .ssp-situ-del { flex: none; align-self: center; width: 28px; min-height: 28px; margin-right: 6px; padding: 0; border-color: transparent; color: #94a3b8; font-size: 17px; }
+.ssp-situ-opt small { color: #64748b; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.ssp-situ-opt.is-team { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0; padding: 0; cursor: default; }
+.ssp-situ-opt.is-team > label { grid-template-columns: 18px minmax(0, 1fr); gap: 1px 10px; } /* 팀 표준은 이름이 길어 이름 한 줄 + 아래 설명 */
+.ssp-situ-opt.is-team > label small { grid-column: 2; }
+.ssp .ssp-situ-opt .ssp-situ-del { width: 28px; min-height: 28px; margin-right: 8px; padding: 0; border-color: transparent; color: #94a3b8; font-size: 17px; }
 .ssp .ssp-situ-opt .ssp-situ-del:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
 .ssp-situ-opt.is-blank b { color: #475569; }
-.ssp-situ-none { padding: 2px 2px 0; color: #94a3b8; font-size: 12px; line-height: 1.45; }
-.ssp-situ-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding-top: 2px; }
-.ssp-situ-more .ssp-situ-opt { flex: 0 0 auto; }
-.ssp-situ-more select { flex: 1 1 320px; min-width: 0; min-height: 38px; padding: 4px 8px; border: 1px solid #ccd5e1; border-radius: 6px; font: inherit; font-size: 13.5px; }
+.ssp-situ-none { margin: 0; padding: 10px 12px; color: #94a3b8; font-size: 12.5px; line-height: 1.45; }
+/* 다른 방법: [○ 지난 계획 복사][저장된 계획 ▼] [○ 빈 계획 상황 없이 처음부터] */
+.ssp-situ-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.ssp-situ-more .ssp-situ-opt { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 1px solid #dfe5ee; border-radius: 8px; }
+.ssp-situ-more .ssp-situ-opt.is-on { border-color: #3d56c6; background: #f5f7ff; box-shadow: 0 0 0 1px #3d56c6; }
+.ssp-situ-more .ssp-situ-opt:has(input:disabled) { cursor: default; opacity: .6; }
+.ssp-situ-more select { flex: 1 1 300px; min-width: 0; min-height: 38px; padding: 4px 8px; border: 1px solid #ccd5e1; border-radius: 6px; background: #fff; color: #1e293b; font: inherit; font-size: 13.5px; }
+/* 호기·0시 */
+.ssp-situ-made { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.ssp-situ-made > label { display: inline-flex; align-items: center; gap: 8px; color: #40516b; font-size: 13px; font-weight: 650; }
+.ssp-situ-made :is(select, input) { min-height: 38px; padding: 4px 8px; border: 1px solid #ccd5e1; border-radius: 6px; background: #fff; color: #1e293b; font: inherit; font-size: 14px; }
+.ssp-situ-made .ssp-situ-hint { flex: 0 1 auto; }
 .ssp-situ-error { padding: 7px 10px; border: 1px solid #fecdca; border-radius: 6px; background: #fef3f2; color: #b42318; font-size: 13px; font-weight: 650; }
 .ssp-situ-foot { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 14px; padding-top: 12px; border-top: 1px solid #e2e8f0; }
 .ssp-situ-foot > label, .ssp-situ-fields label { display: grid; gap: 3px; color: #40516b; font-size: 13px; font-weight: 650; }
@@ -1051,8 +1065,11 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssp-situ-fields { display: grid; gap: 10px; }
 .ssp-situ-fields label small { color: #94a3b8; font-weight: 500; }
 .ssp-situ-fields textarea { resize: vertical; line-height: 1.45; }
-@media screen and (max-width: 980px) {
-  .ssp-situ-cards { grid-template-columns: minmax(0, 1fr); }
+@media screen and (max-width: 900px) {
+  .ssp-situ-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .ssp-situ-label { padding-top: 0; }
+  .ssp-situ-opt, .ssp-situ-opt.is-team > label { grid-template-columns: 18px minmax(0, 1fr); }
+  .ssp-situ-opt small { grid-column: 2; }
 }
 @media screen and (max-width: 768px) {
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is([data-ssp-template], [data-ssd-template]) { display: none !important; } /* 표준 등록은 PC에서 */
@@ -1157,22 +1174,22 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 }
 
 /* START_PICK_V1(12-24): 새 기동 계획 창 — 지금 조건(기동 조건 탭 판단)으로 골라 두기 + [다음 →] 확인 단계 */
-.ssp-situ-now { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 2px; padding-bottom: 7px; border-bottom: 1px dashed #dbe2ec; color: #1e293b; font-size: 13.5px; line-height: 1.5; }
-.ssp-situ-now > b { flex: none; color: #7c3aed; }
-.ssp-situ-now [data-situ-now-text] { flex: 1 1 360px; min-width: 0; }
-.ssp-situ-now [data-situ-now-text] small { color: #64748b; font-size: 12px; }
 .ssp-situ-finder[hidden] { display: none; }
-.ssp-situ-now-foot { flex: 1 1 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: 0; }
-.ssp-situ-now-foot .ssp-situ-reco { flex: 1 1 360px; min-width: 0; color: #9a3412; font-size: 13.5px; font-weight: 700; }
-.ssp-situ-now-foot .ssp-situ-reco .ssp-situ-chip { padding: 1px 10px; font-size: 13.5px; vertical-align: 1px; }
-.ssp-situ-now-foot .ssp-situ-reco small { margin-left: 4px; color: #7c5a3a; font-size: 12.5px; font-weight: 500; }
-.ssp-situ-now-foot [data-situ-now-time] { margin-left: auto; color: #64748b; font-size: 12px; white-space: nowrap; }
+.ssp-situ-now-box { display: flex; align-items: center; gap: 8px 16px; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
+.ssp-situ-now-main { flex: 1 1 auto; display: grid; gap: 2px; min-width: 0; }
+.ssp-situ-now { margin: 0; color: #1e293b; font-size: 13.5px; line-height: 1.5; }
+.ssp-situ-now [data-situ-now-text] small { color: #64748b; font-size: 12px; }
+.ssp-situ-now .ssp-situ-moved { margin-left: 2px; padding: 0 6px; border-radius: 4px; background: #ede9fe; color: #5b21b6; font-weight: 700; white-space: nowrap; }
+.ssp-situ-reco { margin: 0; color: #9a3412; font-size: 13.5px; font-weight: 700; }
+.ssp-situ-reco:empty { display: none; }
+.ssp-situ-reco .ssp-situ-chip { padding: 1px 10px; font-size: 13.5px; vertical-align: 1px; }
+.ssp-situ-reco small { margin-left: 4px; color: #7c5a3a; font-size: 12.5px; font-weight: 500; }
+.ssp-situ-now-side { flex: none; display: flex; align-items: center; gap: 8px; }
+.ssp-situ-now-side [data-situ-now-time] { color: #64748b; font-size: 12px; white-space: nowrap; }
 .ssp-situ-finder.is-stale [data-situ-now-time] { color: #b45309; font-weight: 700; }
 .ssp-situ-finder.is-empty [data-situ-now-text] { color: #64748b; }
 .ssp .ssp-situ-refresh { min-height: 30px; padding: 2px 10px; font-size: 12.5px; }
-.ssp-situ-now .ssp-situ-moved { margin-left: 2px; padding: 0 6px; border-radius: 4px; background: #ede9fe; color: #5b21b6; font-weight: 700; white-space: nowrap; }
-.ssp-situ-box.is-confirm :is(.ssp-situ-finder, .ssp-situ-cards, .ssp-situ-more) { display: none; }
-.ssp-situ-box.is-confirm .ssp-situ-foot > label, .ssp-situ-box.is-confirm .ssp-situ-hint { display: none; }
+.ssp-situ-box.is-confirm .ssp-situ-rows { display: none; }
 .ssp-situ-box.is-confirm .ssp-situ-actions { flex: 1 1 auto; }
 .ssp-situ-box.is-confirm .ssp-situ-back { margin-right: auto; }
 .ssp-situ-confirm { display: grid; gap: 10px; }
