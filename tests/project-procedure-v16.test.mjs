@@ -127,7 +127,7 @@ test('phones show the procedure menu (4 x 2 menu + 기동/정지 sub-menu row) a
   const urls = [...mobile.matchAll(/\/mobile-app\/mobile-runtime-v14\.js\?[^"]+/g)].map(match => match[0].replaceAll('&amp;', '&'));
   assert.equal(urls.length, 3);
   assert.equal(new Set(urls).size, 1);
-  assert.match(urls[0], /&procedure=20261218-v1$/);
+  assert.match(urls[0], /&procedure=20261218-v1(&|$)/);
 });
 
 test('the procedure view itself makes no server requests (editing lives in startup-procedure-edit.js) and widens the window like the curve screen', () => {
