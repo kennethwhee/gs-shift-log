@@ -885,10 +885,10 @@
     group
   ) {
     if (
-      Array.isArray(group?.nos) &&
-      group.nos.length > 0
+      Array.isArray(group?.numbers) &&
+      group.numbers.length > 0
     ) {
-      return group.nos
+      return group.numbers
         .map(Number)
         .filter(Number.isFinite);
     }
