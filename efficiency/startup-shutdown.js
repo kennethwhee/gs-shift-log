@@ -2299,6 +2299,19 @@
     const ACTUAL_LINE_OPACITY = '.42'; // 실제 곡선(연하게). 계획 선은 진한 점선
     const PLAN_DASH = '6 4'; // 실제 곡선이 있는 계획 선
     const ACTUAL_OUTPUT_BAR = Object.freeze({ color: '#0891b2', opacity: '.42' }); // 실제 발전량 막대(연한 청록 — 계획 하늘색 막대·#2 Load 파랑과 구별)
+    /* CURVE_TIDY_V1(사용자 12-25 07:36 '계획선이랑 실제선이랑 정신없어 보임 · 실제 --- 글자가 선이랑 겹쳐서 안 보이는 것도 있어') — 실제 값을 겹쳐 그릴 때만:
+       - 실제 시점 글자는 그래프 안에서 빼서 '실제 18:10'만 맨 위 주요 시점 글자 줄에 같이 둔다(자리가 없을 때만 위에 한 줄 ACTUAL_ROW).
+         이름·계획 비교는 그래프 위 요약 줄에만(07:58 '여기 너무 복잡하지 않음?'). 세로 실선은 그 글자 아래에서 그래프 바닥까지(그래프 안 선·점을 가리지 않음)
+       - 실제 곡선은 계획 선 아래에 그린다(계획 점선·점·값 숫자가 위로 또렷이). 투명 대신 같은 연한 색이라 실제 곡선끼리 겹쳐도 진해지지 않는다
+       - 계획 값 숫자는 같은 값이 이어지면 처음과 바뀌는 곳에만(출력과 같은 규칙 — 100·67이 줄줄이 붙지 않게), 계획 점은 작게(PLAN_DOT) */
+    const ACTUAL_ROW = 18;
+    const PLAN_DOT = 0.72;
+    const tint = (color, amount) => { // '#rrggbb'를 흰색과 섞은 연한 색(투명도 ACTUAL_LINE_OPACITY로 흰 바탕에 그린 것과 같은 색)
+      const hex = /^#([0-9a-f]{6})$/i.exec(String(color || ''));
+      if (!hex) return null;
+      const n = parseInt(hex[1], 16), mix = c => Math.round(c * amount + 255 * (1 - amount));
+      return `#${[n >> 16 & 255, n >> 8 & 255, n & 255].map(c => mix(c).toString(16).padStart(2, '0')).join('')}`;
+    };
     const actualDigits = item => item.unit === '℃' ? 0 : 1;
     const signed = (value, digits) => { // 보이는 자리에서 0이면 ±0
       const shown = Math.round(Math.abs(value) * 10 ** digits) / 10 ** digits;
@@ -2315,21 +2328,31 @@
       const c = M.columnClocks(plan, [hour])[0];
       return c ? M.wallMs(c.date, c.time) : Number.NaN;
     }
-    /* '실제 보일러 점화 12/20 09:50 (계획 09:30 · 20분 늦음)' 목록 — 그래프 범위(표 첫 칸 ~ 마지막 칸) 안 시점만 */
+    /* 실제 시점 목록 — 그래프 범위(표 첫 칸 ~ 마지막 칸) 안 시점만. 그래프 위 요약 줄에는 '보일러 점화 12/22 18:10 [50분 빠름]'처럼
+       이름·시각·차이만(CURVE_TIDY_V1 — 사용자 12-25 08:09 '여기가 뭔가 정리가 필요해 보이는데'): 줄 머리 '실제 시점' 하나, 날짜는 앞 시점과 바뀔 때만.
+       예전 전체 글 '실제 보일러 점화 12/22 18:10 (계획 19:00 · 50분 빠름)'은 text — 마우스(title)와 그래프 '실제 18:10' 글자 title. */
     function actualSummary(plan) {
       if (!actualOn()) return [];
       const window = M.actualWindow(plan);
       const planWall = hour => finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
       const anchors = { ignition: planWall(finite(plan.ignitionHour) ? plan.ignitionHour : 0), tieIn: planWall(plan.tieInHour), tieOut: planWall(M.tieOutHour(plan)) };
       const marks = M.actualMarks(M.actualConfig(plan), state.actual.data, window ? { start: window.start, end: window.end } : null, anchors);
+      let lastDay = '';
       return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).sort((a, b) => marks[a.key] - marks[b.key]).map(style => {
         const wall = marks[style.key], { name: planName, hour } = style.planOf(plan), planned = finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
         const gap = Number.isFinite(planned) ? Math.round((wall - planned) / 60000) : null;
-        const versus = gap === null ? '' : ` (계획 ${M.wallText(planned).slice(-5)} · ${Math.abs(gap) < 1 ? '계획대로' : `${waitLabel(Math.abs(gap))} ${gap > 0 ? '늦음' : '빠름'}`})`;
-        const title = gap === null ? '' : ` title="${escape(`계획 '${planName}' ${hour}hr ${M.wallText(planned)}`)}"`;
-        return { ...style, wall, gap, html: `<span class="ssp-actual-sum" style="--mark:${style.color}"${title}><b>실제 ${escape(style.name)}</b> ${escape(M.wallText(wall))}${escape(versus)}</span>` };
+        const gapText = gap === null ? '' : Math.abs(gap) < 1 ? '계획대로' : `${waitLabel(Math.abs(gap))} ${gap > 0 ? '늦음' : '빠름'}`;
+        const text = `실제 ${style.name} ${M.wallText(wall)}${gap === null ? '' : ` (계획 ${M.wallText(planned).slice(-5)} · ${gapText})`}`;
+        const title = ` title="${escape(gap === null ? text : `${text} — 계획 '${planName}' ${hour}hr ${M.wallText(planned)}`)}"`;
+        const [day, clock] = M.wallText(wall).split(' '), when = day === lastDay ? clock : `${day} ${clock}`;
+        lastDay = day;
+        const badge = gapText ? ` <em class="ssp-actual-gap${gap > 0 ? ' is-late' : gap < 0 ? ' is-early' : ''}">${escape(gapText)}</em>` : '';
+        return { ...style, wall, gap, text, html: `<span class="ssp-actual-sum" style="--mark:${style.color}"${title}><b>${escape(style.name)}</b> ${escape(when)}${badge}</span>` };
       });
     }
+    /* 그래프 위 요약 줄(화면·출력): '실제 시점' 머리 + 시점들 */
+    const actualSummaryRow = (summary, report = false) => summary.length
+      ? `<div class="ssp-actual-summary${report ? ' is-report' : ''}"><span class="ssp-actual-summary-title">실제 시점</span>${summary.map(item => item.html).join('')}</div>` : '';
     function actualLegend(plan) {
       if (!actualOn()) return '';
       const extra = (outputBars(plan) ? `<span class="ssp-legend-actual-item is-bar"><i style="background:${ACTUAL_OUTPUT_BAR.color}"></i>실제 발전량</span>` : '') +
@@ -2338,8 +2361,37 @@
       // 선 모양은 CSS로(휴대폰 그래프는 .ssp-chart svg 너비를 700px로 고정하므로 범례 안에 svg를 쓰지 않음): 계획 진한 선 · 실제 연한 선
       return `<span class="ssp-legend-actual"><span><i class="ssp-legend-plan-line" aria-hidden="true"></i>계획</span><span><i class="ssp-legend-actual-line" aria-hidden="true"></i>실제</span></span>${extra}`;
     }
-    function actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, textWidth }) {
-      const none = { planned: new Set(), outputPoints: null, under: '', over: '', boxes: [] };
+    /* 실제 시점 글자 자리(CURVE_TIDY_V1). 사용자 12-25 07:58 '여기 너무 복잡하지 않음?'(요약 줄 · 실제 글자 줄 · 계획 글자 줄이 같은 말을 되풀이)
+       → 이름과 계획 비교는 그래프 위 요약 줄에만 두고, 그래프에는 '실제 18:10'만. 줄을 따로 만들지 않고 맨 위 주요 시점 글자 줄(row 0)에 같이 둔다:
+       제 시각 자리에 두되 맨 위 계획 글자(avoid)·앞 글자와 겹치면 가까운 쪽으로 비킨다 — 세로선이 글자 밑에서 곧게 내려가는 만큼만.
+       그 줄에 자리가 없으면 그 위 한 줄(row 1), 두 줄 다 없으면 SHIFT까지 더 비키고 세로선을 글자 밑에서 꺾는다.
+       rows = row 0 위에 더 쓴 줄 수(0 또는 1) — 그만큼 그래프를 내린다(chartMarkup). */
+    function actualPillLayout(plan, list, clocks, { x, X0, X1, textWidth, avoid = [] }) {
+      if (!actualOn()) return { items: [], rows: 0 };
+      const stamps = clocks.map(c => M.wallMs(c.date, c.time)), taken = [avoid.slice(), []], items = [], GAP = 4, SHIFT = 44;
+      const spot = (row, px, width, limit) => { // 겹치지 않는 가장 가까운 가운데 자리(없으면 undefined)
+        const clamp = value => Math.min(Math.max(value, X0 + width / 2), X1 - width / 2);
+        const free = cx => taken[row].every(([l, r]) => cx + width / 2 + GAP <= l || cx - width / 2 - GAP >= r);
+        return [clamp(px), ...taken[row].flatMap(([l, r]) => [clamp(l - GAP - width / 2), clamp(r + GAP + width / 2)])]
+          .filter(cx => free(cx) && Math.abs(cx - px) <= limit).sort((a, b) => Math.abs(a - px) - Math.abs(b - px))[0];
+      };
+      let rows = 0;
+      for (const mark of actualSummary(plan)) {
+        const index = M.wallIndex(plan, mark.wall, list, stamps);
+        if (index === null) continue;
+        const px = x(index), label = `실제 ${M.wallText(mark.wall).slice(-5)}`, width = textWidth(label) * 0.86 + 12;
+        // 세로선이 글자 밑에서 곧게 내려가는 자리 먼저(row 0 → row 1), 없으면 꺾이는 자리(SHIFT까지), 그래도 없으면 row 1 어디든
+        const straight = width / 2 - 3;
+        const [row, cx] = [[0, straight], [1, straight], [0, SHIFT], [1, SHIFT], [1, Infinity]].map(([r, limit]) => [r, spot(r, px, width, limit)])
+          .find(([, value]) => value !== undefined) || [1, Math.min(Math.max(px, X0 + width / 2), X1 - width / 2)];
+        taken[row].push([cx - width / 2, cx + width / 2]);
+        rows = Math.max(rows, row);
+        items.push({ mark, px, cx, width, row, label });
+      }
+      return { items, rows };
+    }
+    function actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, pills }) {
+      const none = { planned: new Set(), outputPoints: null, under: '', paths: '', hits: '', pills: '' };
       if (!actualOn()) return none;
       const config = M.actualConfig(plan), stamps = clocks.map(c => M.wallMs(c.date, c.time));
       const xWall = wall => { const index = M.wallIndex(plan, wall, list, stamps); return index === null ? null : x(index); };
@@ -2360,7 +2412,9 @@
         }
         if (!d) return;
         if (item.series) planned.add(item.series);
-        paths.push(`<path d="${d}" fill="none" stroke="${item.color}" stroke-width="2.6" stroke-opacity="${ACTUAL_LINE_OPACITY}" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"><title>${escape(`실제 ${item.name} (${item.tags.join(' · ')})`)}</title></path>`);
+        const light = tint(item.color, Number(ACTUAL_LINE_OPACITY)); // 같은 연한 색(겹쳐도 안 진해짐). 색 글자가 #rrggbb가 아니면 예전처럼 투명도로
+        const stroke = light ? `stroke="${light}"` : `stroke="${item.color}" stroke-opacity="${ACTUAL_LINE_OPACITY}"`;
+        paths.push(`<path d="${d}" fill="none" ${stroke} stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"><title>${escape(`실제 ${item.name} (${item.tags.join(' · ')})`)}</title></path>`);
         if (forPrint) return;
         // 화면: 칸마다 마우스를 올리면 실제·계획·차이
         const digits = actualDigits(item);
@@ -2371,28 +2425,23 @@
           hits.push(`<circle cx="${x(index).toFixed(1)}" cy="${y(cell.actual).toFixed(1)}" r="7" class="ssp-actual-hit"><title>${escape(text)}</title></circle>`);
         });
       });
-      // 실제 시점: 연한 세로 실선 + 그래프 아래쪽 작은 글자(가까우면 한 줄씩 위로)
-      const lines = [], labels = [], boxes = [];
-      let lastLabelRight = -Infinity, lift = 0;
-      for (const mark of actualSummary(plan)) {
-        const px = xWall(mark.wall);
-        if (px === null) continue;
-        lines.push(`<line x1="${px.toFixed(1)}" x2="${px.toFixed(1)}" y1="${Y0}" y2="${Y1}" stroke="${mark.color}" stroke-width="1.6" opacity=".45" class="ssp-actual-mark-line"/>`);
-        const label = `실제 ${mark.name} ${M.wallText(mark.wall).slice(-5)}`, width = textWidth(label) * 0.86 + 10;
-        lift = px - width / 2 < lastLabelRight + 4 ? lift + 1 : 0;
-        lastLabelRight = px + width / 2;
-        const ly = Y1 - 6 - lift * 17;
-        boxes.push({ l: px - width / 2, r: px + width / 2, t: ly - 11, b: ly + 4 }); // 계획 값 글자가 이 상자를 피한다
-        labels.push(`<g class="ssp-actual-mark"><rect x="${(px - width / 2).toFixed(1)}" y="${(ly - 11).toFixed(1)}" width="${width.toFixed(1)}" height="15" rx="3" fill="#fff" stroke="${mark.color}" stroke-width=".9"/><text x="${px.toFixed(1)}" y="${ly.toFixed(1)}" fill="${mark.color}" class="ssp-actual-mark-text">${escape(label)}</text><title>${escape(mark.html.replace(/<[^>]+>/g, ''))}</title></g>`);
+      // 실제 시점(CURVE_TIDY_V1): '실제 18:10' 글자는 맨 위 주요 시점 글자 줄(actualPillLayout — 자리가 없으면 그 위 한 줄), 연한 세로 실선은 글자 아래에서 그래프 바닥까지.
+      // 글자를 옆으로 비킨 경우엔 글자 밑에서 꺾어 제 시각 자리로 내려간다. 이름·계획 비교는 그래프 위 요약 줄과 마우스(title)로.
+      const lines = [], labels = [];
+      for (const { mark, px, cx, width, row, label } of pills.items) {
+        const top = Y0 - 19 - row * ACTUAL_ROW, bottom = top + 15, left = cx - width / 2;
+        const d = px >= left + 3 && px <= left + width - 3 ? `M${px.toFixed(1)} ${bottom}V${Y1}` : `M${cx.toFixed(1)} ${bottom}V${bottom + 3}H${px.toFixed(1)}V${Y1}`;
+        lines.push(`<path d="${d}" fill="none" stroke="${mark.color}" stroke-width="1.6" opacity=".45" class="ssp-actual-mark-line"/>`);
+        labels.push(`<g class="ssp-actual-mark"><rect x="${left.toFixed(1)}" y="${top}" width="${width.toFixed(1)}" height="15" rx="3" fill="#fff" stroke="${mark.color}" stroke-width=".9"/><text x="${cx.toFixed(1)}" y="${top + 11}" fill="${mark.color}" class="ssp-actual-mark-text">${escape(label)}</text><title>${escape(mark.text)}</title></g>`);
       }
-      return { planned, outputPoints, under: lines.join(''), over: paths.join('') + hits.join('') + labels.join(''), boxes };
+      return { planned, outputPoints, under: lines.join(''), paths: paths.join(''), hits: hits.join(''), pills: labels.join('') };
     }
     function chartMarkup(width, plotBottom = 440, forPrint = false, maxHeight = 0) {
       const plan = state.plan, list = M.hours(plan), axes = (!forPrint && dragAxes) || M.axes(plan), showLabels = $('labels').checked;
       // 지금 시각(NOW_MARKER_V1, 화면만 — 출력·PDF에는 없음): 그래프 범위 안이면 지금 글자 줄만큼 그래프를 내린다
       const now = forPrint ? null : M.nowColumn(plan, M.nowWall(), list);
       const lane = now ? NOW_LANE : 0;
-      const W = width, X0 = 64, X1 = W - 88, Y0 = 26 + lane;
+      const W = width, X0 = 64, X1 = W - 88;
       const step = (X1 - X0) / list.length;
       const x = index => X0 + step * (index + 0.5);
       const xHour = hour => X0 + step * (M.hourIndex(list, hour) + 0.5); // 칸을 지웠으면 이웃 칸 사이로
@@ -2403,6 +2452,20 @@
       const rowGap = EV.gap;
       const levels = [];
       const textWidth = text => [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 11.2 : /[A-Z0-9#()]/.test(char) ? 7.4 : 6.2), 0) * EV.font / 11;
+      // 주요 시점(보일러 점화·연료 전환·Tie-in) 글자: 이웃 글자와 66px 안이고 앞 글자가 맨 위 줄이면 그래프 안쪽 한 줄 아래로(top = false)
+      const milestones = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
+        .map(([key, label, kind]) => ({ key, hour: plan[key], label, kind }))
+        .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
+        .sort((a, b) => a.hour - b.hour);
+      milestones.reduce((last, mark) => {
+        mark.fx = xHour(mark.hour);
+        mark.top = !(mark.fx - last.fx < 66 && last.top);
+        return mark;
+      }, { fx: -Infinity, top: false });
+      // 실제 시점 글자('실제 18:10', CURVE_TIDY_V1): 맨 위 주요 시점 글자 줄에 같이 — 그 글자를 피해 옆으로, 자리가 없을 때만 위에 한 줄 더(그만큼 그래프를 내린다)
+      const pills = actualPillLayout(plan, list, clocks, { x, X0, X1, textWidth, avoid: milestones.filter(mark => mark.top).map(mark => (w => [mark.fx - w / 2, mark.fx + w / 2])(textWidth(mark.label) + 4)) });
+      const actualLane = pills.rows * ACTUAL_ROW;
+      const Y0 = 26 + lane + actualLane;
       const fitMax = 230 * EV.font / 11;
       const fit = text => {
         if (textWidth(text) <= fitMax) return text;
@@ -2425,7 +2488,7 @@
       const refRows = refs.rows.length ? refs.rows.reduce((sum, height) => sum + height, 0) + (refs.rows.length - 1) * 10 : 0;
       const below = refs.rows.length ? EV.top + 12 + levels.length * rowGap + refRows : EV.top - 4 + levels.length * rowGap; // x축 아래(시간 글자·작업 상자·노란 상자)
       // 출력: 그래프(축)가 먼저 — 글자가 많아도 축 높이는 290 아래로 줄이지 않는다(넘치면 보고서 전체를 조금 줄여 한 장에)
-      const Y1 = (maxHeight ? Math.min(plotBottom, Math.max(forPrint ? 290 : 230, Math.floor(maxHeight - below))) : plotBottom) + lane; // 지금 줄이 있으면 그래프를 통째로 그만큼 아래로
+      const Y1 = (maxHeight ? Math.min(plotBottom, Math.max(forPrint ? 290 : 230, Math.floor(maxHeight - below - actualLane))) : plotBottom) + lane + actualLane; // 지금 줄·실제 시점 글자 줄이 있으면 그래프를 통째로 그만큼 아래로
       const yLeft = value => Y1 - (value - axes.left.min) / (axes.left.max - axes.left.min) * (Y1 - Y0);
       const yRight = value => Y1 - (value - axes.right.min) / (axes.right.max - axes.right.min) * (Y1 - Y0);
       const checks = marksOn() ? M.rateChecks(plan) : {}; // 초과 표시를 끄면 빨간 동그라미·글자도 없음
@@ -2439,15 +2502,11 @@
       // 주요 시점 세로 점선 + 글자(그래프 위 여백): 위쪽 칸에 적은 hour — 보일러 점화 빨강, 연료 전환 주황, Tie-in 파랑.
       // 이웃 글자와 가까우면 글자를 그래프 안쪽 한 줄 아래로 내린다.
       // 점선은 막대 아래, 글자는 지금 보라 선 위에 따로 그린다(NOW_LANE_V1). 맨 위 줄 글자는 흰 바탕을 깔아 보라 선이 글자 자리에서 끊긴다.
-      let lastMarkX = -Infinity, lastMarkY = 0;
+      // 글자 줄(맨 위 · 안쪽)은 Y0을 정하기 전에 milestones에서 정해 두었다(실제 시점 글자가 같은 줄에서 이 글자를 피함, CURVE_TIDY_V1)
       const markLabels = [];
-      const milestoneLines = [['ignitionHour', '보일러 점화', 'ignition'], ['fuelSwitchHour', '연료 전환', 'fuel'], ['tieInHour', 'Tie-in', 'tiein']]
-        .map(([key, label, kind]) => ({ key, hour: plan[key], label, kind }))
-        .filter(mark => finite(mark.hour) && mark.hour >= list[0] && mark.hour <= list[list.length - 1])
-        .sort((a, b) => a.hour - b.hour)
+      const milestoneLines = milestones
         .map(mark => {
-          const fx = xHour(mark.hour), ly = fx - lastMarkX < 66 && lastMarkY === Y0 - 8 ? Y0 + 10 : Y0 - 8;
-          lastMarkX = fx; lastMarkY = ly;
+          const fx = mark.fx, ly = mark.top ? Y0 - 8 : Y0 + 10;
           const back = ly === Y0 - 8 ? (w => `<rect x="${(fx - w / 2).toFixed(1)}" y="${Y0 - 19}" width="${w.toFixed(1)}" height="15" fill="#fff"/>`)(textWidth(mark.label) + 4) : '';
           const label = `${back}<text x="${fx.toFixed(1)}" y="${ly}" class="ssp-mark-label is-${mark.kind}">${mark.label}</text>`;
           markLabels.push(forPrint ? label : `<g class="ssp-goto" data-goto="meta:${mark.key}">${label}</g>`);
@@ -2501,30 +2560,31 @@
       const arrowBoxes = [];
       const sandMarks = arrowSvg(arrowMarks, { plan, xHour, Y0, Y1, id: 'ssp-arrow', goto: forPrint ? null : arrowLookup(plan), avoid: linePoints, boxes: arrowBoxes });
       const arrowZones = arrowFillSvg(arrowMarks, { plan, xHour, Y0, Y1 }); // 구간 칠하기(ARROW_COLOR_V1)
-      const marker = (shape, cx, cy, color) => {
-        if (shape === 'square') return `<rect x="${(cx - 3.6).toFixed(1)}" y="${(cy - 3.6).toFixed(1)}" width="7.2" height="7.2" fill="${color}"/>`;
-        if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 4.6-4.6 4.6-4.6-4.6z" fill="${color}"/>`;
-        if (shape === 'triangle') return `<path d="M${cx.toFixed(1)} ${(cy - 4.6).toFixed(1)}l4.6 8h-9.2z" fill="${color}"/>`;
-        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.6" fill="${color}"/>`;
+      const marker = (shape, cx, cy, color, size = 1) => { // size: 실제와 비교할 때 계획 점은 작게(PLAN_DOT, CURVE_TIDY_V1)
+        const r = +(3.6 * size).toFixed(2), t = +(4.6 * size).toFixed(2), h = +(8 * size).toFixed(2), d = +(7.2 * size).toFixed(2), b = +(9.2 * size).toFixed(2);
+        if (shape === 'square') return `<rect x="${(cx - r).toFixed(1)}" y="${(cy - r).toFixed(1)}" width="${d}" height="${d}" fill="${color}"/>`;
+        if (shape === 'diamond') return `<path d="M${cx.toFixed(1)} ${(cy - t).toFixed(1)}l${t} ${t}-${t} ${t}-${t}-${t}z" fill="${color}"/>`;
+        if (shape === 'triangle') return `<path d="M${cx.toFixed(1)} ${(cy - t).toFixed(1)}l${t} ${h}h-${b}z" fill="${color}"/>`;
+        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${color}"/>`;
       };
       // 모양은 예전 그대로: 발전량 빨간 마름모 선, 온도 네모, #1 Load 네모, #2 Load 세모
       const shapes = { output: 'diamond', temp: 'square', load1: 'square', load2: 'triangle' };
       const labelOffset = { temp: -11, output: -10, load1: -10, load2: 16 };
       // 발전량: 오른쪽 축 막대
       const barWidth = Math.max(4, Math.min(28, step * 0.6));
-      // 출력(보고용)에서는 같은 값이 이어지면 숫자를 처음과 값이 바뀌는 곳에만 쓴다(85·100이 줄줄이 겹치지 않게).
+      // 출력(보고용)과 실제 값을 겹쳐 볼 때(CURVE_TIDY_V1)는 같은 값이 이어지면 숫자를 처음과 값이 바뀌는 곳에만 쓴다(85·100이 줄줄이 겹치지 않게).
       // 값 글자는 모아 두었다가 마지막에 겹치지 않게 놓는다(VALUE_LABELS_V1). 온도 → 발전량 → #2 Load → #1 Load 순서로 자리를 잡는다.
       const valueLabels = [], markers = [], rank = { temp: 0, output: 1, load2: 2, load1: 3 };
-      const actualView = actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, textWidth }); // 실제 값(STARTUP_ACTUAL_V1)
-      arrowBoxes.push(...actualView.boxes); // 실제 시점 글자 상자도 계획 값 글자가 피한다
+      const actualView = actualOverlay(plan, list, clocks, { x, yLeft, yRight, Y0, Y1, forPrint, pills }); // 실제 값(STARTUP_ACTUAL_V1)
       const outputActual = actualView.outputPoints; // 실제 발전량이 있으면 칸마다 계획 막대(왼쪽 절반) + 실제 막대(오른쪽 절반)
+      const once = forPrint || actualView.planned.size > 0 || Boolean(outputActual); // 같은 값 숫자는 한 번만
       const bars = M.SERIES.filter(item => item.bar).map(item => { let previous = null; return list.map((hour, index) => {
         const value = plan.series[item.key][String(hour)];
         if (!finite(value)) return ''; // 계획 막대가 있는 칸만(실제도)
         const repeat = previous !== null && value === previous; previous = value;
         const top = yRight(Math.max(value, 0)), base = yRight(0), paired = item.key === 'output' && outputActual;
         const width = paired ? barWidth / 2 : barWidth, left = x(index) - barWidth / 2;
-        if (showLabels && value !== 0 && (!forPrint || !repeat)) valueLabels.push({ x: left + width / 2, ay: top, text: M.format(value), cls: 'ssp-value ssp-bar-value', fill: '#2e75b6', bar: true, rank: rank[item.key] ?? 5, repeat });
+        if (showLabels && value !== 0 && (!once || !repeat)) valueLabels.push({ x: left + width / 2, ay: top, text: M.format(value), cls: 'ssp-value ssp-bar-value', fill: '#2e75b6', bar: true, rank: rank[item.key] ?? 5, repeat });
         let actualBar = '';
         const actual = paired ? M.actualValueAt(outputActual, M.wallMs(clocks[index].date, clocks[index].time)) : null;
         if (finite(actual)) {
@@ -2545,12 +2605,12 @@
           const over = item.key === 'temp' && checks[String(hour)]?.over;
           const repeat = !over && pointIndex > 0 && value === points[pointIndex - 1][2];
           markers.push([px, py]);
-          if (showLabels && value !== 0 && (!forPrint || !repeat)) {
+          if (showLabels && value !== 0 && (!once || !repeat)) {
             valueLabels.push({ x: px, ay: py, text: M.format(value), cls: `ssp-value${over ? ' is-over' : ''}`, fill: over ? '#b42318' : color,
               up: labelOffset[item.key] < 0 ? labelOffset[item.key] : -10, below: labelOffset[item.key] > 0, rank: rank[item.key] ?? 5, repeat });
           }
           const hit = forPrint ? '' : `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="9" class="ssp-hit"/>`; // 화면: 누르기 쉽게 넓은 투명 원
-          return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, color)}
+          return `<g${forPrint ? '' : ` class="ssp-goto ssp-pt" data-goto="cell:${item.key}:${hour}"`}>${hit}${over ? `<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="8" class="ssp-over-ring"/>` : ''}${marker(shapes[item.key], px, py, color, planned ? PLAN_DOT : 1)}
             <title>${escape(seriesLabel(item, plan))} ${hour}hr: ${escape(M.format(value, 2))}${item.unit}${over ? ' (승온율 초과)' : ''}${forPrint ? '' : ' · 누르면 표 칸, 위아래로 끌면 값 수정'}</title></g>`;
         }).join('');
         return `<g class="ssp-series-${item.key}">${path}${dots}</g>`;
@@ -2594,13 +2654,13 @@
       const H = Y1 + below;
       const title = plan.title.trim() || '제목 없음';
       const legend = M.SERIES.map(item => `<span><i style="background:${item.color}${item.bar ? ';height:10px' : ''}"></i>${escape(seriesLabel(item, plan))}</span>`).join('');
-      // 그리는 순서(NOW_LANE_V1): 구간·눈금·점선 → 막대 → 지금 보라 선 → 구간 글자·주요 시점 글자 → 화살표·작업 상자 → 선·값 숫자 → 지금 글자 알약(맨 위)
+      // 그리는 순서(NOW_LANE_V1): 구간·눈금·점선 → 막대 → 지금 보라 선 → 구간 글자·주요 시점 글자·실제 시점 글자 → 화살표·작업 상자 → 실제 곡선(마우스 자리 포함) → 계획 선·점(끌기가 실제 자리보다 먼저) → 값 숫자 → 지금 글자 알약(맨 위)
       const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${escape(title)} 기동 커브" data-y0="${Y0}" data-y1="${Y1}">
           ${arrowMarkers('ssp-arrow')}
           <text x="${X0 - 8}" y="${Y0 - 12}" class="ssp-axis-title-left">Temp(℃)</text>
           <text x="${W - 4}" y="${Y0 - 12}" class="ssp-axis-title-right">Load(%) / MW</text>
           <text x="${X1 + 8}" y="${Y1 + 17}" class="ssp-axis-title-x">hr</text>
-          ${zones}${arrowZones}${grid}${zeroLine}${milestoneLines}${actualView.under}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${lines}${actualView.over}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
+          ${zones}${arrowZones}${grid}${zeroLine}${milestoneLines}${actualView.under}<line x1="${X0}" x2="${X1}" y1="${Y1}" y2="${Y1}" class="ssp-baseline"/><line x1="${X1}" x2="${X1}" y1="${Y0}" y2="${Y1}" class="ssp-gridline"/>${bars}${nowLine}${zoneLabel}${markLabels.join('')}${actualView.pills}${xLabels}${sandMarks}${refArrows}${eventMarks}${refBoxes}${actualView.paths}${actualView.hits}${lines}${valueLabelSvg(placeValueLabels(valueLabels, { top: Y0 + 1, bottom: Y1 - 1, markers, obstacles: arrowBoxes }))}${nowPill}
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
@@ -2609,7 +2669,7 @@
       const firstAt = Date.parse(`${first.date}T${first.time}:00Z`), lastAt = Date.parse(`${last.date}T${last.time}:00Z`), zeroAt = plan.baseTime ? Date.parse(plan.baseTime + ':00Z') : Number.NaN;
       const nowTag = !plan.baseTime || now ? '' : `<span class="ssp-legend-now"><span class="ssp-now-dot"></span>지금 ${escape(wallLabel(wall))}${wall < firstAt && wall < zeroAt ? ` · 0시까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : wall > lastAt ? ' · 그래프 끝 지남' : ''}</span>`;
       const summary = actualSummary(plan); // 실제 점화·연료 전환·Tie-in 시각(실제 값이 있을 때만 한 줄 더)
-      const actualRow = summary.length ? `<div class="ssp-actual-summary">${summary.map(item => item.html).join('')}</div>` : '';
+      const actualRow = actualSummaryRow(summary);
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}${actualLegend(plan)}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span>${nowTag}</div>
         ${actualRow}${svg}`;
@@ -2645,7 +2705,7 @@
       const body = `<div class="ssp ssp-report ssp-report-curve">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
         <div class="ssp-report-legend">${legend}${actualLegend(plan)}<span class="ssp-report-rule">${rule}</span></div>
-        ${(summary => summary.length ? `<div class="ssp-actual-summary is-report">${summary.map(item => item.html).join('')}</div>` : '')(actualSummary(plan))}
+        ${actualSummaryRow(actualSummary(plan), true)}
         <figure class="ssp-chart ssp-report-chart">${svg}</figure>
         ${bottom}
         ${reportFoot(state.current)}
