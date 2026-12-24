@@ -10,7 +10,10 @@
      latest() = 저장된 값만 읽은 판단(2분 안에 읽었으면 그대로), fetch() = [DataPARC에서 가져오기]와 같음, 바뀔 때마다 'gs-startup-condition-change'
    - CONDITION_CALC_V1(12-24 18:10 사용자 '몇 시간 뒤 기동하면 터빈 Casing·Bed 온도를 예측해 기동 조건 + 몇 시간 뒤 정지했다가 몇 시간 뒤 기동하면'):
      [기동 조건 계산] 칸 두 개(M.startForecast · M.restartForecast — 회사 PC 일 없음, 휴대폰도 됨). 18:4x 사용자 결정으로 보일러 판단 = 정지 시간(8·48시간),
-     Bed 온도는 참고(정지 1시간 안에 350℃ 아래로 떨어짐), 터빈 예측 = 과거 계획정비 3번 식는 모양(모델 COOLING) */
+     Bed 온도는 참고(정지 1시간 안에 350℃ 아래로 떨어짐), 터빈 예측 = 과거 계획정비 3번 식는 모양(모델 COOLING)
+   - CONDITION_TIMELINE_V1(12-25 07:06 사용자 '[ ]시에 정지하면 모든 start-up 조건이 각 몇시간 뒤에 start-up 조건인지 알려주는것도'):
+     ② 칸 = '[날짜] [ ]시에 정지하면' → 정지 후 Hot·Warm·Cold가 각각 몇 시간부터인지 시간표(M.stopTimeline) + '정지 후 [ ]시간 뒤 기동하면' 상세.
+     저장된 값이 없으면 정격 운전(Bed 800 · HP 470 · IP 435℃)으로 가정하고 그렇다고 적음 */
 (function (root) {
   'use strict';
   const M = root.GSStartupPlanModel;
@@ -53,8 +56,10 @@
       catch (_) { return M.cleanConditionTags({}); }
     };
     const readDays = () => { try { const value = Number(root.localStorage?.getItem(DAYS_KEY)); return [1, 2, 3, 5, 7].includes(value) ? value : 2; } catch (_) { return 2; } };
+    const dayStart = wall => Math.floor(wall / 86400000) * 86400000;
+    const nextHour = () => { const wall = M.nowWall(), next = Math.ceil(wall / 3600000) * 3600000; return { day: (dayStart(next) - dayStart(wall)) / 86400000, hour: (next - dayStart(next)) / 3600000 }; };
     const state = { tags: readTags(), days: readDays(), parts: [], data: null, report: null, job: null, note: '', kind: '', seq: 0, fetchSeq: 0,
-      calc: { hours: 6, scope: 'plant', stopIn: 0, after: 12 } };
+      calc: { hours: 6, scope: 'plant', ...nextHour(), after: 12 } };
     let loadedAt = 0; // 저장된 값을 마지막으로 읽은 때(Date.now) — 상황 고르기 창이 2분 안이면 다시 안 읽음
 
     pane.innerHTML = `
@@ -84,8 +89,9 @@
             <article class="ssc-calc-box">
               <h6>정지했다가 다시 기동하면</h6>
               <div class="ssc-calc-ask"><select data-ssc-calc-scope aria-label="정지할 설비"><option value="plant">Plant 전체(보일러 2대·터빈)</option><option value="unit1">#1 보일러만</option><option value="unit2">#2 보일러만</option></select>
-                <input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="0" data-ssc-calc-stop aria-label="몇 시간 뒤 정지"><span>시간 뒤 정지 →</span>
-                <span>정지 후</span><input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="12" data-ssc-calc-after aria-label="정지 후 몇 시간 뒤 기동"><span>시간 뒤 기동</span></div>
+                <select data-ssc-calc-day aria-label="정지 날짜"></select><input type="number" inputmode="numeric" min="0" max="23" step="1" value="${state.calc.hour}" data-ssc-calc-hour aria-label="정지 시"><span>시에 정지하면</span></div>
+              <div class="ssc-calc-out" data-ssc-calc-out="timeline" aria-live="polite"></div>
+              <div class="ssc-calc-ask is-sub"><span>정지 후</span><input type="number" inputmode="decimal" min="0" max="${M.CALC_MAX_HOURS}" step="1" value="12" data-ssc-calc-after aria-label="정지 후 몇 시간 뒤 기동"><span>시간 뒤 기동하면</span></div>
               <div class="ssc-calc-out" data-ssc-calc-out="restart" aria-live="polite"></div>
             </article>
           </div>
@@ -357,11 +363,11 @@
               <td class="is-temp">${finite(t.hp) || finite(t.ip) ? `<span>HP ${escape(temp(t.hp))}</span> · <span>IP ${escape(temp(t.ip))}</span>${t.extrapolated ? ' <small>(48시간 넘음 — 연장)</small>' : ''}` : '—'}</td></tr>`;
       return `<table class="ssc-calc-table"><tbody>${result.boilers.map(boilerRow).join('')}${turbineRow}</tbody></table>`;
     }
-    function calcHtml(result, kind) {
-      if (!state.report || result.kind === 'nodata') return `<p class="ssc-none">값이 없어 계산할 수 없습니다 — ${isPhone() ? 'PC에서 [DataPARC에서 가져오기]를 누르면' : '[DataPARC에서 가져오기]를 누르면'} 계산합니다.</p>`;
+    function calcHtml(result, kind, base) {
+      if (!base || result.kind === 'nodata') return `<p class="ssc-none">값이 없어 계산할 수 없습니다 — ${isPhone() ? 'PC에서 [DataPARC에서 가져오기]를 누르면' : '[DataPARC에서 가져오기]를 누르면'} 계산합니다.</p>`;
       const when = kind === 'start' ? `${shortWall(result.at)} 기동` : `정지 ${shortWall(result.stopAt)} → 기동 ${shortWall(result.at)}`;
-      const behind = (state.report.wall - result.base) / 60000;
-      const basis = behind > 20 ? ` · 값 기준 ${shortWall(result.base)}부터` : '';
+      const behind = (base.wall - result.base) / 60000;
+      const basis = !base.assumed && behind > 20 ? ` · 값 기준 ${shortWall(result.base)}부터` : '';
       if (result.kind === 'running') {
         return `<p class="ssc-calc-result"><small>${escape(when)}${escape(basis)}</small></p><p class="ssc-calc-note">${kind === 'start'
           ? '그때도 보일러 두 대 모두 운전 중이라 기동할 보일러가 없습니다 — ‘정지했다가 다시 기동하면’ 칸으로 계산하세요.' : '세울 보일러가 없습니다(정지할 설비를 확인하세요).'}</p>${calcRows(result)}`;
@@ -380,17 +386,50 @@
         ${calcRows(result)}
         ${notes.length ? `<p class="ssc-calc-note">${escape(notes.join(' · '))}</p>` : ''}`;
     }
+    /* CONDITION_TIMELINE_V1: '[ ]시에 정지하면' → 정지 후 Hot·Warm·Cold가 각각 몇 시간부터인지 */
+    const hoursText = hours => { const tenth = Math.round(hours * 10) / 10; return `${Number.isInteger(tenth) ? tenth : tenth.toFixed(1)}시간`; };
+    function timelineHtml(tl) {
+      const assumed = tl.assumed ? `<p class="ssc-calc-note is-assumed">저장된 값이 없어 보일러·터빈이 정격 운전 중(Bed 800 · HP 470 · IP 435℃)이라고 보고 계산했습니다 — ${isPhone() ? 'PC에서 ' : ''}[DataPARC에서 가져오기]를 누르면 지금 값으로 계산합니다.</p>` : '';
+      if (!tl.stops) return `${assumed}<p class="ssc-calc-note">${tl.scope === 'plant' ? '보일러·터빈이 이미 모두 정지 중입니다' : `${unitName(tl.scope)}는 이미 정지 중입니다`} — 위 ‘몇 시간 뒤 기동하면’으로 보세요.</p>`;
+      const head = `<p class="ssc-calc-result"><small>${escape(shortWall(tl.stopAt))} 정지 → 정지 후 Start-up 조건${tl.kind === 'boiler' ? ' · 터빈 운전 중 → 기동 뒤 Tie-in' : ''}${tl.past ? ` · 마지막 값(${escape(shortWall(tl.base))})보다 앞이라 그 시각 정지로 셈` : ''}</small></p>`;
+      const rows = tl.segments.map(seg => {
+        const range = seg.to === null ? `${hoursText(seg.from)} 뒤부터` : seg.from === 0 ? `정지 직후 ~ ${hoursText(seg.to)}` : `${hoursText(seg.from)} ~ ${hoursText(seg.to)}`;
+        const clock = `${shortWall(tl.stopAt + seg.from * 3600000)} ~${seg.to === null ? '' : ` ${shortWall(tl.stopAt + seg.to * 3600000)}`}`;
+        const detail = [seg.reason, seg.curves.length ? `터빈 ${seg.curves.join(' → ')}` : ''].filter(Boolean).join(' · ');
+        const picked = state.calc.after >= seg.from && (seg.to === null || state.calc.after < seg.to);
+        return `<tr${picked ? ' class="is-picked"' : ''}><th>${chip(seg.situation)}</th><td>${escape(range)}</td><td class="is-clock">${escape(clock)}</td><td class="is-why">${escape(detail)}</td></tr>`;
+      });
+      const curves = tl.curves.length > 1 ? `<p class="ssc-calc-curves">터빈 커브: ${tl.curves.map(item => `<span>${escape(item.key)} ${item.from === 0 ? '정지 직후' : escape(hoursText(item.from))}</span>`).join(' → ')}${tl.curves.some(item => item.from > 48) ? ' <small>(48시간 넘는 값은 추세 연장)</small>' : ''}</p>` : '';
+      return `${assumed}${head}<table class="ssc-calc-table is-timeline"><tbody>${rows.join('')}</tbody></table>${curves}`;
+    }
+    function refreshDays(wall) {
+      const select = pane.querySelector('[data-ssc-calc-day]'), today = dayStart(wall);
+      if (select.dataset.today === String(today)) return;
+      select.dataset.today = String(today);
+      const names = ['오늘', '내일', '모레'];
+      select.innerHTML = Array.from({ length: 7 }, (_, index) => {
+        const day = new Date(today + index * 86400000), date = `${day.getUTCMonth() + 1}/${day.getUTCDate()}`;
+        return `<option value="${index}">${index < names.length ? `${names[index]}(${date})` : date}</option>`;
+      }).join('');
+      select.value = String(state.calc.day);
+    }
     function renderCalc() {
-      const report = state.report, calc = state.calc;
+      const report = state.report, calc = state.calc, wall = M.nowWall();
+      refreshDays(wall);
+      const known = Boolean(report) && finite(report.end), base = known ? report : M.typicalReport(wall);
+      const stopAt = dayStart(wall) + calc.day * 86400000 + calc.hour * 3600000;
+      const timeline = M.stopTimeline(known ? report : null, { stopAt, scope: calc.scope, wall });
       const start = report ? M.startForecast(report, { hours: calc.hours }) : { kind: 'nodata' };
-      const restart = report ? M.restartForecast(report, { stopIn: calc.stopIn, after: calc.after, scope: calc.scope }) : { kind: 'nodata' };
-      pane.querySelector('[data-ssc-calc-out="start"]').innerHTML = calcHtml(start, 'start');
-      pane.querySelector('[data-ssc-calc-out="restart"]').innerHTML = calcHtml(restart, 'restart');
+      const restart = M.restartForecast(base, { stopIn: Math.max(0, (stopAt - base.end) / 3600000), after: calc.after, scope: calc.scope });
+      pane.querySelector('[data-ssc-calc-out="start"]').innerHTML = calcHtml(start, 'start', report);
+      pane.querySelector('[data-ssc-calc-out="timeline"]').innerHTML = timelineHtml(timeline);
+      pane.querySelector('[data-ssc-calc-out="restart"]').innerHTML = calcHtml(restart, 'restart', base);
     }
     pane.querySelector('[data-ssc-calc]').addEventListener('input', event => {
       const field = event.target, number = field.value === '' ? 0 : Math.min(M.CALC_MAX_HOURS, Math.max(0, Number(field.value) || 0));
       if (field.matches('[data-ssc-calc-hours]')) state.calc.hours = number;
-      else if (field.matches('[data-ssc-calc-stop]')) state.calc.stopIn = number;
+      else if (field.matches('[data-ssc-calc-day]')) state.calc.day = Math.min(6, Math.max(0, Math.floor(Number(field.value) || 0)));
+      else if (field.matches('[data-ssc-calc-hour]')) { if (field.value === '') return; state.calc.hour = Math.min(23, Math.max(0, Math.floor(Number(field.value) || 0))); }
       else if (field.matches('[data-ssc-calc-after]')) state.calc.after = number;
       else if (field.matches('[data-ssc-calc-scope]')) state.calc.scope = ['plant', 'unit1', 'unit2'].includes(field.value) ? field.value : 'plant';
       else return;
