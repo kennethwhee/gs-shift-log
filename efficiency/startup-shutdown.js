@@ -232,6 +232,7 @@
             <button type="button" data-${prefix}-undo title="되돌리기 (Ctrl+Z)" aria-keyshortcuts="Control+Z">↶ 되돌리기</button>
             <button type="button" data-${prefix}-redo title="다시 하기 (Ctrl+Y)" aria-keyshortcuts="Control+Y">↷ 다시 하기</button>
             <button type="button" data-${prefix}-copy title="지금 계획을 복사해 새 계획으로 엽니다. 제목·0시 기준 시각을 고쳐 저장하면 새 계획이 되고, 원래 계획은 그대로 남습니다.">복사해서 새로</button>
+            <button type="button" class="ssp-template-btn" data-${prefix}-template title="저장된 이 계획을 팀 표준으로 등록합니다. 다른 사람도 [새 계획]에서 상황을 고르면 바로 씁니다." aria-haspopup="dialog">표준으로 등록</button>
             <button type="button" data-${prefix}-history title="저장할 때마다 남는 이력을 보고, 예전 저장본을 불러옵니다" aria-haspopup="dialog" aria-expanded="false">저장 이력</button>
             <div class="ssp-history-pop" data-${prefix}-history-pop role="dialog" aria-label="저장 이력" hidden></div>
           </div>`;
@@ -545,10 +546,11 @@
     sync();
     return { sync, close };
   }
-  /* 계획 목록 한 줄: 제목 · 호기 · 작성일 (작성자 이름은 넣지 않음 — 열린 계획의 작성자는 상태 줄에 나온다) */
+  /* 계획 목록 한 줄: 제목 · 상황 · 호기 · 작성일 (작성자 이름은 넣지 않음 — 열린 계획의 작성자는 상태 줄에 나온다).
+     상황(SITUATION_PICKER_V1)은 고른 계획만 — 'Cold Start'처럼 다른 사람도 어떤 상황의 계획인지 알게 */
   function planOption(item) {
     const title = String(item.title || '').trim() || '제목 없음';
-    const meta = [item.unit && unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · '); // 막 저장한 계획(목록에 아직 없음)은 제목만
+    const meta = [situationName(item.situation), item.unit && unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · '); // 막 저장한 계획(목록에 아직 없음)은 제목만
     return `<option value="${escape(item.id)}" data-title="${escape(title)}" data-meta="${escape(meta)}">${escape([title, meta].filter(Boolean).join(' · '))}</option>`;
   }
   /* PC 계획 목록 칸(PLAN_SELECT_SMALL_V1): 고른 계획은 제목만 보인다(호기·작성일은 바로 옆 칸에 있으므로 잘리지 않게).
@@ -561,6 +563,258 @@
     }
     const chosen = select.selectedOptions[0];
     select.title = chosen?.dataset.title ? [chosen.dataset.title, chosen.dataset.meta].filter(Boolean).join(' · ') : '';
+  }
+  /* ---------------- 상황 고르기(SITUATION_PICKER_V1, 12-24, 기동·정지 공통) ----------------
+     사용자 12-24 '기동 및 정지 할 때 이런 조건 때 바로바로 쓸 수 있게 선택해서 — 지금은 나만 알고 다른 사람들은 모를 것 같은 느낌':
+     [새 계획]을 누르면 '어떤 상황인가요?' 창. 상황 카드마다 조건과 기준 — 절차서·엑셀 표준, 팀 표준(저장한 계획을 [표준으로 등록]한 것, 모두에게 보임),
+     표준이 없으면 빈 계획. 아래 '지난 계획 복사'·'빈 계획(상황 없이)'. 호기·0시를 정하고 [만들기](옵션을 두 번 눌러도 됨).
+     기동은 '조건으로 찾기'(정지 시간·노내 온도 → 절차서 BLR Condition으로 맞는 카드에 '추천'). 휴대폰은 보기 전용이라 [새 계획]이 없다. */
+  const situationName = key => [...(M.SITUATIONS?.startup || []), ...(M.SITUATIONS?.shutdown || [])].find(item => item.key === key)?.name || '';
+  const situationOptions = kind => (M.SITUATIONS?.[kind] || []).map(item => `<option value="${item.key}">${escape(item.name)}</option>`).join('');
+  const monthDay = iso => { const time = Date.parse(iso); if (!Number.isFinite(time)) return ''; const day = new Date(time + 9 * 3600000); return `${day.getUTCMonth() + 1}/${day.getUTCDate()}`; };
+  /* 창 틀(상황 고르기·표준 등록 공통): 화면 위에 띄우고 Esc·×·[취소]로 닫는다(바깥을 눌러도 닫히지 않음 — 적던 내용이 사라지지 않게). 닫으면 연 단추로 초점 */
+  function openLayer(html, { label, small = false, returnFocus = null } = {}) {
+    document.getElementById('sspSituation')?.sspClose?.();
+    const layer = document.createElement('div');
+    layer.id = 'sspSituation'; layer.className = 'ssp ssp-situ-layer';
+    layer.setAttribute('role', 'dialog'); layer.setAttribute('aria-modal', 'true'); layer.setAttribute('aria-label', label);
+    layer.innerHTML = `<form class="ssp-situ-box${small ? ' is-small' : ''}" novalidate>${html}</form>`;
+    const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } };
+    function close() {
+      if (!layer.isConnected) return;
+      document.removeEventListener('keydown', onKey, true);
+      layer.remove();
+      if (returnFocus?.isConnected) returnFocus.focus();
+    }
+    layer.sspClose = close;
+    layer.addEventListener('click', event => { if (event.target.closest('[data-situ-close]')) close(); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(layer);
+    return { layer, form: layer.firstElementChild, close };
+  }
+  const showLayerError = (box, message) => { box.textContent = message || ''; box.hidden = !message; };
+  function situationDialog({ kind, unit = 'unit2', list = [], request, preselect = '', returnFocus = null, hint = null, onCreate }) {
+    const shutdown = kind === 'shutdown', group = shutdown ? 'shutdown' : 'startup';
+    const items = M.SITUATIONS[group], standards = M.STANDARDS[group];
+    let templates = null, templateError = '', busy = false, reco = '', picked = false; // picked: 직접 고른 뒤에는 '추천'이 고른 것을 바꾸지 않음
+    const word = shutdown ? '정지' : '기동';
+    const finder = shutdown ? '' : `<div class="ssp-situ-finder" role="group" aria-label="조건으로 찾기">
+          <strong>조건으로 찾기</strong>
+          <label>정지 후<input type="text" inputmode="decimal" autocomplete="off" data-situ-hours placeholder="예: 20" aria-label="정지 후 시간(hr)"><span>시간</span></label>
+          <label>Bed 온도<input type="text" inputmode="decimal" autocomplete="off" data-situ-temp placeholder="예: 420" aria-label="Bed 온도(℃)"><span>℃</span></label>
+          <span class="ssp-situ-reco" data-situ-reco>정지 시간·Bed 온도를 넣으면 보일러 기동 운전지침서 기준에 맞는 상황에 '추천'이 붙습니다.</span>
+        </div>`;
+    const copyText = item => [item.title, situationName(item.situation), unitLabel(item.unit), item.documentDate].filter(Boolean).join(' · ');
+    const { form, close } = openLayer(`
+        <header class="ssp-situ-head"><div><h3>새 ${word} 계획 — 어떤 상황인가요?</h3>
+          <p>상황을 고르면 기준 커브와 주요 작업이 채워진 계획이 열립니다. 이번 일에 맞게 고친 뒤 [저장]하세요.</p></div>
+          <button type="button" class="ssp-situ-x" data-situ-close aria-label="닫기" title="닫기 (Esc)">×</button></header>
+        ${finder}
+        <div class="ssp-situ-cards" data-situ-cards></div>
+        <div class="ssp-situ-more">
+          <label class="ssp-situ-opt is-copy"><input type="radio" name="situ" value="copy"${list.length ? '' : ' disabled'}><span><b>지난 계획 복사</b><small>${list.length ? '저장된 계획을 새 호기·0시로' : '저장된 계획이 없습니다'}</small></span></label>
+          <select data-situ-copy aria-label="복사할 ${word} 계획"${list.length ? '' : ' disabled'}>${list.map(item => `<option value="${escape(item.id)}">${escape(copyText(item))}</option>`).join('')}</select>
+          <label class="ssp-situ-opt is-plain"><input type="radio" name="situ" value="blank:"><span><b>빈 계획</b><small>상황 없이 처음부터</small></span></label>
+        </div>
+        <p class="ssp-situ-error" data-situ-error role="alert" hidden></p>
+        <footer class="ssp-situ-foot">
+          <label>호기<select data-situ-unit><option value="unit1"${unit === 'unit1' ? ' selected' : ''}>1호기</option><option value="unit2"${unit === 'unit1' ? '' : ' selected'}>2호기</option></select></label>
+          <label>보일러 ${shutdown ? '정지' : '점화'} (0시)<input type="datetime-local" step="60" data-situ-base></label>
+          <span class="ssp-situ-hint">0시는 비워 두고 나중에 적어도 됩니다</span>
+          <span class="ssp-situ-actions"><button type="button" data-situ-close>취소</button><button type="submit" class="ssp-primary" data-situ-create disabled>만들기</button></span>
+        </footer>`, { label: `새 ${word} 계획 — 상황 고르기`, returnFocus });
+    const $ = name => form.querySelector(`[data-situ-${name}]`);
+    const radios = () => [...form.querySelectorAll('input[name="situ"]')];
+    const chosen = () => radios().find(input => input.checked)?.value || '';
+    const check = value => { const input = radios().find(item => item.value === value && !item.disabled); if (input) input.checked = true; return Boolean(input); };
+    function teamRows(key) {
+      if (templates === null) return '<p class="ssp-situ-none">팀 표준을 불러오는 중…</p>';
+      return templates.filter(item => item.situation === key).map(item => `<div class="ssp-situ-opt is-team">
+              <label><input type="radio" name="situ" value="tpl:${escape(item.id)}"><span><b><i>팀 표준</i>${escape(item.name)}</b>
+                <small>${escape([item.description, `${unitLabel(item.unit)} 계획`, `${item.createdByName || ''} ${monthDay(item.createdAt)} 등록`.trim()].filter(Boolean).join(' · '))}</small></span></label>
+              <button type="button" class="ssp-situ-del" data-situ-tpl-delete="${escape(item.id)}" title="이 팀 표준 지우기 (등록한 사람·최고관리자)" aria-label="팀 표준 ${escape(item.name)} 지우기">×</button></div>`).join('');
+    }
+    function renderCards() {
+      const keep = chosen();
+      $('cards').innerHTML = items.map(item => {
+        const own = standards.filter(std => std.situation === item.key);
+        const team = templates ? templates.filter(row => row.situation === item.key) : [];
+        return `<section class="ssp-situ-card is-${item.key}" data-situ-card="${item.key}" role="group" aria-label="${escape(item.name)} · ${escape(item.sub)}">
+            <div class="ssp-situ-name"><b>${escape(item.name)}</b><span>${escape(item.sub)}</span><em class="ssp-situ-badge" hidden>추천</em></div>
+            <p class="ssp-situ-when">${escape(item.when)}</p>
+            <div class="ssp-situ-options">
+              ${own.map(std => `<label class="ssp-situ-opt"><input type="radio" name="situ" value="std:${std.key}"><span><b>${escape(std.name)}</b><small>${escape(std.detail)}</small></span></label>`).join('')}
+              ${teamRows(item.key)}
+              ${!own.length && templates !== null && !team.length ? '<p class="ssp-situ-none">아직 팀 표준이 없습니다. 이 상황으로 만든 계획을 저장한 뒤 [표준으로 등록]하면 다음부터 여기 나옵니다.</p>' : ''}
+              ${!own.length ? `<label class="ssp-situ-opt is-blank"><input type="radio" name="situ" value="blank:${item.key}"><span><b>빈 계획으로 시작</b><small>${escape(item.name)} 상황만 표시</small></span></label>` : ''}
+            </div></section>`;
+      }).join('');
+      if (keep) check(keep);
+      paint();
+    }
+    function paint() {
+      const value = chosen();
+      form.querySelectorAll('[data-situ-card]').forEach(card => {
+        card.classList.toggle('is-chosen', Boolean(card.querySelector('input[name="situ"]:checked')));
+        card.classList.toggle('is-reco', card.dataset.situCard === reco);
+        card.querySelector('.ssp-situ-badge').hidden = card.dataset.situCard !== reco;
+      });
+      form.querySelectorAll('.ssp-situ-opt').forEach(opt => opt.classList.toggle('is-on', Boolean(opt.querySelector('input:checked'))));
+      $('create').disabled = busy || !value || (value === 'copy' && !$('copy').value);
+      $('create').textContent = busy ? '만드는 중…' : '만들기';
+    }
+    function recommend() {
+      const read = input => { const value = M.parseNumber(input.value); return Number.isFinite(value) ? value : null; };
+      const result = M.recommendStart({ stoppedHours: read($('hours')), furnaceTemp: read($('temp')) });
+      reco = result.key;
+      $('reco').textContent = result.reason || "정지 시간·Bed 온도를 넣으면 보일러 기동 운전지침서 기준에 맞는 상황에 '추천'이 붙습니다.";
+      $('reco').classList.toggle('is-found', Boolean(result.key));
+      // 직접 고르기 전에는 추천 카드의 첫 기준을 골라 둔다(숫자를 고치면 따라 바뀜, 추천이 없어지면 풂)
+      if (!picked) {
+        const first = reco ? form.querySelector(`[data-situ-card="${reco}"] input[name="situ"]`) : null;
+        radios().forEach(input => { input.checked = input === first; });
+      }
+      paint();
+    }
+    async function create() {
+      const value = chosen();
+      if (!value || busy) return;
+      const target = $('unit').value === 'unit1' ? 'unit1' : 'unit2', baseTime = $('base').value || '', today = todayKst();
+      busy = true; paint(); showLayerError($('error'), '');
+      try {
+        let plan = null, info = { kind, unit: target, baseTime };
+        if (value.startsWith('std:')) {
+          const key = value.slice(4), std = standards.find(item => item.key === key);
+          plan = M.standardPlan(key, { unit: target, today, baseTime });
+          info = { ...info, source: 'standard', key, name: std?.name || '' };
+        } else if (value.startsWith('tpl:')) {
+          const payload = await request(`${API}?template=${encodeURIComponent(value.slice(4))}`, { method: 'GET' });
+          if (!payload.item?.plan || payload.item.kind !== kind) throw new Error('팀 표준 응답을 확인하지 못했습니다. 다시 골라 주세요.');
+          const made = M.planFromSource(payload.item.plan, kind, { unit: target, today, baseTime, situation: payload.item.situation });
+          plan = made.plan; info = { ...info, source: 'template', name: payload.item.name, swapped: made.swapped };
+        } else if (value === 'copy') {
+          const id = $('copy').value;
+          const payload = await request(`${API}?id=${encodeURIComponent(id)}`, { method: 'GET' });
+          if (!payload.item?.plan || String(payload.item.id) !== String(id) || payload.item.kind !== kind) throw new Error('복사할 계획 응답을 확인하지 못했습니다. 다시 골라 주세요.');
+          const made = M.planFromSource(payload.item.plan, kind, { unit: target, today, baseTime, copy: true });
+          plan = made.plan; info = { ...info, source: 'copy', name: payload.item.title, swapped: made.swapped };
+        } else if (value.startsWith('blank:')) {
+          plan = M.blankSituationPlan(kind, value.slice(6), { unit: target, today, baseTime });
+          info = { ...info, source: 'blank' };
+        }
+        if (!plan) throw new Error('계획을 만들지 못했습니다. 다시 골라 주세요.');
+        busy = false;
+        if (onCreate(plan, info) === false) paint(); else close();
+      } catch (error) {
+        busy = false; paint();
+        showLayerError($('error'), error.message || '계획을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+    }
+    async function removeTemplate(id) {
+      const item = (templates || []).find(row => String(row.id) === String(id));
+      if (!item || !root.confirm(`팀 표준 '${item.name}'을(를) 지울까요? 다른 사람의 [새 계획] 창에서도 사라집니다(원래 계획은 그대로).`)) return;
+      try {
+        await request(`${API}?template=${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'X-ShiftLog-Client': 'desktop' } });
+        templates = templates.filter(row => String(row.id) !== String(id));
+        renderCards();
+      } catch (error) { showLayerError($('error'), error.message || '팀 표준을 지우지 못했습니다.'); }
+    }
+    form.addEventListener('change', event => {
+      if (event.target.matches('[data-situ-copy]')) { check('copy'); picked = true; }
+      if (event.target.matches('input[name="situ"]')) picked = true;
+      paint();
+    });
+    form.addEventListener('input', event => { if (event.target.matches('[data-situ-hours], [data-situ-temp]')) recommend(); });
+    form.addEventListener('click', event => {
+      const remove = event.target.closest('[data-situ-tpl-delete]');
+      if (remove) { event.preventDefault(); void removeTemplate(remove.dataset.situTplDelete); }
+    });
+    form.addEventListener('dblclick', event => { if (event.target.closest('.ssp-situ-opt') && chosen() && !$('create').disabled) void create(); });
+    form.addEventListener('submit', event => { event.preventDefault(); void create(); });
+    renderCards();
+    if (preselect && check(preselect)) { picked = true; paint(); $('base').focus(); }
+    else if (hint?.situation && !shutdown) { // 기동 조건 탭에서 연 경우: 그 판단을 '조건으로 찾기'에 보여 주고 추천 카드의 첫 기준을 골라 둠
+      if (finite(hint.hours)) $('hours').value = String(hint.hours);
+      if (finite(hint.temp)) $('temp').value = String(hint.temp);
+      reco = M.situationOf('startup', hint.situation) ? hint.situation : '';
+      $('reco').textContent = hint.reason || '';
+      $('reco').classList.toggle('is-found', Boolean(reco));
+      const first = reco ? form.querySelector(`[data-situ-card="${reco}"] input[name="situ"]`) : null;
+      if (first) first.checked = true;
+      paint();
+      (first || $('unit')).focus();
+    } else (form.querySelector('input[name="situ"]') || $('unit')).focus();
+    request(`${API}?templates=${group}`, { method: 'GET' }).then(payload => {
+      templates = Array.isArray(payload.items) ? payload.items : [];
+    }).catch(error => {
+      templates = []; templateError = error.message || '';
+    }).finally(() => {
+      if (!form.isConnected) return;
+      renderCards();
+      if (templateError) showLayerError($('error'), `팀 표준을 불러오지 못했습니다(${templateError}). 절차서 표준·지난 계획 복사는 쓸 수 있습니다.`);
+    });
+    return { close };
+  }
+  /* 저장된 계획을 팀 표준으로(SITUATION_PICKER_V1): 지금 저장본 그대로 등록 — 상황·이름·언제 쓰나요. 원래 계획은 그대로 */
+  function templateDialog({ kind, current, plan, request, requestId, returnFocus = null, onDone }) {
+    const shutdown = kind === 'shutdown', items = M.SITUATIONS[shutdown ? 'shutdown' : 'startup'];
+    const name = String(plan.title || '').replace(/^\[[^\]]*\]\s*/, '').trim().slice(0, 40);
+    const { form, close } = openLayer(`
+        <header class="ssp-situ-head"><div><h3>팀 표준으로 등록</h3>
+          <p>지금 저장본(v${escape(current.revision)})을 그대로 팀 표준으로 둡니다. 다른 사람도 [새 계획]에서 이 상황을 고르면 바로 씁니다. 원래 계획은 그대로입니다.</p></div>
+          <button type="button" class="ssp-situ-x" data-situ-close aria-label="닫기" title="닫기 (Esc)">×</button></header>
+        <div class="ssp-situ-fields">
+          <label>상황<select data-tpl-situation><option value="">— 고르세요 —</option>${items.map(item => `<option value="${item.key}"${item.key === plan.situation ? ' selected' : ''}>${escape(item.name)} · ${escape(item.sub)}</option>`).join('')}</select></label>
+          <label>이름 <small>40자 이내 · [새 계획] 창에 보이는 이름</small><input type="text" maxlength="40" autocomplete="off" data-tpl-name value="${escape(name)}"></label>
+          <label>언제 쓰나요 <small>200자 이내</small><textarea rows="3" maxlength="200" data-tpl-description placeholder="${shutdown ? '예: 보일러 1대만 정지하고 다른 호기는 운전할 때' : '예: FBHE Tube 교체처럼 1주일 정비 뒤 기동, 다른 호기는 운전 중일 때'}"></textarea></label>
+        </div>
+        <p class="ssp-situ-error" data-tpl-error role="alert" hidden></p>
+        <footer class="ssp-situ-foot"><span class="ssp-situ-hint">등록한 표준은 [새 계획] 창의 상황 카드에 '팀 표준'으로 보입니다</span>
+          <span class="ssp-situ-actions"><button type="button" data-situ-close>취소</button><button type="submit" class="ssp-primary" data-tpl-save>등록</button></span></footer>`,
+      { label: '팀 표준으로 등록', small: true, returnFocus });
+    const $ = name => form.querySelector(`[data-tpl-${name}]`);
+    let busy = false;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (busy) return;
+      const situation = $('situation').value, title = $('name').value.trim(), description = $('description').value.trim();
+      if (!situation) { showLayerError($('error'), '어떤 상황의 표준인지 골라 주세요.'); $('situation').focus(); return; }
+      if (!title) { showLayerError($('error'), '이름을 적어 주세요.'); $('name').focus(); return; }
+      busy = true; $('save').disabled = true; $('save').textContent = '등록 중…'; showLayerError($('error'), '');
+      try {
+        const payload = await request(`${API}?action=template`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ShiftLog-Client': 'desktop' },
+          body: JSON.stringify({ sourceId: current.id, sourceRevision: current.revision, situation, name: title, description, requestId: requestId() })
+        });
+        close();
+        onDone?.(payload.item);
+      } catch (error) {
+        busy = false; $('save').disabled = false; $('save').textContent = '등록';
+        showLayerError($('error'), error.message || '등록하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+      }
+    });
+    ($('situation').value ? $('name') : $('situation')).focus();
+    return { close };
+  }
+  /* [표준으로 등록] 단추: 저장한 계획(고친 내용 없음)·로그인·PC일 때만. 이유는 단추 설명에 */
+  function syncTemplateButton(button, { busy, current, dirty, signedIn }) {
+    if (!button) return;
+    button.hidden = !M.SITUATIONS;
+    button.disabled = busy || !current || dirty || !signedIn || isPhone();
+    button.title = !current ? '저장한 계획만 팀 표준으로 등록할 수 있습니다'
+      : dirty ? '먼저 [저장]한 뒤 등록하세요 — 저장본 그대로 등록됩니다'
+        : '저장된 이 계획을 팀 표준으로 등록합니다. 다른 사람도 [새 계획]에서 상황을 고르면 바로 씁니다.';
+  }
+  /* [만들기] 뒤 상태 줄 글: 무엇으로 만들었는지 + 할 일 */
+  function situationMade(plan, info) {
+    const name = situationName(plan.situation);
+    const head = info.source === 'standard' ? `${name ? name + ' ' : ''}${info.name}(으)로 새 계획을 만들었습니다`
+      : info.source === 'template' ? `팀 표준 '${info.name}'(으)로 새 계획을 만들었습니다`
+        : info.source === 'copy' ? `'${info.name}'을(를) 복사해 새 계획을 만들었습니다`
+          : `${name ? '빈 ' + name + ' 계획' : '빈 계획'}을 만들었습니다`;
+    const tail = [info.swapped ? '호기가 달라 #1·#2 Load 줄을 바꿨습니다(주요 작업·개요 글의 호기 번호는 확인하세요)' : '',
+      info.baseTime ? '' : '0시 기준 시각을 넣으면 칸마다 날짜·시각이 채워집니다', '제목·내용을 확인하고 [저장]하세요'];
+    return [head, ...tail].filter(Boolean).join(' · ');
   }
   const plotBottom = () => isPhone() ? 360 : 440;
 
@@ -947,6 +1201,7 @@
         <div class="ssp-top-tabs" role="tablist" aria-label="기동/정지 구분">
           <button type="button" role="tab" data-ssp-top="startup" aria-selected="true">기동</button>
           <button type="button" role="tab" data-ssp-top="shutdown" aria-selected="false">정지</button>
+          ${M.conditionReport ? '<button type="button" role="tab" data-ssp-top="condition" aria-selected="false" title="지금 보일러·터빈 상태로 어떤 Start-up인지, 몇 시간 뒤 조건이 바뀌는지">기동 조건</button>' : ''}
         </div></header>
       <section data-ssp-pane="startup">
         <div class="ssp-toprow"><div class="ssp-planbar">
@@ -960,6 +1215,7 @@
         </div>
         <div class="ssp-meta">
           <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssp-meta="title" placeholder="예: #2 BLR FBHE S/H 2-2 Start-Up Curve (Tube Rupture)"></label>
+          ${M.SITUATIONS ? `<label class="ssp-situ-field" title="어떤 상황의 기동 계획인지(목록·팀 표준에 보임). [새 계획]에서 고른 상황이 들어갑니다">상황<select data-ssp-meta="situation"><option value="">상황 없음</option>${situationOptions('startup')}</select></label>` : ''}
           <label class="ssp-unit-field">호기<select data-ssp-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
           <label class="ssp-date-field">작성일<input type="date" data-ssp-meta="documentDate"></label>
         </div></div>
@@ -1048,6 +1304,7 @@
           <button type="button" class="ssp-primary" data-ssp-savebar-save title="Ctrl+S">저장</button></div>
       </section>
       <section data-ssp-pane="shutdown" data-ssd-root hidden></section>
+      <section data-ssp-pane="condition" data-ssc-root hidden></section>
     </div>`;
 
     const $ = name => panel.querySelector('[data-ssp-' + name + ']');
@@ -1141,6 +1398,7 @@
       $('redo').disabled = busy || !history.canRedo();
       $('copy').disabled = busy || !state.current;
       $('history').disabled = busy || !state.current;
+      syncTemplateButton($('template'), { busy, current: state.current, dirty: isDirty(), signedIn: signedIn() });
     }
 
     /* ---------------- 목록 ---------------- */
@@ -1208,6 +1466,35 @@
     function confirmDiscard(action) {
       if (!isDirty()) return true;
       return root.confirm(`저장하지 않은 변경사항이 있습니다. ${action} 입력한 내용이 사라집니다. 계속할까요?`);
+    }
+    /* 상황 제목(SITUATION_PICKER_V1): 자동 제목 그대로면 0시·호기·상황을 바꿀 때 따라간다(직접 고친 제목은 그대로) */
+    const autoTitle = () => M.situationTitle?.('startup', state.plan) || '';
+    function followTitle(before) {
+      const title = String(state.plan.title || '').trim(), next = autoTitle();
+      if (next && (!title || title === before)) state.plan.title = next;
+    }
+    /* [새 계획] → 상황 고르기 창. 만든 계획은 '저장 전'(나가려 하면 확인).
+       options(기동 조건 탭 START_CONDITION_V1): unit = 추천 호기, hint = { situation, reason, hours, temp } — '조건으로 찾기'에 넣고 그 카드를 골라 둠 */
+    function openSituation(button, options = {}) {
+      if (!M.standardPlan) { // 예전 모델 파일이 남아 있으면 원래처럼 빈 계획
+        if (!confirmDiscard('새 계획을 열면')) return;
+        applyPlan(null, M.newPlan(state.plan.unit, todayKst())); setMessage('');
+        panel.querySelector('[data-ssp-meta="title"]').focus();
+        return;
+      }
+      situationDialog({ kind: 'startup', unit: options.unit || state.plan.unit, list: state.list, request, returnFocus: button, hint: options.hint || null, onCreate: (plan, info) => {
+        if (!confirmDiscard('새 계획을 만들면')) return false;
+        state.autoOpen = false;
+        applyPlan(null, plan);
+        state.saved = M.withDefaults(M.newPlan(plan.unit, todayKst())); // 저장 전 새 계획
+        setMessage(situationMade(plan, info), 'dirty');
+        root.setTimeout(() => { const title = panel.querySelector('[data-ssp-meta="title"]'); title?.focus(); title?.select(); }, 0);
+      } });
+    }
+    function openTemplate(button) {
+      if (!state.current || isDirty()) return;
+      templateDialog({ kind: 'startup', current: state.current, plan: state.plan, request, requestId, returnFocus: button,
+        onDone: item => setMessage(`팀 표준 '${item?.name || ''}'(으)로 등록했습니다 · [새 계획]에서 '${situationName(item?.situation)}'을(를) 고르면 모두가 볼 수 있습니다`, 'saved') });
     }
     async function openPlan(id) {
       if (!id) { applyPlan(null, M.newPlan(state.plan.unit, todayKst())); setMessage(''); return; }
@@ -1391,14 +1678,27 @@
         clearInvalid(key => key.startsWith('curve:'));
         setMessage(''); renderCurve();
       } else if (input.matches('[data-ssp-meta="unit"]')) {
-        state.plan.unit = input.value === 'unit1' ? 'unit1' : 'unit2';
+        /* 상황으로 만든 계획(SITUATION_PICKER_V1)은 Load 줄이 '기동하는 보일러' 기준이라 호기를 바꾸면 #1·#2 Load도 바꾼다(긴급정비 커브와 같음) */
+        const before = autoTitle(), unit = input.value === 'unit1' ? 'unit1' : 'unit2';
+        const swap = Boolean(state.plan.situation) && unit !== state.plan.unit;
+        if (swap) [state.plan.series.load1, state.plan.series.load2] = [state.plan.series.load2 || {}, state.plan.series.load1 || {}];
+        state.plan.unit = unit;
+        followTitle(before);
+        if (swap) { state.message = '호기를 바꿔 #1·#2 Load 줄도 바꿨습니다 · 저장 전 · Ctrl+Z로 되돌리기'; state.messageKind = 'dirty'; }
         renderMeta(); renderCurve(); renderStatus();
+      } else if (input.matches('[data-ssp-meta="situation"]')) {
+        const before = autoTitle();
+        if (M.situationOf?.('startup', input.value)) state.plan.situation = input.value; else delete state.plan.situation;
+        followTitle(before);
+        state.message = ''; renderMeta(); renderChart(); renderStatus();
       } else if (input.matches('[data-ssp-meta="baseTime"]')) {
         /* SAND_FOLLOW_BASE_V1 · SAND_ANCHOR_V1: 0시 기준 시각을 바꾸면 유동사 입고 계획 시간도 같은 만큼 옮긴다(되돌리기 한 번에 같이).
            유동사 표가 맞춰진 0시(sand.anchorTime)와의 차이만큼 — 날짜 칸을 고치다 잠깐 비어도 다시 채울 때 맞춰짐. 기초 재고 줄·완료한 줄은 그대로. */
+        const before = autoTitle();
         state.plan.baseTime = input.value || '';
         announceBase();
         const aligned = M.alignSand(state.plan);
+        followTitle(before); renderMeta(); // 상황 자동 제목은 0시 달을 따라감(SITUATION_PICKER_V1)
         state.message = aligned.moved ? alignText(aligned, false) : '';
         state.messageKind = aligned.moved ? 'dirty' : '';
         if (aligned.moved) renderSand();
@@ -2864,11 +3164,9 @@
       else if (button.hasAttribute('data-ssp-save') || button.hasAttribute('data-ssp-savebar-save')) void save();
       else if (button.hasAttribute('data-ssp-sand-shift-apply')) shiftSandByInput();
       else if (button.hasAttribute('data-ssp-delete')) void remove();
-      else if (button.hasAttribute('data-ssp-new')) {
-        if (!confirmDiscard('새 계획을 열면')) return;
-        applyPlan(null, M.newPlan(state.plan.unit, todayKst())); setMessage('');
-        panel.querySelector('[data-ssp-meta="title"]').focus();
-      } else if (button.hasAttribute('data-ssp-reload')) {
+      else if (button.hasAttribute('data-ssp-new')) openSituation(button);
+      else if (button.hasAttribute('data-ssp-template')) openTemplate(button);
+      else if (button.hasAttribute('data-ssp-reload')) {
         if (state.current && confirmDiscard('최신 내용을 불러오면')) { void openPlan(state.current.id); void loadList(); }
       } else if (button.hasAttribute('data-ssp-fill')) {
         const { temp, filled } = M.fillByRate(state.plan);
@@ -3099,7 +3397,7 @@
     });
 
     function selectTop(top) {
-      state.top = top === 'shutdown' ? 'shutdown' : 'startup';
+      state.top = ['shutdown', 'condition'].includes(top) ? top : 'startup'; // 기동 조건(START_CONDITION_V1)은 startup-condition.js
       panel.querySelectorAll('[data-ssp-top]').forEach(button => button.setAttribute('aria-selected', String(button.dataset.sspTop === state.top)));
       panel.querySelectorAll('[data-ssp-pane]').forEach(pane => { pane.hidden = pane.dataset.sspPane !== state.top; });
       root.dispatchEvent(new CustomEvent('gs-startup-shutdown-top', { detail: state.top }));
@@ -3122,12 +3420,18 @@
       arrowTable, arrowSection, arrowMarkers, arrowSvg, arrowFillSvg, pickArrowStyle, arrowStyleFocus, readArrowCell, isPhone, plotBottom, colTools, hourHead, colCount,
       clockCells, syncClockCells, readClockCell, clockError,
       editTools, focusKey, firstChangedCell, revealField, bindEditKeys, arrowLookup, historyList, bindPopover, createGridRange, bindPointDrag,
-      placeValueLabels, valueLabelSvg, fitPlanSelect });
+      placeValueLabels, valueLabelSvg, fitPlanSelect,
+      situationDialog, templateDialog, situationMade, situationName, situationOptions, syncTemplateButton });
     // 휴대폰: 메모·개요·참고 사항 칸은 읽기 전용(키보드가 뜨지 않고, 긴 내용은 손가락으로 넘겨 봄). 정지 탭 칸도 포함.
     const syncPhoneReadOnly = () => panel.querySelectorAll('textarea').forEach(area => { area.readOnly = isPhone(); });
     phoneQuery?.addEventListener?.('change', () => { syncPhoneReadOnly(); renderChart(); });
     /* 절차서(startup-procedure.js)가 CURVE 0시를 기준 시각으로 쓰도록(PROC_BASE_LINK_V1):
        startupBase() = 지금 열린 기동 계획의 0시·보일러 점화 hr(없으면 null), ensureStartupPlan() = 열린 계획이 없으면 가장 최근 계획을 연다 */
+    /* 기동 조건 탭(startup-condition.js)이 추천 상황으로 상황 고르기 창을 열 때 */
+    root.GSStartupShutdown.openStartupSituation = ({ unit, hint, returnFocus } = {}) => {
+      selectTop('startup');
+      openSituation(returnFocus || null, { unit, hint });
+    };
     root.GSStartupShutdown.startupBase = () => M.isBaseTime?.(state.plan.baseTime) ? Object.freeze({
       baseTime: state.plan.baseTime, ignitionHour: finite(state.plan.ignitionHour) ? state.plan.ignitionHour : null,
       title: state.plan.title || '', id: state.current?.id ?? null }) : null;
@@ -3149,7 +3453,7 @@
         state.autoOpen = true;
         void loadList();
         // 정지 탭을 보던 채로 다시 열었으면 정지 목록도 새로 받아 최근 계획을 연다.
-        if (state.top === 'shutdown') root.dispatchEvent(new CustomEvent('gs-startup-shutdown-top', { detail: 'shutdown' }));
+        if (state.top !== 'startup') root.dispatchEvent(new CustomEvent('gs-startup-shutdown-top', { detail: state.top }));
       }
     };
     renderAll();

@@ -6,6 +6,8 @@
      자동 계산(M.emergencyCalc). 정지 호기 Load·온도 보정·냉각속도 표·주요 작업 온도·Load Curve를 고치면 바로 다시 계산
    - 실제 값(DataPARC 1분 값, 기동과 같은 요청 startup_actual_minute): Cyclone 출구 온도·발전량·#1·#2 Load를 연하게 겹치고(계획은 점선),
      표에 실제·차이 줄, 긴급정비는 작업 온도에 실제로 닿은 시각
+   - 상황 고르기(SITUATION_PICKER_V1, 12-24): [새 계획] → 긴급정비·계획정비·재기동 대기 / 팀 표준 / 지난 계획 복사(startup-shutdown.js 공통 창).
+     [긴급정비 커브]는 같은 창을 긴급정비가 골라진 채로 연다. [표준으로 등록]은 저장된 계획을 팀 표준으로
    저장은 /api/startup-plans (kind=shutdown). 로그인·요청 방식은 startup-shutdown.js와 같이 쓴다. */
 (function (root) {
   'use strict';
@@ -41,7 +43,7 @@
         <label class="ssp-plan-select">정지 계획<select data-ssd-list aria-label="저장된 정지 계획"></select></label>
         <div class="ssp-plan-buttons">
           <button type="button" data-ssd-new>새 계획</button>
-          <button type="button" class="ssd-emerg-new" data-ssd-emergency title="엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면&#10;Cyclone Out 온도(냉각속도 표)·발전량(Load Curve)·주요 작업 시각을 자동으로 계산합니다">긴급정비 커브</button>
+          <button type="button" class="ssd-emerg-new" data-ssd-emergency title="엑셀 '표준 긴급정비 커브'처럼 정지 시간·호기만 넣으면&#10;Cyclone Out 온도(냉각속도 표)·발전량(Load Curve)·주요 작업 시각을 자동으로 계산합니다&#10;(새 계획 창이 긴급정비가 골라진 채로 열립니다)">긴급정비 커브</button>
           <button type="button" data-ssd-reload>최신 내용 불러오기</button>
           <button type="button" data-ssd-delete>삭제</button>
           <button type="button" class="ssp-primary" data-ssd-save>저장</button>
@@ -49,6 +51,7 @@
       </div>
       <div class="ssp-meta">
         <label class="ssp-title-field">제목<input type="text" maxlength="100" data-ssd-meta="title" placeholder="예: [2025년 5월 계획예방정비] #1·2호기 Boiler Shut-down Curve"></label>
+        ${M.SITUATIONS && shared.situationOptions ? `<label class="ssp-situ-field" title="어떤 상황의 정지 계획인지(목록·팀 표준에 보임). [새 계획]에서 고른 상황이 들어갑니다">상황<select data-ssd-meta="situation"><option value="">상황 없음</option>${shared.situationOptions('shutdown')}</select></label>` : ''}
         <label class="ssp-unit-field">호기<select data-ssd-meta="unit"><option value="unit1">1호기</option><option value="unit2">2호기</option></select></label>
         <label class="ssp-date-field">작성일<input type="date" data-ssd-meta="documentDate"></label>
       </div></div>
@@ -170,6 +173,7 @@
       $('redo').disabled = busy || !history.canRedo();
       $('copy').disabled = busy || !state.current;
       $('history').disabled = busy || !state.current;
+      shared.syncTemplateButton?.($('template'), { busy, current: state.current, dirty: isDirty(), signedIn: shared.signedIn() });
     }
     function renderList() {
       const options = [`<option value="">${state.current ? '— 새 계획 —' : '— 새 계획 (저장 전) —'}</option>`];
@@ -902,12 +906,37 @@
       renderEmergency(); syncAutoCells(); renderChart(); renderStatus();
       if (message) setMessage(message, 'dirty');
     }
-    /* 새 긴급정비 커브: 엑셀 칸(-4 ~ 32hr)·Load·기준 표 그대로, 정지 시간을 넣으면 제목·시각이 따라온다 */
-    function newEmergency() {
+    /* 새 긴급정비 커브: 엑셀 칸(-4 ~ 32hr)·Load·기준 표 그대로, 정지 시간을 넣으면 제목·시각이 따라온다.
+       상황 고르기 창이 있으면 그 창을 긴급정비가 골라진 채로 연다(정지 시간·호기를 창에서 바로 — SITUATION_PICKER_V1) */
+    function newEmergency(button) {
+      if (shared.situationDialog && M.standardPlan) { openSituation(button, 'std:excel:emergency'); return; }
       if (!confirmDiscard('긴급정비 커브를 새로 만들면')) return;
       applyPlan(null, M.newEmergencyPlan(state.plan.unit || 'unit2', todayKst(), ''));
-      setMessage('긴급정비 커브: 정지 시간(0시)과 호기를 넣으면 Cyclone Out 온도·발전량·주요 작업 시각이 자동으로 계산됩니다 · 정지 호기 Load·온도 보정·기준 표도 고칠 수 있습니다', 'dirty');
+      setMessage(EMERGENCY_MADE, 'dirty');
       $('meta="baseTime"').focus();
+    }
+    const EMERGENCY_MADE = '긴급정비 커브: 정지 시간(0시)과 호기를 넣으면 Cyclone Out 온도·발전량·주요 작업 시각이 자동으로 계산됩니다 · 정지 호기 Load·온도 보정·기준 표도 고칠 수 있습니다';
+    /* [새 계획] → 상황 고르기 창(기동 탭과 같은 창). 만든 계획은 '저장 전' */
+    function openSituation(button, preselect = '') {
+      if (!shared.situationDialog || !M.standardPlan) { // 예전 기동 파일이면 원래처럼 빈 계획
+        if (!confirmDiscard('새 계획을 열면')) return;
+        applyPlan(null, freshPlan()); setMessage(''); $('meta="title"').focus();
+        return;
+      }
+      shared.situationDialog({ kind: KIND, unit: state.plan.unit, list: state.list, request: shared.request, preselect, returnFocus: button, onCreate: (plan, info) => {
+        if (!confirmDiscard('새 계획을 만들면')) return false;
+        state.autoOpen = false;
+        applyPlan(null, plan);
+        state.saved = M.shutdownWithDefaults(M.newShutdownPlan(plan.unit, todayKst())); // 저장 전 새 계획
+        const emergency = Boolean(plan.emergency) && info.source === 'standard';
+        setMessage(emergency ? `${EMERGENCY_MADE}${info.baseTime ? '' : ' · 정지 시간(0시)부터 넣으세요'}` : shared.situationMade(plan, info), 'dirty');
+        root.setTimeout(() => { const field = emergency && !info.baseTime ? $('meta="baseTime"') : $('meta="title"'); field?.focus(); if (!emergency) field?.select(); }, 0);
+      } });
+    }
+    function openTemplate(button) {
+      if (!state.current || isDirty() || !shared.templateDialog) return;
+      shared.templateDialog({ kind: KIND, current: state.current, plan: state.plan, request: shared.request, requestId: shared.requestId, returnFocus: button,
+        onDone: item => setMessage(`팀 표준 '${item?.name || ''}'(으)로 등록했습니다 · [새 계획]에서 '${shared.situationName(item?.situation)}'을(를) 고르면 모두가 볼 수 있습니다`, 'saved') });
     }
     /* 자동 계산 끄기: 계산된 발전량·온도·작업 글자를 표에 남기고 emergency를 뺀다(그 뒤는 보통 정지 커브처럼 직접 고침) */
     function emergencyOff() {
@@ -1126,11 +1155,14 @@
       else if (input.matches('[data-ssd-surge]')) updateSurge(input, false);
       else if (input.matches('[data-ssd-arrow-field]')) updateArrowCell(input);
     });
-    /* 긴급정비 제목은 정지 시간·호기를 따라간다(엑셀 B2) — 직접 고친 제목은 그대로 */
+    /* 긴급정비 제목은 정지 시간·호기를 따라간다(엑셀 B2) — 직접 고친 제목은 그대로.
+       상황으로 만든 계획(SITUATION_PICKER_V1: 계획정비·재기동 대기)도 자동 제목 그대로면 같이 따라간다 */
+    const autoTitle = () => M.situationTitle?.(KIND, state.plan) || (state.plan.emergency ? M.emergencyTitle(state.plan) : '');
     function followEmergencyTitle(before) {
-      if (!state.plan.emergency) return;
+      const next = autoTitle();
+      if (!next) return;
       const title = String(state.plan.title || '').trim();
-      if (!title || title === before) state.plan.title = M.emergencyTitle(state.plan);
+      if (!title || title === before) state.plan.title = next;
     }
     pane.addEventListener('change', event => {
       const input = event.target;
@@ -1153,7 +1185,7 @@
         setMessage(''); renderGrid(); renderSchedule(); renderChart(); renderStatus();
       }
       else if (input.matches('[data-ssd-meta="baseTime"]')) {
-        const before = M.emergencyTitle(state.plan);
+        const before = autoTitle();
         state.plan.baseTime = input.value || '';
         followEmergencyTitle(before);
         renderMeta(); renderGrid(); renderSchedule(); renderChart(); renderStatus();
@@ -1161,12 +1193,20 @@
       else if (input.matches('[data-ssd-ash="date"], [data-ssd-ash="clock"]')) updateAshCell(input, true);
       else if (input.matches('[data-ssd-surge="date"], [data-ssd-surge="clock"]')) updateSurge(input, true);
       else if (input.matches('[data-ssd-meta="unit"]')) {
-        const before = M.emergencyTitle(state.plan), unit = input.value === 'unit2' ? 'unit2' : 'unit1';
-        // 긴급정비: 정지 호기를 바꾸면 Load 두 줄도 바꾼다(엑셀은 10행 = 정지 호기, 11행 = 다른 호기)
-        if (state.plan.emergency && unit !== state.plan.unit) [state.plan.series.load1, state.plan.series.load2] = [state.plan.series.load2, state.plan.series.load1];
+        const before = autoTitle(), unit = input.value === 'unit2' ? 'unit2' : 'unit1';
+        // 긴급정비: 정지 호기를 바꾸면 Load 두 줄도 바꾼다(엑셀은 10행 = 정지 호기, 11행 = 다른 호기). 상황으로 만든 계획도 Load가 '정지하는 보일러' 기준이라 같이
+        const swap = Boolean(state.plan.emergency || state.plan.situation) && unit !== state.plan.unit;
+        if (swap) [state.plan.series.load1, state.plan.series.load2] = [state.plan.series.load2 || {}, state.plan.series.load1 || {}];
         state.plan.unit = unit;
         followEmergencyTitle(before);
+        if (swap && !state.plan.emergency) { state.message = '호기를 바꿔 #1·#2 Load 줄도 바꿨습니다 · 저장 전 · Ctrl+Z로 되돌리기'; state.messageKind = 'dirty'; }
         renderMeta(); renderGrid(); renderSchedule(); renderChart(); renderStatus();
+      }
+      else if (input.matches('[data-ssd-meta="situation"]')) {
+        const before = autoTitle();
+        if (M.situationOf?.(KIND, input.value)) state.plan.situation = input.value; else delete state.plan.situation;
+        followEmergencyTitle(before);
+        state.message = ''; renderMeta(); renderChart(); renderStatus();
       }
       else if (input.matches('[data-ssd-meta="documentDate"]')) { state.plan.documentDate = input.value || ''; renderChart(); renderStatus(); }
       else if (input.matches('[data-ssd-labels]')) renderChart();
@@ -1194,10 +1234,9 @@
       else if (button.hasAttribute('data-ssd-ash-pdf')) void savePdf(ashPrintHtml(), { portrait: true, filename: ashPdfName(), button, onError: pdfError });
       else if (button.hasAttribute('data-ssd-save')) void save();
       else if (button.hasAttribute('data-ssd-delete')) void remove();
-      else if (button.hasAttribute('data-ssd-new')) {
-        if (!confirmDiscard('새 계획을 열면')) return;
-        applyPlan(null, freshPlan()); setMessage(''); $('meta="title"').focus();
-      } else if (button.hasAttribute('data-ssd-emergency')) newEmergency();
+      else if (button.hasAttribute('data-ssd-new')) openSituation(button);
+      else if (button.hasAttribute('data-ssd-template')) openTemplate(button);
+      else if (button.hasAttribute('data-ssd-emergency')) newEmergency(button);
       else if (button.hasAttribute('data-ssd-actual-fetch')) void fetchActual();
       else if (button.dataset.ssdEmergAdd && state.plan.emergency) {
         const name = button.dataset.ssdEmergAdd, spec = EMERG_TABLES[name], rows = state.plan.emergency[name] = state.plan.emergency[name] || [];

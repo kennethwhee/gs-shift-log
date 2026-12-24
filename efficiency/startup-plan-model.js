@@ -688,7 +688,8 @@
         memo: Object.fromEntries(MEMO_KEYS.map(key => [key, String(plan.sand.memo?.[key] || '').trim()]))
       },
       ...canonicalClockEdits(plan, shown), ...(plan.rateMarks === false ? { rateMarks: false } : {}),
-      ...(plan.actual && cleanActual(plan.actual) ? { actual: cleanActual(plan.actual) } : {}) // 실제 값 항목(STARTUP_ACTUAL_V1): 고친 계획만
+      ...(plan.actual && cleanActual(plan.actual) ? { actual: cleanActual(plan.actual) } : {}), // 실제 값 항목(STARTUP_ACTUAL_V1): 고친 계획만
+      ...(situationOf('startup', plan.situation) ? { situation: plan.situation } : {}) // 상황(SITUATION_PICKER_V1): 고른 계획만
     };
   }
   const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
@@ -707,6 +708,7 @@
       ...notesToBoxes(copy.notes)];
     copy.notes = '';
     if (copy.actual !== undefined && !cleanActual(copy.actual, true)) delete copy.actual; // 실제 값 항목(STARTUP_ACTUAL_V1): 알아볼 수 없으면 기본값
+    if (!situationOf('startup', copy.situation)) delete copy.situation; // 상황(SITUATION_PICKER_V1): 모르는 key는 없는 것으로
     copy.sand = { openingStock: null, rows: [], reuse: [], ...(copy.sand || {}) };
     copy.sand.memo = { ...emptyMemo(), ...(copy.sand.memo || {}) };
     if (!copy.sand.memo.drivers && copy.sand.contacts) copy.sand.memo.drivers = contactsText(copy.sand.contacts);
@@ -760,6 +762,7 @@
     merged.bedAsh.surgeBin = { ...base.bedAsh.surgeBin, ...(merged.bedAsh.surgeBin || {}) };
     merged.arrows = Array.isArray(copy.arrows) ? copy.arrows : [];
     merged.overview = typeof copy.overview === 'string' ? copy.overview : '';
+    if (!situationOf('shutdown', merged.situation)) delete merged.situation; // 상황(SITUATION_PICKER_V1)
     delete merged.points;
     return merged;
   }
@@ -811,7 +814,8 @@
         surgeBin: { remaining: num(p.bedAsh.surgeBin.remaining), date: p.bedAsh.surgeBin.date || '', clock: p.bedAsh.surgeBin.clock || '', note: text(p.bedAsh.surgeBin.note) }
       },
       ...canonicalClockEdits(p, shown),
-      ...(calc ? { emergency: calc.settings } : {})
+      ...(calc ? { emergency: calc.settings } : {}),
+      ...(situationOf('shutdown', p.situation) ? { situation: p.situation } : {}) // 상황(SITUATION_PICKER_V1)
     };
   }
   const sameShutdown = (a, b) => JSON.stringify(shutdownCanonical(a)) === JSON.stringify(shutdownCanonical(b));
@@ -1354,6 +1358,450 @@
     });
   }
 
+  /* ---------------- 상황 고르기(SITUATION_PICKER_V1, 12-24) ----------------
+     사용자 12-24 '기동·정지 때 이런 조건이면 바로 쓸 수 있게 골라서 — 지금은 나만 알고 다른 사람은 모를 것 같음':
+     [새 계획] → 상황(기동 Cold·Warm·Hot / 정지 긴급정비·계획정비·재기동 대기) → 기준 커브·주요 작업이 채워진 계획.
+     기준 = 기동/정지 절차서(2021-01-12) 운전 데이터(아래 PROCEDURE_POINTS: 분 → 값, Cyclone L/R은 평균, Load는 BLR Master — 차트 Load와 같은 TAG HICUM04BLR),
+     엑셀 긴급정비 표준, 팀 표준(저장한 계획을 [표준으로 등록] — 서버 startup_shutdown_templates).
+     절차서 값은 정시 칸에 기록 사이를 직선으로 나눠 넣는다. 기록 밖은 비움(정한 곳만: 정지 전 처음 값 유지, Full Load 뒤 유지, 꺼진 보일러 0).
+     절차서는 1·2호기·터빈이 모두 서고 서는 기록이라 선택한 호기(절차서를 따르는 보일러)만 채우고 다른 호기 Load는 비운다(개요에 적음).
+     계획에는 situation(상황 key)만 더 저장한다. */
+  const SITUATIONS = Object.freeze({
+    startup: Object.freeze([
+      // 조건 = 15 CFBC Boiler 기동 운전지침서 Rev.3(2025-06-30) 3.4 · 터빈 CTO 8.a(START_CONDITION_V1에서 예전 절차서 96·56·12시간 대신)
+      Object.freeze({ key: 'cold', name: 'Cold Start', sub: '정비 후 기동', when: 'Bed 350℃ 미만 · 정지 48시간 넘음 · 터빈 HP<160 또는 IP<200℃', word: 'Cold Start-Up Curve' }),
+      Object.freeze({ key: 'warm', name: 'Warm Start', sub: '짧게 정지한 뒤 기동', when: 'Bed 350~650℃ · 정지 8~48시간 · 터빈 HP 160~410 / IP 200~380℃', word: 'Warm Start-Up Curve' }),
+      Object.freeze({ key: 'hot', name: 'Hot Start', sub: '트립 후 재기동', when: 'Bed 650℃ 넘음 · 정지 8시간 이내 · 터빈 HP>410·IP>380℃', word: 'Hot Start-Up Curve' })
+    ]),
+    shutdown: Object.freeze([
+      Object.freeze({ key: 'emergency', name: '긴급정비 정지', sub: '설비 이상으로 급히 세울 때', when: '정지 시간·호기만 넣으면 냉각속도 표로 온도·작업 시각 계산', word: '' }),
+      Object.freeze({ key: 'planned', name: '계획정비 정지', sub: '정비 일정에 맞춰 세울 때', when: '감발 → 소화·Bottle up → 강제 냉각 → 내부 점검', word: '계획정비' }),
+      Object.freeze({ key: 'standby', name: '단순 정지·재기동 대기', sub: '정비 없이 세웠다가 다시 기동', when: 'Bed 650℃ 넘을 때(8시간 이내) 재기동 = Hot, 350℃ 넘을 때 = Warm Start', word: '재기동 대기' })
+    ])
+  });
+  const situationOf = (kind, key) => (SITUATIONS[kind === 'shutdown' ? 'shutdown' : 'startup'] || []).find(item => item.key === key) || null;
+  /* 절차서 운전 기록(startup-procedure-data.js와 같은 값 — 테스트가 확인). 분은 절차서 기준 시점(기동 = Burner 점화, 정지 = 소화 & Bottle up)부터 */
+  const PROCEDURE_POINTS = Object.freeze({
+    cold: Object.freeze({ // 20/10/29 #2 보일러(Lead) Cold Start: Load = Lead BLR Master, 930분 Full Load는 BLR Load(Lead)
+      temp: [[0, 47], [60, 104], [110, 167], [140, 235], [165, 243], [190, 281], [230, 328.5], [330, 435], [410, 554.21], [420, 537], [470, 602.5], [480, 681]],
+      load: [[0, 2], [60, 3.4], [110, 6.5], [140, 8.9], [165, 10.6], [190, 11], [230, 13.1], [330, 16.8], [410, 20.8], [420, 22.2], [440, 24.4], [455, 30.1], [470, 28.3], [480, 31.6],
+        [500, 28.5], [550, 28.9], [640, 55], [680, 62], [780, 64.3], [930, 96]],
+      output: [[550, 0], [640, 44.8], [680, 46], [780, 70], [930, 169.6]]
+    }),
+    hot: Object.freeze({ // 20/10/16 #2(Lead) 운전 중 #1 보일러 트립 → #1 재기동: Load = 재기동 보일러(Lag) BLR Master, 330분 Full Load는 BLR Load(Lag)
+      temp: [[0, 609.5], [30, 662.5], [70, 677.5], [100, 794]],
+      load: [[70, 29.4], [100, 31], [110, 33], [120, 35], [160, 35], [200, 39], [330, 99.6]],
+      output: [[120, 46.5], [160, 79.1], [200, 105.8], [330, 169.6]]
+    }),
+    shutdown: Object.freeze({ // Shut-down Procedure: Lag 먼저 Tie-out, Lead 소화 & Bottle up — Load = Lead BLR Master
+      temp: [[-100, 775], [-20, 715], [-5, 685.5], [0, 549], [60, 505.5], [390, 343], [980, 190], [1010, 189], [1170, 167], [3480, 63]],
+      load: [[-245, 86.6], [-230, 80], [-180, 90], [-160, 80], [-130, 49.1], [-129, 44], [-100, 28.6], [-20, 10.3]],
+      output: [[-245, 169.6], [-230, 141], [-180, 90], [-160, 72], [-130, 40]]
+    })
+  });
+  /* 정시 칸 값: 기록 사이는 직선, 기록과 같은 분이면 그 값. before/after: 'hold'(처음·마지막 값 유지) | 'off'(0, 0시 전 칸만) | 숫자 | 없음(비움).
+     zero: [a, b] → a분 < 칸 ≤ b분은 0(터빈·보일러 정지 뒤). digits = 소수 자리 */
+  function procedureValues(points, list, { before = null, after = null, zero = null, digits = 1 } = {}) {
+    const out = {}, round = value => Math.round(value * 10 ** digits) / 10 ** digits;
+    const first = points[0], last = points[points.length - 1];
+    for (const hour of list) {
+      const minute = hour * 60;
+      let value = null;
+      if (zero && minute > zero[0] && minute <= zero[1]) value = 0;
+      else if (minute < first[0]) value = before === 'hold' ? first[1] : before === 'off' ? (hour < 0 ? 0 : null) : isFiniteNumber(before) ? before : null;
+      else if (minute > last[0]) value = after === 'hold' ? last[1] : isFiniteNumber(after) ? after : null;
+      else {
+        const index = points.findIndex(point => point[0] >= minute);
+        const [m1, v1] = points[index];
+        if (m1 === minute) value = v1;
+        else { const [m0, v0] = points[index - 1]; value = v0 + (v1 - v0) * (minute - m0) / (m1 - m0); }
+      }
+      if (value !== null) out[String(hour)] = round(value);
+    }
+    return out;
+  }
+  /* 상황별 기준(절차서) — 칸, 값 채우는 방법, 주요 작업(정시 칸, 60자 이내), 주요 시점, 개요 */
+  const PROCEDURE_STANDARDS = Object.freeze({
+    cold: Object.freeze({
+      kind: 'startup', situation: 'cold', points: 'cold', hours: [-7, -2, -1, ...Array.from({ length: 17 }, (_, index) => index)],
+      fill: { temp: { digits: 0 }, load: { before: 'off', after: 'hold' }, output: { after: 'hold' } },
+      events: { '-7': '보일러 수질 개선 (2회 충배수)', '-2': 'Drum 충수', '-1': 'Draft·Ash System 기동 · Bed Material 투입 · Leak Test · Purge',
+        0: 'Start-Up Burner B 점화', 1: 'Burner C·D 점화 · FBHE 챔버 유량 조절', 2: 'Burner A 점화 · Steam Line Vent Close', 3: 'Steam Line Drain Close · HP Bypass Valve',
+        4: 'HP Heater #6 · LP Process Steam Service', 5: 'Condenser Vacuum-Up · LP By-Pass · SCR 기동', 6: 'Condensate Pump 추가 기동 · Limestone 투입',
+        7: '연료 전환: LNG → Coal Feeder B·C·D·A', 8: 'SDA 기동 · Feed water Pump 추가 · TBN Rolling', 9: 'Synchronization', 10: 'TBN Follow Mode', 11: 'Tie-In 시작',
+        13: 'Main Steam Pressure Up', 15: 'Full Load' },
+      milestones: { ignitionHour: 0, fuelSwitchHour: 7, tieInHour: 11 },
+      overview: ['기준: 기동/정지 절차서(2021-01-12) Cold Start-up — 20/10/29 #2 보일러(Lead) 운전 데이터',
+        '1·2호기·터빈이 모두 정지한 뒤 기동하는 기록입니다 — 선택한 호기만 채우고 다른 호기 Load는 비워 두었습니다',
+        'Cyclone Outlet Temp는 절차서 기록이 있는 칸(8시간, 681℃)까지 · 기록의 승온 속도는 지금 승온율 기준보다 빨라 빨간 칸으로 보입니다']
+    }),
+    hot: Object.freeze({
+      kind: 'startup', situation: 'hot', points: 'hot', hours: [-1, 0, 1, 2, 3, 4, 5, 6],
+      fill: { temp: { digits: 0 }, load: { before: 'off', after: 'hold' }, output: { after: 'hold' } },
+      events: { '-1': 'MFT 발생 (보일러 트립)', 0: 'Start-Up Burner 점화(#B·C·D·A) · Coal Feeder #B 기동', 1: 'Coal 전소(연료 전환) · TBN Rolling · Synchronization',
+        2: 'TBN Follow Mode · Tie-In (HP Bypass PCV Close 시작)', 3: 'Main Steam Pressure Up', 5: 'Full Load' },
+      milestones: { ignitionHour: 0, fuelSwitchHour: 1, tieInHour: 2 },
+      overview: ['기준: 기동/정지 절차서(2021-01-12) Hot Start-up — 20/10/16 #2(Lead) 운전 중 #1 보일러 트립 후 재기동 데이터',
+        '선택한 호기 = 트립 뒤 다시 기동하는 보일러 · 다른 호기 Load는 비워 두었습니다',
+        'Cyclone Outlet Temp는 절차서 기록이 있는 칸(1시간)까지입니다']
+    }),
+    planned: Object.freeze({
+      kind: 'shutdown', situation: 'planned', points: 'shutdown', hours: [-5, -4, -3, -2, -1, 0, 1, 2, 4, 6, 8, 10, 12, 16, 19, 24, 31, 40, 48, 58],
+      fill: { temp: { digits: 0 }, load: { before: 'hold', zero: [-20, 0] }, output: { before: 'hold', zero: [-130, 0] } },
+      events: { '-5': 'Full Load', '-4': 'Bed Ash Cooler 기동 · Load Down (Plant Master 80%)', '-3': 'Lag Tie-Out · SDA 정지 · TBN Shut Down · Bypass 운전',
+        '-2': 'Lead 부하 감발(28%) · 연료 전환 Coal → LNG', '-1': 'Burner 전소 · Limestone·SDA·SCR 정지', 0: '보일러 소화 & Bottle up',
+        1: 'Condenser 진공 파괴 · MCWP 정지', 6: '보일러 강제 냉각 시작', 16: 'Combustor·FBHE Manhole 개방 · BFP·COP 정지', 19: 'Vent & Drain Valve Open (Main Steam·RH)',
+        31: 'Bag Filter·Fly Ash·Draft System 정지 (유동적)', 58: 'FBHE Sand 배출·보일러 내부 점검 가능' },
+      overview: ['기준: 기동/정지 절차서(2021-01-12) Shut-down Procedure — Lag 보일러 먼저 Tie-out, Lead 보일러 소화 & Bottle up',
+        '선택한 호기 = 마지막에 소화하는 보일러(Lead) · 발전량은 터빈까지 정지하는 기록 · 다른 호기 Load는 비워 두었습니다',
+        'Cyclone Out Temp는 절차서 기록(강제 냉각·Manhole 개방·FBHE Sand 배출 시점) 사이를 이었습니다']
+    }),
+    standby: Object.freeze({
+      kind: 'shutdown', situation: 'standby', points: 'shutdown', hours: [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6],
+      fill: { temp: { digits: 0 }, load: { before: 'hold', zero: [-20, 0] }, output: { before: 'hold', zero: [-130, 0] } },
+      events: { '-5': 'Full Load', '-4': 'Bed Ash Cooler 기동 · Load Down (Plant Master 80%)', '-3': 'Lag Tie-Out · SDA 정지 · TBN Shut Down · Bypass 운전',
+        '-2': 'Lead 부하 감발(28%) · 연료 전환 Coal → LNG', '-1': 'Burner 전소 · Limestone·SDA·SCR 정지', 0: '보일러 소화 & Bottle up', 1: 'Bottle up 보온 유지 · 재기동 대기' },
+      overview: ['기준: 기동/정지 절차서(2021-01-12) Shut-down Procedure의 감발 ~ 소화 & Bottle up, 그 뒤 강제 냉각 전 자연 냉각 6시간 기록',
+        '선택한 호기 = 정지하는 보일러 · 발전량은 터빈까지 정지하는 기록 · 다른 호기 Load는 비워 두었습니다'],
+      notes: '재기동 조건(CFBC Boiler 기동 운전지침서 Rev.3): Bed 온도 650℃ 넘음·정지 8시간 이내 = Hot Start / 350~650℃·8~48시간 = Warm Start / 350℃ 미만·48시간 넘음 = Cold Start · 터빈은 HP·IP 메탈 온도(CTO)로 따로 봄'
+    })
+  });
+  /* [새 계획] 창에 보이는 기준 목록(상황 카드 안 첫 줄들) */
+  const STANDARDS = Object.freeze({
+    startup: Object.freeze([
+      Object.freeze({ key: 'procedure:cold', situation: 'cold', name: '절차서 표준', detail: '20/10/29 #2 보일러 운전 데이터 · 0시 = Burner B 점화 · Full Load까지 15.5시간' }),
+      Object.freeze({ key: 'procedure:hot', situation: 'hot', name: '절차서 표준', detail: '20/10/16 #1 보일러 트립 후 재기동 데이터 · Full Load까지 5.5시간' })
+    ]),
+    shutdown: Object.freeze([
+      Object.freeze({ key: 'excel:emergency', situation: 'emergency', name: '엑셀 표준 긴급정비 커브', detail: '정지 시간·호기만 넣으면 Cyclone 온도·발전량·주요 작업 시각 자동 계산' }),
+      Object.freeze({ key: 'procedure:planned', situation: 'planned', name: '절차서 표준', detail: '감발 → 소화·Bottle up → 강제 냉각 → FBHE Sand 배출(58시간)' }),
+      Object.freeze({ key: 'procedure:standby', situation: 'standby', name: '절차서 정지 구간', detail: '감발 → 소화·Bottle up, 강제 냉각 없이 6시간 · 재기동 조건 표시' })
+    ])
+  });
+  /* 자동 제목: 기동 '[2026년 12월] #2호기 Cold Start-Up Curve', 계획정비 '[2026년 12월 계획정비] #2호기 Boiler Shut-down Curve',
+     재기동 대기 '[2026년 12월 24일] #2호기 Boiler Shut-down Curve (재기동 대기)', 긴급정비는 emergencyTitle. 날짜 = 0시, 없으면 작성일. 상황이 없으면 '' */
+  function situationTitle(kind, plan) {
+    const item = situationOf(kind, plan?.situation);
+    if (!item) return '';
+    if (kind === 'shutdown' && item.key === 'emergency') return emergencyTitle(plan);
+    const base = isBaseTime(plan.baseTime) ? plan.baseTime : /^\d{4}-\d{2}-\d{2}$/.test(String(plan.documentDate || '')) ? plan.documentDate : '';
+    const month = base ? `${Number(base.slice(0, 4))}년 ${Number(base.slice(5, 7))}월` : '', unit = `#${plan.unit === 'unit1' ? 1 : 2}호기`;
+    if (kind !== 'shutdown') return `${month ? `[${month}] ` : ''}${unit} ${item.word}`;
+    if (item.key === 'planned') return `[${month ? month + ' ' : ''}계획정비] ${unit} Boiler Shut-down Curve`;
+    return `${base ? `[${month} ${Number(base.slice(8, 10))}일] ` : ''}${unit} Boiler Shut-down Curve (${item.word})`;
+  }
+  /* 절차서·엑셀 기준으로 새 계획: key = 'procedure:cold' | 'procedure:hot' | 'procedure:planned' | 'procedure:standby' | 'excel:emergency' */
+  function standardPlan(key, { unit = 'unit2', today = '', baseTime = '' } = {}) {
+    const target = unit === 'unit1' ? 'unit1' : 'unit2', base = isBaseTime(baseTime) ? baseTime : '';
+    if (key === 'excel:emergency') {
+      const plan = newEmergencyPlan(target, today, base);
+      plan.situation = 'emergency';
+      return plan;
+    }
+    const spec = PROCEDURE_STANDARDS[String(key || '').replace(/^procedure:/, '')];
+    if (!spec || !String(key).startsWith('procedure:')) return null;
+    const shutdown = spec.kind === 'shutdown', points = PROCEDURE_POINTS[spec.points];
+    const plan = shutdown ? newShutdownPlan(target, today) : newPlan(target, today);
+    plan.baseTime = base;
+    setHours(plan, spec.hours.slice());
+    const list = hours(plan);
+    plan.series.temp = procedureValues(points.temp, list, spec.fill.temp);
+    plan.series[target === 'unit1' ? 'load1' : 'load2'] = procedureValues(points.load, list, spec.fill.load);
+    plan.series.output = procedureValues(points.output, list, spec.fill.output);
+    plan.events = Object.fromEntries(Object.entries(spec.events).map(([hour, text]) => [String(hour), text]));
+    plan.overview = spec.overview.join('\n');
+    if (spec.notes) plan.notes = spec.notes;
+    if (spec.milestones) Object.assign(plan, spec.milestones);
+    plan.situation = spec.situation;
+    plan.title = situationTitle(spec.kind, plan);
+    return plan;
+  }
+  /* 상황만 정한 빈 계획(팀 표준이 아직 없는 Warm Start·재기동 대기 등) */
+  function blankSituationPlan(kind, situation, { unit = 'unit2', today = '', baseTime = '' } = {}) {
+    const shutdown = kind === 'shutdown', target = unit === 'unit1' ? 'unit1' : 'unit2';
+    const plan = shutdown ? newShutdownPlan(target, today) : newPlan(target, today);
+    plan.baseTime = isBaseTime(baseTime) ? baseTime : '';
+    if (situationOf(kind, situation)) { plan.situation = situation; plan.title = situationTitle(kind, plan); }
+    return plan;
+  }
+  /* 지난 계획 복사 제목: 앞의 [YYYY년 M월( D일)…]·#N호기를 새 날짜·호기로. 바뀐 게 없으면 ' (복사)' */
+  function copyTitle(title, plan) {
+    const text = String(title || '').trim();
+    const base = isBaseTime(plan.baseTime) ? plan.baseTime : /^\d{4}-\d{2}-\d{2}$/.test(String(plan.documentDate || '')) ? plan.documentDate : '';
+    let next = base ? text.replace(/^\[(\d{4})년 (\d{1,2})월( \d{1,2}일)?/, (all, year, month, day) =>
+      `[${Number(base.slice(0, 4))}년 ${Number(base.slice(5, 7))}월${day ? ` ${Number(base.slice(8, 10))}일` : ''}`) : text;
+    next = next.replace(/^(\[[^\]]*\]\s*)?#([12])호기/, (all, head = '') => `${head}#${plan.unit === 'unit1' ? 1 : 2}호기`);
+    return (next === text ? `${text} (복사)` : next).trim().slice(0, 100);
+  }
+  /* 팀 표준·지난 계획으로 새 계획: 커브·주요 작업·개요·참고 사항·화살표·주요 시점은 그대로, 그 일에만 맞는 것은 비운다.
+     - 호기가 다르면 #1·#2 Load 줄을 바꾸고(실제 값 TAG 설정도 기본으로) swapped = true — 글자 속 호기 번호는 바꾸지 않음(화면이 확인하라고 알림)
+     - 날짜별로 고친 시각(clockEdits)·Bed Ash 기록·긴급정비 온도 보정은 뺌
+     - 유동사 입고 계획: 0시를 주면 줄 시간을 새 0시에 맞춰 옮기고(완료·실측 표시는 지움), 0시가 없으면 줄을 뺀다. 기초 재고·재사용·특이/문제/전달 메모는 비우고 기사님 연락처만 둠
+     - 제목: 상황(team)이면 자동 제목, 복사(copy)면 copyTitle. situation을 주면 그 상황(없는 key면 지움) */
+  function planFromSource(source, kind, { unit, today = '', baseTime = '', situation, copy = false } = {}) {
+    const shutdown = kind === 'shutdown';
+    const plan = shutdown ? shutdownWithDefaults(source) : withDefaults(source);
+    const sourceTitle = plan.title;
+    const anchor = shutdown ? '' : (isBaseTime(plan.sand?.anchorTime) ? plan.sand.anchorTime : sandAnchorGuess(plan) || (isBaseTime(plan.baseTime) ? plan.baseTime : ''));
+    const target = unit === 'unit1' || unit === 'unit2' ? unit : plan.unit;
+    const swapped = target !== plan.unit;
+    if (swapped) [plan.series.load1, plan.series.load2] = [plan.series.load2 || {}, plan.series.load1 || {}];
+    plan.unit = target;
+    plan.documentDate = today || plan.documentDate || '';
+    plan.baseTime = isBaseTime(baseTime) ? baseTime : '';
+    delete plan.clockEdits;
+    if (situation !== undefined) { if (situationOf(kind, situation)) plan.situation = situation; else delete plan.situation; }
+    else if (!situationOf(kind, plan.situation)) delete plan.situation;
+    if (shutdown) {
+      plan.bedAsh = { rows: [], surgeBin: { remaining: null, date: '', clock: '', note: '' } };
+      if (plan.emergency) plan.emergency = { ...plan.emergency, corrections: {} };
+    } else {
+      if (swapped) delete plan.actual;
+      const keep = Boolean(plan.baseTime && anchor);
+      const rows = keep ? plan.sand.rows.map(row => { const { actual, actualAt, ...rest } = row; return { ...rest, done: false }; }) : [];
+      // 새 계획은 기초 재고 줄까지 모두 같은 만큼 옮긴다(같은 계획에서 0시를 바꿀 때와 달리 지킬 실측 줄이 없음). 시간이 빈 줄은 날짜만
+      const minutes = keep ? minutesBetween(anchor, plan.baseTime) : 0;
+      if (minutes) rows.forEach(row => {
+        const at = wallMs(row.date, row.clock || '00:00');
+        if (!Number.isFinite(at)) return;
+        const next = new Date(at + minutes * 60000).toISOString();
+        row.date = next.slice(0, 10);
+        if (row.clock) row.clock = next.slice(11, 16);
+      });
+      plan.sand = { ...(rows.length ? { anchorTime: plan.baseTime } : {}), openingStock: null, rows, reuse: [], memo: { ...emptyMemo(), drivers: String(plan.sand.memo?.drivers || '') } };
+    }
+    const auto = situationTitle(kind, plan);
+    plan.title = copy || !auto ? copyTitle(sourceTitle, plan) : auto;
+    return { plan, swapped };
+  }
+  /* 조건으로 찾기(기동): CFBC Boiler 기동 운전지침서 Rev.3 3.4 — Bed 온도가 있으면 온도로(Hot > 650 · Warm 350~650 · Cold < 350℃),
+     없으면 Plant 정지 시간으로(Hot < 8 · Warm 8~48 · Cold > 48시간). 33 Trip 지침서대로 온도가 우선(START_CONDITION_V1에서 기준을 지침서로 바꿈) */
+  function recommendStart({ stoppedHours = null, furnaceTemp = null } = {}) {
+    const temp = isFiniteNumber(furnaceTemp) ? furnaceTemp : null, span = isFiniteNumber(stoppedHours) ? stoppedHours : null;
+    const byTemp = boilerMode(temp), byHours = boilerModeByHours(span);
+    const key = byTemp || byHours;
+    const name = value => situationOf('startup', value)?.name || '';
+    const tempText = temp === null ? '' : `Bed 온도 ${format(temp, 0)}℃ → ${byTemp === 'hot' ? '650℃ 넘음' : byTemp === 'warm' ? '350~650℃' : '350℃ 미만'}`;
+    const hourText = span === null ? '' : `정지 ${format(span, 1)}시간 → ${byHours === 'hot' ? '8시간 이내' : byHours === 'warm' ? '8~48시간' : '48시간 넘음'}`;
+    let reason = '';
+    if (byTemp) reason = `${tempText} = ${name(byTemp)}${byHours && byHours !== byTemp ? ` (정지 시간으로는 ${name(byHours)} — Bed 온도 기준)` : ''}`;
+    else if (byHours) reason = `${hourText} = ${name(byHours)}`;
+    return { key, byTemp, byHours, reason };
+  }
+
+  /* ---------------- 기동 조건 판단(START_CONDITION_V1, 12-24) ----------------
+     사용자 12-24 '현재 보일러 및 터빈 상황에 맞춰서 어떤 스타트업을 해야 하는지 제시 + 트렌드를 분석하고 앞으로 몇 시간 뒤에 스타트업 조건이 바뀌는지'.
+     기준(프로젝트 문서 claude/gs-startup-condition-sources.md):
+     - 보일러: 15 CFBC Boiler 기동 운전지침서 Rev.3(2025-06-30) 3.4 — Bed Material 온도 Hot > 650 · Warm 350~650 · Cold < 350℃,
+       Plant 정지 시간 Hot < 8 · Warm 8~48 · Cold > 48 hr는 참고(33 Trip 지침서: 복구 기동은 Combustor 온도에 따라)
+     - 터빈: CTO(Siemens BB000965) 8.a — HP·IP 메탈 온도 중 더 느린 커브를 주는 쪽. 커브 N6~N1, Run-up·100% 부하 시간은 38 기동 지침서 표
+     - 추세: 정지 뒤 최근 6시간 1분 값(5분 간격)으로 T = Ta + A·e^(−t/τ)(Ta 25℃)를 ln(T − Ta) 직선으로 맞춰, 지금 식는 속도가 이어질 때
+       경계 온도에 닿는 시각을 5분 간격으로 찾는다. 정지 직후 30분(정지 뒤 시간의 1/3까지)은 급히 떨어지는 구간이라 뺀다
+       (12/22 #2 정지 실제 Cyclone 출구 값으로 맞춰 봄: 350℃ 아래 실제 06:43 — 04:00에 06:43, 05:00에 06:57, 06:00에 06:53으로 예측).
+       식는 중이 아니면(최근 1시간 −0.3℃/h보다 덜 내려감) 예측하지 않음. R² 0.8 미만이거나 1.5시간보다 짧게 맞춘 추세는 '흔들림'으로 표시 */
+  const CONDITION_AMBIENT = 25;
+  const BOILER_LIMITS = Object.freeze({ hot: 650, warm: 350, hotHours: 8, warmHours: 48 });
+  const START_MODES = Object.freeze({
+    cold: Object.freeze({ key: 'cold', name: 'Cold Start', rank: 0 }), warm: Object.freeze({ key: 'warm', name: 'Warm Start', rank: 1 }),
+    hot: Object.freeze({ key: 'hot', name: 'Hot Start', rank: 2 })
+  });
+  const slowerMode = (a, b) => !START_MODES[a] ? b : !START_MODES[b] ? a : START_MODES[a].rank <= START_MODES[b].rank ? a : b;
+  const boilerMode = temp => !isFiniteNumber(temp) ? '' : temp > BOILER_LIMITS.hot ? 'hot' : temp >= BOILER_LIMITS.warm ? 'warm' : 'cold';
+  const boilerModeByHours = span => !isFiniteNumber(span) ? '' : span < BOILER_LIMITS.hotHours ? 'hot' : span <= BOILER_LIMITS.warmHours ? 'warm' : 'cold';
+  /* 판단 순서(느린 커브부터). N1은 HP·IP 모두 넘을 때만, 나머지 Hot = N2. 시간 = 분(Run-up = 속도 100%, full = 100% 부하, done = 완료로 봄) */
+  const TURBINE_CURVES = Object.freeze([
+    Object.freeze({ key: 'N6', mode: 'cold', when: 'HP 또는 IP 130℃ 미만', runup: 50, full: 180, done: 168, test: (hp, ip) => hp < 130 || ip < 130 }),
+    Object.freeze({ key: 'N5', mode: 'cold', when: 'HP 160℃ 미만 또는 IP 200℃ 미만', runup: 50, full: 170, done: 155, test: (hp, ip) => hp < 160 || ip < 200 }),
+    Object.freeze({ key: 'N4', mode: 'warm', when: 'HP 380℃ 미만 또는 IP 310℃ 미만', runup: 40, full: 130, done: 110, test: (hp, ip) => hp < 380 || ip < 310 }),
+    Object.freeze({ key: 'N3', mode: 'warm', when: 'HP 410℃ 미만 또는 IP 380℃ 미만', runup: 26, full: 82, done: 60, test: (hp, ip) => hp < 410 || ip < 380 }),
+    Object.freeze({ key: 'N1', mode: 'hot', when: 'HP 450℃·IP 400℃ 넘음', runup: 4, full: 25, done: null, test: (hp, ip) => hp > 450 && ip > 400 }),
+    Object.freeze({ key: 'N2', mode: 'hot', when: 'HP 410℃·IP 380℃ 넘음', runup: 4, full: 40, done: null, test: () => true })
+  ]);
+  /* 없는 쪽 온도는 판단에서 뺀다(둘 다 없으면 null) */
+  function turbineCurve(hp, ip) {
+    if (!isFiniteNumber(hp) && !isFiniteNumber(ip)) return null;
+    const h = isFiniteNumber(hp) ? hp : Infinity, i = isFiniteNumber(ip) ? ip : Infinity;
+    return TURBINE_CURVES.find(curve => curve.test(h, i));
+  }
+  /* 기본 TAG(사용자 DCS Popup Trend 12-24 08:55): Bed = UNIT1·2 COMBUSTOR BOTTOM TEMP, 터빈 = Temperature Casing HPT·IPT(CTO·지침서·Governor 도면의 MAA10CT045·MAB10CT045).
+     Cyclone 출구(Bed 값이 없을 때 대신)·Master·발전량은 실제 값 기능에서 확인된 것. IPT Casing inner·mid(MAB10CT065·070·075)는 판단에 안 씀 */
+  const CONDITION_TAGS = Object.freeze({
+    unit1: Object.freeze({ bed: Object.freeze(['104HHC10CT901XQ01']), cyclone: Object.freeze(['104HNA60CT901XQ01', '104HNA10CT901XQ01']), master: Object.freeze(['HICUM04BLR1']) }),
+    unit2: Object.freeze({ bed: Object.freeze(['204HHC10CT901XQ01']), cyclone: Object.freeze(['204HNA60CT901XQ01', '204HNA10CT901XQ01']), master: Object.freeze(['HICUM04BLR2']) }),
+    turbine: Object.freeze({ hp: Object.freeze(['MAA10CT045-XE01_V2']), ip: Object.freeze(['MAB10CT045-XE01_V2']), power: Object.freeze(['MKA10CE001-XE01_V2']) })
+  });
+  const CONDITION_TAG_FIELDS = Object.freeze([
+    ['unit1', 'bed', '#1 Bed 온도(Combustor Bottom)'], ['unit2', 'bed', '#2 Bed 온도(Combustor Bottom)'], ['turbine', 'hp', '터빈 HP 메탈 온도(Casing HPT)'], ['turbine', 'ip', '터빈 IP 메탈 온도(Casing IPT)'],
+    ['unit1', 'cyclone', '#1 Cyclone 출구 온도'], ['unit2', 'cyclone', '#2 Cyclone 출구 온도'], ['unit1', 'master', '#1 보일러 Master'], ['unit2', 'master', '#2 보일러 Master'],
+    ['turbine', 'power', '발전량(MW)']
+  ].map(([part, key, label]) => Object.freeze({ part, key, label })));
+  /* TAG 설정 정리: 틀린 모양은 null. 비우면 기본값(Bed·HP·IP는 빈 채로 둘 수 있음) */
+  function cleanConditionTags(input) {
+    const out = {};
+    for (const part of ['unit1', 'unit2', 'turbine']) out[part] = {};
+    for (const field of CONDITION_TAG_FIELDS) {
+      const raw = input?.[field.part]?.[field.key];
+      const list = raw === undefined ? [...CONDITION_TAGS[field.part][field.key]] : Array.isArray(raw) ? raw : null;
+      if (!list || list.length > ACTUAL_LIMITS.itemTags) return null;
+      const tags = [];
+      for (const value of list) {
+        const tag = actualTagText(value);
+        if (!tag) continue;
+        if (!ACTUAL_TAG.test(tag)) return null;
+        if (!tags.includes(tag)) tags.push(tag);
+      }
+      out[field.part][field.key] = tags;
+    }
+    return conditionTagList(out).length > ACTUAL_LIMITS.tags ? null : out;
+  }
+  const conditionTagList = tags => [...new Set(CONDITION_TAG_FIELDS.flatMap(field => tags?.[field.part]?.[field.key] || []))];
+  /* 운전 여부·정지 시각: 끝 값이 on 넘으면 운전 중. 아니면 끝에서 거슬러 올라가 on 넘던 마지막 분 다음 분 = 정지 시각(기간 내내 꺼짐이면 모름) */
+  function runState(points, on) {
+    if (!points?.length) return { known: false, running: null, stoppedAt: null };
+    if (points[points.length - 1][1] > on) {
+      let index = points.length - 1;
+      while (index > 0 && points[index - 1][1] > on) index -= 1;
+      return { known: true, running: true, stoppedAt: null, since: index > 0 ? points[index][0] : null };
+    }
+    for (let index = points.length - 1; index >= 0; index -= 1) {
+      if (points[index][1] > on) return { known: true, running: false, stoppedAt: points[index + 1][0], lastOn: points[index][0] };
+    }
+    return { known: true, running: false, stoppedAt: null, offSince: points[0][0] };
+  }
+  /* 최소제곱 직선 y = a + b·x 와 R² */
+  function leastSquares(pairs) {
+    const n = pairs.length;
+    if (n < 2) return null;
+    let sx = 0, sy = 0, sxx = 0, sxy = 0, syy = 0;
+    for (const [x, y] of pairs) { sx += x; sy += y; sxx += x * x; sxy += x * y; syy += y * y; }
+    const den = n * sxx - sx * sx;
+    if (!den) return null;
+    const b = (n * sxy - sx * sy) / den, a = (sy - b * sx) / n;
+    const tot = syy - sy * sy / n, res = pairs.reduce((sum, [x, y]) => sum + (y - a - b * x) ** 2, 0);
+    return { a, b, r2: tot > 0 ? 1 - res / tot : 1 };
+  }
+  /* 식는 추세. end = 마지막 값 시각, from = 정지 시각(그 앞은 안 씀) */
+  function coolingFit(points, { end, from = null, windowHours = 6, ambient = CONDITION_AMBIENT } = {}) {
+    if (!points?.length || !Number.isFinite(end)) return null;
+    const recent = points.filter(([time]) => time <= end && time > end - 10 * 60000).map(([, value]) => value);
+    const current = recent.length ? recent.reduce((sum, value) => sum + value, 0) / recent.length : null;
+    const hour = points.filter(([time]) => time <= end && time >= end - 3600000 && (!Number.isFinite(from) || time >= from));
+    const line = hour.length >= 10 ? leastSquares(hour.map(([time, value]) => [(time - end) / 3600000, value])) : null;
+    const rate = line ? line.b : null;
+    const base = { ok: false, current, rate, ambient };
+    if (current === null) return { ...base, reason: '값 없음' };
+    if (rate === null) return { ...base, reason: '최근 1시간 값이 모자람' };
+    if (rate > -0.3) return { ...base, reason: '식는 중이 아님' };
+    const start = Math.max(end - windowHours * 3600000, Number.isFinite(from) ? from : -Infinity);
+    const picked = [];
+    let next = start;
+    for (const [time, value] of points) {
+      if (time < start || time > end || value <= ambient + 5) continue;
+      if (time >= next) { picked.push([(time - end) / 3600000, Math.log(value - ambient)]); next = time + 5 * 60000; }
+    }
+    const fit = picked.length >= 6 ? leastSquares(picked) : null;
+    if (!fit || !(fit.b < 0)) return { ...base, reason: '추세를 맞추지 못함' };
+    return { ok: true, current, rate, ambient, k: -fit.b, r2: fit.r2, from: start, to: end, count: picked.length, spanHours: (end - start) / 3600000 };
+  }
+  const fitTempAt = (fit, hoursAhead) => fit.ambient + (fit.current - fit.ambient) * Math.exp(-fit.k * hoursAhead);
+  const fitShaky = fit => Boolean(fit?.ok) && (fit.r2 < 0.8 || fit.spanHours < 1.5);
+  /* 추세에 쓸 시작: 정지 시각 + 30분(정지 뒤 시간의 1/3까지). 정지 시각을 모르면 null(최근 6시간) */
+  const fitFrom = (stoppedAt, end) => Number.isFinite(stoppedAt) && Number.isFinite(end) ? stoppedAt + Math.min(30 * 60000, Math.max(0, end - stoppedAt) / 3) : null;
+  /* 그 온도까지 몇 시간(지금보다 높으면 0, 주변 온도 이하면 닿지 않음 = null) */
+  function fitHoursTo(fit, target) {
+    if (!fit?.ok) return null;
+    if (target >= fit.current) return 0;
+    if (target <= fit.ambient) return null;
+    return Math.log((fit.current - fit.ambient) / (target - fit.ambient)) / fit.k;
+  }
+  /* 앞으로 판단이 바뀌는 시각: evaluate(시간) → { key, ... }를 5분 간격으로 horizon까지 */
+  function conditionChanges(evaluate, end, horizonHours, stepMinutes = 5) {
+    const out = [];
+    let previous = evaluate(0);
+    for (let minute = stepMinutes; minute <= horizonHours * 60; minute += stepMinutes) {
+      const now = evaluate(minute / 60);
+      if (now && previous && now.key !== previous.key) out.push({ at: end + minute * 60000, hours: minute / 60, from: previous, to: now });
+      previous = now;
+    }
+    return out;
+  }
+  /* 예상 곡선(그래프 점선): end부터 step분 간격, 주변 온도 + 10℃ 또는 horizon까지 */
+  function projectionPoints(fit, end, horizonHours, stepMinutes = 15) {
+    if (!fit?.ok) return [];
+    const out = [];
+    for (let minute = 0; minute <= horizonHours * 60; minute += stepMinutes) {
+      const value = fitTempAt(fit, minute / 60);
+      out.push([end + minute * 60000, value]);
+      if (value < fit.ambient + 10) break;
+    }
+    return out;
+  }
+  const lastTime = points => points?.length ? points[points.length - 1][0] : null;
+  /* 보일러·터빈 판단 + 바뀌는 시각 + 추천. data = actualMerge(parts), wall = 지금(벽시계 ms) */
+  function conditionReport(data, { wall = nowWall(), tags = CONDITION_TAGS, horizonHours = 168 } = {}) {
+    const series = list => list?.length ? actualItemPoints({ tags: list }, data) : [];
+    const boilers = ['unit1', 'unit2'].map(unit => {
+      const set = tags[unit], bed = series(set.bed), cyclone = series(set.cyclone);
+      const source = bed.length ? 'bed' : cyclone.length ? 'cyclone' : '';
+      const temp = source === 'bed' ? bed : cyclone;
+      const run = runState(series(set.master), 1);
+      const end = lastTime(temp);
+      const fit = end !== null && run.known && !run.running ? coolingFit(temp, { end, from: fitFrom(run.stoppedAt, end) }) : null;
+      const value = fit?.current ?? (end !== null ? actualValueAt(temp, end) : null);
+      const mode = boilerMode(value);
+      const stoppedHours = run.stoppedAt !== null && end !== null ? (end - run.stoppedAt) / 3600000 : null;
+      const changes = fit?.ok ? conditionChanges(hours => ({ key: boilerMode(fitTempAt(fit, hours)) }), end, horizonHours)
+        .map(change => ({ ...change, label: change.to.key === 'warm' ? `${source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${BOILER_LIMITS.hot}℃ 아래` : `${source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${BOILER_LIMITS.warm}℃ 아래` })) : [];
+      const hourMarks = run.stoppedAt !== null && end !== null ? [[BOILER_LIMITS.hotHours, 'warm'], [BOILER_LIMITS.warmHours, 'cold']]
+        .map(([hours, to]) => ({ at: run.stoppedAt + hours * 3600000, hours: (run.stoppedAt + hours * 3600000 - end) / 3600000, to: { key: to }, label: `Plant 정지 ${hours}시간` }))
+        .filter(mark => mark.hours > 0) : [];
+      return { unit, source, points: temp, end, run, fit, value, mode, byHours: boilerModeByHours(stoppedHours), stoppedHours, changes, hourMarks,
+        projection: fit?.ok ? projectionPoints(fit, end, Math.min(horizonHours, (changes.at(-1)?.hours || 6) + 6)) : [] };
+    });
+    const set = tags.turbine, hp = series(set.hp), ip = series(set.ip);
+    const run = runState(series(set.power), 2);
+    const end = Math.max(lastTime(hp) ?? -Infinity, lastTime(ip) ?? -Infinity);
+    const turbineEnd = Number.isFinite(end) ? end : null;
+    const fitOf = points => turbineEnd !== null && points.length && run.known && !run.running ? coolingFit(points, { end: turbineEnd, from: fitFrom(run.stoppedAt, turbineEnd) }) : null;
+    const hpFit = fitOf(hp), ipFit = fitOf(ip);
+    const hpValue = hpFit?.current ?? (hp.length ? actualValueAt(hp, lastTime(hp)) : null), ipValue = ipFit?.current ?? (ip.length ? actualValueAt(ip, lastTime(ip)) : null);
+    const curve = turbineCurve(hpValue, ipValue);
+    const predict = (fit, value, hours) => fit?.ok ? fitTempAt(fit, hours) : value; // 추세가 없는 쪽은 지금 값 그대로
+    const canPredict = Boolean(hpFit?.ok || ipFit?.ok) && curve;
+    const turbineChanges = canPredict ? conditionChanges(hours => turbineCurve(predict(hpFit, hpValue, hours), predict(ipFit, ipValue, hours)), turbineEnd, horizonHours) : [];
+    const horizon = Math.min(horizonHours, (turbineChanges.at(-1)?.hours || 12) + 12);
+    const turbine = { source: hp.length || ip.length ? 'metal' : '', end: turbineEnd, run, hp: { points: hp, fit: hpFit, value: hpValue }, ip: { points: ip, fit: ipFit, value: ipValue },
+      curve, mode: curve?.mode || '', stoppedHours: run.stoppedAt !== null && turbineEnd !== null ? (turbineEnd - run.stoppedAt) / 3600000 : null,
+      changes: turbineChanges.map(change => ({ ...change, label: turbineChangeLabel(change, hpFit, ipFit, hpValue, ipValue) })),
+      projection: { hp: projectionPoints(hpFit, turbineEnd, horizon), ip: projectionPoints(ipFit, turbineEnd, horizon) } };
+    const report = { wall, boilers, turbine };
+    report.advice = conditionAdvice(report);
+    return report;
+  }
+  /* 커브가 바뀌는 까닭: 그 시각에 어느 쪽이 경계를 지났는지 */
+  function turbineChangeLabel(change, hpFit, ipFit, hpValue, ipValue) {
+    const at = hours => [hpFit?.ok ? fitTempAt(hpFit, hours) : hpValue, ipFit?.ok ? fitTempAt(ipFit, hours) : ipValue];
+    const [hpBefore, ipBefore] = at(Math.max(0, change.hours - 5 / 60)), [hpAfter, ipAfter] = at(change.hours);
+    const limits = { N5: [130, 130], N4: [160, 200], N3: [380, 310], N2: [410, 380], N1: [450, 400] }[change.from.key] || [];
+    const crossed = [];
+    if (isFiniteNumber(limits[0]) && isFiniteNumber(hpBefore) && hpBefore >= limits[0] && hpAfter < limits[0]) crossed.push(`HP ${limits[0]}℃ 아래`);
+    if (isFiniteNumber(limits[1]) && isFiniteNumber(ipBefore) && ipBefore >= limits[1] && ipAfter < limits[1]) crossed.push(`IP ${limits[1]}℃ 아래`);
+    return crossed.join(' · ') || `${change.from.key} → ${change.to.key}`;
+  }
+  /* 추천: 터빈 운전 중이면 정지 보일러(가장 뜨거운 것)를 기동해 Tie-in, 터빈도 정지면 Plant 기동 = Lead(가장 뜨거운 보일러)와 터빈 중 느린 쪽 */
+  function conditionAdvice(report) {
+    const stopped = report.boilers.filter(item => item.run.known && item.run.running === false && item.mode)
+      .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity));
+    const turbine = report.turbine;
+    if (!report.boilers.some(item => item.run.known)) return { kind: 'nodata', situation: '', unit: '' };
+    if (!stopped.length) return { kind: 'running', situation: '', unit: '' };
+    const lead = stopped[0];
+    if (turbine.run.running) return { kind: 'boiler', situation: lead.mode, unit: lead.unit, boiler: lead.mode, turbine: '' };
+    const overall = turbine.curve ? slowerMode(lead.mode, turbine.mode) : lead.mode;
+    return { kind: 'plant', situation: overall, unit: lead.unit, boiler: lead.mode, turbine: turbine.mode, curve: turbine.curve?.key || '',
+      limitedBy: turbine.curve && overall !== lead.mode ? 'turbine' : turbine.curve && overall !== turbine.mode ? 'boiler' : '' };
+  }
+
   root.GSStartupPlanModel = Object.freeze({
     createHistory, shiftHours, fillLinear,
     SHUTDOWN_SERIES, SHUTDOWN_LIMITS, newShutdownPlan, shutdownWithDefaults, nextPointTime, shutdownAxes,
@@ -1364,6 +1812,9 @@
     columnClocks, setClockEdit, rateMarksOn, nowWall, wallText, nowColumn, sandNowIndex, sandNowInfo, BED_MATERIAL_TAGS, bedMaterialTargets, bedMaterialValues, fillBedMaterial, sandShown, minutesBetween, shiftSandRows, sandKind, sandDelayNote, sandDelayRows, delaySandFrom, alignSand, sandAnchorGuess, isBaseTime, MILESTONES, milestoneLabels, eventEntries, notePlacement, notesToBoxes,
     parseClock, parseDateText, parseDateTimeText, splitDateTime, rateChecks, fillByRate, heatingZone, heatingText, sandMarks, customArrows, ARROW_COLORS, arrowColor, sandBalance, reuseTotals, nextSandTime, axes, ticks, canonical, same,
     ACTUAL_TAG, ACTUAL_LIMITS, ACTUAL_SERIES, ACTUAL_COLORS, ACTUAL_SERIES_COLORS, ACTUAL_TAG_HINTS, actualDefaults, cleanActual, actualConfig, actualTags, actualStepTags, actualColor, actualShownItems,
-    actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare
+    actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare,
+    SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
+    CONDITION_AMBIENT, BOILER_LIMITS, START_MODES, slowerMode, boilerMode, boilerModeByHours, TURBINE_CURVES, turbineCurve, CONDITION_TAGS, CONDITION_TAG_FIELDS, cleanConditionTags, conditionTagList,
+    runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice
   });
 })(typeof globalThis === 'object' ? globalThis : this);
