@@ -1302,12 +1302,13 @@ test('입고 미루기 (SAND_DELAY_V2): [미루기] on open delivery rows, a one
 test('지금 (NOW_LANE_V1): the now pill has its own top lane, so it never covers 보일러 점화·연료 전환·Tie-in, and the line runs under the labels', () => {
   const view = read('efficiency/startup-shutdown.js'), css = read('efficiency/startup-shutdown.css');
   assert.match(view, /const NOW_LANE = 18;/);
-  assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);\n      const lane = now \? NOW_LANE : 0;\n      const W = width, X0 = 64, X1 = W - 88, Y0 = 26 \+ lane;/, 'the lane is added only while now is on the chart (never on the printout)');
-  assert.match(view, /const Y1 = \(maxHeight \? [^\n]*: plotBottom\) \+ lane;/, 'the plot keeps its height; the whole chart moves down by the lane');
+  assert.match(view, /const now = forPrint \? null : M\.nowColumn\(plan, M\.nowWall\(\), list\);\n      const lane = now \? NOW_LANE : 0;\n      const W = width, X0 = 64, X1 = W - 88;/, 'the lane is added only while now is on the chart (never on the printout)');
+  assert.match(view, /const Y0 = 26 \+ lane \+ actualLane;/, 'the actual-moment lane (CURVE_TIDY_V1) sits under the now lane');
+  assert.match(view, /const Y1 = \(maxHeight \? [^\n]*: plotBottom\) \+ lane \+ actualLane;/, 'the plot keeps its height; the whole chart moves down by the lanes');
   assert.match(view, /const nowX = now \? x\(now\.index\) : 0, nowTop = 4;/, 'the pill always sits in the top lane');
   assert.doesNotMatch(view, /const inside = markXs/, 'no more dropping into the plot near a milestone');
   assert.match(view, /y="\$\{Y0 - 12\}" class="ssp-axis-title-left">Temp\(℃\)<\/text>/, 'axis titles stay right above the plot');
-  assert.match(view, /\$\{bars\}\$\{nowLine\}\$\{zoneLabel\}\$\{markLabels\.join\(''\)\}\$\{xLabels\}/, 'line over the bars, under the zone and milestone labels');
+  assert.match(view, /\$\{bars\}\$\{nowLine\}\$\{zoneLabel\}\$\{markLabels\.join\(''\)\}\$\{actualView\.pills\}\$\{xLabels\}/, 'line over the bars, under the zone, milestone and actual-moment labels');
   assert.match(view, /const back = ly === Y0 - 8 \? \(w => `<rect x="\$\{\(fx - w \/ 2\)\.toFixed\(1\)\}" y="\$\{Y0 - 19\}" width="\$\{w\.toFixed\(1\)\}" height="15" fill="#fff"\/>`\)\(textWidth\(mark\.label\) \+ 4\) : '';/, 'a white box behind top-row milestone labels cuts the purple line there');
   assert.match(view, /data-y0="\$\{Y0\}" data-y1="\$\{Y1\}"/);
   assert.match(view, /Y0: Number\(svg\?\.dataset\.y0\) \|\| 26, Y1: Number\(svg\?\.dataset\.y1\) \|\| plotBottom\(\)/, 'dragging a point uses the plot as drawn');
@@ -1369,7 +1370,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   // 출력에서는 같은 값이 이어지면 숫자를 한 번만(#1 Load 100 100 100 … 반복 없음)
   // (12-18부터 값 글자는 모아서 겹치지 않게 놓는다 — VALUE_LABELS_V1. 출력은 반복 값을 빼는 규칙 그대로)
   assert.match(view, /const repeat = previous !== null && value === previous; previous = value;/);
-  assert.match(view, /if \(showLabels && value !== 0 && \(!forPrint \|\| !repeat\)\) valueLabels\.push\(\{ x: left \+ width \/ 2, ay: top,/);
+  assert.match(view, /if \(showLabels && value !== 0 && \(!once \|\| !repeat\)\) valueLabels\.push\(\{ x: left \+ width \/ 2, ay: top,/);
+  assert.match(view, /const once = forPrint \|\| actualView\.planned\.size > 0 \|\| Boolean\(outputActual\);/, 'printed, or compared with actual values (CURVE_TIDY_V1)');
   assert.match(view, /const repeat = !over && pointIndex > 0 && value === points\[pointIndex - 1\]\[2\];/, 'an over-rate point is always labelled');
   // A4 가로 한 장: 넘치면 조금 줄인다(최소 80%)
   assert.match(view, /const ONE_PAGE_H = 730;/);
@@ -1387,8 +1389,8 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261224-v62/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261224-v62/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v63/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v63/);
     assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261224-v45/);
   }
 });
@@ -1500,12 +1502,12 @@ test('참고 사항 yellow boxes sit under the work box at their hour (like the 
   // 그래프: 작업 상자 아래 노란 상자 + 점선 화살표, 화살표는 다른 작업 상자 뒤를 지나지 않게
   assert.match(view, /const refs = forPrint \? packRefsRow\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\.print\)\n\s+: layoutRefs\(M\.notePlacement\(plan\)\.anchored, xHour, W, REF_MODES\[isPhone\(\) \? 'phone' : 'screen'\]\);/);
   assert.match(view, /const blockers = eventRects\.filter\(item => item\.level > rect\.level\);/);
-  assert.match(view, /\$\{sandMarks\}\$\{refArrows\}\$\{eventMarks\}\$\{refBoxes\}\$\{lines\}/, 'arrows go behind the work boxes');
+  assert.match(view, /\$\{sandMarks\}\$\{refArrows\}\$\{eventMarks\}\$\{refBoxes\}\$\{actualView\.paths\}\$\{actualView\.hits\}\$\{lines\}/, 'arrows go behind the work boxes');
   assert.match(view, /class="ssp-ref-box"[\s\S]*?class="ssp-ref-edge"[\s\S]*?class="ssp-ref-text"/);
   // 출력: 그래프(노란 상자 포함)를 A4 한 장에 맞추고, 아래칸은 개요 + hour 없는 참고 사항만
   // CURVE_PRINT_FOCUS_V1: 출력은 아래칸을 작게 어림하고(두 단 개요) 남는 높이를 그래프에 준다
   assert.match(view, /chartMarkup\(1060, 520, true, 730 - 74 - 22 - reportBottomHeight\(plan, true\)\)/);
-  assert.match(view, /const Y1 = \(maxHeight \? Math\.min\(plotBottom, Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below\)\)\) : plotBottom\) \+ lane;/);
+  assert.match(view, /const Y1 = \(maxHeight \? Math\.min\(plotBottom, Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below - actualLane\)\)\) : plotBottom\) \+ lane \+ actualLane;/);
   assert.match(view, /const notes = Array\.isArray\(plan\.noteBoxes\) \? M\.notePlacement\(plan\)\.loose\.map\(box => box\.text\)/);
   assert.match(css, /\.ssp-chart \.ssp-ref-box \{ fill: #fff8d6;/);
   // 입력 칸은 은은하게: 흰 카드 + 왼쪽 연한 노란 띠·작은 노란 표시만(그래프·출력의 상자만 노랗게)
@@ -1586,7 +1588,7 @@ test('기동 커브 출력은 그래프 중심 (CURVE_PRINT_FOCUS_V1): one-row c
   // 그래프 그리기: 출력만 작은 작업 상자(9.5px·16·줄 18), 화면은 그대로(11px·20·줄 26), 출력 축 높이는 290 아래로 안 줄임, 한도 520
   assert.match(view, /const EV = forPrint \? \{ top: 56, gap: 18, h: 16, up: 9, base: 2\.2, font: 9\.5, pad: 12 \} : \{ top: 62, gap: 26, h: 20, up: 12, base: 2, font: 11, pad: 14 \};/);
   assert.match(view, /const REF_MODES = \{ print: \{ font: 8\.5, line: 10\.6, min: 150, pref: 270, max: 400, rowMin: 110 \}, screen: \{ font: 11, line: 14\.5, min: 170, pref: 230, max: 340 \}/);
-  assert.match(view, /Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below\)\)/);
+  assert.match(view, /Math\.max\(forPrint \? 290 : 230, Math\.floor\(maxHeight - below - actualLane\)\)/);
   assert.match(view, /const below = refs\.rows\.length \? EV\.top \+ 12 \+ levels\.length \* rowGap \+ refRows : EV\.top - 4 \+ levels\.length \* rowGap;/);
   assert.match(view, /const svg = chartMarkup\(1060, 520, true, 730 - 74 - 22 - reportBottomHeight\(plan, true\)\);/);
   assert.match(view, /<text x="\$\{cx\.toFixed\(1\)\}" y="\$\{ty \+ EV\.base\}" class="ssp-event-text"\$\{forPrint \? ` style="font-size:\$\{EV\.font\}px"` : ''\}>/);

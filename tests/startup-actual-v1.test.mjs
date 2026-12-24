@@ -277,7 +277,10 @@ test('그래프: 계획 = 진한 점선, 발전량은 계획 막대(왼쪽 절�
   assert.match(view, /actualBar = `<rect x="\$\{x\(index\)\.toFixed\(1\)\}"[^`]*fill="\$\{ACTUAL_OUTPUT_BAR\.color\}" opacity="\$\{ACTUAL_OUTPUT_BAR\.opacity\}" class="ssp-actual-bar">/, '실제 막대는 오른쪽 절반, 연하게');
   assert.match(view, /const ACTUAL_OUTPUT_BAR = Object\.freeze\(\{ color: '#0891b2', opacity: '\.42' \}\);/);
   assert.match(view, /const ACTUAL_LINE_OPACITY = '\.42';/);
-  assert.match(view, /stroke-opacity="\$\{ACTUAL_LINE_OPACITY\}" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"/);
+  // CURVE_TIDY_V1(12-25): 투명도 대신 흰 바탕에 그린 것과 같은 연한 색(실제 곡선끼리 겹쳐도 진해지지 않게), #rrggbb가 아니면 예전처럼 투명도
+  assert.match(view, /const light = tint\(item\.color, Number\(ACTUAL_LINE_OPACITY\)\);/);
+  assert.match(view, /const stroke = light \? `stroke="\$\{light\}"` : `stroke="\$\{item\.color\}" stroke-opacity="\$\{ACTUAL_LINE_OPACITY\}"`;/);
+  assert.match(view, /<path d="\$\{d\}" fill="none" \$\{stroke\} stroke-width="2\.6" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line">/);
   assert.match(css, /\.ssp-legend-actual i\.ssp-legend-plan-line \{ border-top: 2\.5px dashed #334155; \}/);
   assert.match(css, /\.ssp-legend-actual i\.ssp-legend-actual-line \{ border-top: 3px solid #334155; opacity: \.38; \}/);
   assert.doesNotMatch(view, /key: 'coal'/, '실제 연료 전환은 안 그림(12-23 16:33 연료전환완료만)');
@@ -285,7 +288,7 @@ test('그래프: 계획 = 진한 점선, 발전량은 계획 막대(왼쪽 절�
   assert.doesNotMatch(css, /data-ssp-actual-mark="coal"/);
   assert.match(view, /max = mark \? M\.ACTUAL_LIMITS\.markTags : M\.ACTUAL_LIMITS\.itemTags;/);
   assert.match(view, /key: 'fuelDone', name: '연료전환완료'[^\n]*planOf: plan => M\.fuelDonePlan\(plan\)/, '메모 연료전환완료, 없으면 위쪽 연료 전환 hr와 비교');
-  assert.match(view, /title="\$\{escape\(`계획 '\$\{planName\}' \$\{hour\}hr/, '마우스를 올리면 어느 계획 시점과 비교했는지');
+  assert.match(view, /title="\$\{escape\(gap === null \? text : `\$\{text\} — 계획 '\$\{planName\}' \$\{hour\}hr/, '마우스를 올리면 어느 계획 시점과 비교했는지(CURVE_TIDY_V1부터 전체 글 뒤에)');
   assert.match(view, /M\.actualMarks\(M\.actualConfig\(plan\), state\.actual\.data, window \? \{ start: window\.start, end: window\.end \} : null, anchors\)/, '그래프 범위 안 시점만, 계획 시각에 가장 가까운 것');
 });
 
