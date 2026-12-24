@@ -29,7 +29,7 @@ function ratioFetch(server){
     return respond({ok:true,entry:{...body,updatedByName:'검토 사용자',updatedAt:'2026-10-13T00:00:00Z'}});
   };
 }
-function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopped=null,ratioServer=null}={}){
+function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopped=null,ratioServer=null,manualValues=null}={}){
   const h={receipt,inventory,receiptError,receiptCalls:[],receiptGate:null,saves:[],syncGate:null,syncCalls:0,auth:'Bearer test-user-a',settingsGate:null,manualGate:null,loadGate:null,queryGate:null,savedId,loads:[],posts:[],events:[],clock:100,wallTime:Date.parse('2026-10-13T07:19:00+09:00'),timers:new Map(),frames:new Map(),timing:null};
   let serial=0,liveOptions,liveState={authenticated:true,canQuery:true,period:null,item:{saved:null,result:null,active:null,lastAttempt:null,loading:false,submitting:false,error:''}};
   const container=new Element();
@@ -44,8 +44,8 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopp
   const settings={};for(const unit of ['unit1','unit2']){settings[unit]={};for(const fuel of ['coal','bio','organic','manure'])settings[unit][fuel]={calorific:fuel==='coal'?5800:fuel==='bio'?3200:3400,coefficient:1};}
   function store(kind,options){
     let selected=null;
-    const state={loaded:false,loading:false,saving:false,error:'',canEdit:true,settings,values:blank(),revision:0};
-    return {state:()=>state,defaults:()=>settings,select(...values){const next=JSON.stringify(values);if(next!==selected){selected=next;state.loaded=false;}},async load(){h.events.push(kind+'.load');state.loading=true;const gate=h[kind+'Gate'];if(gate)await gate.promise;state.loaded=true;state.loading=false;options.onChange();return true;},dispose(){},async save(values){h.saves.push(JSON.parse(JSON.stringify(values)));return true;}};
+    const state={loaded:false,loading:false,saving:false,error:'',canEdit:true,settings,values:kind==='manual'&&manualValues?JSON.parse(JSON.stringify(manualValues)):blank(),revision:0};
+    return {state:()=>state,defaults:()=>settings,select(...values){const next=JSON.stringify(values);if(next!==selected){selected=next;state.loaded=false;}},async load(){h.events.push(kind+'.load');state.loading=true;const gate=h[kind+'Gate'];if(gate)await gate.promise;state.loaded=true;state.loading=false;options.onChange();return true;},dispose(){},async save(values){const copy=JSON.parse(JSON.stringify(values));h.saves.push(copy);if(kind!=='manual'||!manualValues)return true;if(h.failSave)return false;state.values=copy;state.revision++;options.onChange();return true;}};
   }
   function emit(){liveOptions.onChange(liveState);}
   function result(id){
@@ -75,7 +75,7 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopp
   class FixedDate extends Date{constructor(...args){super(...(args.length?args:[h.wallTime]));}static now(){return h.wallTime;}}
   if(ratioServer){h.ratioServer={posts:[],saved:[],...ratioServer};}
   const shareFetch=ratioServer?ratioFetch(h.ratioServer):null;
-  const context=vm.createContext({Date:FixedDate,URLSearchParams,...(ratioServer?{crypto:globalThis.crypto,URL}:{}),fetch:async(url,init)=>{
+  const context=vm.createContext({Date:FixedDate,URLSearchParams,...(ratioServer?{crypto:globalThis.crypto,URL}:{}),...(manualValues?{CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}}}:{}),fetch:async(url,init)=>{
     if(shareFetch&&url.startsWith('/api/cofiring-allocation-ratios'))return shareFetch(url,init);
     if(!url.startsWith('/api/solid-fuel-trouble'))return receiptFetch(url);
     h.receiptCalls.push(url);const gate=h.receiptGate;if(gate)await gate.promise;if(h.receiptError)throw Error('Synthetic receipt outage');
@@ -304,4 +304,80 @@ test('a period calculation starts from its first day\'s share and does not save 
   for(const ms of [700,300])if([...h.timers.values()].some(t=>t.ms===ms))h.tick(ms);
   await flush();
   assert.deepEqual(h.ratioServer.posts,[]);
+});
+
+// COFIRING_MANUAL_ORGANIC_SPLIT_V1: a typed ("직접 입력") day follows the organic share too.
+// Before this change the share was saved but both units kept the typed 115.15 t.
+async function typedDay(t,{share=50}={}){
+  const manualValues={inputMode:'manual',unit1:{organic:115.15,manure:0,forest:null},unit2:{organic:115.15,manure:0,forest:null},receipts:{organic:148.38,manure:0}};
+  const h=mounted({receipt:30,manualValues,ratioServer:{saved:[{effectiveDate:'2026-10-10',organic:share,manure:50}]}});
+  h.closings=[];h.container.dispatchEvent=event=>{if(event.type==='cofiring:allocation-ratio-saved')h.closings.push(event.detail.targetDate);};
+  t.after(()=>h.controller.dispose());await h.ready();
+  await useScope(h,{date:'2026-10-12',mode:'daily'});h.seed('saved-typed');await flush();
+  h.usage=()=>['unit1','unit2'].map(unit=>h.container.querySelector(`[data-cfv5-manual="${unit}:organic"]`).value);
+  h.share=async(value,fuel='organic')=>{const input=h.container.querySelector(`[data-cfv-ratio="${fuel}"]`);input.value=String(value);await input.fire('input');await flush();};
+  h.saved=()=>h.saves.map(values=>[values.inputMode,values.unit1.organic,values.unit2.organic,values.receipts.organic]);
+  h.shares=()=>h.ratioServer.posts.map(({effectiveDate,organic,manure})=>[effectiveDate,organic,manure]);
+  h.apply=h.find('cfv-ratio-organic-apply');
+  return h;
+}
+const CLOSE_12='2026-10-12';
+
+test('a typed day splits the same organic total at once and saves the share and the amounts before closing',async t=>{
+  const h=await typedDay(t),total=h.find('cfv15-organic-usage').dataset;
+  assert.deepEqual(h.usage(),['115.15','115.15']);assert.equal(h.apply.hidden,true);
+  assert.deepEqual([total.total,total.note,total.tone],['230.30','직접 입력','manual']);
+  await h.share(100);
+  assert.deepEqual(h.usage(),['230.30','0.00']);assert.equal(h.controller.getResult().units.unit1.organic.quantity,230.3);
+  assert.match(h.find('cfv5-manual-state').textContent,/유기성 100:0 배분 · 저장 대기/);
+  assert.throws(()=>h.controller.getSnapshotInputs(),/저장(?:을 확인)?한 뒤 마감합니다/);assert.deepEqual(h.saves,[]);
+  h.tick(700);await flush();
+  assert.deepEqual(h.saved(),[['manual',230.3,0,148.38]]);assert.deepEqual(h.shares(),[['2026-10-12',100,50]]);
+  assert.deepEqual(h.closings,[CLOSE_12]);assert.equal(h.controller.getSnapshotInputs().manual.unit1.organic,230.3);
+  // The total never drifts, whatever share is typed next; the same amounts are not saved twice.
+  await h.share(33.33);assert.deepEqual(h.usage(),['76.76','153.54']);await h.share(100);assert.deepEqual(h.usage(),['230.30','0.00']);
+  assert.equal(total.total,'230.30');h.tick(700);await flush();assert.equal(h.saves.length,1);
+});
+
+test('a saved mismatch is offered as one button; another fuel\'s share leaves organic alone',async t=>{
+  const h=await typedDay(t,{share:100});
+  assert.deepEqual(h.usage(),['115.15','115.15']);assert.equal(h.apply.hidden,false);assert.match(h.apply.title,/230\.30t을 1호기 230\.30t · 2호기 0\.00t/);
+  await h.share(80,'manure');h.tick(700);await flush();
+  assert.deepEqual(h.usage(),['115.15','115.15']);assert.deepEqual(h.saves,[]);assert.deepEqual(h.shares(),[['2026-10-12',100,80]]);
+  h.closings.length=0;await h.apply.fire('click');await flush();
+  assert.deepEqual(h.usage(),['230.30','0.00']);assert.deepEqual(h.saved(),[['manual',230.3,0,148.38]]);
+  assert.equal(h.shares().length,1);assert.deepEqual(h.closings,[CLOSE_12]);assert.equal(h.apply.hidden,true);
+});
+
+test('while editing, the split waits for 저장 and 원복 returns the typed amounts',async t=>{
+  const h=await typedDay(t);
+  await h.find('cfv5-manual-edit').fire('click');await h.share(100);h.tick(700);await flush();
+  assert.deepEqual(h.usage(),['230.30','0.00']);assert.deepEqual(h.saves,[]);assert.throws(()=>h.controller.getSnapshotInputs(),/다시 나눈 유기성 사용량을 저장한 뒤 마감합니다/);
+  await h.find('cfv5-manual-revert').fire('click');await flush();
+  assert.deepEqual(h.usage(),['115.15','115.15']);assert.equal(h.controller.getSnapshotInputs().manual.unit1.organic,115.15);assert.equal(h.apply.hidden,false);
+  await h.find('cfv5-manual-edit').fire('click');await h.apply.fire('click');await flush();assert.deepEqual(h.saves,[]);
+  h.closings.length=0;await h.find('cfv5-manual-save').fire('click');await flush();
+  assert.deepEqual(h.saved(),[['manual',230.3,0,148.38]]);assert.deepEqual(h.closings,[CLOSE_12]);assert.equal(h.controller.getSnapshotInputs().manual.unit2.organic,0);
+});
+
+test('a failed amount save blocks closing until 저장, and leaving the day at once still saves both',async t=>{
+  const h=await typedDay(t);h.failSave=true;
+  await h.share(80);h.tick(700);await flush();
+  assert.equal(h.saves.length,1);assert.throws(()=>h.controller.getSnapshotInputs(),/다시 나눈 유기성 사용량을 저장한 뒤 마감합니다/);
+  h.failSave=false;await h.find('cfv5-manual-save').fire('click');await flush();
+  assert.equal(h.controller.getSnapshotInputs().manual.unit1.organic,184.24);
+  await h.share(90);await useScope(h,{date:'2026-10-13',mode:'daily'});await flush();
+  assert.deepEqual(h.saved().at(-1),['manual',207.27,23.03,148.38]);assert.deepEqual(h.shares().at(-1),['2026-10-12',90,50]);
+});
+
+test('a typed period is split on screen only and an automatic day keeps its own calculation',async t=>{
+  const h=await typedDay(t);
+  await useScope(h,{mode:'period',start:'2026-10-10T00:00',end:'2026-10-12T00:00'});await flush();
+  await h.share(60);for(const ms of [700,300])if([...h.timers.values()].some(timer=>timer.ms===ms))h.tick(ms);await flush();
+  assert.deepEqual(h.usage(),['138.18','92.12']);assert.deepEqual(h.saves,[]);assert.deepEqual(h.shares(),[]);assert.match(h.find('cfv5-manual-state').textContent,/60:40 배분 · 미저장/);
+  const auto=mounted({receipt:30.12345,ratioServer:{saved:[]}});t.after(()=>auto.controller.dispose());await auto.ready();
+  await useScope(auto,{date:'2026-10-12',mode:'daily'});auto.seed('saved-auto');await flush();
+  const share=auto.container.querySelector('[data-cfv-ratio="organic"]');share.value='100';await share.fire('input');await flush();auto.tick(700);await flush();
+  assert.equal(auto.find('cfv-ratio-organic-apply').hidden,true);assert.deepEqual(auto.saves,[]);assert.equal(auto.controller.getSnapshotInputs().organicUnit1Percent,100);
+  assert.deepEqual([auto.find('cfv15-organic-usage').dataset.total,auto.find('cfv15-organic-usage').dataset.note],['7.21','']);
 });
