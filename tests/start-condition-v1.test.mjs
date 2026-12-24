@@ -81,7 +81,7 @@ test('run state finds the stop minute; cooling fit recovers the time constant an
 
 const TAGS = M.cleanConditionTags({ unit1: { bed: ['B1'] }, unit2: { bed: ['B2'] }, turbine: { hp: ['HPM'], ip: ['IPM'] } });
 
-test('report: one boiler stopped while the turbine runs → restart that boiler (Tie-in), with the Cold change time and 8·48 h marks', () => {
+test('report: one boiler stopped while the turbine runs → restart that boiler (Tie-in); mode by stop hours 8·48 (CONDITION_CALC_V1), Bed crossing only as reference', () => {
   const data = {
     B1: series('2026-12-22T00:00', '2026-12-22T06:00', () => 845), HICUM04BLR1: series('2026-12-22T00:00', '2026-12-22T06:00', () => 92),
     B2: [...series('2026-12-22T00:00', '2026-12-22T01:14', () => 830), ...series('2026-12-22T01:15', '2026-12-22T06:00', cooling(700, 0.12))],
@@ -96,22 +96,26 @@ test('report: one boiler stopped while the turbine runs → restart that boiler 
   assert.equal(b2.source, 'bed');
   assert.equal(b2.run.stoppedAt, wall('2026-12-22T01:15'));
   assert.ok(Math.abs(b2.stoppedHours - 4.75) < 1e-9);
-  assert.equal(b2.mode, 'warm');
-  assert.equal(b2.byHours, 'hot', '정지 8시간 안 = 시간 기준 Hot(참고)');
-  assert.equal(b2.changes.length, 1);
-  assert.equal(b2.changes[0].to.key, 'cold');
-  const truth = Math.log((cooling(700, 0.12)(4.75) - 25) / (350 - 25)) / 0.12;
-  assert.ok(Math.abs(b2.changes[0].hours - truth) <= 5 / 60 + 1e-9, `예상 ${b2.changes[0].hours} · 실제 ${truth}`);
-  assert.match(b2.changes[0].label, /Bed 350℃ 아래/);
-  assert.deepEqual(plain(b2.hourMarks.map(mark => [mark.label, mark.to.key])), [['Plant 정지 8시간', 'warm'], ['Plant 정지 48시간', 'cold']]);
-  assert.equal(b2.hourMarks[0].at, wall('2026-12-22T09:15'));
+  assert.equal(b2.basis, 'hours', '12-24 사용자 결정: 보일러는 정지 시간으로');
+  assert.equal(b2.mode, 'hot', '정지 4.75시간 = 8시간 안 = Hot');
+  assert.equal(b2.byHours, 'hot');
+  assert.equal(b2.byTemp, 'warm', 'Bed 약 400℃ = 온도로는 Warm(참고)');
+  assert.deepEqual(plain(b2.changes.map(change => [change.label, change.from.key, change.to.key])), [['정지 8시간', 'hot', 'warm'], ['정지 48시간', 'warm', 'cold']]);
+  assert.equal(b2.changes[0].at, wall('2026-12-22T09:15'));
+  assert.equal(b2.tempChanges.length, 1, '온도가 350℃ 아래로 가는 시각은 참고');
+  assert.equal(b2.tempChanges[0].to.key, 'cold');
+  // 온도(참고) 예측 = 자연 냉각 실적 모양(정지 4.75시간째 값에서 r(4.75 + Δ)/r(4.75)) — 350℃에 닿는 시각
+  const at350 = M.coolHours('bed', (350 - 25) / (b2.value - 25) * M.coolRatio('bed', 4.75)) - 4.75;
+  assert.ok(Math.abs(b2.tempChanges[0].hours - at350) <= 5 / 60 + 1e-9, `예상 ${b2.tempChanges[0].hours} · ${at350}`);
+  assert.match(b2.tempChanges[0].label, /Bed 350℃ 아래/);
   assert.ok(b2.projection.length > 2);
+  assert.equal(report.end, wall('2026-12-22T06:00'), '계산 기준 = 마지막 값 시각');
   assert.equal(report.turbine.run.running, true);
   assert.equal(report.turbine.changes.length, 0, '운전 중인 터빈은 예측 없음');
-  assert.deepEqual(plain(report.advice), { kind: 'boiler', situation: 'warm', unit: 'unit2', boiler: 'warm', turbine: '' });
+  assert.deepEqual(plain(report.advice), { kind: 'boiler', situation: 'hot', unit: 'unit2', boiler: 'hot', turbine: '' });
 });
 
-test('report: plant stopped → Lead = hottest boiler, turbine curve timeline (N2 → N3 → N4 …), slower side decides', () => {
+test('report: plant stopped → Lead = latest stop then hottest boiler, turbine curve timeline (N2 → N3 → N4 …) from the planned-stop cooling shape, slower side decides', () => {
   const stop = '2026-12-24T02:00', now = '2026-12-24T08:00';
   const off = from => [...series('2026-12-23T20:00', '2026-12-24T01:59', () => 60), ...series(from, now, () => 0)];
   const data = {
@@ -130,11 +134,14 @@ test('report: plant stopped → Lead = hottest boiler, turbine curve timeline (N
   assert.deepEqual(plain(keys), ['N2', 'N3', 'N4', 'N5', 'N6'], keys.join(','));
   assert.ok(turbine.changes.every((change, index) => index === 0 || change.at > turbine.changes[index - 1].at));
   assert.match(turbine.changes[0].label, /HP 450℃ 아래/, 'HP가 먼저 450℃ 아래로');
-  const hpAt410 = Math.log((turbine.hp.fit.current - 25) / (410 - 25)) / turbine.hp.fit.k;
-  assert.ok(Math.abs(turbine.changes[1].hours - hpAt410) <= 5 / 60 + 1e-9, 'N3 = HP 410℃에 닿는 시각');
+  // 터빈 예측 = 과거 계획정비 식는 모양(정지 6시간째 값에서 r(6 + Δ)/r(6)) — HP 410℃에 닿는 시각
+  assert.equal(turbine.basis, 'stop');
+  const hpAt410 = M.coolHours('hp', (410 - 25) / (turbine.hp.value - 25) * M.coolRatio('hp', 6)) - 6;
+  assert.ok(Math.abs(turbine.changes[1].hours - hpAt410) <= 5 / 60 + 1e-9, `N3 = HP 410℃에 닿는 시각 ${turbine.changes[1].hours} · ${hpAt410}`);
   assert.equal(turbine.changes[1].to.mode, 'warm');
   assert.ok(turbine.projection.hp.length > 2 && turbine.projection.ip.length > 2);
-  // #1이 더 뜨거움 → Lead. 보일러 #1 Hot · 터빈 N1 Hot → Plant Hot
+  assert.ok(Math.abs(turbine.projection.hp[4][1] - M.coolAhead('hp', { value: turbine.hp.value, hours: 6, ahead: 1 }).value) < 1e-9, '점선 = 같은 예측');
+  // 두 보일러가 같은 시각에 섬 → 정지 시간이 같아 더 뜨거운 #1이 Lead. 보일러 Hot(6시간) · 터빈 N1 Hot → Plant Hot
   const advice = report.advice;
   assert.equal(advice.kind, 'plant');
   assert.equal(advice.unit, 'unit1');
@@ -193,7 +200,7 @@ test('screen: [기동 조건] tab, DataPARC request reuse, plan hand-off to the 
   assert.match(phone, /\.ssc :is\(\[data-ssc-fetch\], \[data-ssc-settings\], \[data-ssc-plan\], \.ssc-settings\) \{ display: none !important; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v2/);
+    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v3/);
     assert.ok(html.indexOf('/efficiency/shutdown-plan.js') < html.indexOf('/efficiency/startup-condition.js'), 'loads after the other CURVE files');
   }
 });

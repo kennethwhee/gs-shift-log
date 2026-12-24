@@ -112,6 +112,6 @@ test('the [새 계획] cards list 실적 표준 first, so the picker recommends 
   assert.match(view, /const own = standards\.filter\(std => std\.situation === item\.key\);/, '카드 = STANDARDS 순서');
   assert.doesNotMatch(read('efficiency/shutdown-plan.js'), /data-ssd-emergency/, '[긴급정비 커브] 단추는 뺌(PICKER_TIDY_V1) — 엑셀 자동 계산은 [새 계획] → 긴급정비 정지에 그대로');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261224-v43/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261224-v44/);
   }
 });

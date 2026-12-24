@@ -23,13 +23,14 @@ function series(from, to, value) {
 const cooling = (start, k, ambient = 25) => hours => ambient + (start - ambient) * Math.exp(-k * hours);
 const TAGS = M.cleanConditionTags({ unit1: { bed: ['B1'] }, unit2: { bed: ['B2'] }, turbine: { hp: ['HPM'], ip: ['IPM'] } });
 
-test('startReason explains the pick: temperature band, stop hours when they differ, turbine curve when the plant is stopped', () => {
-  assert.equal(M.startReason({ kind: 'boiler', situation: 'warm', boilerMode: 'warm', source: 'cyclone', hours: 3.8 }), 'Cyclone 출구 350~650℃ · 정지 시간으로는 Hot Start(참고)');
-  assert.equal(M.startReason({ kind: 'boiler', situation: 'cold', boilerMode: 'cold', source: 'bed', hours: 60 }), 'Bed 350℃ 미만', '정지 시간도 Cold면 따로 안 적음');
-  assert.equal(M.startReason({ kind: 'plant', situation: 'warm', boilerMode: 'hot', source: 'bed', hours: 2, curve: 'N4', turbineMode: 'warm', limitedBy: 'turbine' }),
-    'Bed 650℃ 넘음 · 터빈 N4 Warm Start → 느린 터빈 기준');
-  assert.equal(M.startReason({ kind: 'plant', situation: 'warm', boilerMode: 'warm', source: 'bed', hours: 20, curve: 'N1', turbineMode: 'hot', limitedBy: '' }), 'Bed 350~650℃ · 터빈 N1 Hot Start');
-  assert.equal(M.startReason({ kind: 'plant', situation: 'hot', boilerMode: 'hot', source: 'bed', hours: 3, curve: '', turbineMode: '' }), 'Bed 650℃ 넘음 · 터빈 메탈 온도 없음');
+test('startReason explains the pick: stop-hour band (temperature only when the stop time is unknown), turbine curve when the plant is stopped', () => {
+  assert.equal(M.startReason({ kind: 'boiler', situation: 'hot', boilerMode: 'hot', basis: 'hours', source: 'cyclone', hours: 3.8 }), '정지 8시간 이내');
+  assert.equal(M.startReason({ kind: 'boiler', situation: 'cold', boilerMode: 'cold', basis: 'hours', source: 'bed', hours: 60 }), '정지 48시간 넘음');
+  assert.equal(M.startReason({ kind: 'plant', situation: 'warm', boilerMode: 'hot', basis: 'hours', source: 'bed', hours: 2, curve: 'N4', turbineMode: 'warm', limitedBy: 'turbine' }),
+    '정지 8시간 이내 · 터빈 N4 Warm Start → 느린 터빈 기준');
+  assert.equal(M.startReason({ kind: 'plant', situation: 'warm', boilerMode: 'warm', basis: 'hours', source: 'bed', hours: 20, curve: 'N1', turbineMode: 'hot', limitedBy: '' }), '정지 8~48시간 · 터빈 N1 Hot Start');
+  assert.equal(M.startReason({ kind: 'plant', situation: 'hot', boilerMode: 'hot', basis: 'hours', source: 'bed', hours: 3, curve: '', turbineMode: '' }), '정지 8시간 이내 · 터빈 메탈 온도 없음');
+  assert.equal(M.startReason({ kind: 'boiler', situation: 'cold', boilerMode: 'cold', basis: 'temp', source: 'cyclone', hours: null }), '정지 시각 모름 · Cyclone 출구 350℃ 미만', '정지 시각을 모르면 온도로');
   assert.equal(M.startReason({ kind: 'novalue', situation: 'warm', hours: 20 }), '온도 값 없음 · 정지 8~48시간');
   assert.equal(M.startReason({ kind: 'running', situation: '' }), '');
   assert.equal(M.startReason(null), '');
@@ -48,7 +49,8 @@ test('unitStartCondition: per-unit start condition from the condition report (ru
   assert.equal(one.kind, 'running');
   assert.equal(one.situation, '');
   assert.equal(two.kind, 'boiler', '터빈 운전 중 → 보일러 기동 뒤 Tie-in');
-  assert.equal(two.situation, 'warm');
+  assert.equal(two.situation, 'hot', '정지 4.75시간 → Hot(정지 시간 기준, Bed 온도는 참고)');
+  assert.equal(two.basis, 'hours');
   assert.equal(two.source, 'bed');
   assert.ok(Math.abs(two.hours - 4.75) < 1e-9);
   assert.equal(two.turbineKnown, true);
@@ -75,18 +77,18 @@ test('unitStartCondition: per-unit start condition from the condition report (ru
   assert.equal(lead.turbineMode, 'warm');
   assert.equal(lead.situation, 'warm');
   assert.equal(lead.limitedBy, 'turbine');
-  assert.equal(M.startReason(lead), 'Bed 650℃ 넘음 · 터빈 N4 Warm Start → 느린 터빈 기준');
-  assert.equal(M.unitStartCondition(plant, 'unit2').situation, 'warm', '#2 보일러는 Warm(Bed) · 터빈 Warm');
+  assert.equal(M.startReason(lead), '정지 8시간 이내 · 터빈 N4 Warm Start → 느린 터빈 기준');
+  assert.equal(M.unitStartCondition(plant, 'unit2').situation, 'warm', '#2 보일러도 Hot(정지 6시간) · 터빈 Warm → Warm');
 
-  // 정지했지만 온도 값 없음 → 정지 시간(지금까지)으로만
+  // 정지했지만 온도 값 없음 → 정지 시간(마지막 Master 값까지)으로만
   const noTemp = M.conditionReport({ HICUM04BLR2: data.HICUM04BLR2 }, { wall: wall('2026-12-22T06:05'), tags: TAGS });
   const missing = M.unitStartCondition(noTemp, 'unit2');
   assert.equal(missing.kind, 'novalue');
-  assert.ok(Math.abs(missing.hours - (4 + 50 / 60)) < 1e-9, `정지 01:15 → 지금 06:05 = ${missing.hours}`);
+  assert.ok(Math.abs(missing.hours - 4.75) < 1e-9, `정지 01:15 → 마지막 Master 값 06:00 = ${missing.hours}`);
   assert.equal(missing.situation, 'hot', '정지 8시간 안');
   assert.equal(missing.temp, null);
   const coldOnly = M.conditionReport({ B2: series('2026-12-22T00:00', '2026-12-22T06:00', () => 20), HICUM04BLR2: data.HICUM04BLR2 }, { wall: wall('2026-12-22T06:05'), tags: TAGS });
-  assert.equal(M.unitStartCondition(coldOnly, 'unit2').situation, 'cold');
+  assert.equal(M.unitStartCondition(coldOnly, 'unit2').situation, 'hot', '정지 시간 기준 — 온도가 낮아도 8시간 안이면 Hot(온도는 참고)');
 });
 
 test('screen: the start dialog preselects from the condition tab judgement and asks again before creating', () => {
@@ -126,9 +128,9 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   assert.match(part, /\.ssp-situ-check\.is-warn \{/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v43/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v44/);
     assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v62/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v60/);
-    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v2/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v3/);
   }
 });
