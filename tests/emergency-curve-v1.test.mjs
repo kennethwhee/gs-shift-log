@@ -173,12 +173,13 @@ test('chart task boxes: auto tasks plus the memo (same text once); actual reache
   assert.deepEqual(plain(config.marks), { gas: [], mov: ['206LBA01AA111XB04'] });
 });
 
-test('screen: [긴급정비 커브] button, read-only auto rows, 온도 보정 row, settings tables, actual values; phones only view', () => {
+test('screen: 긴급정비 커브 via [새 계획] → 긴급정비 정지, read-only auto rows, 온도 보정 row, settings tables, actual values; phones only view', () => {
   const view = read('efficiency/shutdown-plan.js');
   const css = read('efficiency/startup-shutdown.css');
-  assert.match(view, /<button type="button" class="ssd-emerg-new" data-ssd-emergency/);
-  assert.match(view, /button\.hasAttribute\('data-ssd-emergency'\)\) newEmergency\(button\);/);
-  assert.match(view, /if \(shared\.situationDialog && M\.standardPlan\) \{ openSituation\(button, 'std:excel:emergency'\); return; \}/, '[긴급정비 커브] = 상황 창을 긴급정비가 골라진 채로(SITUATION_PICKER_V1)');
+  // PICKER_TIDY_V1(12-24 17:21 사용자): 따로 있던 [긴급정비 커브] 단추는 뺌 — [새 계획] 창의 긴급정비 정지 → '엑셀 표준 긴급정비 커브'
+  assert.doesNotMatch(view, /data-ssd-emergency|ssd-emerg-new|function newEmergency/);
+  assert.ok(M.STANDARDS.shutdown.some(item => item.key === 'excel:emergency' && item.situation === 'emergency'), '엑셀 자동 계산은 긴급정비 정지의 기준으로 남음');
+  assert.match(view, /const emergency = Boolean\(plan\.emergency\) && info\.source === 'standard';/, '창에서 엑셀 표준을 고르면 자동 계산 안내');
   assert.match(view, /readonly title="\$\{escape\(AUTO_TITLE\[item\.key\]\)\}"/, '발전량·온도 칸은 계산 값(읽기 전용)');
   assert.match(view, /rows\.push\(head\('온도 보정 <small>℃<\/small>'/);
   assert.match(view, /data-ssd-corr data-hour="\$\{hour\}"/);
@@ -192,7 +193,8 @@ test('screen: [긴급정비 커브] button, read-only auto rows, 온도 보정 r
   assert.match(view, /const strip = emergency \? scheduleHtml\(true\) : '';/, '출력 = 작업마다 한 칸(엑셀 VBA 카드처럼)');
   assert.doesNotMatch(view, /bars|barWidth/, '정지 발전량은 선 그대로');
   const phone = css.slice(css.indexOf('EMERGENCY_CURVE_V1'));
-  assert.match(phone, /\.ssp :is\(\[data-ssd-emergency\], \.ssd-emerg-edit, \.ssd-emerg-actions\) \{ display: none !important; \}/);
+  assert.match(phone, /\.ssp :is\(\.ssd-emerg-edit, \.ssd-emerg-actions\) \{ display: none !important; \}/);
+  assert.doesNotMatch(css, /ssd-emerg-new/, '단추 모양도 뺌');
   assert.match(phone, /tr\.ssd-row-corr:not\(\.has-value\) \{ display: none !important; \}/);
   assert.match(css, /\.ssd-emerg-grid \{ display: grid;[^}]*grid-template-areas: "schedule schedule ref" "cooling tasks load";/);
 });

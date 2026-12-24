@@ -22,8 +22,8 @@ test('one tool row: [계획 ▼][＋ 새 계획] … [↶][↷][더보기][저�
   assert.match(view, /<div class="ssp-plan-buttons">\s*<button type="button" class="ssp-new-btn" data-ssp-new[^>]*>＋ 새 계획<\/button>\s*<button type="button" class="ssp-phone-reload" data-ssp-reload[^>]*>최신 내용 불러오기<\/button>\s*\$\{editTools\('ssp'\)\}\s*<button type="button" class="ssp-primary" data-ssp-save>저장<\/button>/);
   assert.doesNotMatch(view, /<button type="button" data-ssp-delete>삭제<\/button>/, 'no loose delete button');
   assert.match(view, /<div class="ssp-meta" role="group" aria-label="계획 정보">/);
-  // 정지: 같은 모양 + [긴급정비 커브]
-  assert.match(stop, /<button type="button" class="ssp-new-btn" data-ssd-new[^>]*>＋ 새 계획<\/button>\s*<button type="button" class="ssd-emerg-new" data-ssd-emergency/);
+  // 정지: 같은 모양([긴급정비 커브] 단추는 PICKER_TIDY_V1에서 뺌 — [새 계획] 창의 긴급정비 정지)
+  assert.match(stop, /<button type="button" class="ssp-new-btn" data-ssd-new[^>]*>＋ 새 계획<\/button>\s*\$\{edit \? `<button type="button" class="ssp-phone-reload" data-ssd-reload/);
   assert.match(stop, /\$\{edit \? `<button type="button" class="ssp-phone-reload" data-ssd-reload[^`]*\$\{edit\.editTools\('ssd'\)\}` : `<button type="button" data-ssd-reload>최신 내용 불러오기<\/button>\s*<button type="button" data-ssd-delete>삭제<\/button>`\}/, 'old shared file: loose buttons as before');
   assert.match(stop, /<div class="ssp-meta" role="group" aria-label="계획 정보">/);
 });
@@ -68,9 +68,9 @@ test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones ke
   assert.doesNotMatch(css, /\.ssp-toprow > \.ssp-meta \{ display: contents; \}/, 'the old one-long-row layout is gone');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v58/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v60/);
-    assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v19/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v59/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });
 

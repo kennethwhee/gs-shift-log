@@ -122,13 +122,13 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   assert.match(view, /<section class="ssp-situ-confirm" data-situ-confirm hidden aria-label="만들기 전 확인"><\/section>/);
   assert.match(view, /if \(event\.target\.closest\('\[data-situ-refresh\]'\)\) \{ event\.preventDefault\(\); void C\?\.fetch\?\.\(\); return; \}/);
   const part = css.slice(css.indexOf('START_PICK_V1'));
-  assert.match(part, /\.ssp-situ-box\.is-confirm :is\(\.ssp-situ-finder, \.ssp-situ-cards, \.ssp-situ-more\) \{ display: none; \}/);
+  assert.match(part, /\.ssp-situ-box\.is-confirm \.ssp-situ-rows \{ display: none; \}/, '확인 단계에서는 고르는 줄(지금 조건·상황·기준·다른 방법·호기·0시)을 모두 숨김');
   assert.match(part, /\.ssp-situ-check\.is-warn \{/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v43/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v60/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v58/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v59/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v2/);
   }
 });
