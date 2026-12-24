@@ -1387,9 +1387,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261223-v55/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261223-v56/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261223-v40/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261224-v56/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261224-v57/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261224-v41/);
   }
 });
 
@@ -1417,7 +1417,7 @@ test('phones pick a plan from a compact list; plan labels have no author name', 
   assert.match(phone, /\.ssp \.ssp-pick-item b \{[^}]*font-size: 12px;/);
   assert.match(phone, /\.ssp \.ssp-pick-list\[hidden\] \{ display: none !important; \}/);
   assert.match(phone, /\.ssp-chart figcaption \{[^}]*font-size: 12px; \}/, 'chart title a little smaller on phones');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261223-v17/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/shutdown-plan\.js\?v=20261224-v18/);
 });
 
 test('PDF 저장 saves an A4 PDF file directly (no print dialog) for the curve, sand plan, shutdown curve and Bed Ash', () => {

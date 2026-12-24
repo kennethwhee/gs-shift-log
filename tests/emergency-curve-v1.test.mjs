@@ -177,7 +177,8 @@ test('screen: [긴급정비 커브] button, read-only auto rows, 온도 보정 r
   const view = read('efficiency/shutdown-plan.js');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(view, /<button type="button" class="ssd-emerg-new" data-ssd-emergency/);
-  assert.match(view, /button\.hasAttribute\('data-ssd-emergency'\)\) newEmergency\(\);/);
+  assert.match(view, /button\.hasAttribute\('data-ssd-emergency'\)\) newEmergency\(button\);/);
+  assert.match(view, /if \(shared\.situationDialog && M\.standardPlan\) \{ openSituation\(button, 'std:excel:emergency'\); return; \}/, '[긴급정비 커브] = 상황 창을 긴급정비가 골라진 채로(SITUATION_PICKER_V1)');
   assert.match(view, /readonly title="\$\{escape\(AUTO_TITLE\[item\.key\]\)\}"/, '발전량·온도 칸은 계산 값(읽기 전용)');
   assert.match(view, /rows\.push\(head\('온도 보정 <small>℃<\/small>'/);
   assert.match(view, /data-ssd-corr data-hour="\$\{hour\}"/);
