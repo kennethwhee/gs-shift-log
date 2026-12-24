@@ -1704,10 +1704,45 @@ function render() {
       }
     );
 
+  /*
+    업무일지로 돌아가기: 이동은 shift-log-navigation.js가 맡고,
+    여기서는 저장하지 않은 내용이 있을 때만 한 번 물어본다.
+    '확인'을 누른 뒤에는 브라우저의 나가기 확인 창을 또 띄우지 않는다.
+  */
+  let leaveConfirmed = false;
+
+  window.addEventListener(
+    "gs-shift-log-before-return",
+    event => {
+      if (!state.dirty) {
+        return;
+      }
+
+      leaveConfirmed =
+        window.confirm(
+          "저장하지 않은 변경사항이 있습니다. 저장하지 않고 업무일지로 돌아갈까요?"
+        );
+
+      if (!leaveConfirmed) {
+        event.preventDefault();
+      }
+    }
+  );
+
+  window.addEventListener(
+    "pageshow",
+    () => {
+      leaveConfirmed = false;
+    }
+  );
+
   window.addEventListener(
     "beforeunload",
     event => {
-      if (!state.dirty) {
+      if (
+        !state.dirty ||
+        leaveConfirmed
+      ) {
         return;
       }
 

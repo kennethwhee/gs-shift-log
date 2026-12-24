@@ -19,11 +19,20 @@
     return node;
   }
   function refresh(state) {
-    const { source, total, allocation, context, receiptSource, receiptBadge } = state;
+    const { source, label, total, unit, allocation, note, context, receiptSource, receiptBadge } = state;
     const tone = source.dataset.tone || '';
     const main = source.querySelector('.cfv16-organic-main');
     const strong = main && main.querySelector('strong');
-    if (tone === 'ready' && strong) {
+    // A confirmed or typed amount is shown as one large number; every other state stays text.
+    const amount = tone === 'ready' || tone === 'manual' ? source.dataset.total || '' : '';
+    context.classList.toggle('has-total', !!amount);
+    setText(label, amount ? '유기성 총 사용량' : '');
+    setText(unit, amount ? 'ton' : '');
+    setText(note, amount ? source.dataset.note || '' : '');
+    if (amount) {
+      setText(total, amount);
+      setText(allocation, '');
+    } else if (tone === 'ready' && strong) {
       setText(total, text(strong));
       // Copy the current allocation description without assuming a ratio or doing arithmetic.
       const description = [...main.childNodes]
@@ -55,9 +64,12 @@
     const context = element('div', 'cfv-usage-context');
     context.setAttribute('role', 'status');
     context.setAttribute('aria-live', 'polite');
+    const label = element('span', 'cfv-usage-total-label');
     const total = element('strong', 'cfv-usage-total');
+    const unit = element('span', 'cfv-usage-total-unit');
     const allocation = element('span', 'cfv-usage-allocation');
-    context.append(total, allocation);
+    const note = element('span', 'cfv-usage-total-note');
+    context.append(label, total, unit, allocation, note);
     const details = element('details', 'cfv-usage-details');
     const summary = element('summary', '', '산정 근거 / 입고 내역');
     const body = element('div', 'cfv-usage-details-body');
@@ -94,12 +106,12 @@
     receiptHead.append(receiptTitle, receiptBadge);
     receipt.prepend(receiptHead);
     grid.prepend(receipt);
-    for (const unit of units) {
-      const legend = unit.querySelector('legend');
+    for (const field of units) {
+      const legend = field.querySelector('legend');
       if (legend && !text(legend).includes('사용량')) legend.append(document.createTextNode(' 사용량'));
     }
     panel.classList.add('cfv-usage-v1');
-    const state = { source, total, allocation, context, receiptSource, receiptBadge };
+    const state = { source, label, total, unit, allocation, note, context, receiptSource, receiptBadge };
     mounted.set(panel, state);
     return state;
   }
@@ -141,7 +153,7 @@
       requestAnimationFrame(update);
     });
     observer.observe(view, { childList: true, subtree: true, characterData: true,
-      attributes: true, attributeFilter: ['data-tone'] });
+      attributes: true, attributeFilter: ['data-tone', 'data-total', 'data-note'] });
     update();
   }
   function start() {

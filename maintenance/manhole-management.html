@@ -16,11 +16,15 @@
     href="manhole-management.css?v=20260826-mobile-fixed-columns-v22"
   >
   <script
+    src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1"
+    defer
+  ></script>
+  <script
     src="management-common.js?v=20260822-maintenance-v1"
     defer
   ></script>
   <script
-    src="manhole-management.js?v=20260826-mobile-one-row-list-v20"
+    src="manhole-management.js?v=20261224-return-to-log-v21"
     defer
   ></script>
 </head>
@@ -37,6 +41,17 @@
         </div>
 
         <div class="management-header__actions">
+          <button
+            type="button"
+            class="management-button"
+            id="manholeHomeButton"
+            aria-label="업무일지로 돌아가기"
+            data-shift-log-return
+            hidden
+          >
+            업무일지로 돌아가기
+          </button>
+
           <button
             type="button"
             class="management-button"

@@ -559,7 +559,14 @@
     const host=root.document.querySelector(`${PANEL_SELECTOR} [data-cfv15-host]`);
     if(!host)return false;
     if(hostObserver)hostObserver.disconnect();
-    hostObserver=new MutationObserver(scheduleMarkers);
+    // 이 파일이 그린 조정 표시만 바뀐 때는 무시한다.
+    // 무시하지 않으면 표시를 다시 그릴 때마다 목록을 또 조회해 요청이 끝없이 반복된다.
+    const ownMarker=node=>node?.classList?.contains('cfh-final-adjust-dot')===true;
+    hostObserver=new MutationObserver(records=>{
+      const changed=records.flatMap(record=>[...record.addedNodes,...record.removedNodes]);
+      if(changed.length&&changed.every(ownMarker))return;
+      scheduleMarkers();
+    });
     hostObserver.observe(host,{childList:true,subtree:true});
     scheduleMarkers();
     return true;

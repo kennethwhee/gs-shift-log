@@ -262,7 +262,7 @@
 /* Ratio controls in the usage header, sized by this panel's available width. */
 #efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv52-manual-head.cfv-ratio-header {
   display: grid;
-  grid-template-columns: minmax(0, 1.07fr) fit-content(47%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.07fr) fit-content(55%) minmax(0, 1fr);
   grid-template-areas: "title ratios actions" "hint hint hint";
   align-items: center;
   gap: 8px;
@@ -384,3 +384,47 @@
   flex: 0 0 auto;
   white-space: nowrap;
 }
+
+/* COFIRING_ORGANIC_TOTAL_PROMINENT_V1 (2026-12-24): the organic total is one large number
+   beside the panel title. Waiting, estimate and error messages keep the small text style. */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv52-manual-head > .cfv-usage-heading > .cfv-usage-context.has-total {
+  gap: 2px 6px;
+  padding: 1px 10px 2px;
+  border: 1px solid #b7cbe0;
+  border-radius: 7px;
+  background: #fff;
+  color: #33475b;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-usage-heading .cfv-usage-context.has-total .cfv-usage-total {
+  color: #0f3d66;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-usage-heading .has-total :is(.cfv-usage-total-label, .cfv-usage-total-unit) {
+  color: #33475b;
+  font-size: 12px;
+  font-weight: 700;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-usage-heading .cfv-usage-total-note {
+  color: var(--cf-ui-muted, #526174);
+  font-size: 11px;
+  font-weight: 400;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-usage-heading .cfv-usage-context > span:empty { display: none; }
+
+/* COFIRING_MANUAL_ORGANIC_SPLIT_V1: only shown while typed amounts differ from the share. */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-organic-apply] {
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid #efd9a3;
+  border-radius: 5px;
+  background: #fff9e5;
+  color: #7a4e06;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-organic-apply]:enabled:hover { background: #fdf0c8; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-usage-v1 .cfv-ratio-header [data-cfv-ratio-organic-apply][hidden] { display: none; }
