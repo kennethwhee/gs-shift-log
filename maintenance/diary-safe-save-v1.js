@@ -242,32 +242,20 @@
 
   /* ───────── 서버에서 새로 받기 ───────── */
 
-  function addDays(date, days) {
-    const value = new Date(`${date}T00:00:00`);
-    value.setDate(value.getDate() + days);
-    return formatInputDate(value);
-  }
-
-  /* 그 날과 전날 일지를 다시 받아 화면 목록을 바꾼다.
+  /* 그 날짜 앞뒤 일지를 다시 받아 화면 목록을 바꾼다.
      반환: 'fresh' 새로 받음 · 'failed' 연결 실패(가진 목록으로 계속) · 'login' 로그인 만료 */
   async function refreshLogs(date) {
-    const to = text(date);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(to) || !getShiftLogSessionToken()) return 'failed';
-    const from = addDays(to, -1);
+    const day = text(date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !getShiftLogSessionToken()) return 'failed';
+    const range = getSharedShiftLogRange(`${day}T00:00:00`);
     const slowNotice = window.setTimeout(() => showToast('최신 업무일지를 확인하는 중입니다.', 2500), 900);
 
     try {
       const logs = await Promise.race([
-        loadSharedShiftLogsFromServer(`?from=${from}&to=${to}`),
+        loadSharedShiftLogsInRange(range),
         new Promise((resolve, reject) => { window.setTimeout(() => reject(new Error('timeout')), REFRESH_TIMEOUT_MS); })
       ]);
-      const received = new Set(logs.map(getShiftLogGroupKey));
-      appState.logs = [
-        ...logs,
-        ...appState.logs.filter(log => (isReadOnlyLegacyShiftLog(log)
-          ? !received.has(getShiftLogGroupKey(log))
-          : text(log.date) < from || text(log.date) > to))
-      ];
+      replaceSharedShiftLogsInRange(logs, range);
       renderLogTable();
       updateShiftMemberCardStates();
       return 'fresh';
