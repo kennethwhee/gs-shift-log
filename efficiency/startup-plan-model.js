@@ -1575,7 +1575,8 @@
     return { plan, swapped };
   }
   /* 조건으로 찾기(기동): CFBC Boiler 기동 운전지침서 Rev.3 3.4 — Bed 온도가 있으면 온도로(Hot > 650 · Warm 350~650 · Cold < 350℃),
-     없으면 Plant 정지 시간으로(Hot < 8 · Warm 8~48 · Cold > 48시간). 33 Trip 지침서대로 온도가 우선(START_CONDITION_V1에서 기준을 지침서로 바꿈) */
+     없으면 Plant 정지 시간으로(Hot < 8 · Warm 8~48 · Cold > 48시간). 33 Trip 지침서대로 온도가 우선(START_CONDITION_V1에서 기준을 지침서로 바꿈).
+     START_PICK_V1(12-24)에서 창의 '조건으로 찾기' 칸을 빼고 unitStartCondition·startReason으로 바꿈 — 이 함수는 예전 화면 파일과 같이 쓰일 때를 위해 남김 */
   function recommendStart({ stoppedHours = null, furnaceTemp = null } = {}) {
     const temp = isFiniteNumber(furnaceTemp) ? furnaceTemp : null, span = isFiniteNumber(stoppedHours) ? stoppedHours : null;
     const byTemp = boilerMode(temp), byHours = boilerModeByHours(span);
@@ -1801,6 +1802,37 @@
     return { kind: 'plant', situation: overall, unit: lead.unit, boiler: lead.mode, turbine: turbine.mode, curve: turbine.curve?.key || '',
       limitedBy: turbine.curve && overall !== lead.mode ? 'turbine' : turbine.curve && overall !== turbine.mode ? 'boiler' : '' };
   }
+  /* 상황 고르기 창(START_PICK_V1): 고른 호기를 지금 기동한다면 — conditionReport 판단을 호기 하나로.
+     kind = nodata(값 없음) | running(그 보일러 운전 중) | novalue(정지했지만 온도 없음 → 정지 시간만) | boiler(터빈 운전 중 → 기동 뒤 Tie-in) | plant(터빈도 정지 → 보일러·터빈 중 느린 쪽) */
+  function unitStartCondition(report, unit) {
+    const boiler = report?.boilers?.find(item => item.unit === unit);
+    if (!boiler || !boiler.run?.known) return { kind: 'nodata', unit, situation: '' };
+    const base = { unit, boiler, hours: boiler.stoppedHours, temp: boiler.value, source: boiler.source, end: boiler.end };
+    if (boiler.run.running) return { ...base, kind: 'running', situation: '' };
+    if (!boiler.mode) { // 온도 값이 없으면 정지 시각부터 지금까지로(온도 끝 시각이 없어서)
+      const hours = isFiniteNumber(boiler.stoppedHours) ? boiler.stoppedHours
+        : isFiniteNumber(boiler.run.stoppedAt) && isFiniteNumber(report.wall) ? Math.max(0, report.wall - boiler.run.stoppedAt) / 3600000 : null;
+      return { ...base, hours, kind: 'novalue', situation: boilerModeByHours(hours) };
+    }
+    const turbine = report.turbine, plant = Boolean(turbine?.run?.known) && turbine.run.running === false;
+    const curve = plant ? turbine.curve : null;
+    const situation = curve ? slowerMode(boiler.mode, curve.mode) : boiler.mode;
+    return { ...base, kind: plant ? 'plant' : 'boiler', situation, boilerMode: boiler.mode, turbineMode: curve?.mode || '', curve: curve?.key || '',
+      turbineKnown: Boolean(turbine?.run?.known), limitedBy: curve && situation !== boiler.mode ? 'turbine' : '' };
+  }
+  /* 창의 추천 까닭(START_PICK_V1): 'Cyclone 출구 350~650℃ · 정지 시간으로는 Hot Start(참고) · 터빈 N4 Warm Start → 느린 터빈 기준' */
+  function startReason(cond) {
+    if (!cond?.situation) return '';
+    const name = key => situationOf('startup', key)?.name || '';
+    const tempRange = mode => mode === 'hot' ? '650℃ 넘음' : mode === 'warm' ? '350~650℃' : '350℃ 미만';
+    const hourRange = mode => mode === 'hot' ? '8시간 이내' : mode === 'warm' ? '8~48시간' : '48시간 넘음';
+    if (cond.kind === 'novalue') return `온도 값 없음 · 정지 ${hourRange(cond.situation)}`;
+    const parts = [`${cond.source === 'bed' ? 'Bed' : 'Cyclone 출구'} ${tempRange(cond.boilerMode)}`];
+    const byHours = boilerModeByHours(cond.hours);
+    if (byHours && byHours !== cond.boilerMode) parts.push(`정지 시간으로는 ${name(byHours)}(참고)`);
+    if (cond.kind === 'plant') parts.push(cond.curve ? `터빈 ${cond.curve} ${name(cond.turbineMode)}${cond.limitedBy === 'turbine' ? ' → 느린 터빈 기준' : ''}` : '터빈 메탈 온도 없음');
+    return parts.join(' · ');
+  }
 
   root.GSStartupPlanModel = Object.freeze({
     createHistory, shiftHours, fillLinear,
@@ -1815,6 +1847,6 @@
     actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare,
     SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
     CONDITION_AMBIENT, BOILER_LIMITS, START_MODES, slowerMode, boilerMode, boilerModeByHours, TURBINE_CURVES, turbineCurve, CONDITION_TAGS, CONDITION_TAG_FIELDS, cleanConditionTags, conditionTagList,
-    runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice
+    runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice, unitStartCondition, startReason
   });
 })(typeof globalThis === 'object' ? globalThis : this);

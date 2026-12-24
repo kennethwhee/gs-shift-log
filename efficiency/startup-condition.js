@@ -5,7 +5,9 @@
    - 판단: M.conditionReport — 보일러 = Bed 온도(TAG가 없으면 Cyclone 출구 온도로 대신)·Master로 정지 시각, 터빈 = HP·IP 메탈 온도·발전량
      기준 = 15 CFBC Boiler 기동 운전지침서 Rev.3 3.4, 터빈 CTO(Siemens) 8.a·커브 N1~N6 (프로젝트 문서 claude/gs-startup-condition-sources.md)
    - [이 상황으로 새 기동 계획] → 기동 탭 상황 고르기 창(추천 상황·호기·정지 시간·온도가 들어간 채)
-   - TAG 설정은 이 PC에만 저장(localStorage). 기본값 = 사용자 TAG(12-24 08:55): Bed `104/204HHC10CT901XQ01`(Combustor Bottom), 터빈 `MAA10CT045-XE01_V2`·`MAB10CT045-XE01_V2` */
+   - TAG 설정은 이 PC에만 저장(localStorage). 기본값 = 사용자 TAG(12-24 08:55): Bed `104/204HHC10CT901XQ01`(Combustor Bottom), 터빈 `MAA10CT045-XE01_V2`·`MAB10CT045-XE01_V2`
+   - START_PICK_V1(12-24 12:12 사용자 '현재 조건을 보고 자동으로 스타트업이 선택되고 재차 확인하며 만드는 것'): 새 기동 계획 창이 쓰는 root.GSStartupCondition
+     latest() = 저장된 값만 읽은 판단(2분 안에 읽었으면 그대로), fetch() = [DataPARC에서 가져오기]와 같음, 바뀔 때마다 'gs-startup-condition-change' */
 (function (root) {
   'use strict';
   const M = root.GSStartupPlanModel;
@@ -49,6 +51,7 @@
     };
     const readDays = () => { try { const value = Number(root.localStorage?.getItem(DAYS_KEY)); return [1, 2, 3, 5, 7].includes(value) ? value : 2; } catch (_) { return 2; } };
     const state = { tags: readTags(), days: readDays(), parts: [], data: null, report: null, job: null, note: '', kind: '', seq: 0, fetchSeq: 0 };
+    let loadedAt = 0; // 저장된 값을 마지막으로 읽은 때(Date.now) — 상황 고르기 창이 2분 안이면 다시 안 읽음
 
     pane.innerHTML = `
       <div class="ssc">
@@ -103,7 +106,7 @@
     const waitMs = ms => new Promise(resolve => root.setTimeout(resolve, ms));
     const active = item => item?.status === 'pending' || item?.status === 'processing';
     const dayLabel = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
-    function note(text, kind = '') { state.note = text || ''; state.kind = kind; paintStatus(); }
+    function note(text, kind = '') { state.note = text || ''; state.kind = kind; paintStatus(); changed(); }
     function paintStatus() {
       const box = $('status'), button = $('fetch');
       box.textContent = state.note; box.dataset.state = state.kind; box.hidden = !state.note;
@@ -136,6 +139,7 @@
         if (seq !== state.seq) return;
         state.parts = Array.isArray(payload.parts) ? payload.parts : [];
         state.data = state.parts.length ? M.actualMerge(state.parts) : null;
+        loadedAt = Date.now();
         if (!state.job) note(...coverage(dates, tags));
       } catch (error) {
         if (seq !== state.seq) return;
@@ -184,7 +188,24 @@
     function analyse() {
       state.report = state.data ? M.conditionReport(state.data, { wall: M.nowWall(), tags: state.tags }) : null;
       renderAdvice(); renderCards(); renderCharts(); renderTimeline();
+      changed();
     }
+    /* 상황 고르기 창(startup-shutdown.js, START_PICK_V1)이 지금 조건을 쓸 때. 회사 PC 일은 fetch()만(사용자가 누를 때) */
+    function snapshot() {
+      return { report: state.report, note: state.note, kind: state.kind, busy: Boolean(state.job), loadedAt, canFetch: shared.signedIn() && !isPhone() };
+    }
+    function changed() {
+      if (typeof root.CustomEvent === 'function') root.dispatchEvent(new root.CustomEvent('gs-startup-condition-change', { detail: snapshot() }));
+    }
+    root.GSStartupCondition = Object.freeze({
+      async latest({ maxAgeMs = 120000 } = {}) {
+        if (!state.job && (!state.data || Date.now() - loadedAt > maxAgeMs)) await loadSaved();
+        else analyse(); // 지금 시각으로 다시(정지 몇 시간째·값이 몇 분 전인지)
+        return snapshot();
+      },
+      fetch: () => fetchNow(),
+      snapshot
+    });
     function nextChange(item) { return (item.changes || [])[0] || null; }
     const changeText = change => change ? `${escape(shortWall(change.at))} <small>(${escape(spanText(change.hours))} 뒤)</small>` : '';
     function renderAdvice() {
