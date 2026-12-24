@@ -164,10 +164,10 @@ test('screen: [기동 조건 계산] two boxes (start N hours later · stop then
   assert.match(view, /<h6>정지했다가 다시 기동하면<\/h6>/);
   assert.match(view, /data-ssc-calc-hours aria-label="몇 시간 뒤 기동"/);
   assert.match(view, /<option value="plant">Plant 전체\(보일러 2대·터빈\)<\/option><option value="unit1">#1 보일러만<\/option><option value="unit2">#2 보일러만<\/option>/);
-  assert.match(view, /data-ssc-calc-stop aria-label="몇 시간 뒤 정지"/);
+  assert.match(view, /<select data-ssc-calc-day aria-label="정지 날짜"><\/select><input type="number" inputmode="numeric" min="0" max="23" step="1" value="\$\{state\.calc\.hour\}" data-ssc-calc-hour aria-label="정지 시"><span>시에 정지하면<\/span>/, 'CONDITION_TIMELINE_V1: 몇 시간 뒤 → [날짜] [ ]시에 정지');
   assert.match(view, /data-ssc-calc-after aria-label="정지 후 몇 시간 뒤 기동"/);
   assert.match(view, /M\.startForecast\(report, \{ hours: calc\.hours \}\)/);
-  assert.match(view, /M\.restartForecast\(report, \{ stopIn: calc\.stopIn, after: calc\.after, scope: calc\.scope \}\)/);
+  assert.match(view, /M\.restartForecast\(base, \{ stopIn: Math\.max\(0, \(stopAt - base\.end\) \/ 3600000\), after: calc\.after, scope: calc\.scope \}\)/);
   assert.match(view, /renderAdvice\(\); renderCards\(\); renderCalc\(\); renderCharts\(\); renderTimeline\(\);/);
   assert.match(view, /pane\.querySelector\('\[data-ssc-calc\]'\)\.addEventListener\('input', event => \{/);
   const calc = view.slice(view.indexOf('/* ---------------- 기동 조건 계산(CONDITION_CALC_V1)'), view.indexOf('/* ---------------- 그래프'));
@@ -183,8 +183,8 @@ test('screen: [기동 조건 계산] two boxes (start N hours later · stop then
   assert.doesNotMatch(phoneHide, /calc/, '휴대폰도 계산 칸은 보임');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v44/);
-    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v3"/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v45/);
+    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4"/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v62/);
   }
 });

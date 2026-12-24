@@ -71,7 +71,7 @@ test('CSS: label column rows, tiles with a colour edge, one bordered basis list,
   assert.match(css, /\.ssp\.ssp-situ-layer \{ display: none !important; \} \/\* 휴대폰은 보기 전용 \*\//, '휴대폰은 여전히 창 없음');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v62/);
     assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v62/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }

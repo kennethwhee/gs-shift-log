@@ -200,7 +200,7 @@ test('screen: [기동 조건] tab, DataPARC request reuse, plan hand-off to the 
   assert.match(phone, /\.ssc :is\(\[data-ssc-fetch\], \[data-ssc-settings\], \[data-ssc-plan\], \.ssc-settings\) \{ display: none !important; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v3/);
+    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4/);
     assert.ok(html.indexOf('/efficiency/shutdown-plan.js') < html.indexOf('/efficiency/startup-condition.js'), 'loads after the other CURVE files');
   }
 });
