@@ -4935,7 +4935,8 @@ async function retryLegacySyncFailures() {
   - 이번 legacy-import에서 실제 조회된 legacyDiaryId만
   - 일반 직원도 실행 가능
   - 기존 원 작성자 유지
-  - 이미 D1에 존재하는 보직은 덮어쓰지 않음
+  - 예전에 가져온 일지는 이전일지 원본 내용으로 갱신
+  - GS Shift Log에서 쓰거나 고친 일지는 서버가 거절하고 그대로 둔다
 
   일반 날짜 이동 시 실행되는
   migrateEditableLegacyLogsForSelectedDate()와는 별개다.
@@ -5399,6 +5400,20 @@ async function migrateCurrentShiftLegacyLogsManually(
           migratedLogs.push(
             currentLog
           );
+
+
+          /*
+            고르는 사이에 여기서 쓴 일지는 서버가 그대로 둔다.
+          */
+          if (
+            window.GSDiarySyncGuard?.isWrittenHere(
+              currentLog
+            )
+          ) {
+            options.onKept?.(
+              currentLog.role
+            );
+          }
         }
 
 
@@ -5582,7 +5597,10 @@ function getSelectedCurrentShiftSyncRoles() {
   return roleInputs
     .filter(
       input => {
-        return input.checked;
+        return (
+          input.checked &&
+          !input.disabled
+        );
       }
     )
     .map(
@@ -5666,6 +5684,14 @@ function openCurrentShiftSyncRoleModal() {
   modal.setAttribute(
     "aria-hidden",
     "false"
+  );
+
+
+  /*
+    GS Shift Log에서 쓴 일지가 있는 보직은 고를 수 없게 표시한다.
+  */
+  window.GSDiarySyncGuard?.openPicker(
+    context
   );
 }
 
@@ -5852,7 +5878,8 @@ function updateCurrentShiftLegacySyncButtonVisibility() {
   - 이전일지 원본을 legacy_logs에 최신화
   - 이번에 실제 조회된 legacyDiaryId만 삭제차단 해제
   - 삭제돼 있던 업무일지는 다시 D1으로 복원
-  - 기존에 살아 있는 현재 업무일지는 강제로 덮어쓰지 않음
+  - GS Shift Log에서 쓰거나 고친 업무일지는 그대로 둔다
+  - 예전에 가져온 그대로인 업무일지는 이전일지 원본 내용으로 갱신
   - N/S BO1·BO2가 복원되면 오전회의 온도도 다시 조회
 ========================================================= */
 
@@ -5933,6 +5960,40 @@ async function runCurrentShiftLegacySync(
 
 
   /* =====================================================
+    GS Shift Log에서 쓰거나 고친 일지는 그대로 둔다
+  ====================================================== */
+
+  const keptRoles =
+    window.GSDiarySyncGuard?.keptRoles(
+      context
+    ) ||
+    [];
+
+
+  keptRoles.forEach(
+    role => {
+      selectedRoleSet.delete(
+        role
+      );
+    }
+  );
+
+
+  if (
+    selectedRoleSet.size ===
+      0
+  ) {
+    showToast(
+      "고른 보직은 모두 GS Shift Log에서 쓴 일지라 가져올 것이 없습니다.",
+      3000
+    );
+
+
+    return;
+  }
+
+
+  /* =====================================================
     실행 확인
   ====================================================== */
 
@@ -5943,10 +6004,15 @@ async function runCurrentShiftLegacySync(
         "",
         "현재 화면의 날짜와 근무만 가져옵니다.",
         "",
-        `선택 보직: ${normalizedSelectedRoles.join(", ")}`,
+        `선택 보직: ${[...selectedRoleSet].join(", ")}`,
         "",
-        "선택한 보직의 신규 업무일지에 이미 작성된 내용이 있더라도",
-        "이전일지 원본 내용으로 덮어씁니다.",
+        ...(
+          window.GSDiarySyncGuard?.confirmLines(
+            keptRoles
+          ) ||
+          []
+        ),
+        "예전에 가져온 일지는 이전일지 원본 내용으로 다시 바뀝니다.",
         "",
         "이전에 삭제한 동기화 자료가 원본에 존재하면 다시 복원됩니다.",
         "",
@@ -6257,7 +6323,7 @@ async function runCurrentShiftLegacySync(
       0
     ) {
       showToast(
-        `${normalizedSelectedRoles.join(", ")} 보직의 이전일지 자료가 없습니다.`
+        `${[...selectedRoleSet].join(", ")} 보직의 이전일지 자료가 없습니다.`
       );
 
       return;
@@ -6389,6 +6455,10 @@ if (
   이번 legacy-import에서 실제 확인된 ID만
 =================================================== */
 
+let keptByServerCount =
+  0;
+
+
 const manuallyMigratedLogs =
   await migrateCurrentShiftLegacyLogsManually({
     workDate:
@@ -6397,7 +6467,19 @@ const manuallyMigratedLogs =
     shift:
       context.currentShift,
 
-    legacyDiaryIds
+    legacyDiaryIds,
+
+    onKept(
+      role
+    ) {
+      keptRoles.push(
+        role
+      );
+
+
+      keptByServerCount +=
+        1;
+    }
   });
 
 
@@ -6547,11 +6629,7 @@ console.log(
       const resultParts = [
         `${context.workDate} ${context.shiftLabel} 동기화 완료`,
 
-        `조회 ${fetchedCount}건`,
-
-        `신규 ${createdCount}건`,
-
-        `갱신 ${updatedCount}건`
+        `가져온 일지 ${manuallyMigratedLogs.length - keptByServerCount}건`
       ];
 
 
@@ -6565,11 +6643,25 @@ console.log(
       }
 
 
-      showToast(
+      const resultMessage =
         resultParts.join(
           " · "
-        )
-      );
+        );
+
+
+      if (
+        window.GSDiarySyncGuard
+      ) {
+        window.GSDiarySyncGuard.showResult(
+          resultMessage,
+          keptRoles
+        );
+
+      } else {
+        showToast(
+          resultMessage
+        );
+      }
     }
 
 
@@ -6703,7 +6795,7 @@ function initializeCurrentShiftLegacySyncButton() {
       roleInputs.forEach(
         input => {
           input.checked =
-            true;
+            !input.disabled;
         }
       );
     }
@@ -21770,8 +21862,8 @@ function getUnchangedOperationShift(
   새 일지:
   - 파트장은 팀원 업무일지에서 취합한다.
   - 나머지 보직은 직전 근무 업무일지의 값을 이어받는다.
-    직전 근무 일지가 아직 없으면 TGO·BCO1·BCO2만
-    그보다 앞선 가장 최근 일지 값을 쓴다.
+    직전 근무 일지가 아직 없으면
+    7일 안의 가장 최근 일지 값을 쓴다.
 
   이어받은 값은 카드 아래에 어느 근무 값인지 표시한다.
 ========================================================= */
@@ -21847,18 +21939,14 @@ async function refreshOperationStatusForCurrentRole() {
         currentDate,
         currentShift
       ) ||
-      (
-        usesEquipmentItems
-          ? findOperationStatusForShift(
-              currentRole,
-              currentDate,
-              currentShift,
-              {
-                includeCurrentShift:
-                  false
-              }
-            )
-          : null
+      findOperationStatusForShift(
+        currentRole,
+        currentDate,
+        currentShift,
+        {
+          includeCurrentShift:
+            false
+        }
       );
 
 
