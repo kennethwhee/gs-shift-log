@@ -958,6 +958,15 @@ function openShiftLogApp(
         window
           .updateCurrentShiftLegacySyncButtonVisibility();
       }
+
+
+      /*
+        이 기기에 저장하지 않은 업무일지 글이 있으면
+        이어 쓸지 묻는다.
+      */
+      window.GSDiarySafeSave?.appOpened(
+        employeeNo
+      );
     },
     0
   );
@@ -982,6 +991,13 @@ function isMobileShiftLogAppRoute() {
 
 
 function openLoginScreen() {
+  /*
+    로그인이 끊겨 화면이 바뀌기 전에
+    쓰던 업무일지 글을 이 기기에 보관한다.
+  */
+  window.GSDiarySafeSave?.keepNow();
+
+
   /*
     /mobile-app/ must never expose the embedded desktop login.
 
@@ -10610,9 +10626,6 @@ const STORAGE_KEYS = {
   draft:
     "gsShiftLog.draft",
 
-  operationStatus:
-    "gsShiftLog.operationStatus",
-
   memberWorkStatuses:
     "gsShiftLog.memberWorkStatuses"
 };
@@ -13194,7 +13207,7 @@ async function getPreviousShiftHandoverEntries(
       const content =
         rawContent
           .replace(
-            /^(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+            /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
             ""
           )
           .trim();
@@ -13743,7 +13756,7 @@ async function loadPreviousShiftHandoverEntriesForCurrentEditor() {
       )
       .trim()
       .replace(
-        /^(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+        /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
         ""
       )
       .trim();
@@ -13854,6 +13867,15 @@ async function loadPreviousShiftHandoverEntriesForCurrentEditor() {
 
 
   try {
+    /*
+      화면을 연 뒤에 앞 근무자가 저장한 내용도 들어오도록
+      서버에서 다시 받은 다음 가져온다.
+    */
+    await window.GSDiarySafeSave?.refreshLogs(
+      currentDate
+    );
+
+
     const previousHandoverResult =
       await getPreviousShiftHandoverEntries(
         currentRole,
@@ -18629,8 +18651,10 @@ function bindMemberLogImportEvents() {
     item.button.addEventListener(
       "click",
       () => {
-        importMemberLogByRole(
-          item.role
+        void runMemberLogImport(
+          () => importMemberLogByRole(
+            item.role
+          )
         );
       }
     );
@@ -18643,8 +18667,45 @@ function bindMemberLogImportEvents() {
       .importAllMemberLogsButton
       .addEventListener(
         "click",
-        importAllMemberLogs
+        () => {
+          void runMemberLogImport(
+            importAllMemberLogs
+          );
+        }
       );
+  }
+}
+
+
+/* =========================================================
+  팀원 업무일지 취합 실행
+
+  화면을 연 뒤에 팀원이 저장한 내용도 들어오도록
+  취합 직전에 서버에서 그 날 일지를 다시 받는다.
+  파트장 운전현황도 새로 받은 일지로 맞춘다.
+========================================================= */
+
+let memberLogImportRunning = false;
+
+async function runMemberLogImport(
+  importLogs
+) {
+  if (memberLogImportRunning) {
+    return;
+  }
+
+  memberLogImportRunning = true;
+
+  try {
+    await window.GSDiarySafeSave?.refreshLogs(elements.logDate?.value);
+
+    if (getCurrentOperationStatusRole() === "파트장") {
+      renderOperationStatusCard();
+    }
+
+    importLogs();
+  } finally {
+    memberLogImportRunning = false;
   }
 }
 
@@ -21941,6 +22002,24 @@ function inferOperationStatusTypeFromText(
 
 
   /*
+    운전 중
+
+    "2호기 보일러 정지되어 발전량 70MW 운전 중"처럼
+    다른 설비의 정지를 설명하는 글이면 이 설비는 운전 중이다.
+  */
+  if (
+    /운전중$/.test(
+      normalizedText
+    ) &&
+    !/기동|startup|start-up/.test(
+      normalizedText
+    )
+  ) {
+    return "normal";
+  }
+
+
+  /*
     정지 상태
   */
   if (
@@ -22346,11 +22425,17 @@ function parseOperationStatusContentToItems(
         1. 내용
         2) 내용
         3 - 내용
+
+        앞 글머리표(- · •)도 함께 뗀다.
       */
       const line =
         sourceLine
           .replace(
             /^\s*\d+\s*(?:[.)]|-\s+)\s*/,
+            ""
+          )
+          .replace(
+            /^[-·•]\s+/,
             ""
           )
           .trim();
@@ -23061,872 +23146,161 @@ function getOperationStatusShift() {
 }
 
 /* =========================================================
-  보직별 운전현황 저장 키 최종본
-
-  TGO·BCO1·BCO2:
-  - 날짜와 근무에 관계없이 보직별로 하나만 저장
-  - 마지막으로 수정한 운전상태를 계속 유지
+  저장된 업무일지 한 건 → 작성창 운전현황
 
   TO·BO1·BO2:
-  - 날짜 + 근무 + 보직별로 저장
-  - 직전 근무 운전현황 가져오기 방식 유지
+  - 적은 글을 그대로 쓴다.
+    (설비별로 나누면 "설비 1 :" 같은 글자가 끼어 저장되었다.)
 
-  파트장:
-  - 별도 운전현황을 저장하지 않음
-  - TGO·BCO1·BCO2 최신 상태 자동 취합
+  TGO·BCO1·BCO2·파트장:
+  - 설비별 목록으로 바꾼다.
 ========================================================= */
 
-function getOperationStatusStorageKey(
-  role =
-    getCurrentOperationStatusRole()
+function createOperationStatusFromLog(
+  log,
+  roleValue = log?.role
 ) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      role
-    );
+  const role = normalizeMemberLogRole(roleValue);
 
+  const savedItems =
+    [log?.operationItems, log?.operationStatusItems, log?.items].find(Array.isArray) || [];
 
-  const fixedEquipmentRoles = [
-    "TGO",
-    "BCO1",
-    "BCO2"
-  ];
+  const savedContent =
+    String(log?.operationStatus || log?.operationStatusContent || "")
+      .replace(/\r\n?/g, "\n")
+      .trim();
 
+  const isManualRole = ["TO", "BO1", "BO2"].includes(role);
 
-  /*
-    TGO·BCO1·BCO2는 날짜·근무와 관계없이
-    보직별 고정 운전현황 하나만 사용한다.
-  */
-  if (
-    fixedEquipmentRoles.includes(
-      normalizedRole
-    )
-  ) {
-    return [
-      STORAGE_KEYS.operationStatus,
-      "fixed",
-      normalizedRole
-    ].join(
-      "||"
-    );
-  }
-
-
-  /*
-    파트장은 저장하지 않지만,
-    기존 코드에서 키를 요청할 경우를 대비한다.
-  */
-  if (
-    normalizedRole ===
-    "파트장"
-  ) {
-    return [
-      STORAGE_KEYS.operationStatus,
-      "leader",
-      "combined"
-    ].join(
-      "||"
-    );
-  }
-
-
-  /*
-    TO·BO1·BO2는 현재 날짜·근무별로 저장한다.
-  */
-  return [
-    STORAGE_KEYS.operationStatus,
-    getOperationStatusDate(),
-    getOperationStatusShift(),
-    normalizedRole
-  ].join(
-    "||"
-  );
-}
-
-
-/* =========================================================
-  이전 공통 운전현황 마이그레이션
-
-  과거:
-  gsShiftLog.operationStatus
-
-  새 방식:
-  gsShiftLog.operationStatus||날짜||근무||보직
-
-  기존 공통값은 처음 불러오는 보직의 초기값으로만 사용하고,
-  이후에는 각 보직별 저장값으로 완전히 분리한다.
-========================================================= */
-
-function getLegacySharedOperationStatus() {
-  const savedValue =
-    localStorage.getItem(
-      STORAGE_KEYS.operationStatus
-    );
-
-  if (!savedValue) {
-    return null;
-  }
-
-  try {
-    const parsedValue =
-      JSON.parse(
-        savedValue
-      );
-
-    if (
-      !parsedValue ||
-      typeof parsedValue !==
-        "object"
-    ) {
-      return null;
-    }
-
-    return {
-      type:
-        normalizeOperationStatusType(
-          parsedValue.type
-        ),
-
-      content:
-        String(
-          parsedValue.content ||
-          ""
-        ).trim(),
-
-      updatedAt:
-        String(
-          parsedValue.updatedAt ||
-          ""
-        ),
-
-      updatedBy:
-        String(
-          parsedValue.updatedBy ||
-          ""
-        )
-    };
-
-  } catch (error) {
-    console.error(
-      "기존 공통 운전현황 분석 실패:",
-      error
-    );
-
-    return null;
-  }
-}
-
-/* =========================================================
-  특정 보직 운전현황 불러오기 최종본
-
-  TGO·BCO1·BCO2:
-  1. 보직별 고정 저장값 조회
-  2. 없으면 현재 날짜·근무의 기존 저장값 조회
-  3. 기존 값이 있으면 고정 저장값으로 자동 이전
-  4. 모두 없으면 고정 설비 기본값 생성
-
-  TO·BO1·BO2:
-  - 현재 날짜·근무·보직 저장값 조회
-  - 기존 설비형 배열 자료는 자유 텍스트로 복원
-  - 각 줄 앞 자동 번호 제거
-  - 없으면 보직 기본값 반환
-
-  파트장:
-  - 별도 저장값을 사용하지 않지만
-    기존 코드 호환을 위해 기본 객체를 반환한다.
-========================================================= */
-
-function loadOperationStatusByRole(
-  role,
-  options = {}
-) {
-  const {
-    allowLegacyFallback =
-      false
-  } = options;
-
-
-  const normalizedRole =
-    normalizeMemberLogRole(
-      role
-    );
-
-
-  const fixedEquipmentRoles = [
-    "TGO",
-    "BCO1",
-    "BCO2"
-  ];
-
-
-  const manualTextRoles = [
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  const isFixedEquipmentRole =
-    fixedEquipmentRoles.includes(
-      normalizedRole
-    );
-
-
-  const isManualTextRole =
-    manualTextRoles.includes(
-      normalizedRole
-    );
-
-
-  /* =====================================================
-    저장자료를 현재 보직 구조로 변환
-  ====================================================== */
-
-  const createLoadedStatus = (
-    sourceStatus
-  ) => {
-    const safeStatus =
-      sourceStatus &&
-      typeof sourceStatus ===
-        "object"
-        ? sourceStatus
-        : {};
-
-
-    /* ===================================================
-      TO·BO1·BO2 자유 텍스트
-    ==================================================== */
-
-    if (
-      isManualTextRole
-    ) {
-      const savedItems =
-        Array.isArray(
-          safeStatus.operationItems
-        )
-          ? safeStatus.operationItems
-          : (
-              Array.isArray(
-                safeStatus.items
-              )
-                ? safeStatus.items
-                : []
-            );
-
-
-      /*
-        과거에 자유 텍스트가 설비형 배열로
-        잘못 저장된 자료를 텍스트로 복원한다.
-      */
-      const recoveredContent =
-        savedItems
-          .map(
-            item => {
-              if (
-                typeof item ===
-                  "string"
-              ) {
-                return String(
-                  item
-                ).trim();
-              }
-
-
-              const itemName =
-                String(
-                  item?.name ||
-                  ""
-                ).trim();
-
-
-              const itemContent =
-                String(
-                  item?.content ||
-                  item?.text ||
-                  ""
-                ).trim();
-
-
-              /*
-                설비 1, 설비 2와 같은 임시 설비명은
-                표시하지 않고 내용만 복원한다.
-              */
-              if (
-                /^설비\s*\d+$/u.test(
-                  itemName
-                )
-              ) {
-                return itemContent;
-              }
-
-
-              /*
-                실제 설비명과 내용이 모두 있는
-                과거 자료는 설비명과 내용을 함께 유지한다.
-              */
-              if (
-                itemName &&
-                itemContent
-              ) {
-                return `${itemName} : ${itemContent}`;
-              }
-
-
-              return (
-                itemContent ||
-                itemName
-              );
-            }
-          )
-          .filter(
-            Boolean
-          )
-          .join(
-            "\n"
-          )
-          .trim();
-
-
-      /*
-        저장자료에 이미 들어 있던
-        각 문장 앞의 1. 2. 3. 번호를 제거한다.
-      */
-      const manualContent =
-        normalizeManualOperationStatusContent(
-          recoveredContent ||
-          safeStatus.content ||
-          getDefaultOperationStatusContent(
-            normalizedRole
-          )
-        );
-
-
-      return {
-        role:
-          normalizedRole,
-
-        type:
-          "normal",
-
-        content:
-          manualContent,
-
-        /*
-          TO·BO1·BO2는 설비형 배열을
-          화면과 저장에 사용하지 않는다.
-        */
-        operationItems:
-          [],
-
-        items:
-          [],
-
-        updatedAt:
-          String(
-            safeStatus.updatedAt ||
-            ""
-          ),
-
-        updatedBy:
-          String(
-            safeStatus.updatedBy ||
-            ""
-          ).trim()
-      };
-    }
-
-
-    /* ===================================================
-      TGO·BCO1·BCO2 고정 설비형
-    ==================================================== */
-
-    const operationItems =
-      getOperationStatusItems({
-        ...safeStatus,
-
-        role:
-          normalizedRole
-      })
-        .map(
-          (
-            item,
-            itemIndex
-          ) => {
-            return normalizeOperationStatusItem(
-              {
-                ...item,
-
-                role:
-                  normalizedRole,
-
-                sourceRole:
-                  normalizedRole
-              },
-              itemIndex
-            );
-          }
-        );
-
-
-    const fallbackStatus =
-      createDefaultOperationStatus(
-        normalizedRole
-      );
-
-
-    const fallbackItems =
-      getOperationStatusItems(
-        fallbackStatus
-      );
-
-
-    const finalOperationItems =
-      operationItems.length
-        ? operationItems
-        : fallbackItems;
-
-
-    const content =
-      finalOperationItems.length
-        ? serializeOperationStatusItems(
-            finalOperationItems
-          )
-        : String(
-            safeStatus.content ||
-            fallbackStatus.content ||
-            ""
-          ).trim();
-
-
-    return {
-      role:
-        normalizedRole,
-
-      type:
-        finalOperationItems.length
-          ? getRepresentativeOperationStatusType(
-              finalOperationItems
-            )
-          : normalizeOperationStatusType(
-              safeStatus.type
-            ),
-
-      content,
-
-      operationItems:
-        finalOperationItems,
-
-      items:
-        finalOperationItems,
-
-      updatedAt:
-        String(
-          safeStatus.updatedAt ||
-          ""
-        ),
-
-      updatedBy:
-        String(
-          safeStatus.updatedBy ||
-          ""
-        ).trim()
-    };
-  };
-
-
-  /* =====================================================
-    1. 현재 방식 저장값 조회
-  ====================================================== */
-
-  const currentStorageKey =
-    getOperationStatusStorageKey(
-      normalizedRole
-    );
-
-
-  const savedValue =
-    localStorage.getItem(
-      currentStorageKey
-    );
-
-
-  if (
-    savedValue
-  ) {
-    try {
-      const loadedStatus =
-        createLoadedStatus(
-          JSON.parse(
-            savedValue
-          )
-        );
-
-
-      /*
-        TO·BO1·BO2의 과거 저장자료에 번호가 있었다면
-        정리된 결과를 같은 저장키에 다시 저장한다.
-
-        다음 로딩부터는 번호 없는 내용이 사용된다.
-      */
-      if (
-        isManualTextRole
-      ) {
-        localStorage.setItem(
-          currentStorageKey,
-
-          JSON.stringify(
-            loadedStatus
-          )
-        );
-      }
-
-
-      return loadedStatus;
-
-    } catch (
-      error
-    ) {
-      console.error(
-        `${normalizedRole} 운전현황 불러오기 실패:`,
-        error
-      );
-
-
-      /*
-        JSON 형식이 깨진 값은 제거하고
-        아래 기본값 처리로 넘어간다.
-      */
-      localStorage.removeItem(
-        currentStorageKey
-      );
-    }
-  }
-
-
-  /* =====================================================
-    2. TGO·BCO1·BCO2 기존 날짜·근무별 저장값 이전
-
-    이전 키:
-    gsShiftLog.operationStatus||날짜||근무||보직
-
-    신규 키:
-    gsShiftLog.operationStatus||fixed||보직
-  ====================================================== */
-
-  if (
-    isFixedEquipmentRole
-  ) {
-    const previousStorageKey = [
-      STORAGE_KEYS.operationStatus,
-      getOperationStatusDate(),
-      getOperationStatusShift(),
-      normalizedRole
-    ].join(
-      "||"
-    );
-
-
-    const previousSavedValue =
-      localStorage.getItem(
-        previousStorageKey
-      );
-
-
-    if (
-      previousSavedValue
-    ) {
-      try {
-        const migratedStatus =
-          createLoadedStatus(
-            JSON.parse(
-              previousSavedValue
-            )
-          );
-
-
-        /*
-          새 고정 저장키로 자동 이전한다.
-        */
-        localStorage.setItem(
-          currentStorageKey,
-
-          JSON.stringify(
-            migratedStatus
-          )
-        );
-
-
-        return migratedStatus;
-
-      } catch (
-        error
-      ) {
-        console.error(
-          `${normalizedRole} 기존 운전현황 이전 실패:`,
-          error
-        );
-      }
-    }
-  }
-
-
-  /* =====================================================
-    3. 과거 공통 운전현황 호환
-
-    공통 운전현황은 TGO에만 적용한다.
-  ====================================================== */
-
-  if (
-    allowLegacyFallback &&
-    normalizedRole ===
-      "TGO"
-  ) {
-    const legacyStatus =
-      getLegacySharedOperationStatus();
-
-
-    if (
-      legacyStatus?.content
-    ) {
-      const migratedLegacyStatus =
-        createLoadedStatus(
-          legacyStatus
-        );
-
-
-      /*
-        공통 운전현황도 TGO 고정 키로 이전한다.
-      */
-      if (
-        isFixedEquipmentRole
-      ) {
-        localStorage.setItem(
-          currentStorageKey,
-
-          JSON.stringify(
-            migratedLegacyStatus
-          )
-        );
-      }
-
-
-      return migratedLegacyStatus;
-    }
-  }
-
-
-  /* =====================================================
-    4. 저장자료가 없으면 보직 기본값
-  ====================================================== */
-
-  const defaultStatus =
-    createLoadedStatus(
-      createDefaultOperationStatus(
-        normalizedRole
-      )
-    );
-
-
-  /*
-    TGO·BCO1·BCO2 기본값은 최초 한 번
-    고정 저장소에 바로 보관한다.
-  */
-  if (
-    isFixedEquipmentRole
-  ) {
-    localStorage.setItem(
-      currentStorageKey,
-
-      JSON.stringify(
-        defaultStatus
-      )
-    );
-  }
-
-
-  return defaultStatus;
-}
-
-/* =========================================================
-  특정 보직 운전현황 저장
-
-  저장 항목:
-  - 대표 상태
-  - 기존 문자열
-  - 설비별 운전현황 배열
-  - 수정시간
-  - 작성자
-
-  operationItems와 items를 함께 저장하여
-  신규 구조와 기존 호환 구조를 모두 유지한다.
-========================================================= */
-
-function saveOperationStatusByRole(
-  role,
-  status
-) {
-  const normalizedRole =
-    normalizeMemberLogRole(
-      role
-    );
-
-
-  const manualTextRoles = [
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  /*
-    TO·BO1·BO2는 줄바꿈을 포함한
-    수기 원문만 그대로 저장한다.
-  */
-  if (
-    manualTextRoles.includes(
-      normalizedRole
-    )
-  ) {
-    const manualContent =
-      String(
-        status?.content ||
-        ""
-      )
-        .replace(
-          /\r\n/g,
-          "\n"
-        )
-        .replace(
-          /\r/g,
-          "\n"
-        )
-        .trim();
-
-
-    const safeStatus = {
-      role:
-        normalizedRole,
-
-      type:
-        "normal",
-
-      content:
-        manualContent,
-
-      operationItems:
-        [],
-
-      items:
-        [],
-
-      updatedAt:
-        String(
-          status?.updatedAt ||
-          new Date().toISOString()
-        ),
-
-      updatedBy:
-        String(
-          status?.updatedBy ||
-          ""
-        ).trim()
-    };
-
-
-    localStorage.setItem(
-      getOperationStatusStorageKey(
-        normalizedRole
-      ),
-      JSON.stringify(
-        safeStatus
-      )
-    );
-
-
-    return safeStatus;
-  }
-
-
-  /*
-    TGO·BCO1·BCO2는 기존 설비형 방식 유지
-  */
   const operationItems =
-    getOperationStatusItems(
-      status
-    ).map(
-      (
-        item,
-        itemIndex
-      ) => {
-        return normalizeOperationStatusItem(
-          item,
-          itemIndex
-        );
-      }
-    );
+    isManualRole
+      ? []
+      : getOperationStatusItems({
+          operationItems: savedItems,
+          content: savedContent
+        }).map((item, itemIndex) => {
+          return normalizeOperationStatusItem(
+            {
+              ...item,
 
+              /*
+                글에서 나눈 항목은 열 때마다 같은 ID를 쓴다.
+                ID가 달라지면 고치지 않아도 '저장 안 한 내용'으로 보인다.
+              */
+              id:
+                savedItems.length
+                  ? item.id
+                  : ["operation-item", log?.id || role, itemIndex].join("-"),
 
-  const serializedContent =
-    operationItems.length
-      ? serializeOperationStatusItems(
-          operationItems
-        )
-      : String(
-          status?.content ||
-          ""
-        ).trim();
+              ...(role === "파트장" ? {} : { role, sourceRole: role })
+            },
+            itemIndex
+          );
+        });
 
+  const manualContent =
+    savedContent ||
+    savedItems
+      .map((item) => String(item?.content || item?.text || item || "").trim())
+      .filter(Boolean)
+      .join("\n");
 
-  const representativeType =
-    operationItems.length
-      ? getRepresentativeOperationStatusType(
-          operationItems
-        )
-      : normalizeOperationStatusType(
-          status?.type
-        );
-
-
-  const safeStatus = {
-    role:
-      normalizedRole,
+  return {
+    role,
 
     type:
-      representativeType,
+      operationItems.length
+        ? getRepresentativeOperationStatusType(operationItems)
+        : normalizeOperationStatusType(isManualRole ? "normal" : log?.operationStatusType),
 
     content:
-      serializedContent,
+      operationItems.length
+        ? serializeOperationStatusItems(operationItems)
+        : manualContent,
 
     operationItems,
 
-    items:
-      operationItems,
+    items: operationItems,
 
-    updatedAt:
-      String(
-        status?.updatedAt ||
-        new Date().toISOString()
-      ),
+    updatedAt: String(log?.operationStatusUpdatedAt || log?.updatedAt || ""),
 
-    updatedBy:
-      String(
-        status?.updatedBy ||
-        ""
-      ).trim()
+    updatedBy: String(log?.operationStatusUpdatedBy || log?.author || "").trim()
   };
+}
 
 
-  localStorage.setItem(
-    getOperationStatusStorageKey(
-      normalizedRole
-    ),
-    JSON.stringify(
-      safeStatus
-    )
-  );
+/* =========================================================
+  불러온 업무일지에서 보직별 운전현황 찾기
 
+  - 같은 날짜·근무 일지가 있으면 그 값
+  - 없으면 7일 안의 앞선 일지 중 가장 최근 값
 
-  return safeStatus;
+  예전에는 이 PC에 남아 있던 값을 썼다.
+  그래서 앞 근무가 "정지"로 저장해도 다른 PC에서는
+  "정상 운전 중"으로 보이고 그대로 저장되었다.
+========================================================= */
+
+function findOperationStatusForShift(
+  roleValue,
+  dateValue,
+  shiftValue,
+  { includeCurrentShift = true } = {}
+) {
+  const role = normalizeMemberLogRole(roleValue);
+
+  /*
+    날짜와 근무를 앞뒤 비교할 수 있는 글자로 바꾼다.
+    2026-12-24 D/S → 2026-12-241, N/S → 2026-12-242
+  */
+  const orderOf = (date, shift) =>
+    String(date || "").trim() +
+    (String(shift || "").toUpperCase().replace(/[\s/]/g, "") === "NS" ? "2" : "1");
+
+  const oldestDate = new Date(`${dateValue}T00:00:00`);
+
+  if (Number.isNaN(oldestDate.getTime())) {
+    return null;
+  }
+
+  oldestDate.setDate(oldestDate.getDate() - 7);
+
+  const oldest = orderOf(formatInputDate(oldestDate), "DS");
+  const current = orderOf(dateValue, shiftValue);
+
+  const candidates =
+    appState.logs
+      .filter((log) => normalizeMemberLogRole(log?.role) === role)
+      .map((log) => ({ log, order: orderOf(log.date, log.shift) }))
+      .filter(({ order }) => {
+        return order >= oldest && (includeCurrentShift ? order <= current : order < current);
+      })
+      .sort((first, second) => {
+        return (
+          second.order.localeCompare(first.order) ||
+          Number(isReadOnlyLegacyShiftLog(first.log)) - Number(isReadOnlyLegacyShiftLog(second.log)) ||
+          String(second.log.updatedAt || "").localeCompare(String(first.log.updatedAt || ""))
+        );
+      });
+
+  for (const { log, order } of candidates) {
+    const status = createOperationStatusFromLog(log, role);
+
+    if (status.content) {
+      return {
+        ...status,
+
+        date: String(log.date || "").trim(),
+
+        shift: order.endsWith("2") ? "NS" : "DS",
+
+        author: String(log.author || "").trim(),
+
+        isCurrentShift: order === current
+      };
+    }
+  }
+
+  return null;
 }
 
 /* =========================================================
@@ -23936,6 +23310,10 @@ function saveOperationStatusByRole(
   - TGO
   - BCO1
   - BCO2
+
+  가져오는 곳:
+  - 같은 날짜·근무의 팀원 업무일지
+  - 그 근무 일지가 아직 없으면 앞선 근무 일지
 
   최종 설비 표시 순서:
   1. 터빈
@@ -23964,16 +23342,10 @@ function createLeaderCombinedOperationStatus() {
     memberRoles.map(
       role => {
         const loadedStatus =
-          loadOperationStatusByRole(
+          findOperationStatusForShift(
             role,
-            {
-              /*
-                과거 공통 운전현황은
-                TGO에서만 호환 적용한다.
-              */
-              allowLegacyFallback:
-                role === "TGO"
-            }
+            getOperationStatusDate(),
+            getOperationStatusShift()
           );
 
 
@@ -24000,6 +23372,15 @@ function createLeaderCombinedOperationStatus() {
                 return normalizeOperationStatusItem(
                   {
                     ...item,
+
+                    /*
+                      기본값은 부를 때마다 새 ID가 생기므로
+                      보직·순서로 고정한다.
+                    */
+                    id:
+                      loadedStatus
+                        ? item.id
+                        : `operation-item-${role}-${itemIndex}`,
 
                     role,
 
@@ -24052,7 +23433,23 @@ function createLeaderCombinedOperationStatus() {
             String(
               sourceStatus?.updatedBy ||
               ""
-            ).trim()
+            ).trim(),
+
+          /*
+            이번 근무 일지에서 온 값이 아니면
+            어느 근무 값인지 화면에 알려 준다.
+          */
+          isCurrentShift:
+            loadedStatus?.isCurrentShift ===
+            true,
+
+          date:
+            loadedStatus?.date ||
+            "",
+
+          shift:
+            loadedStatus?.shift ||
+            ""
         };
       }
     );
@@ -24374,96 +23771,60 @@ function createLeaderCombinedOperationStatus() {
 }
 
 /* =========================================================
-  파트장 운전현황 불러오기 최종본
-
-  파트장 운전현황은 별도 저장본을 사용하지 않고
-  항상 TGO·BCO1·BCO2의 최신 운전현황을 취합한다.
-
-  따라서 팀원의 운전현황이 변경되면
-  파트장 업무일지를 다시 열었을 때 즉시 반영된다.
-========================================================= */
-
-function loadLeaderOperationStatus() {
-  /*
-    과거에 저장된 파트장 전용 운전현황이 있으면
-    최신 팀원 상태를 막으므로 제거한다.
-  */
-  const leaderStorageKey =
-    getOperationStatusStorageKey(
-      "파트장"
-    );
-
-
-  if (
-    localStorage.getItem(
-      leaderStorageKey
-    )
-  ) {
-    localStorage.removeItem(
-      leaderStorageKey
-    );
-  }
-
-
-  /*
-    TGO·BCO1·BCO2 최신 운전현황을
-    항상 새로 취합한다.
-  */
-  return createLeaderCombinedOperationStatus();
-}
-
-
-/* =========================================================
   현재 업무일지 보직의 운전현황 불러오기
+
+  파트장:
+  - TGO·BCO1·BCO2 업무일지에서 취합
+
+  나머지:
+  - 보직 기본값
+  - 앞 근무 값은 refreshOperationStatusForCurrentRole()이 이어서 넣는다.
 ========================================================= */
 
 function loadOperationStatus() {
   const currentRole =
     getCurrentOperationStatusRole();
 
-  if (
-    currentRole ===
-    "파트장"
-  ) {
-    appState.currentOperationStatus =
-      loadLeaderOperationStatus();
-
-    return appState.currentOperationStatus;
-  }
-
   appState.currentOperationStatus =
-    loadOperationStatusByRole(
-      currentRole,
-      {
-        /*
-          기존 공통 운전현황은 TGO에만 초기 호환 적용한다.
-
-          BCO1·BCO2가 TGO 운전현황을 그대로 표시하는
-          기존 문제를 차단하기 위함이다.
-        */
-        allowLegacyFallback:
-          currentRole ===
-          "TGO"
-      }
-    );
+    currentRole ===
+      "파트장"
+      ? createLeaderCombinedOperationStatus()
+      : createDefaultOperationStatus(
+          currentRole
+        );
 
   return appState.currentOperationStatus;
 }
 
 
 /* =========================================================
-  현재 운전현황 저장
+  운전현황 카드 아래 작은 글
+
+  - 이번 근무에 저장한 값 : 언제 고쳤는지
+  - 앞 근무에서 이어받은 값 : 어느 근무 일지 값인지
 ========================================================= */
 
-function saveOperationStatusToStorage() {
-  const currentRole =
-    getCurrentOperationStatusRole();
+function getOperationStatusTimeText(
+  status
+) {
+  if (status?.updatedAt) {
+    return `${formatDateTime(status.updatedAt)} 수정`;
+  }
 
-  appState.currentOperationStatus =
-    saveOperationStatusByRole(
-      currentRole,
-      appState.currentOperationStatus
-    );
+  if (status?.inheritedFromDate && status?.inheritedFromShift) {
+    return `${formatOperationStatusShift(status.inheritedFromDate, status.inheritedFromShift)} 업무일지에서 가져온 값`;
+  }
+
+  return "";
+}
+
+
+/* 2026-12-23 · NS → 12/23 N/S */
+function formatOperationStatusShift(
+  date,
+  shift
+) {
+  return `${String(date || "").slice(5).replace("-", "/")} ${getShiftDisplayName(shift)}`;
 }
 
 
@@ -24909,6 +24270,36 @@ function createLeaderOperationStatusRowHtml(
 }
 
 /* =========================================================
+  파트장 운전현황 아래 안내
+
+  이번 근무 일지가 아직 없어
+  앞 근무 값을 보여 주는 보직을 알려 준다.
+========================================================= */
+
+function createLeaderOperationSourceNoteHtml(
+  status
+) {
+  const earlier = (Array.isArray(status?.memberStatuses) ? status.memberStatuses : [])
+    .filter((memberStatus) => memberStatus.isCurrentShift !== true)
+    .map((memberStatus) => {
+      return memberStatus.date
+        ? `${memberStatus.role}(${formatOperationStatusShift(memberStatus.date, memberStatus.shift)} 값)`
+        : `${memberStatus.role}(기본값)`;
+    });
+
+  if (!earlier.length) {
+    return "";
+  }
+
+  return `
+    <p class="leader-operation-source-note">
+      이번 근무 업무일지가 아직 없는 보직: ${escapeHtml(earlier.join(" · "))}
+    </p>
+  `;
+}
+
+
+/* =========================================================
   현재 운전현황 설비별 한 줄 생성
 
   표시:
@@ -25020,7 +24411,8 @@ function createOperationStatusDisplayRowHtml(
 
   파트장:
   - 전용 컴팩트 영역 사용
-  - TGO·BCO1·BCO2 최신 운전현황 자동 취합
+  - TGO·BCO1·BCO2 업무일지에서 자동 취합
+  - 예전 시스템에서 가져온 파트장 일지는 저장된 글 그대로 표시
 ========================================================= */
 
 function renderOperationStatusCard() {
@@ -25029,12 +24421,15 @@ function renderOperationStatusCard() {
 
 
   /* =====================================================
-    파트장 최신 자동 취합
+    파트장 자동 취합
   ====================================================== */
 
   if (
     currentRole ===
-    "파트장"
+      "파트장" &&
+    appState.currentOperationStatus
+      ?.keepsSavedLeaderText !==
+      true
   ) {
     appState.currentOperationStatus =
       createLeaderCombinedOperationStatus();
@@ -25061,18 +24456,24 @@ function renderOperationStatusCard() {
     ).trim();
 
 
-  const updatedAt =
-    String(
-      status.updatedAt ||
-      ""
-    ).trim();
+  const statusTimeText =
+    getOperationStatusTimeText(
+      status
+    );
 
 
-  const updatedBy =
-    String(
-      status.updatedBy ||
-      ""
-    ).trim();
+  /*
+    이번 근무에 아직 고치지 않은 앞 근무 값이면
+    눈에 띄게 표시한다.
+  */
+  elements.operationStatusUpdatedAt
+    ?.classList.toggle(
+      "is-inherited",
+      !status.updatedAt &&
+      Boolean(
+        statusTimeText
+      )
+    );
 
 
   /* =====================================================
@@ -25083,51 +24484,6 @@ function renderOperationStatusCard() {
     currentRole ===
     "파트장"
   ) {
-    const memberStatuses =
-      Array.isArray(
-        status.memberStatuses
-      )
-        ? status.memberStatuses
-        : [];
-
-
-    const orderedRoles = [
-      "TGO",
-      "BCO1",
-      "BCO2"
-    ];
-
-
-    const orderedStatuses =
-      orderedRoles.map(
-        (
-          role
-        ) => {
-          const matchedStatus =
-            memberStatuses.find(
-              (
-                memberStatus
-              ) => {
-                return (
-                  normalizeMemberLogRole(
-                    memberStatus?.role
-                  ) ===
-                  role
-                );
-              }
-            );
-
-
-          return (
-            matchedStatus ||
-            createDefaultOperationStatus(
-              role
-            )
-          );
-        }
-      );
-
-
     /*
       파트장 전용 스타일 활성화
     */
@@ -25167,40 +24523,9 @@ function renderOperationStatusCard() {
 ===================================================== */
 
 const leaderOperationItems =
-  orderedStatuses
-    .flatMap(
-      (
-        memberStatus
-      ) => {
-        const memberRole =
-          normalizeMemberLogRole(
-            memberStatus?.role
-          );
-
-
-        return getOperationStatusItems(
-          memberStatus
-        ).map(
-          (
-            item,
-            itemIndex
-          ) => {
-            return normalizeOperationStatusItem(
-              {
-                ...item,
-
-                role:
-                  memberRole,
-
-                sourceRole:
-                  memberRole
-              },
-              itemIndex
-            );
-          }
-        );
-      }
-    )
+  getOperationStatusItems(
+    status
+  )
     .sort(
       (
         itemA,
@@ -25267,7 +24592,10 @@ elements.leaderOperationStatusList.innerHTML =
         });
       }
     )
-    .join("");
+    .join("") +
+  createLeaderOperationSourceNoteHtml(
+    status
+  );
     }
 
 
@@ -25497,11 +24825,7 @@ elements.leaderOperationStatusList.innerHTML =
       elements.operationStatusUpdatedAt
     ) {
       elements.operationStatusUpdatedAt.textContent =
-        updatedAt
-          ? `${formatDateTime(
-              updatedAt
-            )} 수정`
-          : "";
+        statusTimeText;
     }
 
 
@@ -25520,11 +24844,7 @@ elements.leaderOperationStatusList.innerHTML =
       elements.operationStatusEditorTime
     ) {
       elements.operationStatusEditorTime.textContent =
-        updatedAt
-          ? `${formatDateTime(
-              updatedAt
-            )} 수정`
-          : "";
+        statusTimeText;
     }
 
 
@@ -25644,11 +24964,7 @@ elements.leaderOperationStatusList.innerHTML =
     elements.operationStatusUpdatedAt
   ) {
     elements.operationStatusUpdatedAt.textContent =
-      updatedAt
-        ? `${formatDateTime(
-            updatedAt
-          )} 수정`
-        : "";
+      statusTimeText;
   }
 
 
@@ -25667,11 +24983,7 @@ elements.leaderOperationStatusList.innerHTML =
     elements.operationStatusEditorTime
   ) {
     elements.operationStatusEditorTime.textContent =
-      updatedAt
-        ? `${formatDateTime(
-            updatedAt
-          )} 수정`
-        : "";
+      statusTimeText;
   }
 
 
@@ -25687,6 +24999,14 @@ elements.leaderOperationStatusList.innerHTML =
 
 /* =========================================================
   현재 보직 운전현황 새로고침
+
+  새 일지:
+  - 파트장은 팀원 업무일지에서 취합한다.
+  - 나머지 보직은 직전 근무 업무일지의 값을 이어받는다.
+    직전 근무 일지가 아직 없으면 TGO·BCO1·BCO2만
+    그보다 앞선 가장 최근 일지 값을 쓴다.
+
+  이어받은 값은 카드 아래에 어느 근무 값인지 표시한다.
 ========================================================= */
 
 async function refreshOperationStatusForCurrentRole() {
@@ -25713,54 +25033,16 @@ async function refreshOperationStatusForCurrentRole() {
       .toUpperCase();
 
 
-  const manualTextRoles = [
-    "TO",
-    "BO1",
-    "BO2"
-  ];
-
-
-  /*
-    먼저 현재 날짜·근무·보직에
-    저장된 운전현황을 불러온다.
-  */
-  const loadedStatus =
-    loadOperationStatus();
-
+  loadOperationStatus();
 
   renderOperationStatusCard();
 
   updateOperationStatusRoleTitles();
 
 
-  /*
-    TGO·BCO1·BCO2·파트장은
-    기존 운전현황 방식을 그대로 사용한다.
-  */
   if (
-    !manualTextRoles.includes(
-      currentRole
-    )
-  ) {
-    return;
-  }
-
-
-  /*
-    현재 근무에서 이미 저장한 내용이 있으면
-    전 근무 내용으로 덮어쓰지 않는다.
-  */
-  const hasCurrentSavedStatus =
-    Boolean(
-      String(
-        loadedStatus?.updatedAt ||
-        ""
-      ).trim()
-    );
-
-
-  if (
-    hasCurrentSavedStatus ||
+    currentRole ===
+      "파트장" ||
     !currentDate ||
     !currentShift
   ) {
@@ -25772,13 +25054,23 @@ async function refreshOperationStatusForCurrentRole() {
     비동기 조회 중 보직·날짜·근무가 바뀌는 경우
     이전 조회 결과가 잘못 적용되지 않게 확인한다.
   */
-  const requestedContextKey = [
-    currentRole,
-    currentDate,
-    currentShift
-  ].join(
-    "||"
-  );
+  const getContextKey = () => {
+    return [
+      getCurrentOperationStatusRole(),
+      String(elements.logDate?.value || "").trim(),
+      String(elements.logShift?.value || "").trim().toUpperCase()
+    ].join("||");
+  };
+
+
+  const requestedContextKey =
+    getContextKey();
+
+
+  const usesEquipmentItems =
+    usesEquipmentOperationStatusEditor(
+      currentRole
+    );
 
 
   try {
@@ -25787,40 +25079,34 @@ async function refreshOperationStatusForCurrentRole() {
         currentRole,
         currentDate,
         currentShift
+      ) ||
+      (
+        usesEquipmentItems
+          ? findOperationStatusForShift(
+              currentRole,
+              currentDate,
+              currentShift,
+              {
+                includeCurrentShift:
+                  false
+              }
+            )
+          : null
       );
-
-
-    const latestContextKey = [
-      getCurrentOperationStatusRole(),
-
-      String(
-        elements.logDate?.value ||
-        ""
-      ).trim(),
-
-      String(
-        elements.logShift?.value ||
-        ""
-      )
-        .trim()
-        .toUpperCase()
-    ].join(
-      "||"
-    );
 
 
     if (
       requestedContextKey !==
-      latestContextKey
+      getContextKey()
     ) {
       return;
     }
 
 
     const previousContent =
-      normalizeManualOperationStatusContent(
-        previousStatus?.content
-      );
+      usesEquipmentItems
+        ? String(previousStatus?.content || "").trim()
+        : normalizeManualOperationStatusContent(previousStatus?.content);
 
 
     if (
@@ -25830,59 +25116,43 @@ async function refreshOperationStatusForCurrentRole() {
     }
 
 
-    /*
-      전 근무 자유 텍스트를 화면에만 임시 적용한다.
+    const previousItems =
+      usesEquipmentItems
+        ? getOperationStatusItems(previousStatus)
+        : [];
 
-      운전현황 저장 버튼을 누르기 전까지는
-      현재 근무의 저장값으로 확정하지 않는다.
+
+    /*
+      화면에만 임시로 적용한다.
+
+      업무일지를 저장하기 전까지는
+      현재 근무의 저장값이 아니다.
     */
     appState.currentOperationStatus = {
-      role:
-        currentRole,
+      role: currentRole,
 
       type:
-        "normal",
+        usesEquipmentItems
+          ? getRepresentativeOperationStatusType(previousItems)
+          : "normal",
 
-      content:
-        previousContent,
+      content: previousContent,
 
-      operationItems:
-        [],
+      operationItems: previousItems,
 
-      items:
-        [],
+      items: previousItems,
 
-      updatedAt:
-        "",
+      updatedAt: "",
 
-      updatedBy:
-        "",
+      updatedBy: "",
 
-      inheritedFromDate:
-        String(
-          previousStatus.date ||
-          ""
-        ).trim(),
+      inheritedFromDate: String(previousStatus.date || "").trim(),
 
-      inheritedFromShift:
-        String(
-          previousStatus.shift ||
-          ""
-        )
-          .trim()
-          .toUpperCase(),
+      inheritedFromShift: String(previousStatus.shift || "").trim().toUpperCase(),
 
-      inheritedFromAuthor:
-        String(
-          previousStatus.author ||
-          ""
-        ).trim(),
+      inheritedFromAuthor: String(previousStatus.author || "").trim(),
 
-      inheritedFromSource:
-        String(
-          previousStatus.source ||
-          ""
-        ).trim()
+      inheritedFromSource: String(previousStatus.source || "").trim()
     };
 
 
@@ -27630,6 +26900,33 @@ if (
   운전현황 편집창 닫기
 ========================================================= */
 
+async function requestCloseOperationStatusEditor() {
+  /*
+    고친 값이 있으면 버릴지 먼저 묻는다.
+  */
+  if (hasPendingOperationStatusEdit()) {
+    const shouldDiscard = await showCompactConfirm({
+      title: "운전현황 수정 취소",
+      message: "운전현황에 고친 값이 있습니다. 버리고 닫을까요?",
+      confirmText: "버리고 닫기",
+      cancelText: "계속 작성"
+    });
+
+    if (!shouldDiscard) {
+      return;
+    }
+
+  }
+
+  /*
+    입력칸과 [수정] 버튼 글자를 원래대로 돌려놓고 닫는다.
+  */
+  renderOperationStatusCard();
+
+  closeOperationStatusEditor();
+}
+
+
 function closeOperationStatusEditor() {
   if (
     elements.operationStatusEditor
@@ -27704,27 +27001,176 @@ function selectOperationStatusType(
 }
 
 /* =========================================================
+  운전현황 수정칸에 지금 보이는 값
+
+  초록 [저장]을 누르기 전이라도 화면에 보이는 값이다.
+  수정칸이 닫혀 있으면 null.
+========================================================= */
+
+function readOperationStatusEditor() {
+  if (
+    !elements.operationStatusEditor ||
+    elements.operationStatusEditor.hidden
+  ) {
+    return null;
+  }
+
+  const role = getCurrentOperationStatusRole();
+
+  const updatedAt = new Date().toISOString();
+
+  const updatedBy = String(elements.logAuthor?.value || "").trim() || "작성자 미지정";
+
+  /*
+    TO·BO1·BO2 자유 텍스트
+  */
+  if (!usesEquipmentOperationStatusEditor(role)) {
+    return {
+      role,
+      type: "normal",
+      content: String(elements.operationStatus?.value || "").replace(/\r\n?/g, "\n").trim(),
+      operationItems: [],
+      items: [],
+      updatedAt,
+      updatedBy
+    };
+  }
+
+  /*
+    TGO·BCO1·BCO2 설비별 목록
+
+    화면 입력값을 편집 배열에 반영한 뒤
+    사용자가 추가한 설비까지 모두 읽는다.
+  */
+  document.querySelectorAll(".operation-status-item-editor").forEach((itemElement, itemIndex) => {
+    const targetItem = editingOperationStatusItems[itemIndex];
+
+    if (!targetItem) {
+      return;
+    }
+
+    const nameInput = itemElement.querySelector(".operation-status-item-name-input");
+
+    const contentInput = itemElement.querySelector(".operation-status-item-content-input");
+
+    if (nameInput) {
+      targetItem.name = nameInput.value;
+    }
+
+    if (contentInput) {
+      targetItem.content = contentInput.value;
+    }
+  });
+
+  const operationItems =
+    editingOperationStatusItems
+      .map((sourceItem, itemIndex) => {
+        const name = String(sourceItem?.name || "").trim();
+
+        const content = String(sourceItem?.content || "").trim();
+
+        if (!name || !content) {
+          return null;
+        }
+
+        return normalizeOperationStatusItem(
+          {
+            ...sourceItem,
+            id: String(sourceItem?.id || "").trim() || createOperationStatusItemId(),
+            role,
+            sourceRole: role,
+            name,
+            type: normalizeOperationStatusType(sourceItem?.type || "normal"),
+            content,
+            updatedAt,
+            updatedBy
+          },
+          itemIndex
+        );
+      })
+      .filter(Boolean);
+
+  return {
+    role,
+    type: getRepresentativeOperationStatusType(operationItems),
+    content: serializeOperationStatusItems(operationItems),
+    operationItems,
+    items: operationItems,
+    updatedAt,
+    updatedBy
+  };
+}
+
+
+/* =========================================================
+  수정칸에 적었지만 아직 반영하지 않은 값이 있는지
+========================================================= */
+
+function hasPendingOperationStatusEdit() {
+  const shownStatus = readOperationStatusEditor();
+
+  if (!shownStatus) {
+    return false;
+  }
+
+  const comparable = (status) => {
+    return usesEquipmentOperationStatusEditor(shownStatus.role)
+      ? JSON.stringify(getOperationStatusItems(status).map((item) => [item.name, item.type, item.content]))
+      : String(status?.content || "").replace(/\r\n?/g, "\n").trim();
+  };
+
+  return comparable(shownStatus) !== comparable(appState.currentOperationStatus);
+}
+
+
+/* =========================================================
+  수정칸 값을 작성 중인 업무일지에 반영
+
+  빈칸이 있으면 알려 주고 false를 돌려준다.
+========================================================= */
+
+function applyOperationStatusEditor() {
+  const shownStatus = readOperationStatusEditor();
+
+  if (!shownStatus) {
+    return true;
+  }
+
+  if (usesEquipmentOperationStatusEditor(shownStatus.role)) {
+    if (!validateOperationStatusEditorItems()) {
+      return false;
+    }
+
+    editingOperationStatusItems = shownStatus.operationItems.map((item) => ({ ...item }));
+  } else if (!shownStatus.content) {
+    showToast("현재 운전현황 내용을 입력해 주세요.");
+
+    elements.operationStatus?.focus();
+
+    return false;
+  }
+
+  appState.currentOperationStatus = shownStatus;
+
+  renderOperationStatusCard();
+
+  return true;
+}
+
+
+/* =========================================================
   운전현황 저장 + D1 자동 임시저장 최종본
 
   저장 버튼 한 번으로:
   - 운전현황을 작성 화면에 반영
   - 현재 업무일지를 D1에 작성중 상태로 저장
-  - 작성창과 운전현황 수정창은 유지
-  - 추가 설비도 모두 저장
+  - 작성창은 유지
   - 서버 저장 실패 시 수정창을 닫지 않음
 ========================================================= */
 
 async function saveOperationStatus() {
-  const currentRole =
-    getCurrentOperationStatusRole();
-
-
-  /* =====================================================
-    파트장은 직접 저장하지 않는다.
-  ====================================================== */
-
   if (
-    currentRole ===
+    getCurrentOperationStatusRole() ===
     "파트장"
   ) {
     showToast(
@@ -27735,353 +27181,18 @@ async function saveOperationStatus() {
   }
 
 
-  const author =
-    String(
-      elements.logAuthor?.value ||
-      ""
-    ).trim() ||
-    "작성자 미지정";
-
-
-  const updatedAt =
-    new Date().toISOString();
-
-
-  /* =====================================================
-    TGO·BCO1·BCO2 설비별 운전현황
-  ====================================================== */
-
   if (
-    usesEquipmentOperationStatusEditor(
-      currentRole
-    )
+    !applyOperationStatusEditor()
   ) {
-    /*
-      화면 입력값을 편집 배열에 최종 반영한다.
-    */
-    document
-      .querySelectorAll(
-        ".operation-status-item-editor"
-      )
-      .forEach(
-        (
-          itemElement,
-          itemIndex
-        ) => {
-          const targetItem =
-            editingOperationStatusItems[
-              itemIndex
-            ];
-
-
-          if (!targetItem) {
-            return;
-          }
-
-
-          const nameInput =
-            itemElement.querySelector(
-              ".operation-status-item-name-input"
-            );
-
-
-          const contentInput =
-            itemElement.querySelector(
-              ".operation-status-item-content-input"
-            );
-
-
-          if (nameInput) {
-            targetItem.name =
-              nameInput.value;
-          }
-
-
-          if (contentInput) {
-            targetItem.content =
-              contentInput.value;
-          }
-        }
-      );
-
-
-    if (
-      !validateOperationStatusEditorItems()
-    ) {
-      return null;
-    }
-
-
-    /*
-      고정 설비 목록으로 다시 만들지 않고,
-      사용자가 추가한 설비까지 전부 저장한다.
-    */
-    const normalizedItems =
-      editingOperationStatusItems
-        .map(
-          (
-            sourceItem,
-            itemIndex
-          ) => {
-            const equipmentName =
-              String(
-                sourceItem?.name ||
-                ""
-              ).trim();
-
-
-            const operationContent =
-              String(
-                sourceItem?.content ||
-                ""
-              ).trim();
-
-
-            if (
-              !equipmentName ||
-              !operationContent
-            ) {
-              return null;
-            }
-
-
-            return normalizeOperationStatusItem(
-              {
-                ...sourceItem,
-
-                id:
-                  String(
-                    sourceItem?.id ||
-                    ""
-                  ).trim() ||
-                  createOperationStatusItemId(),
-
-                role:
-                  currentRole,
-
-                sourceRole:
-                  currentRole,
-
-                name:
-                  equipmentName,
-
-                type:
-                  normalizeOperationStatusType(
-                    sourceItem?.type ||
-                    "normal"
-                  ),
-
-                content:
-                  operationContent,
-
-                equipmentMode:
-                  String(
-                    sourceItem?.equipmentMode ||
-                    ""
-                  ).trim() ===
-                    "custom"
-                    ? "custom"
-                    : "equipment",
-
-                updatedAt,
-
-                updatedBy:
-                  author
-              },
-              itemIndex
-            );
-          }
-        )
-        .filter(Boolean);
-
-
-    if (
-      !normalizedItems.length
-    ) {
-      showToast(
-        "운전현황을 한 건 이상 입력해 주세요."
-      );
-
-      return null;
-    }
-
-
-    const serializedContent =
-      serializeOperationStatusItems(
-        normalizedItems
-      );
-
-
-    const representativeType =
-      getRepresentativeOperationStatusType(
-        normalizedItems
-      );
-
-
-    appState.currentOperationStatus = {
-      role:
-        currentRole,
-
-      type:
-        representativeType,
-
-      content:
-        serializedContent,
-
-      operationItems:
-        normalizedItems,
-
-      items:
-        normalizedItems,
-
-      updatedAt,
-
-      updatedBy:
-        author
-    };
-
-
-    editingOperationStatusItems =
-      normalizedItems.map(
-        item => ({
-          ...item
-        })
-      );
-
-
-    if (
-      elements.operationStatus
-    ) {
-      elements.operationStatus.value =
-        serializedContent;
-    }
-
-
-    if (
-      elements.operationStatusSnapshot
-    ) {
-      elements.operationStatusSnapshot.value =
-        serializedContent;
-    }
-
-
-    if (
-      elements.operationStatusType
-    ) {
-      elements.operationStatusType.value =
-        representativeType;
-    }
+    return null;
   }
-
-
-  /* =====================================================
-    TO·BO1·BO2 자유 텍스트 운전현황
-  ====================================================== */
-
-  else {
-    const manualTextRoles = [
-      "TO",
-      "BO1",
-      "BO2"
-    ];
-
-
-    if (
-      !manualTextRoles.includes(
-        currentRole
-      )
-    ) {
-      showToast(
-        "현재 보직의 운전현황 저장 방식을 확인할 수 없습니다."
-      );
-
-      return null;
-    }
-
-
-    const content =
-      String(
-        elements.operationStatus?.value ||
-        ""
-      )
-        .replace(
-          /\r\n/g,
-          "\n"
-        )
-        .replace(
-          /\r/g,
-          "\n"
-        )
-        .trim();
-
-
-    if (!content) {
-      showToast(
-        "현재 운전현황 내용을 입력해 주세요."
-      );
-
-
-      elements.operationStatus
-        ?.focus();
-
-
-      return null;
-    }
-
-
-    appState.currentOperationStatus = {
-      role:
-        currentRole,
-
-      type:
-        "normal",
-
-      content,
-
-      operationItems:
-        [],
-
-      items:
-        [],
-
-      updatedAt,
-
-      updatedBy:
-        author
-    };
-
-
-    if (
-      elements.operationStatusSnapshot
-    ) {
-      elements.operationStatusSnapshot.value =
-        content;
-    }
-
-
-    if (
-      elements.operationStatusType
-    ) {
-      elements.operationStatusType.value =
-        "normal";
-    }
-  }
-
-
-  /*
-    브라우저 임시 저장소와 작성 화면에 먼저 반영한다.
-  */
-  saveOperationStatusToStorage();
-
-
-  renderOperationStatusCard();
 
 
   /*
     현재 업무일지 전체를 D1에 작성중 상태로 저장한다.
 
-    closeAfterSave: false
-    → 업무일지 작성창은 닫지 않는다.
+    저장되지 않은 이유(빈칸·충돌·연결 끊김)는
+    saveCurrentLog가 알려 주고, 수정창은 그대로 둔다.
   */
   const savedLog =
     await saveCurrentLog(
@@ -28093,23 +27204,13 @@ async function saveOperationStatus() {
     );
 
 
-  /*
-    유효성 검사 또는 서버 저장 실패:
-    - 운전현황 수정창 유지
-    - 성공 처리하지 않음
-  */
-  if (!savedLog) {
-    showToast(
-      "운전현황을 서버에 저장하지 못했습니다. 입력값을 확인한 뒤 다시 저장해 주세요."
-    );
-
+  if (
+    !savedLog
+  ) {
     return null;
   }
 
 
-  /*
-    서버 저장 성공 후에만 운전현황 수정창을 닫는다.
-  */
   closeOperationStatusEditor();
 
 
@@ -28468,7 +27569,7 @@ if (
 
   bindClick(
     elements.cancelOperationStatusButton,
-    closeOperationStatusEditor
+    requestCloseOperationStatusEditor
   );
 
 
@@ -29029,26 +28130,19 @@ logEntryActionTableBodies.forEach(
   }
 
 
-  bindClick(
-    elements.saveDraftButton,
-    saveDraft
-  );
+  /*
+    [임시저장] · [결재요청]은
+    bindMemberDraftBeforeApprovalRequestFlow()에서 연결한다.
+
+    여기서도 연결하면 결재요청이
+    확인창이 뜨기 전에 먼저 보내진다.
+  */
 
 
   bindClick(
     elements.printLogButton,
     () => {
       window.print();
-    }
-  );
-
-
-  bindClick(
-    elements.requestApprovalButton,
-    () => {
-      saveCurrentLog(
-        "작성완료"
-      );
     }
   );
 
@@ -29283,6 +28377,16 @@ bindClick(
       }
 
 
+      /*
+        확인창이나 다른 창이 위에 떠 있으면
+        ESC는 그 창에만 쓰인다.
+      */
+      const isEditorOnTop =
+        !document.querySelector(
+          ".modal-backdrop.is-open:not(#logEditorModal), .compact-confirm-backdrop"
+        );
+
+
       if (
         elements
           .operationStatusEditor &&
@@ -29290,7 +28394,11 @@ bindClick(
           .operationStatusEditor
           .hidden
       ) {
-        closeOperationStatusEditor();
+        if (
+          isEditorOnTop
+        ) {
+          requestCloseOperationStatusEditor();
+        }
 
         return;
       }
@@ -29325,18 +28433,16 @@ bindClick(
             "is-open"
           )
       ) {
-        if (diaryContextEntryDrafts?.hasPending()) {
-          if (
-            !event.isComposing &&
-            event.keyCode !== 229 &&
-            !document.querySelector(
-              ".modal-backdrop.is-open:not(#logEditorModal), .compact-confirm-backdrop"
-            )
-          ) {
-            requestCloseLogEditor();
-          }
-        } else {
-          closeLogEditor();
+        /*
+          저장하지 않은 글이 있으면
+          [닫기]와 똑같이 확인한 뒤 닫는다.
+        */
+        if (
+          !event.isComposing &&
+          event.keyCode !== 229 &&
+          isEditorOnTop
+        ) {
+          requestCloseLogEditor();
         }
       }
     }
@@ -29645,7 +28751,15 @@ function renderSelectedDate() {
 }
 
 function setEditorDateFromSelectedDate() {
-  if (!elements.logDate) {
+  /*
+    작성창이 열려 있으면 건드리지 않는다.
+    목록을 새로 그릴 때도 불려서, 다른 날짜 일지를 쓰는 중이면
+    작성일·근무가 바뀔 수 있다.
+  */
+  if (
+    !elements.logDate ||
+    elements.logEditorModal?.classList.contains("is-open")
+  ) {
     return;
   }
 
@@ -31459,17 +30573,12 @@ function formatDateTime(value) {
 
   신규 작성 운전현황 규칙:
 
-  TGO·BCO1·BCO2
-  - 해당 날짜·근무에 저장된 고정 운전현황 표시
-  - 전 근무 운전현황 자동 가져오기 안 함
-  - 필요할 때 수정 버튼으로 변경
-
-  TO·BO1·BO2
-  - 현재 근무 저장값이 없으면
-    같은 보직의 직전 근무 운전현황 자동 적용
+  TGO·BCO1·BCO2·TO·BO1·BO2
+  - 같은 보직의 직전 근무 업무일지 값을 이어받는다.
+  - 바뀌면 수정 버튼으로 고친다.
 
   파트장
-  - TGO·BCO1·BCO2 운전현황 자동 취합
+  - 같은 근무의 TGO·BCO1·BCO2 업무일지에서 자동 취합
 
   기존 업무일지 수정
   - 업무일지에 저장된 내용을 그대로 복원
@@ -31490,6 +30599,14 @@ async function openLogEditor(
     log
   ) {
     fillLogEditor(
+      log
+    );
+
+
+    /*
+      지금 연 일지를 저장 기준으로 삼는다.
+    */
+    setLogEditorBase(
       log
     );
 
@@ -31728,16 +30845,8 @@ async function openLogEditor(
   /* =====================================================
     보직별 운전현황 적용
 
-    refreshOperationStatusForCurrentRole() 내부 규칙:
-
-    TGO·BCO1·BCO2
-    → 현재 날짜·근무의 고정 운전현황
-
-    TO·BO1·BO2
-    → 현재 저장값이 없으면 직전 근무 운전현황
-
-    파트장
-    → TGO·BCO1·BCO2 자동 취합
+    보직 6개 : 직전 근무 업무일지 값을 이어받는다.
+    파트장   : 같은 근무의 TGO·BCO1·BCO2 일지에서 취합한다.
   ====================================================== */
 
   await refreshOperationStatusForCurrentRole();
@@ -32307,6 +31416,66 @@ let logEditorClosePending = false;
 
 
 /* =========================================================
+  저장 기준
+
+  작성창을 연 순간(또는 마지막으로 저장한 순간)의 업무일지다.
+  저장할 때는 항상 이 일지와 버전을 기준으로 보낸다.
+
+  예전에는 저장하는 순간 화면에 있던 목록에서
+  같은 날짜·근무·보직 일지를 다시 찾아 기준으로 삼았다.
+  그래서 창을 연 뒤 다른 사람이 저장한 일지를
+  확인 없이 통째로 덮을 수 있었다.
+
+  null이면 새 업무일지다.
+========================================================= */
+
+let logEditorBase = null;
+
+function setLogEditorBase(
+  log
+) {
+  logEditorBase =
+    log?.id
+      ? {
+          id: String(log.id).trim(),
+          revision: Number(log.serverRevision) || 0,
+          date: String(log.date || "").trim(),
+          shift: String(log.shift || "").trim().toUpperCase(),
+          role: normalizeMemberLogRole(log.role),
+          createdAt: log.createdAt || ""
+        }
+      : null;
+
+  /*
+    저장된 일지의 작성일·근무·보직은 바꿀 수 없다.
+  */
+  [
+    elements.logDate,
+    elements.logShift,
+    elements.logRole
+  ]
+    .filter(Boolean)
+    .forEach((field) => {
+      field.disabled = Boolean(logEditorBase);
+
+      field.title =
+        logEditorBase
+          ? "저장된 업무일지의 작성일·근무·보직은 바꿀 수 없습니다."
+          : "";
+
+      /*
+        결재 잠금을 풀 때 이 칸까지 풀리지 않게 한다.
+      */
+      ["memberRequestPreviousDisabled", "leaderPreviousDisabled"].forEach((key) => {
+        if (field.dataset[key] !== undefined) {
+          field.dataset[key] = logEditorBase ? "1" : "0";
+        }
+      });
+    });
+}
+
+
+/* =========================================================
   현재 작성창 내용을 비교 가능한 문자열로 만든다.
 ========================================================= */
 
@@ -32431,8 +31600,10 @@ function markLogEditorAsSaved() {
 ========================================================= */
 
 function hasUnsavedLogEditorChanges() {
-  return (
+  return Boolean(
     diaryContextEntryDrafts?.hasPending() ||
+    hasPendingOperationStatusEdit() ||
+    window.GSDiarySafeSave?.hasUnsaved() ||
     createLogEditorSnapshot() !==
     logEditorSavedSnapshot
   );
@@ -32512,9 +31683,13 @@ function closeLogEditor({ afterSave = false } = {}) {
   */
   logEditorSavedSnapshot =
     "";
+
+  window.GSDiarySafeSave?.closed();
 }
 
 function resetLogEditor() {
+  setLogEditorBase(null);
+
   diaryContextEntryDrafts?.clear();
 
   elements.logEditorForm.reset();
@@ -32931,7 +32106,7 @@ function convertSavedNoteToEntries(
       const content =
         sourceLine
           .replace(
-            /^(?:\d+\s*[.)\-:]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/,
+            /^(?:\d+\s*[.)\-:](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/,
             ""
           )
           .trim();
@@ -33005,9 +32180,8 @@ function convertSavedNoteToEntries(
   기존 업무일지 수정창 채우기 최종본
 
   운전현황:
-  - 업무일지에 저장된 설비별 배열이 있으면 그대로 복원
-  - 배열이 없으면 기존 문자열을 설비별 항목으로 변환
-  - 현재 날짜·근무·보직 저장값이 더 최신이면 최신값 사용
+  - 업무일지에 저장된 값을 그대로 복원
+  - 새 시스템에서 쓴 파트장 일지만 팀원 일지에서 다시 취합
 
   업무내역:
   - tmEntries
@@ -33152,163 +32326,33 @@ function fillLogEditor(
   /* =====================================================
     운전현황
 
-    업무일지 저장값과 보직별 최신 저장값 중
-    수정시간이 더 최신인 값을 사용한다.
+    업무일지에 저장된 값을 그대로 보여 준다.
+
+    예전에는 이 PC에 남은 값이 더 최신이면 그 값으로 바꿨다.
+    그래서 지난 일지를 열어 한 줄만 고쳐도
+    그날 운전현황이 오늘 값으로 바뀌어 저장되었다.
   ====================================================== */
 
-  const logOperationItems =
-    getOperationStatusItems({
-      operationItems:
-        Array.isArray(
-          log.operationItems
-        )
-          ? log.operationItems
-          : (
-              Array.isArray(
-                log.operationStatusItems
-              )
-                ? log.operationStatusItems
-                : (
-                    Array.isArray(
-                      log.items
-                    )
-                      ? log.items
-                      : []
-                  )
-            ),
+  appState.currentOperationStatus = {
+    ...createOperationStatusFromLog(
+      log,
+      normalizedRole
+    ),
 
-      content:
-        String(
-          log.operationStatus ||
-          ""
-        ).trim(),
-
-      type:
-        log.operationStatusType
-    });
-
-
-  const logOperationStatus = {
-    role:
-      normalizedRole,
-
-    type:
-      logOperationItems.length
-        ? getRepresentativeOperationStatusType(
-            logOperationItems
-          )
-        : normalizeOperationStatusType(
-            log.operationStatusType ||
-            "normal"
-          ),
-
-    content:
-      logOperationItems.length
-        ? serializeOperationStatusItems(
-            logOperationItems
-          )
-        : String(
-            log.operationStatus ||
-            ""
-          ).trim(),
-
-    operationItems:
-      logOperationItems,
-
-    items:
-      logOperationItems,
-
-    updatedAt:
-      String(
-        log.operationStatusUpdatedAt ||
-        log.updatedAt ||
-        ""
-      ),
-
-    updatedBy:
-      String(
-        log.operationStatusUpdatedBy ||
-        log.author ||
-        ""
-      ).trim()
+    /*
+      예전 시스템에서 가져온 파트장 일지는
+      파트장이 직접 적은 글이므로 취합값으로 바꾸지 않는다.
+    */
+    keepsSavedLeaderText:
+      normalizedRole ===
+        "파트장" &&
+      log.operationStatusSource !==
+        "members"
   };
-
-
-  const latestStoredStatus =
-    normalizedRole ===
-      "파트장"
-      ? loadLeaderOperationStatus()
-      : loadOperationStatusByRole(
-          normalizedRole,
-          {
-            allowLegacyFallback:
-              normalizedRole ===
-              "TGO"
-          }
-        );
-
-
-  const logStatusTime =
-    new Date(
-      logOperationStatus.updatedAt ||
-      0
-    ).getTime();
-
-
-  const latestStatusTime =
-    new Date(
-      latestStoredStatus?.updatedAt ||
-      0
-    ).getTime();
-
-
-  const shouldUseLatestStoredStatus =
-    latestStoredStatus &&
-    (
-      latestStatusTime >
-      logStatusTime
-    );
-
-
-  appState.currentOperationStatus =
-    shouldUseLatestStoredStatus
-      ? latestStoredStatus
-      : logOperationStatus;
-
-
-  const finalOperationItems =
-    getOperationStatusItems(
-      appState.currentOperationStatus
-    );
 
 
   const finalOperationContent =
-    finalOperationItems.length
-      ? serializeOperationStatusItems(
-          finalOperationItems
-        )
-      : String(
-          appState.currentOperationStatus
-            ?.content ||
-          ""
-        ).trim();
-
-
-  appState.currentOperationStatus = {
-    ...appState.currentOperationStatus,
-
-    role:
-      normalizedRole,
-
-    content:
-      finalOperationContent,
-
-    operationItems:
-      finalOperationItems,
-
-    items:
-      finalOperationItems
-  };
+    appState.currentOperationStatus.content;
 
 
   if (
@@ -37012,7 +36056,7 @@ function addDirectRemarkEntry() {
   content =
     content
       .replace(
-        /^\s*(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+        /^\s*(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
         ""
       )
       .trim();
@@ -37490,7 +36534,7 @@ function addDirectInstructionEntry() {
       )
       .trim()
       .replace(
-        /^\s*(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+        /^\s*(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
         ""
       )
       .trim();
@@ -40185,6 +39229,18 @@ const handoverEntries =
           ?.updatedBy ||
         ""
       ).trim(),
+
+    /*
+      members: 파트장 운전현황이 팀원 일지에서 취합한 값
+    */
+    operationStatusSource:
+      savingRole ===
+        "파트장" &&
+      appState.currentOperationStatus
+        ?.keepsSavedLeaderText !==
+        true
+        ? "members"
+        : undefined,
 
       operationItems:
   getOperationStatusItems(
@@ -56692,7 +55748,7 @@ openLogEditor =
     }
 
 
-    openLogEditorBeforeApprovalLock(
+    return openLogEditorBeforeApprovalLock(
       log,
       preset
     );
@@ -61228,6 +60284,13 @@ async function saveShiftLogToServer(
   options = {}
 ) {
   const requestBody = {
+    ...(options.saveId
+      ? {
+          saveId: options.saveId,
+          unconfirmedSaveIds: options.unconfirmedSaveIds || []
+        }
+      : {}),
+
     action:
       options.action ||
       "save",
@@ -62060,10 +61123,39 @@ function handleShiftLogConflict(
 
 
     /*
-      오래된 내용이 열린 수정창을 그대로 두면
-      다시 저장할 때 최신 내용을 덮어쓸 수 있다.
+      저장하지 않은 글이 있으면 창을 닫지 않는다.
+      쓴 글을 저장된 일지에 합쳐서 볼지 묻는다.
 
-      수정창을 닫고 최신 상세보기로 전환한다.
+      저장 기준은 창을 연 때의 버전으로 고정돼 있어
+      그대로 두고 다시 저장해도 최신 내용을 덮지 못한다.
+    */
+    if (
+      elements.logEditorModal
+        ?.classList.contains(
+          "is-open"
+        ) &&
+      hasUnsavedLogEditorChanges()
+    ) {
+      if (
+        window.GSDiarySafeSave
+      ) {
+        void window.GSDiarySafeSave.resolveConflict(
+          latestLog
+        );
+      } else {
+        showToast(
+          "다른 사용자가 먼저 저장했습니다. 쓴 글은 그대로 두었으니 복사한 뒤 업무일지를 다시 열어 주세요.",
+          5000
+        );
+      }
+
+      return;
+    }
+
+
+    /*
+      고친 내용이 없으면 수정창을 닫고
+      최신 상세보기로 전환한다.
     */
     closeLogEditor();
 
@@ -62119,6 +61211,21 @@ saveCurrentLog =
     }
 
 
+    /*
+      운전현황 수정칸을 연 채 저장하면
+      화면에 보이는 값을 함께 저장한다.
+
+      예전에는 초록 [저장]을 누르지 않으면
+      옛 값이 저장되고도 "저장이 되었습니다"로 안내했다.
+    */
+    if (
+      hasPendingOperationStatusEdit() &&
+      !applyOperationStatusEditor()
+    ) {
+      return null;
+    }
+
+
     const log =
       collectEditorData(
         requestedStatus
@@ -62161,115 +61268,41 @@ saveCurrentLog =
     }
 
 
-    const editingId =
-      String(
-        elements.logEditorForm
-          .dataset.editingId ||
-        ""
-      ).trim();
+    /*
+      저장 기준은 창을 연 때(또는 마지막으로 저장한 때)의 일지다.
 
-
-    const normalizedRole =
-      normalizeMemberLogRole(
-        log.role
-      );
-
-
-    const baseLog =
-      appState.logs
-        .filter(
-          currentLog => {
-            if (
-              isReadOnlyLegacyShiftLog(
-                currentLog
-              )
-            ) {
-              return false;
-            }
-
-
-            if (
-              editingId &&
-              String(
-                currentLog?.id ||
-                ""
-              ) ===
-                editingId
-            ) {
-              return true;
-            }
-
-
-            return (
-              String(
-                currentLog?.date ||
-                ""
-              ).trim() ===
-                String(
-                  log.date ||
-                  ""
-                ).trim() &&
-
-
-              String(
-                currentLog?.shift ||
-                ""
-              )
-                .trim()
-                .toUpperCase() ===
-                String(
-                  log.shift ||
-                  ""
-                )
-                  .trim()
-                  .toUpperCase() &&
-
-
-              normalizeMemberLogRole(
-                currentLog?.role
-              ) ===
-                normalizedRole
-            );
-          }
-        )
-        .sort(
-          (
-            firstLog,
-            secondLog
-          ) => {
-            return (
-              Number(
-                secondLog.serverRevision ||
-                0
-              ) -
-              Number(
-                firstLog.serverRevision ||
-                0
-              )
-            );
-          }
-        )[0] ||
-      null;
-
-
+      새 일지는 기준이 없다(버전 0).
+      그 사이 같은 날짜·근무·보직 일지가 생겼으면
+      서버가 덮지 않고 충돌로 알려 준다.
+    */
     if (
-      baseLog
+      logEditorBase
     ) {
       log.id =
-        baseLog.id;
+        logEditorBase.id;
 
+      log.date =
+        logEditorBase.date;
+
+      log.shift =
+        logEditorBase.shift;
+
+      log.role =
+        logEditorBase.role;
 
       log.createdAt =
-        baseLog.createdAt ||
+        logEditorBase.createdAt ||
         log.createdAt;
-
-
-      log.serverRevision =
-        Number(
-          baseLog.serverRevision
-        ) ||
-        0;
     }
+
+
+    log.serverRevision =
+      logEditorBase?.revision ||
+      0;
+
+
+    const saveTicket =
+      window.GSDiarySafeSave?.saving();
 
 
     setShiftLogSavingState(
@@ -62287,10 +61320,18 @@ saveCurrentLog =
 
 
             expectedRevision:
-              Number(
-                baseLog?.serverRevision ||
-                0
-              )
+              log.serverRevision,
+
+
+            /*
+              응답을 못 받은 저장을 다시 보낼 때
+              서버가 '내가 방금 저장한 것'인지 알아본다.
+            */
+            saveId:
+              saveTicket?.saveId,
+
+            unconfirmedSaveIds:
+              saveTicket?.unconfirmedSaveIds
           }
         );
 
@@ -62317,6 +61358,26 @@ saveCurrentLog =
       elements.logEditorForm
         .dataset.editingId =
         savedLog.id;
+
+
+      setLogEditorBase(
+        savedLog
+      );
+
+
+      window.GSDiarySafeSave?.saved(
+        saveTicket
+      );
+
+
+      if (
+        elements.operationStatusEditor &&
+        !elements.operationStatusEditor.hidden
+      ) {
+        renderOperationStatusCard();
+
+        closeOperationStatusEditor();
+      }
 
 
       appState.selectedDate =
@@ -62385,6 +61446,28 @@ showToast(
       );
 
 
+      /*
+        서버가 분명히 거절한 저장(4xx)이 아니면
+        저장됐는데 응답만 못 받았을 수 있다.
+      */
+      const isRejected =
+        error instanceof
+          ShiftLogApiError &&
+        error.status >=
+          400 &&
+        error.status <
+          500;
+
+
+      if (
+        !isRejected
+      ) {
+        window.GSDiarySafeSave?.saveUnconfirmed(
+          saveTicket
+        );
+      }
+
+
       if (
         error instanceof
           ShiftLogApiError &&
@@ -62394,10 +61477,19 @@ showToast(
           error
         );
 
+      } else if (
+        !isRejected
+      ) {
+        showToast(
+          "저장이 됐는지 확인하지 못했습니다. 쓴 글은 그대로 있으니 잠시 뒤 [임시저장]을 다시 눌러 주세요.",
+          4500
+        );
+
       } else {
         showToast(
           error.message ||
-          "업무일지를 저장하지 못했습니다."
+          "업무일지를 저장하지 못했습니다.",
+          3500
         );
       }
 
@@ -63033,6 +62125,20 @@ async function changeShiftLogApprovalOnServer(
     replaceSharedShiftLogInState(
       savedLog
     );
+
+
+    /*
+      작성창에 열려 있는 일지의 결재 상태를 바꾼 경우
+      저장 기준 버전도 함께 옮긴다.
+    */
+    if (
+      logEditorBase?.id ===
+      savedLog.id
+    ) {
+      setLogEditorBase(
+        savedLog
+      );
+    }
   }
 
 
@@ -64655,6 +63761,22 @@ openLogEditor =
     log = null,
     preset = null
   ) {
+    /*
+      서버의 최신 일지를 확인한 뒤 열고,
+      저장하지 않은 글이 있으면 되살린다.
+      (maintenance/diary-safe-save-v1.js)
+    */
+    if (
+      window.GSDiarySafeSave
+    ) {
+      return window.GSDiarySafeSave.open(
+        openLogEditorBeforeUnsavedTracking,
+        log,
+        preset
+      );
+    }
+
+
     const result =
       openLogEditorBeforeUnsavedTracking(
         log,
@@ -80430,6 +79552,22 @@ function normalizeMemberEditorLogStatus(
     }
 
 
+    /*
+      아직 저장하지 않은 새 일지다.
+
+      같은 날짜·근무·보직의 다른 일지가 있어도
+      그 일지의 결재 상태를 이 창에 적용하지 않는다.
+    */
+    if (
+      elements?.logEditorForm
+        ?.dataset
+        ?.editorMode ===
+        "new"
+    ) {
+      return null;
+    }
+
+
     const currentDate =
       String(
         elements?.logDate?.value ||
@@ -81775,9 +80913,15 @@ function scheduleMemberDraftBeforeApprovalRequestFlow() {
 }
 
 
+/*
+  PC 화면은 script.js를 defer로 불러와
+  이 코드가 bindEvents()보다 먼저 실행된다.
+
+  화면 준비가 끝난 뒤(bindEvents 다음)에 연결한다.
+*/
 if (
-  document.readyState ===
-    "loading"
+  document.readyState !==
+    "complete"
 ) {
   document.addEventListener(
     "DOMContentLoaded",
@@ -207059,7 +206203,7 @@ document.addEventListener(
           화면에서 번호가 중복되지 않게 한다.
         */
         .replace(
-          /^\s*(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+          /^\s*(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
           ""
         )
         .trim();
@@ -249117,7 +248261,7 @@ if (
       )
       .trim()
       .replace(
-        /^(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+        /^(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
         ""
       )
       .trim();
@@ -249698,6 +248842,11 @@ if (
 
 
     try {
+      await window.GSDiarySafeSave?.refreshLogs(
+        currentDate
+      );
+
+
       const previousResult =
         await getPreviousShiftInstructionEntries(
           currentDate,
@@ -250330,6 +249479,10 @@ if (
   }
 
 
+  /*
+    앞에 직접 적은 번호(1. 2) 3-)만 뗀다.
+    4.5층, 10.22 목요일, 10:20~ 처럼 숫자가 이어지면 그대로 둔다.
+  */
   function normalizeContent(
     value
   ) {
@@ -250343,7 +249496,7 @@ if (
       )
       .trim()
       .replace(
-        /^\s*(?:\d+\s*[.)\-:：]\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
+        /^\s*(?:\d+\s*[.)\-:：](?!\d)\s*|[①②③④⑤⑥⑦⑧⑨⑩]\s*)/u,
         ""
       )
       .trim();
@@ -252133,31 +251286,62 @@ if (
     handleContextEditorKeydown
   );
 
+  /*
+    [+] 칸에 쓰는 중인 글을 보관하고 되살린다.
+    (maintenance/diary-safe-save-v1.js)
+  */
+  function exportPendingDrafts() {
+    return Array.from(contextDrafts.values())
+      .filter(hasDraftChanges)
+      .map(({ editor, type, entry }) => ({
+        type,
+        entryId: String(entry?.id || ""),
+        issueType: editor.querySelector(".section-context-entry-issue-type")?.value || "",
+        handoverType: editor.querySelector(".section-context-entry-handover-type")?.value || "",
+        tag: editor.querySelector(".section-context-entry-tag")?.value || "",
+        content: editor.querySelector(".section-context-entry-content")?.value || ""
+      }));
+  }
+
+  function restorePendingDrafts(savedDrafts) {
+    (Array.isArray(savedDrafts) ? savedDrafts : []).forEach(saved => {
+      const definition = getDefinitionByType(saved?.type);
+      if (!definition?.section || !definition.isAvailable()) {
+        return;
+      }
+
+      const entry = saved.entryId
+        ? appState.editorEntries.find(candidate => String(candidate?.id || "") === saved.entryId)
+        : null;
+      openSectionEditor(definition, entry || null);
+
+      const editor = contextDrafts.get(definition.type)?.editor;
+      const fill = (selector, value, eventName) => {
+        const field = editor?.querySelector(selector);
+        if (field && value) {
+          field.value = value;
+          field.dispatchEvent(new Event(eventName, { bubbles: true }));
+        }
+      };
+      fill(".section-context-entry-issue-type", saved.issueType, "change");
+      fill(".section-context-entry-handover-type", saved.handoverType, "change");
+      fill(".section-context-entry-tag", saved.tag, "input");
+      /* 휴대폰은 시간 칸이 따로 있다. */
+      fill(".section-context-entry-content", [saved.time, saved.content].filter(Boolean).join(" "), "input");
+    });
+  }
+
+  /*
+    추가하지 않은 글이 있으면 저장·결재 버튼을 막는 일은
+    maintenance/diary-safe-save-v1.js가 PC·휴대폰 공통으로 한다.
+  */
   diaryContextEntryDrafts = {
     hasPending: () => Boolean(findPendingDraft()),
     clear: clearContextDrafts,
-    blockSave: blockDiarySaveForDraft
+    blockSave: blockDiarySaveForDraft,
+    exportPending: exportPendingDrafts,
+    restorePending: restorePendingDrafts
   };
-
-  const diaryModal = elements.logEditorModal;
-  diaryModal?.addEventListener("click", event => {
-    const action = event.target instanceof Element ? event.target.closest("button") : null;
-    if (
-      action?.matches("#saveDraftButton, #leaderDraftSaveButton, #leaderApprovalCompleteButton, #requestApprovalButton") &&
-      action.dataset.memberApprovalAction !== "cancel" &&
-      blockDiarySaveForDraft()
-    ) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, true);
-
-  diaryModal?.addEventListener("submit", event => {
-    if (event.target === elements.logEditorForm && blockDiarySaveForDraft()) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, true);
 
 
   document.addEventListener(
