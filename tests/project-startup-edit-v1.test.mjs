@@ -78,13 +78,16 @@ test('undo restores without recording itself, keeps a limit, and rebase keeps st
   assert.equal(s.history.canUndo(), false);
 });
 
-test('both screens show 되돌리기·다시 하기·복사해서 새로 next to the save status (PC only) and bind Ctrl+Z / Ctrl+Y / Ctrl+S', () => {
+test('both screens show 되돌리기·다시 하기·복사해서 새로 next to [저장] (PC only) and bind Ctrl+Z / Ctrl+Y / Ctrl+S', () => {
   const view = read('efficiency/startup-shutdown.js');
   const stop = read('efficiency/shutdown-plan.js');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(view, /const editTools = prefix => `<div class="ssp-edit-tools"[\s\S]*?data-\$\{prefix\}-undo[\s\S]*?data-\$\{prefix\}-redo[\s\S]*?data-\$\{prefix\}-copy/);
-  assert.match(view, /<div class="ssp-statusbar"><p class="ssp-status" data-ssp-status[^>]*><\/p>\s*\$\{editTools\('ssp'\)\}<\/div>/);
-  assert.match(stop, /<div class="ssp-statusbar"><p class="ssp-status" data-ssd-status[^>]*><\/p>\s*\$\{edit \? edit\.editTools\('ssd'\) : ''\}<\/div>/);
+  // HEADER_SIMPLE_V1(12-24): 편집 도구는 계획 줄 오른쪽 [저장] 바로 앞, 상태 줄에는 글만
+  assert.match(view, /\$\{editTools\('ssp'\)\}\s*<button type="button" class="ssp-primary" data-ssp-save>저장<\/button>/);
+  assert.match(view, /<div class="ssp-statusbar"><p class="ssp-status" data-ssp-status[^>]*><\/p><\/div>/);
+  assert.match(stop, /\$\{edit\.editTools\('ssd'\)\}` : `[\s\S]*?`\}\s*<button type="button" class="ssp-primary" data-ssd-save>저장<\/button>/);
+  assert.match(stop, /<div class="ssp-statusbar"><p class="ssp-status" data-ssd-status[^>]*><\/p><\/div>/);
   assert.match(css, /@media \(max-width: 768px\) \{[^}]*\.ssp-edit-tools \{ display: none !important; \}/, 'phones cannot save, so no edit tools');
   // 모든 입력은 renderStatus를 지나므로 거기서 단계를 남긴다
   assert.match(view, /function renderStatus\(\) \{\s*history\.note\(editGroup\);/);
@@ -258,7 +261,7 @@ test('일정 밀기 and 저장 이력 are on both screens', () => {
     assert.match(source, /\?id=\$\{current\.id\}&history=1/);
     assert.match(source, /\?id=\$\{id\}&revision=\$\{revision\}/);
   }
-  assert.match(view, /data-\$\{prefix\}-history title=[^>]*>저장 이력<\/button>/);
+  assert.match(view, /data-\$\{prefix\}-history title=[^>]*><b>저장 이력<\/b>/);
 });
 
 /* ---------------- 저장 이력 API ---------------- */
@@ -422,7 +425,7 @@ test('the plan list shows the chosen plan by title only, in smaller letters, so 
   const stop = read('efficiency/shutdown-plan.js');
   const css = read('efficiency/startup-shutdown.css');
   assert.match(css, /\.ssp \.ssp-plan-select select \{ font-size: 12\.5px; \}/);
-  assert.match(css, /#efficiencyTeamModal\[data-ssp-wide="true"\] \.ssp-plan-select \{ flex: 1 1 360px; max-width: 440px; \}/);
+  assert.match(css, /#efficiencyTeamModal\[data-ssp-wide="true"\] \.ssp-plan-select \{ flex: 1 1 380px; max-width: 600px; \}/);
   assert.match(view, /const label = option\.selected \? option\.dataset\.title : \[option\.dataset\.title, option\.dataset\.meta\]\.filter\(Boolean\)\.join\(' · '\);/);
   assert.match(view, /fitPlanSelect\(select\); \/\/ 고른 계획은 제목만/);
   assert.match(stop, /shared\.fitPlanSelect\?\.\(\$\('list'\)\);/);

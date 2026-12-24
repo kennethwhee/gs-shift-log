@@ -385,8 +385,8 @@ test('screen: [새 계획] opens the situation picker in both tabs, [표준으�
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v43/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v58/);
-    assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v18/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v57/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v59/);
+    assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v19/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v58/);
   }
 });

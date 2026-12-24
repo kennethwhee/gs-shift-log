@@ -1,0 +1,75 @@
+// 효율팀 > 기동/정지 CURVE 위쪽 단순하게(HEADER_SIMPLE_V1, 12-24)
+// 사용자 16:31 '여기가 너무 복잡스럽고 처음 이용하는 사람 기준에서 어려울 것 같아' · 16:32 '정지도 마찬가지야'
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+
+const read = path => fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+const view = read('efficiency/startup-shutdown.js');
+const stop = read('efficiency/shutdown-plan.js');
+const css = read('efficiency/startup-shutdown.css');
+
+test('one tool row: [계획 ▼][＋ 새 계획] … [↶][↷][더보기][저장] — the rarely used actions sit in the 더보기 menu with a line each', () => {
+  const tools = view.match(/const editTools = prefix => `([\s\S]*?)`;/)[1];
+  assert.match(tools, /class="ssp-icon-btn" data-\$\{prefix\}-undo[^>]*aria-label="되돌리기"[^>]*>↶</);
+  assert.match(tools, /class="ssp-icon-btn" data-\$\{prefix\}-redo[^>]*aria-label="다시 하기"[^>]*>↷</);
+  assert.match(tools, /data-\$\{prefix\}-more aria-haspopup="true" aria-expanded="false"[^>]*>더보기</);
+  const order = ['reload', 'copy', 'template', 'history', 'delete'].map(name => tools.indexOf(`data-\${prefix}-${name}`));
+  assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), 'menu order: 불러오기 · 복사 · 표준 등록 · 이력 · 삭제');
+  for (const name of ['최신 내용 불러오기', '복사해서 새로', '표준으로 등록', '저장 이력', '삭제']) assert.match(tools, new RegExp(`<b>${name}</b><small>[^<]+</small>`));
+  assert.match(tools, /role="menu"[^>]*hidden>/, 'menu starts closed');
+  // 기동: 계획 줄
+  assert.match(view, /<div class="ssp-plan-buttons">\s*<button type="button" class="ssp-new-btn" data-ssp-new[^>]*>＋ 새 계획<\/button>\s*<button type="button" class="ssp-phone-reload" data-ssp-reload[^>]*>최신 내용 불러오기<\/button>\s*\$\{editTools\('ssp'\)\}\s*<button type="button" class="ssp-primary" data-ssp-save>저장<\/button>/);
+  assert.doesNotMatch(view, /<button type="button" data-ssp-delete>삭제<\/button>/, 'no loose delete button');
+  assert.match(view, /<div class="ssp-meta" role="group" aria-label="계획 정보">/);
+  // 정지: 같은 모양 + [긴급정비 커브]
+  assert.match(stop, /<button type="button" class="ssp-new-btn" data-ssd-new[^>]*>＋ 새 계획<\/button>\s*<button type="button" class="ssd-emerg-new" data-ssd-emergency/);
+  assert.match(stop, /\$\{edit \? `<button type="button" class="ssp-phone-reload" data-ssd-reload[^`]*\$\{edit\.editTools\('ssd'\)\}` : `<button type="button" data-ssd-reload>최신 내용 불러오기<\/button>\s*<button type="button" data-ssd-delete>삭제<\/button>`\}/, 'old shared file: loose buttons as before');
+  assert.match(stop, /<div class="ssp-meta" role="group" aria-label="계획 정보">/);
+});
+
+test('the menu opens and closes by itself, the phone ↻ and the menu item share one disabled state', () => {
+  assert.match(view, /function bindMoreMenu\(root, prefix\) \{[\s\S]*?menu\.addEventListener\('click', event => \{ if \(event\.target\.closest\('button'\)\) set\(false\); \}\);[\s\S]*?event\.key === 'Escape' && !menu\.hidden/);
+  assert.match(view, /bindMoreMenu\(panel, 'ssp'\);/);
+  assert.match(view, /editTools, bindMoreMenu, focusKey,/, 'shared with the shutdown tab');
+  assert.match(stop, /if \(shared\.bindMoreMenu\) shared\.bindMoreMenu\(pane, 'ssd'\);/);
+  assert.match(view, /panel\.querySelectorAll\('\[data-ssp-reload\]'\)\.forEach\(button => \{ button\.disabled = busy \|\| !state\.current; \}\);/);
+  assert.match(stop, /pane\.querySelectorAll\('\[data-ssd-reload\]'\)\.forEach\(button => \{ button\.disabled = busy \|\| !state\.current; \}\);/);
+  // 메뉴 안 단추도 예전처럼 같은 click 처리로(속성만 보고 고름)
+  assert.match(view, /button\.hasAttribute\('data-ssp-reload'\)/);
+  assert.match(stop, /button\.hasAttribute\('data-ssd-reload'\)/);
+});
+
+test('승온율 기준·주요 시점 are folded behind one button with a one-line summary; the PC remembers if they were open', () => {
+  assert.match(view, /<button type="button" class="ssp-adv-toggle" data-ssp-adv-toggle aria-expanded="false" aria-controls="sspAdvSettings"[^>]*>승온율·주요 시점<\/button>\s*<span class="ssp-adv-summary" data-ssp-adv-summary><\/span>\s*<div class="ssp-adv" id="sspAdvSettings" data-ssp-adv>\s*<fieldset class="ssp-heating"/);
+  assert.match(view, /<div class="ssp-milestones"[\s\S]*?data-ssp-meta="tieInHour"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/);
+  assert.match(view, /const ADV_OPEN_KEY = 'gsShiftLog\.startup\.advOpen';/);
+  assert.match(view, /button\.hasAttribute\('data-ssp-adv-toggle'\)\) setAdvOpen\(!\$\('curve-settings'\)\.classList\.contains\('is-adv-open'\)\);/);
+  assert.match(view, /function renderStatus\(\) \{\s*history\.note\(editGroup\);[^\n]*\n\s*const advText = \$\('adv-summary'\);\s*if \(advText\) advText\.textContent = advSummary\(state\.plan\);/);
+  const source = view.match(/function advSummary\(plan\) \{[\s\S]*?\n  \}/)[0];
+  const advSummary = new Function('finite', `${source}; return advSummary;`)(value => typeof value === 'number' && Number.isFinite(value));
+  assert.equal(advSummary({ heating: { below: 40, pivot: 550, above: 80 }, ignitionHour: 0, fuelSwitchHour: 3, tieInHour: 5 }),
+    '승온율 550℃까지 40℃/h · 그 외 80℃/h · 점화 0hr · 연료 전환 3hr · Tie-in 5hr');
+  assert.equal(advSummary({ heating: { below: 40, from: 270, pivot: 550, above: 80 }, ignitionHour: null }), '승온율 270~550℃ 40℃/h · 그 외 80℃/h');
+  assert.equal(advSummary({ heating: {} }), '정하지 않음');
+});
+
+test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones keep the old view (↻ only, milestones always shown)', () => {
+  const pc = css.slice(css.indexOf('/* HEADER_SIMPLE_V1'));
+  assert.match(pc, /@media screen and \(min-width: 769px\) \{/);
+  assert.match(pc, /\.ssp-plan-buttons > \.ssp-edit-tools \{ margin-left: auto; gap: 6px; \}/);
+  assert.match(pc, /\.ssp-more-menu \{ position: absolute; top: calc\(100% \+ 5px\); right: 0; z-index: 40;/);
+  assert.match(pc, /\.ssp-meta \{ display: flex; align-items: center;[^}]*background: #f8fafc; \}/);
+  assert.match(pc, /\.ssp \.ssp-sub-tabs button\[aria-selected="true"\] \{ border-bottom-color: var\(--ssp-tab-line\);/);
+  assert.match(pc, /\.ssp-curve-settings:not\(\.is-adv-open\) > \.ssp-adv \{ display: none; \}/);
+  assert.match(pc, /\.ssp-curve-settings\.is-adv-open > \.ssp-adv-summary \{ display: none; \}/);
+  assert.match(pc, /@media \(max-width: 768px\) \{[^}]*\.ssp \.ssp-phone-reload \{ display: inline-block !important; \}[^}]*\.ssp \.ssp-adv \{ display: contents !important; \}[^}]*:is\(\.ssp-adv-toggle, \.ssp-adv-summary\) \{ display: none !important; \}/);
+  assert.match(css, /@media \(max-width: 768px\) \{[^}]*\.ssp-edit-tools \{ display: none !important; \}/, 'phones still have no edit tools or menu');
+  assert.doesNotMatch(css, /\.ssp-toprow > \.ssp-meta \{ display: contents; \}/, 'the old one-long-row layout is gone');
+  for (const page of ['index.html', 'mobile-app/index.html']) {
+    const html = read(page);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v58/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v59/);
+    assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v19/);
+  }
+});
