@@ -57883,10 +57883,127 @@ async function migrateLocalShiftLogsToServer(
 
 /* =========================================================
   D1 업무일지 최신 상태 다시 불러오기
+
+  전체를 받지 않고 필요한 날짜만 받아 그 날짜만 바꾼다.
+  이미 받아 둔 다른 날짜는 그대로 둔다.
+
+  기본 기간은 보고 있는 날짜의 7일 전부터 다음 날까지다.
+  새 일지가 7일 안의 가장 최근 운전현황을 이어받기 때문이다.
 ========================================================= */
 
+function getSharedShiftLogRange(
+  date = appState.selectedDate
+) {
+  const from =
+    new Date(
+      date
+    );
+
+  const to =
+    new Date(
+      date
+    );
+
+
+  from.setDate(
+    from.getDate() - 7
+  );
+
+  to.setDate(
+    to.getDate() + 1
+  );
+
+
+  return {
+    from:
+      formatInputDate(
+        from
+      ),
+
+    to:
+      formatInputDate(
+        to
+      )
+  };
+}
+
+
+function loadSharedShiftLogsInRange(
+  { from, to }
+) {
+  return loadSharedShiftLogsFromServer(
+    `?from=${from}&to=${to}`
+  );
+}
+
+
+function replaceSharedShiftLogsInRange(
+  serverLogs,
+  { from, to }
+) {
+  const receivedKeys =
+    new Set(
+      serverLogs.map(
+        getShiftLogGroupKey
+      )
+    );
+
+
+  /*
+    과거 연동 업무일지는 유지하되,
+    공용 업무일지로 받은 것은 뺀다.
+  */
+  const logs =
+    appState.logs.filter(
+      log => {
+        return isReadOnlyLegacyShiftLog(
+          log
+        )
+          ? !receivedKeys.has(
+              getShiftLogGroupKey(
+                log
+              )
+            )
+          : (
+              log.date < from ||
+              log.date > to
+            );
+      }
+    );
+
+
+  /*
+    최근 날짜부터 놓인 순서를 지킨다.
+  */
+  const nextIndex =
+    logs.findIndex(
+      log => {
+        return (
+          isReadOnlyLegacyShiftLog(
+            log
+          ) ||
+          log.date < from
+        );
+      }
+    );
+
+
+  logs.splice(
+    nextIndex < 0
+      ? logs.length
+      : nextIndex,
+    0,
+    ...serverLogs
+  );
+
+
+  appState.logs =
+    logs;
+}
+
+
 async function refreshSharedShiftLogsInState(
-  options = {}
+  range = getSharedShiftLogRange()
 ) {
   if (
     !getShiftLogSessionToken()
@@ -57895,26 +58012,16 @@ async function refreshSharedShiftLogsInState(
   }
 
 
-  /*
-    기존 과거 연동 업무일지는 유지한다.
-  */
-  const preservedLegacyLogs =
-    appState.logs.filter(
-      isReadOnlyLegacyShiftLog
-    );
-
-
   const serverLogs =
-    await loadSharedShiftLogsFromServer(
-      options.query ||
-      ""
+    await loadSharedShiftLogsInRange(
+      range
     );
 
 
-  appState.logs = [
-    ...serverLogs,
-    ...preservedLegacyLogs
-  ];
+  replaceSharedShiftLogsInRange(
+    serverLogs,
+    range
+  );
 
 
   return serverLogs;
@@ -57959,6 +58066,19 @@ loadLogs =
 
 
     try {
+      /*
+        브라우저에 남은 옛 업무일지가 있을 때만
+        이미 옮긴 일지인지 가리려고 전체를 받는다.
+      */
+      if (
+        readLocalShiftLogsForMigration()
+          .length ===
+          0
+      ) {
+        return await refreshSharedShiftLogsInState();
+      }
+
+
       const serverLogs =
         await loadSharedShiftLogsFromServer();
 
@@ -59698,6 +59818,43 @@ cancelCurrentDetailShiftLogApproval =
   다른 PC가 저장한 최신 D1 자료를 다시 불러온다.
 ========================================================= */
 
+async function refreshLogsAfterMove() {
+  try {
+    await refreshSharedShiftLogsInState();
+
+
+    await loadLegacyLogsForSelectedDate();
+
+
+    renderLogTable();
+
+
+    updateShiftMemberCardStates();
+
+  } catch (
+    error
+  ) {
+    console.error(
+      "날짜·근무 이동 후 공용 업무일지 갱신 실패:",
+      error
+    );
+
+
+    /*
+      로그인이 만료됐으면 로그인 화면이 이미 열려 있다.
+    */
+    if (
+      error?.status !==
+        401
+    ) {
+      showToast(
+        "최신 업무일지를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요."
+      );
+    }
+  }
+}
+
+
 const toggleSelectedShiftBeforeSharedSync =
   toggleSelectedShift;
 
@@ -59707,26 +59864,7 @@ toggleSelectedShift =
     await toggleSelectedShiftBeforeSharedSync();
 
 
-    try {
-      await refreshSharedShiftLogsInState();
-
-
-      await loadLegacyLogsForSelectedDate();
-
-
-      renderLogTable();
-
-
-      updateShiftMemberCardStates();
-
-    } catch (
-      error
-    ) {
-      console.error(
-        "근무 전환 후 공용 업무일지 갱신 실패:",
-        error
-      );
-    }
+    await refreshLogsAfterMove();
   };
 
 
@@ -59743,26 +59881,7 @@ moveSelectedDate =
     );
 
 
-    try {
-      await refreshSharedShiftLogsInState();
-
-
-      await loadLegacyLogsForSelectedDate();
-
-
-      renderLogTable();
-
-
-      updateShiftMemberCardStates();
-
-    } catch (
-      error
-    ) {
-      console.error(
-        "날짜 이동 후 공용 업무일지 갱신 실패:",
-        error
-      );
-    }
+    await refreshLogsAfterMove();
   };
 
 
@@ -59775,26 +59894,7 @@ moveSelectedDateToToday =
     await moveSelectedDateToTodayBeforeSharedSync();
 
 
-    try {
-      await refreshSharedShiftLogsInState();
-
-
-      await loadLegacyLogsForSelectedDate();
-
-
-      renderLogTable();
-
-
-      updateShiftMemberCardStates();
-
-    } catch (
-      error
-    ) {
-      console.error(
-        "오늘 이동 후 공용 업무일지 갱신 실패:",
-        error
-      );
-    }
+    await refreshLogsAfterMove();
   };
 
 
@@ -59804,16 +59904,62 @@ const runSearchBeforeSharedSync =
 
 runSearch =
   async function runSearch() {
-    try {
-      await refreshSharedShiftLogsInState();
+    const {
+      startDate,
+      endDate
+    } =
+      elements.searchForm.elements;
 
-    } catch (
-      error
+
+    const range = {
+      from:
+        startDate.value,
+
+      to:
+        endDate.value
+    };
+
+
+    /*
+      기간이 비었거나 거꾸로면 받지 않는다.
+      안내는 아래 기존 조회 함수가 한다.
+    */
+    if (
+      range.from &&
+      range.to &&
+      range.from <=
+        range.to
     ) {
-      console.error(
-        "조회 전 공용 업무일지 갱신 실패:",
+      try {
+        await refreshSharedShiftLogsInState(
+          range
+        );
+
+      } catch (
         error
-      );
+      ) {
+        console.error(
+          "조회 기간 업무일지 불러오기 실패:",
+          error
+        );
+
+
+        /*
+          못 받은 채 찾으면 있는 일지를
+          '없음'으로 보여 주게 되므로 멈춘다.
+        */
+        if (
+          error?.status !==
+            401
+        ) {
+          showToast(
+            "업무일지를 불러오지 못했습니다. 잠시 후 다시 조회해 주세요."
+          );
+        }
+
+
+        return;
+      }
     }
 
 
