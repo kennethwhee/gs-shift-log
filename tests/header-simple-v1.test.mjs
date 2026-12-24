@@ -68,8 +68,8 @@ test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones ke
   assert.doesNotMatch(css, /\.ssp-toprow > \.ssp-meta \{ display: contents; \}/, 'the old one-long-row layout is gone');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v59/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v60/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v62/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

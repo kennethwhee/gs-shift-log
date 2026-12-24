@@ -19,11 +19,11 @@ test('one sheet with a label column: 지금 조건 / 상황 / 기준 / 다른 �
   assert.match(dialog, /<div class="ssp-situ-cards" data-situ-cards role="radiogroup" aria-labelledby="sspSituKindLabel"><\/div>/);
   assert.match(dialog, /<div class="ssp-situ-bases" data-situ-bases><\/div>/);
   assert.match(dialog, /<div class="ssp-situ-made">\s*<label>호기<select data-situ-unit>/, '호기·0시는 줄 안으로');
-  assert.match(dialog, /<footer class="ssp-situ-foot">\s*<span class="ssp-situ-actions"><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기<\/button><button type="button" data-situ-close>취소<\/button><button type="submit" class="ssp-primary" data-situ-create disabled>/);
+  assert.match(dialog, /<footer class="ssp-situ-foot">\s*<span class="ssp-situ-actions"><button type="button" class="ssp-situ-skip" data-situ-skip hidden>확인 없이 고르기<\/button><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기<\/button><button type="button" data-situ-close>취소<\/button><button type="submit" class="ssp-primary" data-situ-create disabled>/);
   assert.match(dialog, /: '<option value="">저장된 계획이 없습니다<\/option>'\}<\/select>/, '복사할 계획이 없으면 칸 안에 안내');
-  // 지금 조건: 왼쪽 글(+ 추천 줄), 오른쪽 값 기준·[새로 가져오기] — 예전 점선 아래 둘째 줄은 없음
+  // 지금 조건: 왼쪽 글(+ 추천 줄), 오른쪽 값 기준·[지금 조건 확인](CHECK_FIRST_V1에서 이름 바꿈) — 예전 점선 아래 둘째 줄은 없음
   assert.match(dialog, /<div class="ssp-situ-now-main"><p class="ssp-situ-now" data-situ-now><span data-situ-now-text>지금 조건을 읽는 중…<\/span><\/p><p class="ssp-situ-reco" data-situ-reco><\/p><\/div>/);
-  assert.match(dialog, /<div class="ssp-situ-now-side"><small data-situ-now-time><\/small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>새로 가져오기<\/button><\/div>/);
+  assert.match(dialog, /<div class="ssp-situ-now-side"><small data-situ-now-time><\/small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>지금 조건 확인<\/button><\/div>/);
   assert.doesNotMatch(view, /ssp-situ-now-foot/);
 });
 
@@ -71,8 +71,8 @@ test('CSS: label column rows, tiles with a colour edge, one bordered basis list,
   assert.match(css, /\.ssp\.ssp-situ-layer \{ display: none !important; \} \/\* 휴대폰은 보기 전용 \*\//, '휴대폰은 여전히 창 없음');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v59/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v61/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261224-v60/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261224-v62/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });
