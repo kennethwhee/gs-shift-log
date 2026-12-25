@@ -19,7 +19,7 @@ function load({ withStop = true } = {}) {
   return { stop: withStop ? plain(sandbox.GSStartupStopPlanData) : null, upset: plain(sandbox.GSStartupUpsetData), view: sandbox.GSStartupProcedure,
     frozen: withStop ? Object.isFrozen(sandbox.GSStartupStopPlanData.plans[0].steps[2].blocks[0]) : null };
 }
-const SOURCES = ['6장', '정지 지침서', 'TBN Trip 지침서', '훈련', '실적'];
+const SOURCES = ['6장', '정지 지침서', 'TBN Trip 지침서', '훈련', '실적', '기동 지침서', '압력부 목록', '문헌', '현장 경험'];
 
 test('nine situations that need a stop during normal operation, grouped as tube leaks and the rest', () => {
   const { stop, frozen } = load();
@@ -104,9 +104,20 @@ test('tube leaks follow manual chapter 6 and the boiler shutdown guideline (imme
   // 12-25 16:27: 이름은 영어(풀어 쓰기), 급수는 6장 그대로 + FBHE 증발기는 경험상 최소 100 t/h 이상(※ 메모, 근거 '현장 경험')
   assert.deepEqual(stop.plans.map(item => item.name), ['Water Wall', 'FBHE Evaporator', 'SH3·Reheater', 'FBHE Superheater', 'Economizer', 'Ash Leak', 'BFP All Trip', 'Black Out', 'TBN Trip']);
   const evap = plan('tube-fbhe-evap').steps[2];
-  assert.deepEqual(evap.data[1], ['급수 유량', '최대 · 최소 100 t/h↑']);
+  assert.deepEqual(evap.data[1], ['급수 유량', '최소 100 · 최대 297 t/h']);
   assert.deepEqual(evap.blocks[1], { k: 'note', t: '※ 현장 경험: FBHE 증발기는 급수를 최소 100 t/h 이상 공급해야 함', src: '현장 경험' });
   assert.ok(!text('tube-eco').includes('최대 급수') && !text('tube-eco').includes('최소 급수'), '절탄기는 6장대로 MANUAL만');
+  // 12-25 17:08: 튜브 누설 0분 단계에 문헌 메모(급수량 = Drum 수위 · Fan 재기동 순서)와 압력부 목록 튜브 설계 온도 — 메모라 6장 조치 문장은 그대로
+  const zeroNotes = id => plan(id).steps.find(step => step.min === 0).blocks.filter(block => block.k === 'note');
+  for (const id of ['tube-ww', 'tube-fbhe-evap', 'tube-eco']) assert.ok(zeroNotes(id).some(block => block.src === '문헌 · 기동 지침서' && /급수량은 Drum 수위로 판단.*상한 BMCR 297 t\/h.*수위가 수위계에서 사라지면 급수를 멈추고 식힘/.test(block.t)), `${id}: 수위 기준 급수`);
+  assert.ok(zeroNotes('tube-fbhe-evap').some(block => block.t.startsWith('※ 급수량은 Drum 수위로 판단(하한 100 t/h — 현장 경험)')));
+  assert.ok(zeroNotes('tube-ww').some(block => block.src === '문헌' && block.t.startsWith('※ Fan이 멈춘 채 누설이 이어졌으면 다시 돌릴 때 S.A(베드 위)부터')));
+  assert.ok(zeroNotes('tube-fbhe-evap').some(block => block.src === '문헌' && block.t.includes('P.A·FBHE Blower(유동화)')));
+  const temps = { 'tube-ww': '수냉벽 상부 409℃ · 하부(Kick-out 아래)·Grate 376℃ — A210-C, 195.7 barg', 'tube-fbhe-evap': 'FBHE 증발기 389℃ — A210-C, 195.7 barg',
+    'tube-conv': 'SH3 573℃(A213-T91) · R/H 1-1 458℃(A210-A1) · R/H 1-2 519℃(A213-T12) · R/H 2 573.2℃(A213-T91) — SH 195.7 · RH 46.6 barg',
+    'tube-fbhe-sh': 'FBHE S/H 1-2 441℃ · 2-1 450℃ · 2-2 517℃ — A213-T22, 195.7 barg', 'tube-eco': 'ECO 1-1 294℃ · ECO 1-2 318℃ · ECO 2 356℃(A210-A1) · Hanger 376℃(A213-T12) — 195.7 barg' };
+  for (const [id, value] of Object.entries(temps)) assert.ok(zeroNotes(id).some(block => block.src === '압력부 목록' && block.t === `※ 튜브 설계 온도: ${value}`), `${id}: 튜브 설계 온도`);
+  assert.ok(stop.source.docs.some(([short, name]) => short === '압력부 목록' && name.includes('GSPC-104-HA-GAD-M-501 Rev.F') && name.includes('DESIGN TEMP.')));
 });
 
 test('trips follow the drills and the TBN trip guideline (Black Out minutes from the 07-21 drill)', () => {
@@ -160,7 +171,7 @@ test('screen wiring: chips above the table, base time per situation, view only, 
   assert.match(css, /#efficiencyStartupProcedureView \.spr-step > \.spr-datacell:empty \{ display: none; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v3'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
+    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v4'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
     assert.ok(data > 0 && viewFile > data, `${page}: plan data loads before the view`);
   }
 });

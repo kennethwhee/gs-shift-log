@@ -116,7 +116,15 @@ test('curves: 즉시 정지 = 긴급정비 실적, 표준 정지 = 정지 지침
   for (const id of IDS) assert.doesNotMatch(make(id).notes + make(id).overview, /확인 필요/, `${id}: 열린 질문 없음`);
   // 12-25 16:27: 튜브 누설 급수는 6장 그대로(수냉벽 1h 'Drum 최대 급수') + FBHE 증발기는 경험상 최소 100 t/h 이상
   assert.match(make('tube-ww').events['1'], /^Drum 최대 급수/);
-  assert.match(make('tube-fbhe-evap').notes, /Drum에 최대 급수 — 현장 경험상 FBHE 증발기는 최소 100 t\/h 이상 공급/);
+  assert.match(make('tube-fbhe-evap').notes, /Drum에 최대 급수\(현장 경험상 FBHE 증발기는 최소 100 t\/h 이상\) — 양은 Drum 수위로 판단/);
+  // 12-25 17:08: 문헌 메모(급수량 = Drum 수위 · 수위를 잃으면 급수 중단 · Fan 재기동은 S.A부터)와 압력부 목록 튜브 설계 온도
+  for (const id of ['tube-ww', 'tube-fbhe-evap', 'tube-eco']) assert.match(make(id).notes, /최대로 넣어도 수위가 수위계에서 사라지면 급수를 멈추고 식힘/, `${id}: 수위를 잃으면 급수 중단`);
+  assert.match(make('tube-ww').notes, /Fan이 멈춘 채 누설이 이어졌으면 다시 돌릴 때 S\.A\(베드 위\)부터, 배가스 습도가 떨어진 뒤 P\.A\(유동화\)/);
+  assert.match(make('tube-fbhe-evap').notes, /Fan·Blower가 멈춘 채 누설이 이어졌으면 다시 돌릴 때 S\.A\(베드 위\)부터, 배가스 습도가 떨어진 뒤 P\.A·FBHE Blower\(유동화\)/);
+  const temps = { 'tube-ww': '수냉벽 상부 409℃ · 하부(Kick-out 아래)·Grate 376℃', 'tube-fbhe-evap': 'FBHE 증발기 389℃', 'tube-conv': 'SH3 573℃(T91) · R/H 1-1 458℃(A210-A1) · R/H 1-2 519℃(T12) · R/H 2 573.2℃(T91)',
+    'tube-fbhe-sh': 'FBHE S/H 1-2 441℃ · 2-1 450℃ · 2-2 517℃', 'tube-eco': 'ECO 1-1 294℃ · ECO 1-2 318℃ · ECO 2 356℃(A210-A1) · Hanger 376℃(T12)' };
+  for (const [id, text] of Object.entries(temps)) assert.ok(make(id).notes.includes(`튜브 설계 온도(압력부 목록 GSPC-104-HA-GAD-M-501): ${text}`), `${id}: 튜브 설계 온도`);
+  for (const id of ['ash-leak', 'bfp-trip', 'blackout', 'tbn-trip']) assert.ok(!make(id).notes.includes('튜브 설계 온도'), `${id}: 튜브 누설 계획만`);
   assert.doesNotMatch(make('tube-eco').notes + JSON.stringify(make('tube-eco').events), /최대 급수|최소 급수/, '절탄기는 6장대로 MANUAL만');
 });
 
@@ -157,7 +165,7 @@ test('picker: chips under the 긴급정비 정지 basis, same radio name so choo
   assert.match(css, /\.ssp \.ssp-situ-stop-chip input\[type="radio"\] \{ position: absolute;/, '라디오는 숨기고 단추 모양');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v48/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v49/);
     assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
     assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
   }
