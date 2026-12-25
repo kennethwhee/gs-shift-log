@@ -86,6 +86,7 @@
     diagnosticToolsVisible: false,
     diagnosticToolsSession: "",
     historyAssetTag: "",
+    historyDrawnLocked: false,
     subview: "overview",
     busy: false,
     assetsDrawnLocked: false,
@@ -3425,6 +3426,7 @@
     if (!asset || !elements.historyDialog) return;
 
     state.historyAssetTag = tagNumber;
+    state.historyDrawnLocked = state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy;
     const partialCoverage = commonRunCoverage(asset);
     const overviewView = allOverviewOperation(asset);
     const runtimeAssessment = allOverviewRuntimeAssessment(asset, overviewView);
@@ -3603,7 +3605,7 @@
       elements.historyRecoveryTools.hidden = !diagnosticToolsEnabled();
     }
     if (!diagnosticToolsEnabled()) {
-      elements.historyDialog.showModal();
+      if (!elements.historyDialog.open) elements.historyDialog.showModal();
       return;
     }
     window.BlowerSiloBasisRecovery?.mount({
@@ -3691,7 +3693,33 @@
         return window.BlowerFbhe1aRuntime.verifyReadback(findAsset(tagNumber), view);
       }
     });
+    if (elements.historyDialog?.open) return;
     elements.historyDialog.showModal();
+  }
+
+  /* LOCKED_HISTORY_REDRAW_V1
+   * 전체 최신화·조회·저장이 도는 동안 연 이력 창은 [수정]·[삭제]·[조회 기준·상세]가 잠긴 채 그려진다.
+   * 끝나면 창을 연 채로 한 번 다시 그려 버튼을 풀고 새 값을 보여 준다. 펼친 목록과 읽던 줄은 그대로 둔다. */
+  function redrawLockedHistory() {
+    const dialog = elements.historyDialog;
+    if (!state.historyDrawnLocked || !dialog?.open || state.busy || state.unifiedRefreshBusy || state.dataparcRuntimeBusy) return;
+    const body = dialog.querySelector?.(".dialog-body");
+    const folds = () => Array.from(dialog.querySelectorAll?.("details") || []);
+    const place = box => ({ top: box.scrollTop, height: box.scrollHeight });
+    // 새 줄은 위에 붙으므로 늘어난 높이만큼 함께 내린다. 맨 위를 보던 중이면 맨 위에 둔다.
+    const restore = (box, before) => { if (before.top > 0) box.scrollTop = before.top + box.scrollHeight - before.height; };
+    const bodyPlace = body && place(body);
+    const lists = new Map(folds().map(item => [item.className, { open: item.open,
+      focused: item.firstElementChild === document.activeElement, place: place(item.lastElementChild) }]));
+    openAssetHistory(state.historyAssetTag);
+    for (const item of folds()) {
+      const before = lists.get(item.className);
+      if (!before) continue;
+      item.open = before.open;
+      if (before.focused) item.firstElementChild.focus({ preventScroll: true });
+      restore(item.lastElementChild, before.place);
+    }
+    if (body) restore(body, bodyPlace);
   }
 
   function openLimestoneBasisDialog(tagNumber) {
@@ -10470,6 +10498,7 @@
     elements.assetGroups?.querySelectorAll?.("[data-mechanical-check], [data-mechanical-edit], [data-mechanical-save]")
       .forEach(control => { control.disabled = locked; });
     if (!locked && state.assetsDrawnLocked) renderAssets();
+    if (!locked) redrawLockedHistory();
   }
 
   async function syncOperationChanges(days = 14) {
@@ -11115,6 +11144,7 @@
       state.dataparcRuntimeTag = "";
       state.dataparcRuntimeStatus = "";
       renderAssets();
+      if (typeof redrawLockedHistory === "function") redrawLockedHistory();
     }
   }
 
