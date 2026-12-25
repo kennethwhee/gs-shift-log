@@ -395,6 +395,8 @@ body.public-monitoring #historicalBackfillNotice {
 .asset-card[data-severity="warning"] .progress-bar { background: var(--warning); }
 .asset-card[data-severity="critical"] .progress-bar { background: var(--critical); }
 .asset-card[data-severity="overdue"] .progress-bar { background: var(--overdue); }
+/* 기계팀 확인(deferred)은 교체 알림만 끈다. 주기를 넘은 것은 그대로 빨간색으로 보인다. */
+.asset-card[data-severity="deferred"] .progress-bar { background: var(--overdue); }
 
 .asset-meta {
   display: grid;
@@ -976,6 +978,7 @@ body.public-monitoring #vibrationShadowPanel { display: none !important; }
 .cycle-deadline-metric.critical > strong { color: var(--critical); }
 .cycle-deadline-metric.overdue { border-color: #eebac1; background: #fff1f3; }
 .cycle-deadline-metric.overdue > strong { color: var(--overdue); }
+.cycle-deadline-metric.deferred > strong { color: var(--overdue); }
 
 .cycle-progress-block {
   margin-top: 8px;
@@ -1457,6 +1460,7 @@ body.public-monitoring #vibrationShadowPanel { display: none !important; }
 .cycle-usage-metric.warning > strong { color: var(--warning); }
 .cycle-usage-metric.critical > strong { color: var(--critical); }
 .cycle-usage-metric.overdue > strong { color: var(--overdue); }
+.cycle-usage-metric.deferred > strong { color: var(--overdue); }
 .cycle-progress-block { margin-top: 4px; padding: 0; }
 .cycle-progress-block .progress-track { height: 4px; margin-top: 0; }
 

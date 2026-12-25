@@ -754,6 +754,9 @@ button.all-overview-card[data-severity="overdue"]:hover { border-left-color: var
 .all-overview-card-shell[data-severity="critical"] .overview-cycle-track > span {background:var(--critical);}
 .all-overview-card-shell[data-severity="overdue"] .overview-cycle-usage > strong {color:var(--overdue);}
 .all-overview-card-shell[data-severity="overdue"] .overview-cycle-track > span {background:var(--overdue);}
+/* 기계팀 확인(deferred)은 교체 알림만 끈다. 주기를 넘은 것은 그대로 빨간색으로 보인다. */
+.all-overview-card-shell[data-severity="deferred"] .overview-cycle-usage > strong {color:var(--overdue);}
+.all-overview-card-shell[data-severity="deferred"] .overview-cycle-track > span {background:var(--overdue);}
 @media (min-width:1181px) and (max-width:1400px) {
   .overview-cycle-usage > small {font-size:9px;}
 }
