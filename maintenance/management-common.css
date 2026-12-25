@@ -52,72 +52,6 @@ button {
   min-height: 100vh;
 }
 
-.management-header {
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  border-bottom: 1px solid var(--mg-line);
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(14px);
-}
-
-.management-header__inner {
-  display: flex;
-  width: min(calc(100% - 36px), 1540px);
-  min-height: 66px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  margin: 0 auto;
-}
-
-.management-brand {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 12px;
-}
-
-.management-brand__mark {
-  display: grid;
-  width: 38px;
-  height: 38px;
-  flex: 0 0 auto;
-  place-items: center;
-  border-radius: 11px;
-  background: linear-gradient(135deg, #1f5fae, #3d8bd4);
-  color: #fff;
-  font-weight: 950;
-}
-
-.management-brand__text {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-}
-
-.management-brand__text strong {
-  overflow: hidden;
-  font-size: 17px;
-  font-weight: 900;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.management-brand__text span {
-  margin-top: 2px;
-  color: var(--mg-soft);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.management-header__actions {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  gap: 8px;
-}
-
 .management-button {
   display: inline-flex;
   min-height: 38px;
@@ -319,40 +253,8 @@ button {
 }
 
 @media screen and (max-width: 760px) {
-  .management-header__inner,
   .management-main {
     width: 100%;
-  }
-
-  .management-header__inner {
-    min-height: 58px;
-    padding: 0 10px;
-  }
-
-  .management-brand__mark {
-    width: 34px;
-    height: 34px;
-  }
-
-  .management-brand__text strong {
-    font-size: 14px;
-  }
-
-  .management-brand__text span {
-    display: none;
-  }
-
-  .management-header__actions {
-    gap: 5px;
-  }
-
-  .management-header__actions .management-button {
-    min-height: 34px;
-    padding: 0 9px;
-    font-size: 11px;
-  }
-
-  .management-main {
     padding: 10px 10px 34px;
   }
 

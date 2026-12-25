@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="GS Shift Log Blower V-Belt 교체 이력 관리">
-  <title>Blower V-Belt 교체 이력 관리</title>
+  <title>Blower 이력 · GS Shift Log</title>
   <link rel="stylesheet" href="blower-history.css?v=20260911-mobile-refresh-hide-only-v10-r1&amp;mechanicalCheck=20261209-date-v3&amp;overviewLayout=20261209-v4&amp;stopTint=20261209-v5&amp;stateTint=20261209-v6-r2&amp;overviewUsage=20261225-v2">
   <link rel="stylesheet" href="blower-history-mobile-dialog-close-v1.css?v=20260903-v1">
   <link rel="stylesheet" href="/maintenance/seal-pot-ois-shadow.css?v=20260901-v2">
@@ -38,6 +38,8 @@
   <script src="/maintenance/blower-schedule-browser-v1.js?v=20261029-settings-v2-20261102-schedule-v3q&amp;pageOnly=20261115-v1&amp;agentSchedule=20261214-v1&amp;lastResult=20261225-v1" defer></script>
   <link rel="stylesheet" href="/maintenance/blower-readable-compact-v1.css?v=20260927-v2-20261102-row-v3r-20261103-bag-v3s&runtimeAssessment=20261106-v2&runtimeRepair=20261106-r2&amp;overviewLayout=20261209-v4&amp;stopTint=20261209-v5&amp;stateTint=20261209-v6-r2&amp;overviewUsage=20261225-v2">
   <link rel="stylesheet" href="blower-resolution-guide.css?v=20261107-r4">
+  <link rel="stylesheet" href="/maintenance/blower-design-v1.css?v=20261225-v1">
+  <link rel="stylesheet" href="/maintenance/menu-screen-header-v1.css?v=20261225-v1">
 </head>
 <body>
   <section class="blower-query-overlay" id="blowerQueryOverlay" role="status" aria-live="off" aria-hidden="true" aria-atomic="true" hidden>
@@ -50,21 +52,20 @@
       <button type="button" class="blower-query-dismiss" id="blowerQueryDismiss">이력 보면서 기다리기</button>
     </div>
   </section>
+  <!-- MENU_SCREEN_HEADER_V1: 일곱 화면이 같은 머리글을 쓴다(menu-screen-header-v1.css) -->
+  <header class="gs-screen-head">
+    <div class="gs-screen-head__inner">
+      <button type="button" class="gs-screen-back" id="blowerHistoryHomeButton" aria-label="업무일지로 돌아가기" title="업무일지로 돌아가기" data-shift-log-return hidden><span>업무일지<span class="gs-screen-back__rest">로 돌아가기</span></span></button>
+      <div class="gs-screen-name">
+        <span class="gs-screen-mark" aria-hidden="true">GS</span>
+        <div class="gs-screen-text">
+          <h1 class="gs-screen-title">Blower 이력</h1>
+          <span class="gs-screen-sub">V-Belt 교체 이력 · 누적 운전시간</span>
+        </div>
+      </div>
+    </div>
+  </header>
   <div class="page-shell">
-    <header class="page-header">
-      <div>
-        <h1>Blower V-Belt 교체 이력 관리</h1>
-      </div>
-      <div class="header-actions">
-        <button
-          type="button"
-          class="button secondary"
-          data-shift-log-return
-          hidden
-        >업무일지로 돌아가기</button>
-      </div>
-    </header>
-
     <section class="notice-bar" id="authNotice" role="status" aria-live="polite" hidden></section>
     <section class="blower-schedule-panel blower-schedule-compact" id="blowerSchedulePanel" aria-label="BCO1 자동조회 설정" hidden>
       <div class="blower-schedule-heading">

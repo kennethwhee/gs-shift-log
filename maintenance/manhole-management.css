@@ -5751,3 +5751,138 @@ select[data-manhole-status-select] {
     letter-spacing: -0.06em !important;
   }
 }
+
+/* =========================================================
+   MANHOLE_DESIGN_V1 (2026-12-25)
+
+   - 목록 줄 색을 도면과 맞춘다: Open 줄은 옅은 노랑, Close 줄은 흰 바탕(상태 칸만 회색).
+     예전에는 Close 줄이 회색이라 목록 전체가 못 쓰는 칸처럼 보이고, 정작 열린 맨홀은 눈에 띄지 않았다.
+   - 비어 있는 날짜는 흐리게 보여 적힌 날짜가 바로 보이게 한다.
+   - 휴대폰: 글씨를 키우고, 날짜 칸은 달력 그림을 빼서 날짜가 잘리지 않게 한다(눌러서 고르는 것은 그대로).
+========================================================= */
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-close > td {
+  background: #ffffff !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-close:hover > td {
+  background: #f5f8fb !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-open > td,
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-open:hover > td {
+  background: #fff8d6 !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-open > td.manhole-number {
+  box-shadow: inset 4px 0 0 #f2c200;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td {
+  font-weight: 500 !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td.manhole-location,
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-open > td {
+  font-weight: 700 !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row] :is(input[type="date"], input[data-manhole-note]) {
+  background: #ffffff !important;
+  font-weight: 500 !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-close select[data-manhole-status-select] {
+  background-color: #eceff3 !important;
+  color: #4a5768 !important;
+}
+
+.manhole-list-panel .manhole-table tbody tr[data-manhole-row].is-open select[data-manhole-status-select] {
+  border-color: #d9ad00 !important;
+  background-color: #ffe88a !important;
+  color: #5c4300 !important;
+}
+
+.manhole-list-panel .manhole-table input[type="date"].is-empty:not(:focus) {
+  color: #a7b3c0 !important;
+}
+
+.manhole-list-panel .manhole-table input::placeholder {
+  color: #a7b3c0 !important;
+  font-weight: 400 !important;
+}
+
+/* 1,400px 안팎 화면(노트북)에서 두 칸의 최소 너비가 화면보다 넓어 옆으로 밀리던 것 */
+@media screen and (min-width: 1181px) and (max-width: 1400px) {
+  .manhole-workspace {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  }
+}
+
+@media screen and (min-width: 761px) {
+  .manhole-list-panel .manhole-table input[type="date"] {
+    font-size: 11.5px !important;
+  }
+
+  .manhole-list-panel .manhole-table input[type="date"]::-webkit-calendar-picker-indicator {
+    width: 12px;
+    height: 12px;
+    margin-left: 2px;
+    padding: 0;
+    opacity: 0.4;
+  }
+}
+
+@media screen and (max-width: 760px) {
+  .manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td.manhole-number {
+    flex: 0 0 24px !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+  }
+
+  .manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td.manhole-location {
+    font-size: clamp(10.5px, 2.85vw, 12px) !important;
+    font-weight: 600 !important;
+    letter-spacing: -0.02em !important;
+  }
+
+  .manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td.manhole-date-cell {
+    flex: 0 0 84px !important;
+  }
+
+  .manhole-list-panel .manhole-table input[type="date"]::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+
+  .manhole-list-panel .manhole-table .manhole-group-row td {
+    display: flex !important;
+    height: 26px !important;
+    min-height: 26px !important;
+    max-height: 26px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    font-size: 11px !important;
+    font-weight: 700 !important;
+  }
+
+  .manhole-summary article > span {
+    font-size: 10.5px !important;
+    letter-spacing: -0.02em;
+  }
+
+  .manhole-list-panel .manhole-section-heading > span {
+    font-size: 10px !important;
+  }
+
+  /* 색 설명은 위쪽 Open · Close 표시에 이미 있다 */
+  #manholeDiagramHint {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 380px) {
+  .manhole-list-panel .manhole-table tbody tr[data-manhole-row] > td.manhole-note-cell {
+    flex: 0 0 46px !important;
+  }
+}

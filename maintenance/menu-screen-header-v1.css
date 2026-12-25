@@ -1,0 +1,112 @@
+/* MENU_SCREEN_HEADER_V1 / 20261225
+ * ☰ 메뉴에서 여는 화면(고형연료 · Silo · Blower · Logic 개선 · 작업필요사항 · 맨홀 · 태그)이 함께 쓰는 머리글.
+ * 흰 띠 한 줄: 맨 왼쪽 [‹ 업무일지로 돌아가기] → GS → 화면 이름 … 오른쪽 끝에 그 화면의 단추.
+ * 돌아가기 단추를 보이고 숨기는 것은 shift-log-navigation.js(data-shift-log-return)가 맡는다.
+ * 휴대폰: 돌아가기가 보이면 GS 표시를 빼고 [‹ 업무일지] 화면 이름 … 단추를 한 줄에 둔다.
+ */
+.gs-screen-head,
+.gs-screen-head * { box-sizing: border-box; }
+.gs-screen-head {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  margin: 0;
+  border-bottom: 1px solid #d6e0ea;
+  background: rgba(255, 255, 255, .97);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: #172033;
+  font-family: Inter, Pretendard, "Noto Sans KR", "Malgun Gothic", sans-serif;
+  font-synthesis: weight;
+}
+.gs-screen-head [hidden] { display: none !important; }
+.gs-screen-head__inner {
+  display: flex;
+  width: min(calc(100% - 36px), 1540px);
+  min-height: 60px;
+  align-items: center;
+  gap: 14px;
+  margin: 0 auto;
+}
+.gs-screen-back {
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 36px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 13px 0 9px;
+  border: 1px solid #c3cfdc;
+  border-radius: 9px;
+  background: #fff;
+  color: #2b4059;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gs-screen-back:hover { border-color: #9fb3c8; background: #f4f8fc; }
+.gs-screen-back:focus-visible { outline: 3px solid rgba(37, 99, 235, .38); outline-offset: 2px; }
+.gs-screen-back::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: #1f5fae;
+  -webkit-mask: var(--gs-back-icon) center / contain no-repeat;
+  mask: var(--gs-back-icon) center / contain no-repeat;
+  --gs-back-icon: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M10%203.5%205.5%208l4.5%204.5%22%2F%3E%3C%2Fsvg%3E");
+}
+/* 둘 다 보일 일은 없지만(휴대폰 앱에서 열면 하나만 켜짐) 겹치면 앞의 것만 남긴다. */
+.gs-screen-back:not([hidden]) ~ .gs-screen-back { display: none; }
+.gs-screen-name { display: flex; min-width: 0; align-items: center; gap: 11px; }
+.gs-screen-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #1f5fae, #3d8bd4);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 900;
+}
+.gs-screen-text { display: flex; min-width: 0; flex-direction: column; }
+.gs-screen-title {
+  overflow: hidden;
+  margin: 0;
+  color: #172033;
+  font-family: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-screen-sub { margin-top: 1px; overflow: hidden; color: #627086; font-size: 11px; font-weight: 500; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.gs-screen-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; margin-left: auto; }
+.gs-screen-actions > button { min-height: 36px; }
+
+@media screen and (max-width: 768px) {
+  .gs-screen-head__inner { width: 100%; min-height: 50px; flex-wrap: wrap; gap: 7px 9px; padding: 7px 10px; }
+  .gs-screen-back { height: 34px; gap: 3px; padding: 0 10px 0 6px; font-size: 12px; }
+  .gs-screen-back__rest { display: none; }
+  .gs-screen-back:not([hidden]) ~ .gs-screen-name .gs-screen-mark { display: none; }
+  .gs-screen-name { flex: 1 1 0; gap: 9px; }
+  .gs-screen-mark { width: 32px; height: 32px; border-radius: 9px; font-size: 13px; }
+  .gs-screen-title { font-size: 15px; }
+  .gs-screen-sub { display: none; }
+  .gs-screen-actions { gap: 5px; }
+  .gs-screen-actions > button { min-height: 34px; padding: 0 12px; font-size: 12px; }
+  /* 단추가 여럿인 화면(고형연료)은 아래 줄에 같은 폭으로 */
+  .gs-screen-actions.is-wide { flex: 1 0 100%; margin-left: 0; }
+  .gs-screen-actions.is-wide > button { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 11.5px; white-space: nowrap; }
+}
+
+/* 혼소율 화면 안에 넣어 보여 줄 때(iframe)는 띠 없이 이름과 단추만 */
+html.cfv-cofiring-embedded .gs-screen-head { position: static; border-bottom: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html.cfv-cofiring-embedded .gs-screen-head__inner { width: calc(100% - 16px); min-height: 36px; padding: 0; }
+html.cfv-cofiring-embedded .gs-screen-mark { display: none; }

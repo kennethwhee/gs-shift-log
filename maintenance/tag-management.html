@@ -5,27 +5,29 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex, nofollow">
-  <title>Tag 관리 - GS Shift Log</title>
-  <link rel="stylesheet" href="management-common.css?v=20260822-maintenance-v1">
+  <title>태그 관리 · GS Shift Log</title>
+  <link rel="stylesheet" href="management-common.css?v=20261225-maintenance-v2">
   <link rel="stylesheet" href="tag-management.css?v=20261218-v1">
+  <link rel="stylesheet" href="/maintenance/menu-screen-header-v1.css?v=20261225-v1">
   <script src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1" defer></script>
   <script src="management-common.js?v=20260822-maintenance-v1" defer></script>
   <script src="tag-management-model.js?v=20261218-v1" defer></script>
-  <script src="tag-management.js?v=20261218-v1" defer></script>
+  <script src="tag-management.js?v=20261225-v2" defer></script>
 </head>
 <body>
   <div class="management-shell tgm" id="tagManagementRoot" data-tgm-color="yellow">
-    <header class="management-header">
-      <div class="management-header__inner">
-        <div class="management-brand">
-          <div class="management-brand__mark">GS</div>
-          <div class="management-brand__text">
-            <strong id="tgmTitle">Yellow Tag 관리</strong>
-            <span id="tgmSubtitle">계획정비 · Tag 추적 관리</span>
+    <!-- MENU_SCREEN_HEADER_V1: 일곱 화면이 같은 머리글을 쓴다(menu-screen-header-v1.css) -->
+    <header class="gs-screen-head">
+      <div class="gs-screen-head__inner">
+        <button type="button" class="gs-screen-back" id="tgmHomeButton" aria-label="업무일지로 돌아가기" title="업무일지로 돌아가기" data-shift-log-return hidden><span>업무일지<span class="gs-screen-back__rest">로 돌아가기</span></span></button>
+        <div class="gs-screen-name">
+          <span class="gs-screen-mark" aria-hidden="true">GS</span>
+          <div class="gs-screen-text">
+            <strong class="gs-screen-title" id="tgmTitle">Yellow Tag 관리</strong>
+            <span class="gs-screen-sub" id="tgmSubtitle">계획정비 · Tag 추적 관리</span>
           </div>
         </div>
-        <div class="management-header__actions">
-          <button type="button" class="management-button" id="tgmHomeButton" aria-label="업무일지로 돌아가기" data-shift-log-return hidden>업무일지로 돌아가기</button>
+        <div class="gs-screen-actions">
           <button type="button" class="management-button tgm-pc-only" id="tgmUploadButton" title="엑셀 파일(BO1 · BO2 · TO 시트)을 그대로 불러와 저장합니다">엑셀 업로드</button>
           <button type="button" class="management-button tgm-pc-only" id="tgmDownloadButton" title="이 연도의 Red · Yellow 6개 시트를 엑셀과 같은 모양으로 내려받습니다">엑셀 다운로드</button>
           <button type="button" class="management-button is-primary tgm-pc-only" id="tgmSaveButton" title="저장 (Ctrl+S)" disabled>저장</button>

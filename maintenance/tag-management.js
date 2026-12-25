@@ -20,7 +20,7 @@
   // 표 칸(엑셀 B ~ P와 같은 순서)
   const COLUMNS = [
     { field: 'no', label: '발행번호', width: 60, kind: 'text', cls: 'tgm-no' },
-    { field: 'tagNo', label: 'TAG NO.', width: 110, kind: 'text' },
+    { field: 'tagNo', label: 'TAG NO.', width: 128, kind: 'text' },
     { field: 'equipment', label: '기기명 및 조작내용', width: 0, kind: 'text', cls: 'tgm-equipment is-left' },
     { field: 'reason', label: '사유', width: 150, kind: 'text', cls: 'is-left' },
     { field: 'issueDate', label: '발행일자', width: 80, kind: 'date', group: 'issue', cls: 'is-group-start' },
@@ -165,7 +165,7 @@
   function renderChrome() {
     const label = M.COLOR_LABELS[state.color];
     el.root.dataset.tgmColor = state.color;
-    document.title = `${label} 관리 - GS Shift Log`;
+    document.title = `${label} 관리 · GS Shift Log`;
     el.title.textContent = `${label} 관리`;
     el.subtitle.textContent = `${state.year ? state.year + '년 ' : ''}계획정비 · Tag 추적 관리`;
     for (const button of el.root.querySelectorAll('[data-tgm-color]')) {

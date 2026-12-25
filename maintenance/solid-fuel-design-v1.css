@@ -1,0 +1,40 @@
+/* SOLID_FUEL_DESIGN_V1 / 20261225 — PC 화면만(휴대폰은 solid-fuel-mobile-compact-v1.css 그대로)
+ * 순서와 내용은 그대로 두고, 위쪽 요약 칸과 참고 표의 높이를 줄여 오늘 하역 목록이 더 위에서 시작하게 한다.
+ * - 요약 칸: 이름은 왼쪽, 숫자와 단위는 오른쪽에 붙여 한 덩어리로. '평균'·'최장'은 이름에 이미 있어 단위 자리에서 뺀다.
+ * - 업체별·Silo별 표: 제목과 머리줄 높이를 맞춘다.
+ */
+@media (min-width: 761px) {
+  main.page { padding-top: 14px; }
+  .query-card { margin-bottom: 10px !important; }
+
+  body.sfr21-ready .sfr21-kpi-grid { margin: 0 0 10px !important; }
+  body.sfr21-ready .sfr21-kpi-card {
+    height: 40px !important;
+    min-height: 40px !important;
+    align-items: baseline !important;
+    justify-content: flex-start !important;
+    gap: 3px !important;
+    padding: 0 13px !important;
+    border-radius: 9px !important;
+  }
+  body.sfr21-ready .sfr21-kpi-card > * { line-height: 38px !important; }
+  body.sfr21-ready .sfr21-kpi-label { margin: 0 auto 0 0 !important; color: #4c637b !important; font-size: 12px !important; font-weight: 700 !important; }
+  body.sfr21-ready .sfr21-kpi-value { font-size: 19px !important; font-weight: 800 !important; }
+  body.sfr21-ready .sfr21-kpi-unit { margin: 0 !important; color: #5b7086 !important; font-size: 12px !important; font-weight: 600 !important; }
+  body.sfr21-ready :is(#averageKpiUnit, #maxKpiUnit) { display: none !important; }
+
+  .analytics .section-head { min-height: 38px !important; padding: 0 14px !important; align-items: center !important; }
+  .analytics .analytics-grid { padding: 9px 12px 11px !important; }
+  .analytics .analytics-block h2,
+  body.sfr21-ready .sfr22-silo-panel h2 { margin: 0 0 6px !important; font-size: 12.5px !important; line-height: 17px !important; }
+  body.sfr21-ready .sfr21-company-table thead tr,
+  body.sfr21-ready .sfr21-company-table th { height: 27px !important; }
+  body.sfr21-ready .sfr21-company-table tbody tr,
+  body.sfr21-ready .sfr21-company-table td { height: 25px !important; }
+  body.sfr21-ready .sfr21-company-table :is(th, td) { padding: 0 9px !important; font-size: 11.5px !important; }
+  #siloStats .sfr24-silo-header { min-height: 27px !important; height: 27px !important; max-height: 27px !important; }
+  #siloStats .silo-summary__row { min-height: 25px !important; height: 25px !important; max-height: 25px !important; }
+  #siloStats .sfr24-silo-header > span { font-size: 11.5px !important; }
+
+  #unloadPanel > .sheet-head { min-height: 46px !important; padding: 6px 14px !important; }
+}

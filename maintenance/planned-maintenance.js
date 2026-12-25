@@ -563,6 +563,7 @@
 
     elements.yearSelect.value = String(state.year);
     elements.title.textContent = getViewLabel();
+    document.title = `${getViewLabel()} · GS Shift Log`;
     elements.contextLabel.textContent =
       `${state.year}년 · ${getViewLabel()} · ${getActiveSheetConfig().name}`;
 
@@ -684,6 +685,7 @@
     if (col.type === "textarea") {
       return `
         <textarea
+          rows="1"
           data-pm-field="${management.escapeHtml(col.field)}"
         >${management.escapeHtml(value)}</textarea>
       `;
@@ -744,14 +746,23 @@
       reason ||
       "새 항목";
 
-    const detail = config.columns
-      .map(col => ({
-        label: normalizeString(col.header),
-        value: compactValue(row[col.field])
-      }))
-      .filter(item => item.value)
-      .map(item => `${item.label} ${item.value}`)
-      .join(" · ") ||
+    /*
+      제목 아래 한 줄: 날짜 · 사유가 바로 보이게 칸 이름 없이 적는다.
+      제목에 이미 있는 분류·설비명은 되풀이하지 않고, 나머지 칸은 펼치면 나온다.
+    */
+    const dateColumn = config.columns.find(col => col.type === "date");
+    const dateValue = dateColumn ? compactValue(row[dateColumn.field]) : "";
+    const isoDate = valueToIsoDate(dateValue);
+
+    const detail = [
+      isoDate ? isoDate.slice(2).replace(/-/g, ".") : dateValue,
+      title === reason ? "" : reason
+    ].filter(Boolean).join(" · ") ||
+      config.columns
+        .filter(col => !["equipmentName", "category", "reason", dateColumn?.field].includes(col.field))
+        .map(col => compactValue(row[col.field]))
+        .filter(Boolean)
+        .join(" · ") ||
       "저장된 내용이 없습니다.";
 
     return {
@@ -817,21 +828,59 @@
       );
   }
 
+  /*
+    PLANNED_FIT_WIDTH_V1: 화면 표의 칸 너비.
+    엑셀 너비(col.width)는 내려받기에 그대로 쓰고, 화면에서는 남는 너비를 글 칸끼리 나눈다.
+    넓은 PC에서는 옆으로 밀지 않아도 [삭제]까지 다 보이고, 좁으면 글 칸이 최소 너비까지만 줄어든다.
+  */
+  const EDGE_COLUMN_WIDTH = 48;
+  const FIXED_COLUMN_WIDTHS = { createdDate: 122, issueDate: 122, author: 82, category: 86, tag: 130 };
+  const TEXT_COLUMN_WEIGHTS = { reason: 2.5, equipmentName: 1.15 };
+  const MIN_TEXT_COLUMN_WIDTH = 102;
+
+  function getViewColumnWidths(columns, available) {
+    const fixed = columns.reduce(
+      (sum, col) => sum + (FIXED_COLUMN_WIDTHS[col.field] || 0),
+      EDGE_COLUMN_WIDTH * 2
+    );
+    const weights = columns.reduce(
+      (sum, col) => sum + (FIXED_COLUMN_WIDTHS[col.field] ? 0 : TEXT_COLUMN_WEIGHTS[col.field] || 1),
+      0
+    );
+    const unit = Math.max(MIN_TEXT_COLUMN_WIDTH, (available - fixed - 1) / Math.max(1, weights));
+
+    return columns.map(col =>
+      FIXED_COLUMN_WIDTHS[col.field] ||
+      Math.floor(unit * (TEXT_COLUMN_WEIGHTS[col.field] || 1))
+    );
+  }
+
+  function applyColumnWidths() {
+    const { columns } = getActiveSheetConfig();
+    const cols = elements.table.querySelectorAll("colgroup > col");
+    if (cols.length !== columns.length + 2) return;
+
+    const widths = getViewColumnWidths(columns, elements.table.parentElement?.clientWidth || 0);
+    const all = [EDGE_COLUMN_WIDTH, ...widths, EDGE_COLUMN_WIDTH];
+    all.forEach((width, index) => {
+      cols[index].style.width = `${width}px`;
+    });
+    elements.table.style.minWidth = `${all.reduce((sum, width) => sum + width, 0)}px`;
+  }
+
+  window.addEventListener("resize", applyColumnWidths);
+
   function renderTable() {
     ensureVisibleRow();
 
     const config = getActiveSheetConfig();
     const rows = getRowsForSheet();
-    const totalWidth = 54 + config.columns.reduce((sum, col) => sum + col.width, 0) + 54;
 
     elements.table.className = `planned-maintenance-table is-${state.view}`;
-    elements.table.style.minWidth = `${Math.max(1080, totalWidth)}px`;
 
     elements.table.innerHTML = `
       <colgroup>
-        <col style="width:54px">
-        ${config.columns.map(col => `<col style="width:${col.width}px">`).join("")}
-        <col style="width:54px">
+        ${"<col>".repeat(config.columns.length + 2)}
       </colgroup>
       <thead id="plannedMaintenanceTableHead">
         <tr>
@@ -904,6 +953,7 @@
 
     elements.tableHead = document.getElementById("plannedMaintenanceTableHead");
     elements.tableBody = document.getElementById("plannedMaintenanceTableBody");
+    applyColumnWidths();
     syncActionAvailability();
   }
 
@@ -2060,7 +2110,7 @@
   const TEXTAREA_SELECTOR =
     ".planned-maintenance-table textarea";
 
-  const DESKTOP_MIN_HEIGHT_PX = 72;
+  const DESKTOP_MIN_HEIGHT_PX = 38;
 
   const MOBILE_MIN_HEIGHT_PX = 34;
 

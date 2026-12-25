@@ -1163,6 +1163,7 @@
             <td class="manhole-date-cell">
               <input
                 type="date"
+                class="${row.changeDate ? "" : "is-empty"}"
                 value="${management.escapeHtml(row.changeDate)}"
                 data-manhole-date="${row.no}"
                 aria-label="${row.no}번 개폐일자"
@@ -2004,6 +2005,11 @@ function render() {
         );
 
       if (dateInput) {
+        dateInput.classList.toggle(
+          "is-empty",
+          !dateInput.value
+        );
+
         updateDate(
           dateInput.dataset
             .manholeDate,
