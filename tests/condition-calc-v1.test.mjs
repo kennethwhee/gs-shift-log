@@ -183,8 +183,8 @@ test('screen: [기동 조건 계산] two boxes (start N hours later · stop then
   assert.doesNotMatch(phoneHide, /calc/, '휴대폰도 계산 칸은 보임');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v46/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v47/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4"/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
   }
 });

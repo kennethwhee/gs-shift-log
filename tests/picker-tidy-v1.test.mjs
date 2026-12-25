@@ -42,7 +42,7 @@ test('situation tiles pick the situation and its first basis in one click; the b
   assert.equal((dialog.match(/firstBasis\(reco\)/g) || []).length, 3);
   assert.doesNotMatch(dialog, /\[data-situ-card="\$\{reco\}"\] input\[name="situ"\]/, '예전 카드 안 라디오 찾기는 없음');
   assert.match(dialog, /if \(!first\) tiles\(\)\.forEach\(input => \{ input\.checked = false; \}\);/, '추천이 없어지면 타일도 풂');
-  assert.match(dialog, /event\.target\.closest\('\.ssp-situ-opt, \.ssp-situ-card'\)/, '타일·기준 줄을 두 번 눌러도 다음 단계로');
+  assert.match(dialog, /event\.target\.closest\('\.ssp-situ-opt, \.ssp-situ-card(?:, \.ssp-situ-stop-chip)?'\)/, '타일·기준 줄(12-25 비상 정지 계획 단추도)을 두 번 눌러도 다음 단계로');
   assert.match(dialog, /const firstFocus = form\.querySelector\('input\[name="situ-kind"\]'\) \|\| \$\('unit'\);/, '처음 초점은 상황 타일');
   // 팀 표준 줄: 이름 한 줄 + 아래 설명, [×]는 그대로
   assert.match(dialog, /<label><input type="radio" name="situ" value="tpl:\$\{escape\(item\.id\)\}"><b><i>팀 표준<\/i>\$\{escape\(item\.name\)\}<\/b>/);
@@ -71,8 +71,8 @@ test('CSS: label column rows, tiles with a colour edge, one bordered basis list,
   assert.match(css, /\.ssp\.ssp-situ-layer \{ display: none !important; \} \/\* 휴대폰은 보기 전용 \*\//, '휴대폰은 여전히 창 없음');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v65/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

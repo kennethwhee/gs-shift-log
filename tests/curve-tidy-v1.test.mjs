@@ -164,7 +164,7 @@ test('예전 화면은 그대로: 실제 값을 안 그리면 글자 줄·작은
   assert.match(view, /if \(!actualOn\(\)\) return \{ items: \[\], rows: 0 \};/);
   assert.match(view, /const none = \{ planned: new Set\(\), outputPoints: null, under: '', paths: '', hits: '', pills: '' \};/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v65/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
   }
 });
 
@@ -216,5 +216,5 @@ test('범례 줄: 상자 대신 구분선 — 계획/실제 열쇠·승온은 �
   assert.match(css, /\.ssp-legend-actual-item\.is-bar i \{ width: 10px; height: 10px; border-radius: 1px; opacity: \.3; \}/, '실제 발전량 칩도 막대처럼 .3');
   assert.match(css, /\.ssp-report-legend \.ssp-legend-actual-item\.is-bar i \{ width: 9px; height: 9px; opacity: \.3; \}/);
   assert.match(css, /\.ssp-legend :is\(\.ssp-legend-rate, \.ssp-legend-actual\) \{ padding: 0; border-left: 0; \}/, '휴대폰');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
 });

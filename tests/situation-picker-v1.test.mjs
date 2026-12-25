@@ -384,9 +384,9 @@ test('screen: [새 계획] opens the situation picker in both tabs, [표준으�
   assert.match(part, /\.ssp-situ-cards \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v46/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v65/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v47/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
   }
 });

@@ -104,7 +104,9 @@ test('history standards become plans: own unit load, other unit load, title, mil
 test('the [새 계획] cards list 실적 표준 first, so the picker recommends it; procedure and Excel standards stay', () => {
   const keys = group => plain(M.STANDARDS[group].map(item => item.key));
   assert.deepEqual(keys('startup'), ['history:cold', 'history:warm', 'history:hot', 'procedure:cold', 'procedure:hot']);
-  assert.deepEqual(keys('shutdown'), ['history:emergency', 'history:planned', 'history:standby', 'excel:emergency', 'procedure:planned', 'procedure:standby']);
+  assert.deepEqual(keys('shutdown'), ['history:emergency', 'history:planned', 'history:standby', 'excel:emergency', 'procedure:planned', 'procedure:standby',
+    // 12-25 비상 정지 계획(STOP_CURVES_V1): 긴급정비 정지 기준 아래 단추 9개(stop-curves-v1 테스트)
+    'stop:tube-ww', 'stop:tube-fbhe-evap', 'stop:tube-conv', 'stop:tube-fbhe-sh', 'stop:tube-eco', 'stop:ash-leak', 'stop:bfp-trip', 'stop:blackout', 'stop:tbn-trip']);
   for (const situation of ['cold', 'warm', 'hot']) {
     assert.equal(M.STANDARDS.startup.find(item => item.situation === situation).key, `history:${situation}`, `${situation} first`);
   }
@@ -112,6 +114,6 @@ test('the [새 계획] cards list 실적 표준 first, so the picker recommends 
   assert.match(view, /const own = standards\.filter\(std => std\.situation === item\.key\);/, '카드 = STANDARDS 순서');
   assert.doesNotMatch(read('efficiency/shutdown-plan.js'), /data-ssd-emergency/, '[긴급정비 커브] 단추는 뺌(PICKER_TIDY_V1) — 엑셀 자동 계산은 [새 계획] → 긴급정비 정지에 그대로');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261225-v46/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261225-v47/);
   }
 });

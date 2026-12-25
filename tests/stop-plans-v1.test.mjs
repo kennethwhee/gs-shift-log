@@ -83,8 +83,24 @@ test('tube leaks follow manual chapter 6 and the boiler shutdown guideline (imme
   }
   assert.deepEqual(plan('tube-ww').steps.filter(step => step.est).map(step => step.min), [150, 370, 860]);
   assert.deepEqual(plan('tube-eco').steps.filter(step => step.est).map(step => step.min), [150]);
-  // 확인이 필요한 곳은 '확인 필요'로 남긴다(냉각 속도, 회 누출 때 Fan)
-  assert.ok(text('tube-ww').includes('확인 필요') && text('ash-leak').includes('확인 필요'));
+  // 12-25 15:26 결정(STOP_PLANS_V2): '확인 필요'는 남지 않음
+  for (const id of ['tube-ww', 'tube-fbhe-evap', 'tube-conv', 'tube-fbhe-sh', 'tube-eco', 'ash-leak', 'bfp-trip', 'blackout', 'tbn-trip']) assert.ok(!text(id).includes('확인 필요'), `${id}: 열린 질문 없음`);
+  // 냉각 속도 = 정식 절차서(6장) — 엑셀 냉각속도 표는 안 씀
+  for (const id of ['tube-ww', 'tube-eco']) assert.ok(text(id).includes('냉각 속도는 정식 절차서(6장)대로 가능한 한 빨리 500℃ 미만'), id);
+  // 한 호기 표준 정지 = 4.3 온도 조건·작업 그대로(시각은 예상), Coal Feeder 순서는 지침서 문구 그대로(감발 4.1.6 · 650℃ 4.3)
+  for (const id of ['tube-conv', 'tube-fbhe-sh']) {
+    assert.match(plan(id).timeNote, /시각\(예상\) — 한 호기만 세울 때도 Cyclone 출구 온도 조건\(650·550·170·150·70℃\)으로 판단/);
+    assert.ok(text(id).includes("4.3의 'Turbine 정지 후 Bypass'는 해당 호기 Tie-out → Bypass로 읽음"), id);
+    assert.ok(text(id).includes('가운데 B·C 정지 뒤 바깥 A·D') && text(id).includes('A·D는 미리 정지'), `${id}: 지침서 문구 그대로`);
+  }
+  // 회 누출 = 정지 직후 Fan·Blower 정지 + I.D Fan 최소(음압) → 누출이 멎은 뒤 강제 냉각
+  const leak = plan('ash-leak');
+  assert.equal(leak.steps[2].name, '즉시 정지 · Fan 정지(음압 유지)');
+  assert.ok(leak.steps[2].blocks.some(block => block.k === 'item' && /P\.A·S\.A Fan, FBHE·Seal Pot Blower 정지 — I\.D Fan만 최소 유량/.test(block.t)));
+  assert.equal(leak.steps[4].at, '누출 멎은 뒤');
+  assert.match(leak.steps[4].blocks[0].t, /회가 더 나오지 않는 것을 확인한 뒤 Fan·Blower 기동 → 강제 냉각/);
+  // CURVE 안내 = 정지 [새 계획] → 비상 정지 계획(같은 이름 단추)
+  assert.ok(text('tube-ww').includes('CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획'));
 });
 
 test('trips follow the drills and the TBN trip guideline (Black Out minutes from the 07-21 drill)', () => {
@@ -132,11 +148,13 @@ test('screen wiring: chips above the table, base time per situation, view only, 
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr\[data-spr-kind="stop"\] \{ --spr-tone: #be123c;/);
   assert.match(css, /\.spr\[data-spr-kind="stop"\] \.spr-edit-slot \{ display: none; \}/, 'view only');
+  // 고른 단추에 hover가 남아도(마우스 · 폰 탭 뒤) 흰 글자가 보이게: 공통 '.spr button:hover:not(:disabled)'보다 구체적인 규칙
+  assert.match(css, /\.spr \.spr-stop-chip\[aria-pressed="true"\]:hover:not\(:disabled\) \{ border-color: #9f1239; background: #9f1239; \}/, 'the chosen chip stays dark on hover');
   assert.match(css, /#efficiencyStartupProcedureView \.spr-tabs button\[data-spr-tab="stop"\] \{ grid-column: 1 \/ -1; \}/, 'phones: the seventh tab takes the third row');
   assert.match(css, /#efficiencyStartupProcedureView \.spr-step > \.spr-datacell:empty \{ display: none; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v1'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
+    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v2'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
     assert.ok(data > 0 && viewFile > data, `${page}: plan data loads before the view`);
   }
 });

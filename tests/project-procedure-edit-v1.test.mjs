@@ -376,7 +376,7 @@ test('screen wiring: edit module loads after the view on PC and phone, PC-only b
     const view = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
     const edit = html.indexOf('/efficiency/startup-procedure-edit.js?v=20261218-v2');
     assert.ok(view > 0 && edit > view, `${page}: edit module after the view`);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261225-v9"/);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261225-v10"/);
   }
   const viewJs = read('efficiency/startup-procedure.js');
   const editJs = read('efficiency/startup-procedure-edit.js');

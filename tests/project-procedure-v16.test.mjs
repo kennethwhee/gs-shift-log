@@ -243,7 +243,7 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261225-v9"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261225-v10"/, page);
     assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261225-v8"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
