@@ -1394,7 +1394,7 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   for (const page of ['index.html', 'mobile-app/index.html']) {
     assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
     assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261225-v47/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261225-v48/);
   }
 });
 

@@ -31,6 +31,8 @@ test('nine stop plans under 긴급정비 정지 — same situations, chip names,
     assert.equal(item.tone, plan.tone, `${plan.id}: 점 색(정지 방식)`);
   }
   assert.deepEqual(plain(M.STOP_GROUPS.map(group => group.name)), plain(TAB.groups.map(group => group.name)));
+  assert.deepEqual(plain(M.STOP_STANDARDS.map(item => item.short)), ['Water Wall', 'FBHE Evaporator', 'SH3·Reheater', 'FBHE Superheater', 'Economizer', 'Ash Leak', 'BFP All Trip', 'Black Out', 'TBN Trip'], '12-25 16:27 영어 이름(풀어 쓰기)');
+  assert.ok(M.STOP_STANDARDS.every(item => /^[A-Za-z0-9 ·]+$/.test(item.name) && item.ko), '제목 이름도 영어 · 한글 옛 이름은 ko');
   const stops = M.STANDARDS.shutdown.filter(item => item.stop);
   assert.deepEqual(plain(stops.map(item => item.key)), IDS.map(id => `stop:${id}`));
   assert.ok(stops.every(item => item.situation === 'emergency' && item.name.endsWith('비상 정지 계획') && item.detail.length <= 90), '긴급정비 정지 기준 · 설명 한 줄');
@@ -112,20 +114,28 @@ test('curves: 즉시 정지 = 긴급정비 실적, 표준 정지 = 정지 지침
   // 12-25 결정: 냉각 속도 = 정식 절차서(6장) — 엑셀 냉각속도 표는 안 씀. '확인 필요'는 남지 않음
   for (const id of ['tube-ww', 'tube-eco']) assert.match(make(id).notes, /냉각 속도: 정식 절차서\(6장\)대로 연소로를 가능한 한 빨리 500℃ 미만 — 엑셀 긴급정비 커브의 냉각속도 표\(600℃까지 최대 100℃\/h\)는 쓰지 않음/);
   for (const id of IDS) assert.doesNotMatch(make(id).notes + make(id).overview, /확인 필요/, `${id}: 열린 질문 없음`);
+  // 12-25 16:27: 튜브 누설 급수는 6장 그대로(수냉벽 1h 'Drum 최대 급수') + FBHE 증발기는 경험상 최소 100 t/h 이상
+  assert.match(make('tube-ww').events['1'], /^Drum 최대 급수/);
+  assert.match(make('tube-fbhe-evap').notes, /Drum에 최대 급수 — 현장 경험상 FBHE 증발기는 최소 100 t\/h 이상 공급/);
+  assert.doesNotMatch(make('tube-eco').notes + JSON.stringify(make('tube-eco').events), /최대 급수|최소 급수/, '절탄기는 6장대로 MANUAL만');
 });
 
 test('title: [날짜 비상 정지 · 이름] — follows 0시·호기 like the 긴급정비 title, other plans keep theirs', () => {
   const plan = make('tube-ww');
-  assert.equal(plan.title, '[2026년 12월 25일 비상 정지 · 수냉벽 튜브 누설] #2호기 Boiler Shut-down Curve');
+  assert.equal(plan.title, '[2026년 12월 25일 비상 정지 · Water Wall Tube Leak] #2호기 Boiler Shut-down Curve');
   assert.equal(M.situationTitle('shutdown', plan), plan.title, '자동 제목 그대로');
   const moved = { ...plan, baseTime: '2026-12-26T03:00', unit: 'unit1' };
-  assert.equal(M.situationTitle('shutdown', moved), '[2026년 12월 26일 비상 정지 · 수냉벽 튜브 누설] #1호기 Boiler Shut-down Curve');
-  assert.equal(M.emergencyTitle({ unit: 'unit2', baseTime: '', title: plan.title }), '[비상 정지 · 수냉벽 튜브 누설] #2호기 Boiler Shut-down Curve');
+  assert.equal(M.situationTitle('shutdown', moved), '[2026년 12월 26일 비상 정지 · Water Wall Tube Leak] #1호기 Boiler Shut-down Curve');
+  assert.equal(M.emergencyTitle({ unit: 'unit2', baseTime: '', title: plan.title }), '[비상 정지 · Water Wall Tube Leak] #2호기 Boiler Shut-down Curve');
   assert.equal(M.emergencyTitle({ unit: 'unit2', baseTime: '2026-12-12T01:01', title: '[2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve' }),
     '[2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve', '엑셀·실적 긴급정비 제목은 그대로');
   assert.equal(M.emergencyTitle({ unit: 'unit1', baseTime: '', title: '[비상 정지 · 모르는 상황] #1호기 Boiler Shut-down Curve' }), '[긴급정비] #1호기 Boiler Shut-down Curve');
-  assert.equal(make('blackout', { baseTime: '' }).title, '[비상 정지 · 소내 정전] #2호기 Plant Trip Curve');
-  assert.equal(M.copyTitle(plan.title, { baseTime: '2027-01-05T08:00', unit: 'unit1' }), '[2027년 1월 5일 비상 정지 · 수냉벽 튜브 누설] #1호기 Boiler Shut-down Curve', '지난 계획 복사');
+  assert.equal(make('blackout', { baseTime: '' }).title, '[비상 정지 · Black Out] #2호기 Plant Trip Curve');
+  assert.equal(M.copyTitle(plan.title, { baseTime: '2027-01-05T08:00', unit: 'unit1' }), '[2027년 1월 5일 비상 정지 · Water Wall Tube Leak] #1호기 Boiler Shut-down Curve', '지난 계획 복사');
+  // 12-25 16:27 영어 이름: 16:20~ 운영에서 한글 이름으로 저장한 제목도 알아보고, 0시·호기를 바꾸면 영어 이름으로 따라감
+  assert.equal(M.emergencyTitle({ unit: 'unit1', baseTime: '2026-12-26T03:00', title: '[2026년 12월 25일 비상 정지 · 수냉벽 튜브 누설] #2호기 Boiler Shut-down Curve' }),
+    '[2026년 12월 26일 비상 정지 · Water Wall Tube Leak] #1호기 Boiler Shut-down Curve');
+  assert.equal(M.stopTitleItem('[비상 정지 · 소내 정전] #1호기 Plant Trip Curve').id, 'blackout');
   // 1호기로 만들면 정지 호기 Load = #1 줄
   const one = make('tube-conv', { unit: 'unit1' });
   assert.equal(one.series.load1['-1'], 40);
@@ -147,7 +157,7 @@ test('picker: chips under the 긴급정비 정지 basis, same radio name so choo
   assert.match(css, /\.ssp \.ssp-situ-stop-chip input\[type="radio"\] \{ position: absolute;/, '라디오는 숨기고 단추 모양');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v47/);
+    assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v48/);
     assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
     assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
   }

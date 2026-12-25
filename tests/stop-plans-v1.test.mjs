@@ -101,6 +101,12 @@ test('tube leaks follow manual chapter 6 and the boiler shutdown guideline (imme
   assert.match(leak.steps[4].blocks[0].t, /회가 더 나오지 않는 것을 확인한 뒤 Fan·Blower 기동 → 강제 냉각/);
   // CURVE 안내 = 정지 [새 계획] → 비상 정지 계획(같은 이름 단추)
   assert.ok(text('tube-ww').includes('CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획'));
+  // 12-25 16:27: 이름은 영어(풀어 쓰기), 급수는 6장 그대로 + FBHE 증발기는 경험상 최소 100 t/h 이상(※ 메모, 근거 '현장 경험')
+  assert.deepEqual(stop.plans.map(item => item.name), ['Water Wall', 'FBHE Evaporator', 'SH3·Reheater', 'FBHE Superheater', 'Economizer', 'Ash Leak', 'BFP All Trip', 'Black Out', 'TBN Trip']);
+  const evap = plan('tube-fbhe-evap').steps[2];
+  assert.deepEqual(evap.data[1], ['급수 유량', '최대 · 최소 100 t/h↑']);
+  assert.deepEqual(evap.blocks[1], { k: 'note', t: '※ 현장 경험: FBHE 증발기는 급수를 최소 100 t/h 이상 공급해야 함', src: '현장 경험' });
+  assert.ok(!text('tube-eco').includes('최대 급수') && !text('tube-eco').includes('최소 급수'), '절탄기는 6장대로 MANUAL만');
 });
 
 test('trips follow the drills and the TBN trip guideline (Black Out minutes from the 07-21 drill)', () => {
@@ -119,7 +125,7 @@ test("view: '비상 정지 계획' is the last tab, prints the chosen plan with 
   assert.deepEqual(plain(view.calc.KEYS).slice(-2), ['upset', 'stop']);
   const html = view.calc.reportHtml('stop', '2026-12-25T14:10');
   assert.match(html, /<p class="spr-report-kicker">기동\/정지 절차서 · 비상 정지 계획<\/p>/);
-  assert.match(html, /<h1>CFB 증발기 수냉벽 튜브 누설 <span class="spr-stop-mode is-now">즉시 정지<\/span><\/h1>/);
+  assert.match(html, /<h1>Water Wall Tube Leak \(CFB Evaporator\) <span class="spr-stop-mode is-now">즉시 정지<\/span><\/h1>/);
   assert.match(html, /<th scope="col">시점<small> · 예상 시점<\/small><\/th><th scope="col">단계<\/th><th scope="col">판단 · 확인 값<\/th><th scope="col">조치 사항 <small>\(작은 글 = 근거\)<\/small><\/th>/);
   assert.equal((html.match(/class="spr-step/g) || []).length, 8);
   assert.match(html, /<span class="spr-pre-tag spr-at-tag">판단<\/span>/, 'time words instead of minutes');
@@ -128,8 +134,8 @@ test("view: '비상 정지 계획' is the last tab, prints the chosen plan with 
   assert.match(html, /<small class="spr-src">6장<\/small>/, 'each action shows its source');
   assert.doesNotMatch(html, /N\/A/, 'steps without check values leave the cell empty');
   assert.match(html, /현장 적용 전 설비운영팀 검토가 필요합니다/);
-  assert.equal(view.calc.pdfName('stop', '2026-12-25T14:10'), '기동정지 절차서 - 비상 정지 계획 - 수냉벽 2026-12-25.pdf');
-  assert.equal(view.calc.pdfName('stop', ''), '기동정지 절차서 - 비상 정지 계획 - 수냉벽.pdf');
+  assert.equal(view.calc.pdfName('stop', '2026-12-25T14:10'), '기동정지 절차서 - 비상 정지 계획 - Water Wall 2026-12-25.pdf');
+  assert.equal(view.calc.pdfName('stop', ''), '기동정지 절차서 - 비상 정지 계획 - Water Wall.pdf');
   // 다른 탭의 출력은 그대로(N/A, 원래 칸 이름)
   const cold = view.calc.reportHtml('cold', '');
   assert.match(cold, /<th scope="col">주요 운전 절차<\/th><th scope="col">운전 데이터 <small>\(참고\)<\/small><\/th>/);
@@ -154,7 +160,7 @@ test('screen wiring: chips above the table, base time per situation, view only, 
   assert.match(css, /#efficiencyStartupProcedureView \.spr-step > \.spr-datacell:empty \{ display: none; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v2'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
+    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v3'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
     assert.ok(data > 0 && viewFile > data, `${page}: plan data loads before the view`);
   }
 });
