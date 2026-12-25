@@ -15,13 +15,14 @@
   /* 다음 날 받은 것은 시각만, 더 늦게 받은 것은 날짜도 */
   const stamp = (date, value) => kst(value).slice(0, 10) === nextDay(date) ? clock(value) : `${md(kst(value).slice(0, 10))} ${clock(value)}`;
 
-  /* 자료 하나의 칸 글자. tone: done · user · wait · run · fail · none */
+  /* 자료 하나의 칸 글자. tone: done · user · wait · run · fail · none(흐린 글씨) */
   function cell(date, item, enabled) {
     if (item.state === "done") return { text: stamp(date, item.at), tone: item.auto ? "done" : "user" };
     if (item.state === "running") return { text: "조회 중", tone: "run" };
     if (item.state === "skipped") return { text: "비워 둠", tone: "none" };
     if (!enabled) return { text: "-", tone: "none" };
     if (item.state === "failed") return { text: "못 받음", tone: "fail" };
+    if (item.state === "missed") return { text: "못 받음", tone: "none" };
     if (item.state === "waiting") return { text: `${clock(item.nextAt)} ${item.tries && item.message ? "다시" : "예정"}`, tone: "wait" };
     return { text: "곧 조회", tone: "wait" };
   }
@@ -38,7 +39,8 @@
     const missing = day.items.length - count("done") - count("skipped");
     if (missing === 0) return { text: `${NAME} · ${md(day.date)} 다 받음`, tone: "done" };
     if (pcLost(data)) return { text: `${NAME} · 회사 PC 연결 안 됨`, tone: "fail" };
-    if (count("failed")) return { text: `${NAME} · ${md(day.date)} ${count("failed")}개 못 받음`, tone: "fail" };
+    const lost = count("failed") + count("missed");
+    if (lost) return { text: `${NAME} · ${md(day.date)} ${lost}개 못 받음`, tone: "fail" };
     return { text: `${NAME} · ${md(day.date)} ${day.items.length}개 중 ${day.items.length - missing}개 받음`, tone: "wait" };
   }
 
@@ -52,11 +54,12 @@
     }
     for (const day of data.days) for (const item of day.items) {
       if (item.state === "failed") lines.push({ tone: "fail", text: `${md(day.date)} ${item.label}: ${item.message} (${item.tries}번 조회)` });
+      if (item.state === "missed" && day === data.days[0]) lines.push({ tone: "fail", text: `${md(day.date)} ${item.label}: ${item.message}` });
     }
     return lines.slice(0, 4);
   }
 
-  const api = Object.freeze({ version: "20261225-v1", cell, summary, notes });
+  const api = Object.freeze({ version: "20261225-v2", cell, summary, notes });
   if (typeof module === "object" && module.exports) { module.exports = api; return; }
   const doc = global.document;
   if (!doc || global.GSOisNightCollect) return;
@@ -146,7 +149,7 @@
     const lines = notes(data);
     panel.replaceChildren(
       make("div", { className: "ois-night__head" }, make("strong", { textContent: NAME }), control),
-      make("p", { textContent: "매일 밤 12시 20분에 어제 자료를 회사 PC가 알아서 받아 둡니다. 증기 판매는 새벽 4시 20분에 받습니다." }),
+      make("p", { textContent: "매일 밤 12시 20분에 어제 자료와 오늘 전력단가·날씨를 알아서 받아 둡니다. 증기 판매는 새벽 4시 20분에 받습니다." }),
       table,
       ...(lines.length ? [make("ul", {}, ...lines.map(line => make("li", { textContent: line.text })))] : []),
       make("div", { className: "ois-night__foot" },
