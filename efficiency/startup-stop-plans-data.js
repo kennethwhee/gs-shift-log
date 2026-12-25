@@ -15,7 +15,9 @@
    Coal Feeder 정지 순서 = 지침서 문구 그대로(감발 4.1.6 · 650℃ 4.3)
    12-25 16:27 사용자(STOP_PLANS_V3): 상황 이름은 영어로(풀어 쓰기 — Water Wall · FBHE Evaporator · SH3·Reheater · FBHE Superheater · Economizer ·
    Ash Leak · BFP All Trip · Black Out · TBN Trip, 묶음 이름·설명 글은 그대로), 튜브 누설 급수 = 정식 절차서(6장) 그대로(수냉벽·FBHE 증발기 최대 급수,
-   절탄기 MANUAL) + 'FBHE 증발기는 경험상 최소 100톤(t/h) 이상 공급'(현장 경험 메모) */
+   절탄기 MANUAL) + 'FBHE 증발기는 경험상 최소 100톤(t/h) 이상 공급'(현장 경험 메모)
+   12-25 17:08 사용자(STOP_PLANS_V4): 문헌 조사 결과(급수량 = Drum 수위 기준 · 수위를 잃으면 급수 중단 · Fan 재기동은 베드 위 공기부터)와
+   첨부 압력부 목록의 튜브 설계 온도(DESIGN TEMP.)를 튜브 누설 계획 0분 단계에 참고 메모로 — 6장 조치 문장은 그대로 */
 (function (root) {
   'use strict';
   const freeze = value => {
@@ -128,6 +130,10 @@
   // 표준 정지(12-25 결정): 한 호기만 세워도 4.3의 온도 조건·작업 그대로 — 시각은 예상, 실제는 Cyclone 출구 온도로 판단
   const STD_TIME = '분 = 정지 지침서 4.3 Shut Down Procedure 시각(예상) — 한 호기만 세울 때도 Cyclone 출구 온도 조건(650·550·170·150·70℃)으로 판단';
   const oneUnit = note('※ 한 호기만 세울 때도 4.3의 온도 조건·작업을 그대로 따르고 시각은 예상으로 봄 — 4.3의 \'Turbine 정지 후 Bypass\'는 해당 호기 Tie-out → Bypass로 읽음', '정지 지침서 4.3');
+  // 12-25 17:08: 급수·Fan 재기동 문헌 메모와 튜브 설계 온도(압력부 목록 GSPC-104-HA-GAD-M-501 Rev.F As-built 3쪽 Pressure Part List)
+  const feedLevel = (extra = '') => note(`※ 급수량은 Drum 수위로 판단${extra}: 수위가 보이는 동안 넣어 수위를 지키고(상한 BMCR 297 t/h), 최대로 넣어도 수위가 수위계에서 사라지면 급수를 멈추고 식힘 — 과열된 튜브에 물을 넣지 않음`, '문헌 · 기동 지침서');
+  const fanRestart = blower => note(`※ ${blower ? 'Fan·Blower가' : 'Fan이'} 멈춘 채 누설이 이어졌으면 다시 돌릴 때 S.A(베드 위)부터 — 배가스 습도가 떨어진 뒤 P.A${blower ? '·FBHE Blower' : ''}(유동화): 2019년 독일 CFB에서 노에 쌓인 물이 유동화 순간 증발해 폭발`, '문헌');
+  const tubeTemp = text => note(`※ 튜브 설계 온도: ${text}`, '압력부 목록');
   const leakAlso = (n, fbhe = false) => item(`${n}) 함께 볼 것: Make-up 량 비정상 증가 · I.D Fan Damper 개도 동시 Open · Back Pass 양압 순간 변화 · Tube Leak Detector 알람 · Bed·FBHE 온도 변화${fbhe ? ' — FBHE 튜브는 주변 Bed가 비산해 그 Section Air Flow가 눈에 띄게 늘어남' : ''}`, '정지 지침서 5.2');
 
   root.GSStartupStopPlanData = freeze({
@@ -141,7 +147,11 @@
         ['정지 지침서', 'CFBC Boiler 정지 운전 지침서 PGE-PSM-410 Rev.2 (2025-07-12)'],
         ['TBN Trip 지침서', 'TBN Generator Trip 비상대응운전지침서 Rev.1 (2025-06-30)'],
         ['훈련', '비상모의훈련 보고서 2026-07-21 ~ 11-23 (1~4파트)'],
-        ['실적', 'CURVE 긴급정비 정지 실적 표준 (2024~ 5건, DataPARC Cyclone 출구 중간값)']
+        ['실적', 'CURVE 긴급정비 정지 실적 표준 (2024~ 5건, DataPARC Cyclone 출구 중간값)'],
+        ['기동 지침서', 'CFBC Boiler 기동 운전 안전운전지침서 (2025-06-30) — BMCR 급수 297.41 t/h · 급수 FCV · Drum 수위 HH 175 / LL −262 mm'],
+        ['압력부 목록', 'Pressure Part Arrangement Drawing GSPC-104-HA-GAD-M-501 Rev.F (As-built 2018-06-21) 3쪽 Pressure Part List — 튜브 설계 온도(DESIGN TEMP.)'],
+        ['문헌', '튜브 누설 급수 = Drum 수위 기준(발전 보일러 운전 지침 · 중국 TSG 11-2020), CFB 정전 뒤 튜브 온도 해석(Deng 외 2019·2022·2024), CFB 물 유입 폭발(Egan 외 2020, Chem. Eng. Trans. 82)'],
+        ['현장 경험', '운전원 경험 (12-25 사용자 확인)']
       ],
       // 정지 없이 복구했거나 정상 운전이 아닐 때의 훈련(이 탭에서 뺌)
       left: [
@@ -179,7 +189,10 @@
               item('2) [BCO] 석탄·Bio-SRF 공급 계통(Feeding System)과 FBHE Blower 정지', '6장'),
               item('3) [BCO] Fan·Blower 계속 운전(트립됐으면 I.D·S.A·P.A Fan, Seal Pot Blower 재기동) → 연소로 온도를 가능한 한 빨리 500℃ 미만으로', '6장'),
               tripCheck(4),
-              tieOut(5)
+              tieOut(5),
+              feedLevel(),
+              fanRestart(false),
+              tubeTemp('수냉벽 상부 409℃ · 하부(Kick-out 아래)·Grate 376℃ — A210-C, 195.7 barg')
             ]
           },
           afterStop('4'),
@@ -220,7 +233,7 @@
           decide('2'),
           {
             min: 0, no: '3', name: '보일러 정지 · Spiess Valve 닫기 · FBHE 유동화',
-            data: [['급수 제어', 'MANUAL 전환'], ['급수 유량', '최대 · 최소 100 t/h↑'], ['Spiess Valve', '즉시 닫음'], ['FBHE Blower', '수동 기동']],
+            data: [['급수 제어', 'MANUAL 전환'], ['급수 유량', '최소 100 · 최대 297 t/h'], ['Spiess Valve', '즉시 닫음'], ['FBHE Blower', '수동 기동']],
             blocks: [
               item('1) [BCO] 급수 제어 MANUAL → 보일러 감압, 급수 유량을 늘려 Drum에 최대 급수', '6장'),
               note('※ 현장 경험: FBHE 증발기는 급수를 최소 100 t/h 이상 공급해야 함', '현장 경험'),
@@ -228,7 +241,10 @@
               item('3) [BCO] Spiess Valve 즉시 닫음', '6장'),
               item('4) [BCO] FBHE Blower 수동 기동 — 챔버 온도가 150℃보다 높은 동안 모든 수단으로 챔버 안 물질을 유동화 → 튜브 번들 부위 회 굳음(Cementing) 방지', '6장'),
               tripCheck(5),
-              tieOut(6)
+              tieOut(6),
+              feedLevel('(하한 100 t/h — 현장 경험)'),
+              fanRestart(true),
+              tubeTemp('FBHE 증발기 389℃ — A210-C, 195.7 barg')
             ]
           },
           afterStop('4'),
@@ -273,7 +289,8 @@
             blocks: [
               item('1) Coal Feeder A·B·C·D 최소량 4 t/h 유지, Bed Ash Handling 계속, Bed Temp 800℃ 이상(Spiess Valve Manual)', '정지 지침서 4.3'),
               item('2) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지(4.3은 Plant 정지 기준 \'Turbine 정지 후 Bypass\')', '정지 지침서 4.3 · 실적'),
-              oneUnit
+              oneUnit,
+              tubeTemp('SH3 573℃(A213-T91) · R/H 1-1 458℃(A210-A1) · R/H 1-2 519℃(A213-T12) · R/H 2 573.2℃(A213-T91) — SH 195.7 · RH 46.6 barg')
             ]
           },
           afterStop('5', 'Tie-out 뒤'),
@@ -305,7 +322,8 @@
               item('2) [BCO] FBHE Blower 기동 → FBHE 챔버 회를 유동화해 굳는 것(Cementing) 방지, FBHE 회를 연소로로 비움', '6장'),
               item('3) Coal Feeder 최소 유지, Bed Ash Handling 계속', '정지 지침서 4.3'),
               item('4) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지', '정지 지침서 4.3 · 실적'),
-              oneUnit
+              oneUnit,
+              tubeTemp('FBHE S/H 1-2 441℃ · 2-1 450℃ · 2-2 517℃ — A213-T22, 195.7 barg')
             ]
           },
           afterStop('5', 'Tie-out 뒤'),
@@ -338,7 +356,9 @@
               item('4) [BCO] Fan·Blower 재기동하거나 계속 운전 → 연소로 온도를 가능한 한 빨리 500℃ 미만으로', '6장'),
               tripCheck(5),
               tieOut(6),
-              note('※ 6장: 장기 정지 표준 절차에 따라 정지·냉각', '6장 6.2.5')
+              note('※ 6장: 장기 정지 표준 절차에 따라 정지·냉각', '6장 6.2.5'),
+              feedLevel('(6장은 MANUAL 전환만)'),
+              tubeTemp('ECO 1-1 294℃ · ECO 1-2 318℃ · ECO 2 356℃(A210-A1) · Hanger 376℃(A213-T12) — 195.7 barg')
             ]
           },
           afterStop('4'),

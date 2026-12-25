@@ -1664,6 +1664,8 @@
      Coal Feeder 정지 순서 = 지침서 문구 그대로(그래프 글자는 순서 없이)
      12-25 16:27 사용자: 상황 이름은 영어로(풀어 쓰기 — short = 단추, name = 제목에 들어가는 이름, ko = 16:20~ 운영에서 쓴 한글 이름: 그 제목도 알아봄),
      튜브 누설 급수는 6장 그대로(수냉벽·FBHE 증발기 최대 급수) + FBHE 증발기는 경험상 최소 100 t/h 이상(참고 사항)
+     12-25 17:08 사용자: 문헌 조사(급수량 = Drum 수위 기준 · 수위를 잃으면 급수 중단 · Fan 재기동은 베드 위 공기부터)와 첨부 압력부 목록의
+     튜브 설계 온도(DESIGN TEMP.)를 튜브 누설 계획 참고 사항에
      제목: '[2026년 12월 25일 비상 정지 · Water Wall Tube Leak] #2호기 Boiler Shut-down Curve' — emergencyTitle이 이 모양을 알아보고 0시·호기를 따라간다 */
   const STOP_FULL = { temp: 880, load: 95, output: 170 }; // 전 부하 운전(실적 Cyclone 출구 약 880℃, Load 약 95%)
   const STOP_LEAK_HOLD = 2; // 회 누출: Fan을 세우고 누출이 멎기를 기다리는 시간(예 — 늦게 멎으면 [일정 밀기])
@@ -1709,6 +1711,9 @@
   const stopTab = name => `판단·조치 순서 전체(누가 무엇을)는 절차서 [비상 정지 계획] 탭 '${name}'`;
   const STOP_COOLING = '냉각 속도: 정식 절차서(6장)대로 연소로를 가능한 한 빨리 500℃ 미만 — 엑셀 긴급정비 커브의 냉각속도 표(600℃까지 최대 100℃/h)는 쓰지 않음';
   const STOP_ENTRY = 'Combustor 50℃ 이하 진입 점검';
+  const STOP_FEED_LEVEL = '급수량은 Drum 수위로 판단(문헌): 수위가 보이는 동안 넣어 지키고(상한 BMCR 297 t/h), 최대로 넣어도 수위가 수위계에서 사라지면 급수를 멈추고 식힘 — 과열된 튜브에 물을 넣지 않음';
+  const stopFanRestart = blower => `${blower ? 'Fan·Blower가' : 'Fan이'} 멈춘 채 누설이 이어졌으면 다시 돌릴 때 S.A(베드 위)부터, 배가스 습도가 떨어진 뒤 P.A${blower ? '·FBHE Blower' : ''}(유동화) — 2019년 독일 CFB에서 노에 쌓인 물이 유동화 순간 증발해 폭발(Egan 외 2020)`;
+  const stopTubeTemp = text => `튜브 설계 온도(압력부 목록 GSPC-104-HA-GAD-M-501): ${text}`;
   const STOP_COOL_BASIS = '온도·Load·발전량 = 긴급정비 정지 실적 5건(2024~) 시간별 중간값 · 0시 = 보일러 정지(연료 차단·Tie-out) · 다른 호기·터빈은 운전 유지';
   const STOP_GUIDE_BASIS = ['Cyclone 출구 온도 = 정지 지침서 4.3 표(0시 800 → 2h 650 → 3h 550 → 22h 170 → 23h 150 → 27h 70℃), 칸 사이는 직선 · 0시 = Coal Feeder 최소(감발 끝)',
     'Load: 이 호기 감발 95 → 40%(4.1), 3h Burner 소화 뒤 0 · 다른 호기 95% · Tie-out 뒤 발전량 약 72 MW = 긴급정비 정지 실적 중간값'];
@@ -1725,7 +1730,7 @@
       arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
       overview: ["기준: 운전 매뉴얼 6장 6.2.1 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'Water Wall'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(500·300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(연소로 온도는 Cyclone 출구와 다름)'],
-      notes: [STOP_COOLING, stopTab('Water Wall')] },
+      notes: [STOP_COOLING, STOP_FEED_LEVEL, stopFanRestart(false), stopTubeTemp('수냉벽 상부 409℃ · 하부(Kick-out 아래)·Grate 376℃ — A210-C'), stopTab('Water Wall')] },
     { id: 'tube-fbhe-evap', group: 'tube', tone: 'now', short: 'FBHE Evaporator', name: 'FBHE Evaporator Tube Leak', ko: 'FBHE 증발기 튜브 누설', curve: 'cool',
       detail: '즉시 정지 · 6장 6.2.2 · 긴급정비 실적 냉각 커브 · Spiess Valve · FBHE 유동화',
       events: { '-1': '챔버 온도 급락 → 누설 판단', 0: 'Emergency 정지 · Spiess Valve 닫음', 1: 'FBHE Blower 운전 · 유동화',
@@ -1733,29 +1738,31 @@
       arrows: [{ from: 0, to: 16, text: 'FBHE 유동화 — 챔버 150℃↑ 동안 (6장)', color: 'orange' }],
       overview: ["기준: 운전 매뉴얼 6장 6.2.2 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'FBHE Evaporator'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(FBHE 챔버 온도는 Cyclone 출구와 다름)'],
-      notes: ['급수: 6장대로 MANUAL → 감압하며 Drum에 최대 급수 — 현장 경험상 FBHE 증발기는 최소 100 t/h 이상 공급',
-        '누설이 심하고 챔버 150℃ 미만이면 FBHE Blower 트립 — 연소로로 들어간 물이 순간 증발하면 과압, 물은 회 배출구로 회와 함께 컨테이너에(6장)', stopTab('FBHE Evaporator')] },
+      notes: ['급수: 6장대로 MANUAL → 감압하며 Drum에 최대 급수(현장 경험상 FBHE 증발기는 최소 100 t/h 이상) — 양은 Drum 수위로 판단, 최대로 넣어도 수위가 수위계에서 사라지면 급수를 멈추고 식힘(문헌)',
+        stopFanRestart(true),
+        '누설이 심하고 챔버 150℃ 미만이면 FBHE Blower 트립 — 연소로로 들어간 물이 순간 증발하면 과압, 물은 회 배출구로 회와 함께 컨테이너에(6장)',
+        stopTubeTemp('FBHE 증발기 389℃ — A210-C'), stopTab('FBHE Evaporator')] },
     { id: 'tube-conv', group: 'tube', tone: 'std', short: 'SH3·Reheater', name: 'SH3·Reheater Tube Leak', ko: '과열기3·재열기 튜브 누설', curve: 'guide',
       detail: '감발 후 표준 정지 · 6장 6.2.3 · 정지 지침서 4.3 시각·온도(27시간)',
       events: { '-3': '누설 판단(소음·급수 과다) · 보고', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Coal Feeder 최소 · Tie-out',
         ...STOP_GUIDE_EVENTS },
       arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 3, to: 22, text: '통풍 최소 · Bed Ash 배출하며 냉각', color: 'blue' }],
       overview: ["기준: 운전 매뉴얼 6장 6.2.3 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'SH3·Reheater'", ...STOP_GUIDE_BASIS],
-      notes: [...STOP_GUIDE_NOTES, stopTab('SH3·Reheater')] },
+      notes: [...STOP_GUIDE_NOTES, stopTubeTemp('SH3 573℃(T91) · R/H 1-1 458℃(A210-A1) · R/H 1-2 519℃(T12) · R/H 2 573.2℃(T91)'), stopTab('SH3·Reheater')] },
     { id: 'tube-fbhe-sh', group: 'tube', tone: 'std', short: 'FBHE Superheater', name: 'FBHE Superheater Tube Leak', ko: 'FBHE 과열기 튜브 누설', curve: 'guide',
       detail: '감발 후 표준 정지 · 6장 6.2.4 · 정지 지침서 4.3 · FBHE 유동화(Cementing 방지)',
       events: { '-3': 'FBHE 부근 소음 → 누설 판단', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Spiess Valve 닫음 · Tie-out',
         ...STOP_GUIDE_EVENTS },
       arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 0, to: 23, text: 'FBHE 유동화 — Cementing 방지 (6장)', color: 'orange' }],
       overview: ["기준: 운전 매뉴얼 6장 6.2.4 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'FBHE Superheater'", ...STOP_GUIDE_BASIS],
-      notes: [...STOP_GUIDE_NOTES, stopTab('FBHE Superheater')] },
+      notes: [...STOP_GUIDE_NOTES, stopTubeTemp('FBHE S/H 1-2 441℃ · 2-1 450℃ · 2-2 517℃ — A213-T22'), stopTab('FBHE Superheater')] },
     { id: 'tube-eco', group: 'tube', tone: 'now', short: 'Economizer', name: 'Economizer Tube Leak', ko: '절탄기 튜브 누설', curve: 'cool',
       detail: '정지 · 빠른 냉각 · 6장 6.2.5 · 긴급정비 실적 냉각 커브 · 2 bar/min 감압',
       events: { '-1': '급수 증가·SH3 온도↑ → 누설 판단', 0: '연료·석회석 차단 · Tie-out', 1: '2 bar/min 감압 · Fan·Blower 운전', 3: '연소로 500℃ 미만 확인', 40: STOP_ENTRY },
       arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
       overview: ["기준: 운전 매뉴얼 6장 6.2.5 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'Economizer'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(500℃)에 실적 커브가 닿는 칸 — 실제는 연소로 온도로 판단'],
-      notes: [STOP_COOLING, stopTab('Economizer')] },
+      notes: [STOP_COOLING, `${STOP_FEED_LEVEL} — 6장은 MANUAL 전환만`, stopTubeTemp('ECO 1-1 294℃ · ECO 1-2 318℃ · ECO 2 356℃(A210-A1) · Hanger 376℃(T12)'), stopTab('Economizer')] },
     { id: 'ash-leak', group: 'other', tone: 'now', short: 'Ash Leak', name: 'Ash Leak', ko: '회 누출', curve: 'leak',
       detail: '상당하면 즉시 정지 · 6장 6.3 · Fan 정지·ID Fan 최소로 누출을 멈춘 뒤 강제 냉각',
       events: { '-1': '회 누출 확인 · 접근 통제 · 보고', 0: 'Emergency Stop · Tie-out', 1: 'Fan·Blower 정지 · ID Fan 최소(음압)',
