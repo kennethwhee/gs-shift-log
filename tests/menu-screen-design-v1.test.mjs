@@ -55,6 +55,20 @@ test('Logic 개선·작업필요사항: 열 개 시트가 넓은 PC에서 옆으
   assert.match(planned, /Math\.floor\(col\.width \/ 7\)/, '엑셀 너비는 내려받기에 그대로 쓴다');
 });
 
+test('세로 스크롤바가 생겨 표 자리만 좁아져도 [삭제]까지 다시 맞추고, 글 칸 높이를 다시 재게 알린다', () => {
+  const sheet = vm.runInNewContext(`(() => { ${cut('  const SHEETS = {', '  const state = {')} return SHEETS; })()`).logic[0];
+  const cols = Array.from({ length: sheet.columns.length + 2 }, () => ({ style: {} })), wrap = { clientWidth: 1402 }, sent = []; let changed;
+  const fit = vm.runInNewContext(`(() => { ${cut('  const EDGE_COLUMN_WIDTH', '  function renderTable')} return applyColumnWidths; })()`, {
+    elements: { table: { parentElement: wrap, style: {}, querySelectorAll: () => cols } }, getActiveSheetConfig: () => sheet,
+    window: { addEventListener() {} }, document: { dispatchEvent: event => sent.push(event.type) }, CustomEvent: class { constructor(type) { this.type = type; } },
+    ResizeObserver: class { constructor(callback) { changed = callback; } observe(target) { assert.equal(target, wrap); } } });
+  const total = () => cols.reduce((sum, col) => sum + parseInt(col.style.width, 10), 0);
+  fit(); assert.ok(total() <= 1402 && total() > 1382, String(total()));
+  changed(); assert.deepEqual(sent, [], '높이만 달라졌을 때는 그대로 둔다');
+  wrap.clientWidth = 1387; changed(); assert.ok(total() <= 1387 && total() > 1367, String(total())); assert.equal(sent.length, 1);
+  assert.match(planned, new RegExp(`document\\.addEventListener\\(\\s*"${sent[0]}",\\s*\\(\\) => \\{\\s*scheduleResize\\(\\);`));
+});
+
 test('휴대폰 요약 줄: 칸 이름과 제목을 되풀이하지 않고 날짜와 사유를 보여 준다', () => {
   const make = vm.runInNewContext(`(() => { ${cut('  function getMobileRowSummary', '  function syncMobileRowSummary')} return getMobileRowSummary; })()`, {
     normalizeString: value => String(value ?? ''), valueToIsoDate: value => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '' });
