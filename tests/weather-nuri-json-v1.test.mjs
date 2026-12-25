@@ -1,5 +1,6 @@
 // 신북 날씨: 날씨누리가 표(HTML) 대신 rawDailyItems(JSON)로 바뀐 뒤에도 읽는지 확인한다.
 // 자료는 2026-12-25 07:2x 실제 응답에서 필요한 칸만 옮긴 것이다.
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseWeatherForecast, onRequestGet } from '../functions/api/weather-forecast.js';
@@ -49,6 +50,17 @@ test('09시가 지나 목록에서 빠졌으면 12시까지 가장 가까운 시
   assert.equal(later.forecastTime, '2026-12-25T10:00:00+09:00');
   assert.equal(later.forecastHour, '09:00');
   assert.equal(parseWeatherForecast(page([{ ...DAYS[0], items: DAYS[0].items.slice(2) }]), '2026-12-25'), null);
+});
+
+test('카드에는 실제로 받은 시각을 보여 준다(값이 없으면 09:00)', () => {
+  const script = fs.readFileSync(new URL('../script.js', import.meta.url), 'utf8');
+  const start = script.indexOf('/T(\\d{2}:\\d{2})/', script.indexOf('WEATHER_ACTUAL_HOUR_V1'));
+  const expression = script.slice(start, script.indexOf('FORECAST_HOUR;', start) + 'FORECAST_HOUR'.length);
+  const label = item => new Function('weatherByDate', 'meetingDate', 'FORECAST_HOUR', `return ${expression};`)(new Map([['d', item]]), 'd', '09:00');
+  assert.equal(label({ forecastTime: '2026-12-25T10:00:00+09:00' }), '10:00');
+  assert.equal(label({ forecastTime: '2026-12-25T09:00:00+09:00' }), '09:00');
+  assert.equal(label(undefined), '09:00');
+  assert.match(script, /\$\{shortDate\(meetingDate\)\} · \$\{forecastHour\}/);
 });
 
 test('시간별 값이 없는 중기예보 날짜·없는 날짜·깨진 응답은 지어내지 않는다', () => {
