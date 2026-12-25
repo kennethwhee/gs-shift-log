@@ -29,13 +29,13 @@
   <script src="blower-fbhe2c-standby-v1.js?v=20261112-v1" defer></script>
   <link rel="stylesheet" href="blower-fbhe1a-runtime-v1.css?v=20261112-v1">
   <script src="blower-fbhe1a-runtime-v1.js?v=20261112-v1" defer></script>
-  <link rel="stylesheet" href="blower-history-timeline-v1.css?v=20261112-v1">
+  <link rel="stylesheet" href="blower-history-timeline-v1.css?v=20261225-v2">
   <script src="blower-history-timeline-v1.js?v=20261112-v1" defer></script>
-  <script src="blower-history.js?v=20261031-limestone-ledger-v3g-checkpoint-v3k-ui-20261102-auto-v3m-20261102-inline-v3n-20261102-label-v3o-20261102-row-v3r-20261103-bag-v3s&blowerNormalize=20261104-v4-r6-20261102-schedule-v3q&runTransition=20261106-v2&runtimeAssessment=20261106-v2&runtimeRepair=20261107-r4&siloBasis=20261111-v3&limestone2a=20261111-v1&limestone1b=20261111-v1&fbhe1bStandby=20261112-v1&fbhe2cStandby=20261112-v1&fbhe1aRuntime=20261112-v1&verifiedCardCopy=20261112-v1&operationalUi=20261112-v1&amp;oneClickWindow=20261209-v1&amp;mechanicalCheck=20261209-date-v3&amp;overviewLayout=20261209-v4&amp;stopTint=20261209-v5&amp;stateTint=20261209-v6-r2" defer></script>
+  <script src="blower-history.js?v=20261031-limestone-ledger-v3g-checkpoint-v3k-ui-20261102-auto-v3m-20261102-inline-v3n-20261102-label-v3o-20261102-row-v3r-20261103-bag-v3s&blowerNormalize=20261104-v4-r6-20261102-schedule-v3q&runTransition=20261106-v2&runtimeAssessment=20261106-v2&runtimeRepair=20261107-r4&siloBasis=20261111-v3&limestone2a=20261111-v1&limestone1b=20261111-v1&fbhe1bStandby=20261112-v1&fbhe2cStandby=20261112-v1&fbhe1aRuntime=20261112-v1&verifiedCardCopy=20261112-v1&operationalUi=20261112-v1&amp;oneClickWindow=20261209-v1&amp;mechanicalCheck=20261209-date-v3&amp;overviewLayout=20261209-v4&amp;stopTint=20261209-v5&amp;stateTint=20261209-v6-r2&amp;averageMerge=20261225-v1" defer></script>
   <script src="/maintenance/seal-pot-ois-shadow.js?v=20260909-unified-refresh-v1" defer></script>
   <link rel="stylesheet" href="/maintenance/blower-schedule-v1.css?v=20261029-settings-v2">
   <script src="/maintenance/blower-schedule-v1.js?v=20261031-limestone-ledger-v3g-20261102-schedule-v3q&runtimeRepair=20261107-r4&amp;agentSchedule=20261214-v1" defer></script>
-  <script src="/maintenance/blower-schedule-browser-v1.js?v=20261029-settings-v2-20261102-schedule-v3q&amp;pageOnly=20261115-v1&amp;agentSchedule=20261214-v1" defer></script>
+  <script src="/maintenance/blower-schedule-browser-v1.js?v=20261029-settings-v2-20261102-schedule-v3q&amp;pageOnly=20261115-v1&amp;agentSchedule=20261214-v1&amp;lastResult=20261225-v1" defer></script>
   <link rel="stylesheet" href="/maintenance/blower-readable-compact-v1.css?v=20260927-v2-20261102-row-v3r-20261103-bag-v3s&runtimeAssessment=20261106-v2&runtimeRepair=20261106-r2&amp;overviewLayout=20261209-v4&amp;stopTint=20261209-v5&amp;stateTint=20261209-v6-r2">
   <link rel="stylesheet" href="blower-resolution-guide.css?v=20261107-r4">
 </head>
@@ -318,8 +318,8 @@
               </div>
               <div class="filter-actions">
                 <select id="historyFilter" aria-label="이력 종류">
-                  <option value="all" selected>전체 관리 이력</option>
-                  <option value="replacement">V-Belt 교체</option>
+                  <option value="all">전체 관리 이력</option>
+                  <option value="replacement" selected>V-Belt 교체</option>
                   <option value="startup">기동</option>
                   <option value="operation">기동·정지</option>
                   <option value="problem">문제발생</option>
@@ -353,7 +353,7 @@
               <span class="average-summary-action">상세 보기</span>
             </summary>
             <div class="average-detail">
-              <small id="averageSubline">확정된 V-Belt 교체일과 다음 교체일 사이의 달력 일수를 계산합니다.</small>
+              <small id="averageSubline">등록된 V-Belt 교체일 사이의 달력 일수입니다. 이력에 빠진 교체가 있으면 실제와 다를 수 있습니다.</small>
               <div class="average-controls" aria-label="평균 교체주기 계산기간">
                 <span>최근</span>
                 <input type="number" id="averagePeriodValue" min="1" max="120" step="1" value="12" inputmode="numeric" aria-label="평균 계산 기간">

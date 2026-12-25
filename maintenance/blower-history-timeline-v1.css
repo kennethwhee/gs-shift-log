@@ -72,3 +72,23 @@
 .history-recovery-tools[hidden] {
   display: none;
 }
+
+/* 이력 표: 날짜·구분·조치가 글자마다 꺾여 읽기 어렵지 않게 한다.
+   휴대폰(카드 모양)에는 적용하지 않는다. */
+@media (min-width: 701px) {
+  .history-table td { word-break: keep-all; overflow-wrap: break-word; }
+  .history-table .event-badge { white-space: nowrap; }
+  .history-table td:nth-child(1) { min-width: 86px; }
+  .history-table td:nth-child(2) { min-width: 108px; }
+  .history-table td:nth-child(6) { min-width: 58px; }
+  .history-table td:nth-child(8) { min-width: 78px; }
+  .history-table .blower-history-auto-log-row > td { min-width: 0; }
+  /* 평균 교체주기: 오른쪽 위 기간 칸이 아래 숫자 칸을 덮지 않게 한다. */
+  .average-detail > small { min-height: 34px; word-break: keep-all; }
+}
+@media (min-width: 1400px) {
+  .history-table td:nth-child(1) { min-width: 118px; }
+  .history-table td:nth-child(2) { min-width: 158px; }
+  .history-table td:nth-child(6) { min-width: 84px; }
+  .history-table td:nth-child(8) { min-width: 104px; }
+}

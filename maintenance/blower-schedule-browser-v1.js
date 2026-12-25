@@ -172,8 +172,15 @@
       text('blowerScheduleProgress', errorText || snapshot.message || (snapshot.busy ? '자동조회 진행 중' : ''));
       const latest = status.latestSlot;
       const names = {running:'진행 중', complete:'완료', partial:'부분 완료', failed:'실패', interrupted:'중단'};
-      text('blowerScheduleLast', latest ? '최근 예약 · ' + formatKst(latest.slotKey) + ' · ' + (names[latest.state] || '확인 필요') +
+      // 설비는 모두 반영됐고 업무일지 읽기만 남은 예약도 'partial'로 저장된다.
+      // 저장값과 예약 순서는 그대로 두고, 화면에서만 설비 결과와 남은 읽기를 나눠 적는다.
+      const logsLeft = latest?.state === 'partial' && latest.targetCount > 0 &&
+        latest.completedCount === latest.targetCount && latest.failedCount === 0;
+      text('blowerScheduleLast', latest ? '최근 예약 · ' + formatKst(latest.slotKey) + ' · ' +
+        (logsLeft ? names.complete : names[latest.state] || '확인 필요') +
         (Number.isInteger(latest.completedCount) ? ' · 반영 ' + latest.completedCount + '건' : '') +
+        (latest.state === 'partial' && latest.failedCount > 0 ? ' · 실패 ' + latest.failedCount + '건' : '') +
+        (logsLeft ? ' · 남은 업무일지는 다음 예약에 이어서 확인' : '') +
         (Number.isFinite(Date.parse(latest.claimedAt)) && Date.parse(latest.claimedAt) - Date.parse(latest.slotKey) > 120000 ?
           ' · 실행 ' + formatKst(latest.claimedAt) : '') : '예약 실행 기록 없음');
       const register = byId('blowerScheduleRegister'), disable = byId('blowerScheduleDisable');

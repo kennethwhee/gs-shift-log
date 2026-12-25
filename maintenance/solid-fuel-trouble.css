@@ -2481,3 +2481,16 @@ body.solid-fuel-readonly #companyModal{
   .sf-missing-departure-note{flex:0 0 100%;min-height:0;padding:6px 8px}
   .sf-missing-departure{padding:1px 5px;font-size:10px}
 }
+
+/* SOLID_FUEL_NEXT_TRUCK_V1 (2026-12-25): 이어서 등록 · 자정을 넘긴 차의 일자 기준 */
+.overnight-date-hint{margin-left:4px;color:#7b8c9d;font-size:inherit;font-weight:600}
+.overnight-date-hint.is-overnight{color:#b45309;font-weight:800}
+#recordModal .editor-status.is-saved{background:#e9f7ef!important;color:#1f6b45!important}
+@media(max-width:760px){
+  #recordModal .editor-status.is-saved{order:-1}
+}
+@media(max-width:450px){
+  #recordModal .modal-foot{flex-wrap:wrap}
+  #recordModal .modal-foot #recordSave{flex:1 1 100%;order:-1}
+  #recordModal .modal-foot #recordCancel,#recordModal .modal-foot #recordSaveNext{flex:1 1 0}
+}

@@ -19,7 +19,7 @@
     companyStats:$("companyStats"),siloStats:$("siloStats"),analyticsStatus:$("analyticsStatus"),
     tabs:document.querySelector(".tabs"),troublePanel:$("troublePanel"),unloadPanel:$("unloadPanel"),troubleTabCount:$("troubleTabCount"),unloadTabCount:$("unloadTabCount"),
     status:$("statusText"),unloadStatus:$("unloadStatusText"),troubleBody:$("troubleBody"),unloadBody:$("unloadBody"),
-    rTrouble:$("recordTrouble"),rModal:$("recordModal"),rClose:$("recordClose"),rCancel:$("recordCancel"),rForm:$("recordForm"),rDate:$("recordDate"),rFuelType:$("recordFuelType"),rReceiptTons:$("recordReceiptTons"),rCompany:$("recordCompany"),rVehicle:$("recordVehicle"),rArrival:$("recordArrival"),rDeparture:$("recordDeparture"),rDuration:$("recordDurationPreview"),rSilo:$("recordSilo"),rNote:$("recordNote"),rTroubleFields:$("recordTroubleFields"),rEquipment:$("recordEquipment"),rFiles:$("recordFiles"),rFilesClear:$("recordFilesClear"),rStatus:$("recordEditorStatus"),rSave:$("recordSave"),
+    rTrouble:$("recordTrouble"),rModal:$("recordModal"),rClose:$("recordClose"),rCancel:$("recordCancel"),rForm:$("recordForm"),rDate:$("recordDate"),rFuelType:$("recordFuelType"),rReceiptTons:$("recordReceiptTons"),rCompany:$("recordCompany"),rVehicle:$("recordVehicle"),rArrival:$("recordArrival"),rDeparture:$("recordDeparture"),rDuration:$("recordDurationPreview"),rSilo:$("recordSilo"),rNote:$("recordNote"),rTroubleFields:$("recordTroubleFields"),rEquipment:$("recordEquipment"),rFiles:$("recordFiles"),rFilesClear:$("recordFilesClear"),rStatus:$("recordEditorStatus"),rSave:$("recordSave"),rSaveNext:$("recordSaveNext"),rDateHint:$("recordDateHint"),uDateHint:$("unloadDateHint"),
     tModal:$("troubleModal"),tTitle:$("troubleEditorTitle"),tClose:$("troubleClose"),tCancel:$("troubleCancel"),tForm:$("troubleForm"),tId:$("troubleId"),tVersion:$("troubleVersion"),tDate:$("troubleDate"),tCompany:$("troubleCompany"),tVehicle:$("troubleVehicle"),tEquipment:$("troubleEquipment"),tNote:$("troubleNote"),tFiles:$("troubleFiles"),existing:$("existingPhotos"),tStatus:$("troubleEditorStatus"),tSave:$("troubleSave"),
     uModal:$("unloadModal"),uTitle:$("unloadEditorTitle"),uClose:$("unloadClose"),uCancel:$("unloadCancel"),uForm:$("unloadForm"),uId:$("unloadId"),uVersion:$("unloadVersion"),uDate:$("unloadDate"),uFuelType:$("unloadFuelType"),uReceiptTons:$("unloadReceiptTons"),uArrival:$("unloadArrival"),uDeparture:$("unloadDeparture"),uDuration:$("unloadDurationPreview"),uCompany:$("unloadCompany"),uVehicle:$("unloadVehicle"),uSilo:$("unloadSilo"),uNote:$("unloadNote"),uStatus:$("unloadEditorStatus"),uSave:$("unloadSave"),
     companyModal:$("companyModal"),companyClose:$("companyClose"),companyCancel:$("companyCancel"),companyAddForm:$("companyAddForm"),companyNameInput:$("companyNameInput"),companyAddButton:$("companyAddButton"),companyManagerList:$("companyManagerList"),companyManagerStatus:$("companyManagerStatus"),
@@ -98,6 +98,33 @@
     input?.focus();
     return false
   }
+  /* SOLID_FUEL_TONS_CHECK_V1 (2026-12-25)
+     소수점을 빠뜨리거나 숫자를 하나 더 누른 입고량을 저장하기 전에 묻는다(막지는 않는다).
+     실제 기록(2026-09-20 ~ 12-24): 유기성 418대 18.80 ~ 32.69 t, 축분 2대 10.31 · 17.92 t */
+  const USUAL_TONS={
+    organic:{min:15,max:35,note:"유기성은 보통 차 한 대에 20~33 t입니다."},
+    manure:{min:5,max:35,note:"축분은 지금까지 차 한 대에 10~18 t이었습니다."}
+  };
+  function confirmUnusualTons(record,input,status){
+    const usual=USUAL_TONS[record?.fuelType],tons=Number(record?.receiptTons);
+    if(!usual||record.receiptTons==null||!Number.isFinite(tons)||(tons>=usual.min&&tons<=usual.max))return true;
+    if(confirm(`입고량이 ${tonsText(tons)}로 적혀 있습니다.\n${usual.note}\n\n이대로 저장할까요?`))return true;
+    setEditorStatus(status,"입고량을 확인한 뒤 저장해 주세요.");
+    input?.focus();input?.select?.();
+    return false
+  }
+  // 일자가 빈 기록은 월별 목록에도 마감 입고량에도 나오지 않는다.
+  function requireRecordDate(input,status){
+    if(input?.value)return true;
+    setEditorStatus(status,"일자를 입력해 주세요. 일자가 없으면 목록과 마감 입고량에서 빠집니다.");
+    input?.focus();
+    return false
+  }
+  // 마감은 '일자 + 출고 시각'으로 세므로, 자정을 넘긴 차는 출고한 날로 적어야 맞는다.
+  function markOvernight(hint,arrival,departure){
+    const from=normalizeTimeValue(arrival?.value),to=normalizeTimeValue(departure?.value);
+    hint?.classList.toggle("is-overnight",Boolean(from.valid&&to.valid&&from.value&&to.value&&to.value<from.value))
+  }
   /* SOLID_FUEL_KEEP_DRAFT_V1 (2026-12-25)
      적던 내용이 있으면 닫기 전에 묻는다(창 밖 누름 · ESC · × · 취소 · 새로고침). 적은 것이 없으면 그냥 닫는다. */
   const drafts=new Map();
@@ -108,7 +135,7 @@
   function rememberDraft(form){drafts.set(form,draftState(form))}
   function draftChanged(form){return drafts.has(form)&&drafts.get(form)!==draftState(form)}
   function mayClose(form){return !draftChanged(form)||confirm("적던 내용이 있습니다. 저장하지 않고 닫을까요?")}
-  function setEditorStatus(el,msg,show=true){if(!el)return;delete el.dataset.timeError;el.textContent=msg||"";el.hidden=!show}
+  function setEditorStatus(el,msg,show=true){if(!el)return;delete el.dataset.timeError;el.classList?.remove("is-saved");el.textContent=msg||"";el.hidden=!show}
   function isAnonymous(){return !state.user}
   function hasPermission(name){return !isAnonymous()&&state.permissions?.[name]===true}
   function canCreateRecord(){return hasPermission("canCreate")}
@@ -142,6 +169,7 @@
     e.contactManage.hidden=anonymous;
     if(anonymous){contactsState.rows=[];contactsState.loaded=false;contactsState.failed=false;contactsState.canManage=false;if(!e.cModal.hidden&&!contactsState.saving)closeContacts()}
     e.rSave.hidden=!canCreateRecord();
+    if(e.rSaveNext)e.rSaveNext.hidden=!canCreateRecord();
     e.tSave.hidden=!canEditTrouble();
     e.uSave.hidden=!canEditUnloading();
     e.companyAddForm.hidden=!canManageCompanies();
@@ -161,6 +189,7 @@
     if(e.createRecord)e.createRecord.disabled=b||!canCreateRecord();
     if(e.companyManage)e.companyManage.disabled=b||!canManageCompanies();
     if(e.rSave)e.rSave.disabled=b||!canCreateRecord();
+    if(e.rSaveNext)e.rSaveNext.disabled=b||!canCreateRecord();
     if(e.rFilesClear)e.rFilesClear.disabled=b||!canUploadPhoto();
     if(e.tSave)e.tSave.disabled=b||!canEditTrouble();
     if(e.uSave)e.uSave.disabled=b||!canEditUnloading();
@@ -480,36 +509,67 @@
   }
   function updateRecordDuration(){
     const m=durationBetween(e.rArrival.value,e.rDeparture.value);
-    e.rDuration.value=m==null?"미입력":durationText(m)
+    e.rDuration.value=m==null?"미입력":durationText(m);
+    markOvernight(e.rDateHint,e.rArrival,e.rDeparture)
   }
-  function openRecord(){
-    if(!canCreateRecord())return;
+  function resetRecordForm(date,fuelType){
     e.rForm.reset();
     populateSiloSelect(e.rSilo);
     clearTimeInvalid(e.rArrival,e.rStatus);clearTimeInvalid(e.rDeparture,e.rStatus);
     if(e.rTrouble)e.rTrouble.checked=false;
-    e.rDate.value=today();
-    e.rFuelType.value="";
+    e.rDate.value=date;
+    e.rFuelType.value=fuelType;
     e.rReceiptTons.value="";
     companyLists();
     e.rCompany.value="";
     e.rDuration.value="미입력";
     e.rEquipment.value="";
     e.rFiles.value="";
+    markOvernight(e.rDateHint,e.rArrival,e.rDeparture);
     setEditorStatus(e.rStatus,"",false);
     syncRecordKind();
-    rememberDraft(e.rForm);
+    rememberDraft(e.rForm)
+  }
+  function openRecord(){
+    if(!canCreateRecord())return;
+    state.savedTrucks=0;setText(e.rCancel,"취소");
+    resetRecordForm(today(),"");
     e.rModal.hidden=false;
     document.body.style.overflow="hidden";
     setTimeout(()=>e.rDate.focus(),0)
+  }
+  /* SOLID_FUEL_NEXT_TRUCK_V1 (2026-12-25)
+     여러 대를 한꺼번에 등록할 때: 일자와 연료 구분은 두고 나머지를 비워 다음 차를 바로 적는다.
+     적는 동안 화면이 바뀌지 않게, 뒤에 가려진 목록은 이 창을 닫을 때 다시 불러온다. */
+  function continueRecord(saved){
+    state.savedTrucks=(state.savedTrucks||0)+1;
+    state.savedDate=saved.unloadingDate||state.savedDate||"";
+    state.listStale=true;
+    resetRecordForm(saved.unloadingDate,saved.fuelType);
+    setText(e.rCancel,"닫기");
+    setEditorStatus(e.rStatus,`${state.savedTrucks}대째 저장했습니다 · ${saved.unloadingDate.replace(/-/g,".")||"일자 없음"} ${fuelTypeLabel(saved.fuelType)} ${tonsText(saved.receiptTons)}${saved.vehicleNo?` · ${saved.vehicleNo}`:""} — 다음 차를 적어 주세요.`);
+    e.rStatus.classList?.add("is-saved");
+    // 휴대폰에서는 자판이 올라오며 저장 안내를 가리므로, 입고량 칸으로 옮기지 않고 안내부터 보여 준다.
+    if(window.matchMedia?.("(max-width:760px)")?.matches){document.activeElement?.blur?.();e.rStatus.scrollIntoView?.({block:"center"})}
+    else e.rReceiptTons.focus()
+  }
+  async function showSavedList(date){
+    state.listStale=false;state.savedDate="";
+    switchTab("unload");
+    await load();
+    showSavedDate(date)
   }
   function closeRecord(){
     e.rModal.hidden=true;
     if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";
     setEditorStatus(e.rStatus,"",false)
   }
-  function askCloseRecord(){if(!state.saving&&mayClose(e.rForm))closeRecord()}
-  async function saveRecord(ev){
+  function askCloseRecord(){
+    if(state.saving||!mayClose(e.rForm))return;
+    closeRecord();
+    if(state.listStale)showSavedList(state.savedDate)
+  }
+  async function saveRecord(ev,{next=false}={}){
     ev.preventDefault();
     if(state.saving||!canCreateRecord())return;
     const kind=recordKind(),files=[...e.rFiles.files],fileSelection=e.rFiles.files;
@@ -526,6 +586,7 @@
     }
     const times=validatedEditorTimes(e.rArrival,e.rDeparture,e.rStatus);
     if(!times)return updateRecordDuration();
+    if(!requireRecordDate(e.rDate,e.rStatus))return;
     const receipt=validateReceiptPair(e.rFuelType,e.rReceiptTons,e.rStatus,{required:true});
     if(!receipt)return;
     const common={
@@ -539,7 +600,7 @@
       siloRoute:e.rSilo.value,
       note:e.rNote.value.trim()
     };
-    if(!confirmMissingDeparture(common,e.rDeparture,e.rStatus))return;
+    if(!confirmUnusualTons(common,e.rReceiptTons,e.rStatus)||!confirmMissingDeparture(common,e.rDeparture,e.rStatus))return;
     const payload={entity:kind==="trouble"?"combined":"unloading",...common};
     if(kind==="trouble"){
       payload.occurrenceDate=common.unloadingDate;
@@ -557,16 +618,15 @@
         setEditorStatus(e.rStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");
         await upload(troubleId,files)
       }
-      closeRecord();
-      switchTab("unload");
-      await load();
-      showSavedDate(common.unloadingDate)
+      if(next)continueRecord(common);
+      else{closeRecord();await showSavedList(common.unloadingDate)}
     }catch(err){
       console.error("통합 기록 저장 실패:",err);
       if(saved){
         // A photo failure must not leave the new-record form able to POST the receipt again.
         const troubleId=saved.troubleId||saved.recordId||saved.id;
         closeRecord();
+        state.listStale=false;state.savedDate="";
         switchTab("trouble");
         await load();
         let record=troubleById(troubleId);
@@ -597,7 +657,7 @@
   async function upload(id,files){if(!canUploadPhoto())return;const a=[...(files||[])];if(!a.length)return;const f=new FormData();f.set("recordId",id);a.forEach(x=>f.append("files",x));await api(API,{method:"POST",headers:headers(),body:f})}
   async function saveTrouble(ev){ev.preventDefault();if(state.saving||!canEditTrouble())return;const id=e.tId.value.trim(),editing=!!id,p={entity:"trouble",occurrenceDate:e.tDate.value,companyName:e.tCompany.value.trim(),vehicleNo:e.tVehicle.value.trim(),equipment:e.tEquipment.value.trim(),note:e.tNote.value.trim()};if(editing){p.id=id;p.version=Number(e.tVersion.value||0)}state.saving=true;setBusy();setEditorStatus(e.tStatus,editing?"수정 내용을 저장하는 중입니다.":"Trouble 기록을 저장하는 중입니다.");try{const r=await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(p)});const saved=editing?id:(r.recordId||r.id);if(r.version)e.tVersion.value=String(r.version);if(canUploadPhoto()&&e.tFiles.files.length){setEditorStatus(e.tStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");await upload(saved,e.tFiles.files)}closeTrouble();await load()}catch(err){setEditorStatus(e.tStatus,err.message||"저장 실패");if(err.status===409)await load()}finally{state.saving=false;setBusy()}}
 
-  function updateUnloadDuration(){const m=durationBetween(e.uArrival.value,e.uDeparture.value);e.uDuration.value=m==null?"미입력":durationText(m)}
+  function updateUnloadDuration(){const m=durationBetween(e.uArrival.value,e.uDeparture.value);e.uDuration.value=m==null?"미입력":durationText(m);markOvernight(e.uDateHint,e.uArrival,e.uDeparture)}
   function openUnload(x=null){
     if(!canEditUnloading())return;
     e.uTitle.textContent="하역시간 수정";
@@ -624,6 +684,7 @@
     if(state.saving||!canEditUnloading())return;
     const times=validatedEditorTimes(e.uArrival,e.uDeparture,e.uStatus);
     if(!times)return updateUnloadDuration();
+    if(!requireRecordDate(e.uDate,e.uStatus))return;
     const receipt=validateReceiptPair(e.uFuelType,e.uReceiptTons,e.uStatus,{required:false});
     if(!receipt)return;
     const id=e.uId.value.trim(),editing=!!id,p={
@@ -638,7 +699,7 @@
       siloRoute:e.uSilo.value,
       note:e.uNote.value.trim()
     };
-    if(!confirmMissingDeparture(p,e.uDeparture,e.uStatus))return;
+    if(!confirmUnusualTons(p,e.uReceiptTons,e.uStatus)||!confirmMissingDeparture(p,e.uDeparture,e.uStatus))return;
     if(editing){p.id=id;p.version=Number(e.uVersion.value||0)}
     state.saving=true;setBusy();setEditorStatus(e.uStatus,editing?"하역시간 수정 중...":"하역시간 저장 중...");
     try{
@@ -932,7 +993,8 @@
     e.rFiles.addEventListener("change",syncRecordKind);
     e.rFilesClear?.addEventListener("click",()=>{e.rFiles.value="";syncRecordKind()});
     [e.rArrival,e.rDeparture].forEach(x=>bindSimpleTimeInput(x,e.rStatus,updateRecordDuration));
-    e.rForm.addEventListener("submit",saveRecord);
+    e.rForm.addEventListener("submit",ev=>saveRecord(ev));
+    e.rSaveNext?.addEventListener("click",ev=>saveRecord(ev,{next:true}));
     e.rClose.addEventListener("click",askCloseRecord);
     e.rCancel.addEventListener("click",askCloseRecord);
     e.rModal.addEventListener("click",ev=>{if(ev.target===e.rModal)askCloseRecord()});

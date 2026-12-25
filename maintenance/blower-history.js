@@ -3177,6 +3177,22 @@
     return start;
   }
 
+  // 같은 교체를 직접 등록과 업무일지 자동 등록으로 두 번 적은 것은 한 번으로 센다.
+  // 이 통계에만 쓰며 저장된 이력·교체 기준·누적시간은 바꾸지 않는다.
+  function mergeRepeatedReplacements(replacements) {
+    const kstDay = date => Math.floor((date.getTime() + 9 * 3600000) / 86400000);
+    const merged = [];
+    for (const item of replacements) {
+      const day = kstDay(item.parsed), same = merged.at(-1);
+      if (same && day - same.firstDay <= 1) {
+        same.event = item.event;
+        same.parsed = item.parsed;
+        same.repeats += 1;
+      } else merged.push({ event: item.event, parsed: item.parsed, firstDay: day, repeats: 0 });
+    }
+    return merged;
+  }
+
   function buildReplacementIntervals() {
     const period = readAveragePeriod();
     const windowStart = getAverageWindowStart(period);
@@ -3193,9 +3209,13 @@
 
     const intervals = [];
     const perAsset = new Map();
+    let repeatedCount = 0;
 
-    for (const [tagNumber, replacements] of grouped.entries()) {
-      replacements.sort((a, b) => a.parsed - b.parsed);
+    for (const [tagNumber, recorded] of grouped.entries()) {
+      recorded.sort((a, b) => a.parsed - b.parsed);
+      const replacements = mergeRepeatedReplacements(recorded);
+      repeatedCount += replacements.reduce((sum, item) =>
+        sum + (item.parsed >= windowStart && item.parsed <= now ? item.repeats : 0), 0);
       for (let index = 1; index < replacements.length; index += 1) {
         const previous = replacements[index - 1];
         const current = replacements[index];
@@ -3215,7 +3235,7 @@
       }
     }
 
-    return { period, windowStart, intervals, perAsset };
+    return { period, windowStart, intervals, perAsset, repeatedCount };
   }
 
   function averageOf(values) {
@@ -3236,8 +3256,12 @@
       return;
     }
 
-    const { period, intervals, perAsset } = buildReplacementIntervals();
+    const { period, intervals, perAsset, repeatedCount } = buildReplacementIntervals();
     const periodLabel = `최근 ${period.value}${period.unit === "years" ? "년" : "개월"}`;
+    if (elements.averageSubline) {
+      elements.averageSubline.textContent = "등록된 V-Belt 교체일 사이의 달력 일수입니다. 이력에 빠진 교체가 있으면 실제와 다를 수 있습니다." +
+        (repeatedCount ? ` 하루 안에 두 번 적힌 교체 ${repeatedCount}건은 한 번으로 셌습니다.` : "");
+    }
     const days = intervals.map(item => item.days);
     const average = averageOf(days);
 
@@ -3348,7 +3372,8 @@
     elements.historyEmpty.hidden = events.length > 0;
     elements.historyEmpty.textContent = shouldHideAutomaticData()
       ? "초기 재구성 완료 전에는 수동 등록 이력만 표시합니다."
-      : "등록된 이력이 없습니다.";
+      : filter === "all" ? "등록된 이력이 없습니다."
+      : "이 종류의 이력이 없습니다. 위에서 '전체 관리 이력'을 고르면 다른 기록을 볼 수 있습니다.";
     const renderHistoryRow = event => `
         <tr>
           <td>${escapeHtml(typeof historyEventDateDisplay === "function" ? historyEventDateDisplay(event) : ["startup", "operation_start", "operation_stop", "runtime_correction"].includes(event.eventType) ? formatKstDateTimeDisplay(event.eventDate) : formatDate(event.eventDate))}</td>

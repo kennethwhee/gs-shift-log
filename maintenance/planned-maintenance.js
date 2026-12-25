@@ -334,6 +334,49 @@
     ].join("-");
   }
 
+  /* [PLANNED-MAINTENANCE-EXCEL-DATE-V1] (2026-12-25)
+     글자로 적힌 날짜는 연·월·일이 모두 있는 것만 읽는다.
+     - 읽음: 2026-08-21, 26.8.21, 26. 8. 21, 26.08.21., 2026년 8월 21일, 2026.08.21(금), 21-Aug-26, 20260821
+     - 브라우저의 new Date()에 맡기면 '8/21'이 2001-08-21, '검토중 3'이 2001-03-01이 되므로 쓰지 않는다.
+     rest: 날짜 뒤에 남은 글(요일·시각 제외). 엑셀을 불러올 때 빠지는 글이 있으면 알려 주는 데 쓴다. */
+  const DATE_MONTH_NAMES = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+  function readDateText(source) {
+    const text = normalizeString(source).replace(/^'/, "").trim();
+    const iso = (year, month, day) => {
+      const fullYear = String(year).length === 2 ? 2000 + Number(year) : Number(year);
+      return fullYear >= 1990 && fullYear <= 2100
+        ? dateToIso(fullYear, month, day)
+        : "";
+    };
+
+    let match = text.match(
+      /^(\d{4}|\d{2})\s*(?:[.\-/]|년)\s*(\d{1,2})\s*(?:[.\-/]|월)\s*(\d{1,2})(?:\s*일|\s*\.)?(?=$|[^\d.\-/])/
+    );
+    if (match) {
+      const value = iso(match[1], match[2], match[3]);
+      const rest = text
+        .slice(match[0].length)
+        .replace(/^\s*\(?\s*[월화수목금토일](?:요일)?\s*\)?(?=$|\s)/, "")
+        .replace(/^[T\s]*\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2})?/, "")
+        .trim();
+      return { value, rest: value ? rest : "" };
+    }
+
+    match = text.match(/^(\d{4}|\d{2})(\d{2})(\d{2})$/);
+    if (match) {
+      return { value: iso(match[1], match[2], match[3]), rest: "" };
+    }
+
+    match = text.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{4}|\d{2})$/);
+    if (match) {
+      const month = DATE_MONTH_NAMES.indexOf(match[2].slice(0, 3).toLowerCase()) + 1;
+      return { value: month ? iso(match[3], month, match[1]) : "", rest: "" };
+    }
+
+    return { value: "", rest: "" };
+  }
+
   function valueToIsoDate(value) {
     if (!value) {
       return "";
@@ -347,38 +390,33 @@
       );
     }
 
-    if (typeof value === "number" && window.XLSX?.SSF?.parse_date_code) {
+    // 날짜 서식이 없는 숫자 칸: 1990-01-01 ~ 2100-12-31에 드는 엑셀 일련번호만 날짜로 본다.
+    if (typeof value === "number" && value >= 32874 && value < 73416 && window.XLSX?.SSF?.parse_date_code) {
       const parsed = window.XLSX.SSF.parse_date_code(value);
       if (parsed) {
         return dateToIso(parsed.y, parsed.m, parsed.d);
       }
     }
 
-    const text = normalizeString(value);
-    if (!text) {
+    return readDateText(value).value;
+  }
+
+  // 엑셀 날짜 칸에서 그대로 들어가지 못한 글. 비어 있거나 '-'만 있는 칸은 해당 없음.
+  function describeLostDate(raw, value) {
+    if (raw instanceof Date) {
       return "";
     }
 
-    let match = text.match(/^(\d{4})[.\-/](\d{1,2})[.\-/](\d{1,2})$/);
-    if (match) {
-      return dateToIso(match[1], match[2], match[3]);
+    const text = normalizeString(raw);
+    if (!text || /^[-–—.·\s]+$/.test(text)) {
+      return "";
     }
 
-    match = text.match(/^(\d{2})[.\-/](\d{1,2})[.\-/](\d{1,2})$/);
-    if (match) {
-      return dateToIso(2000 + Number(match[1]), match[2], match[3]);
+    if (!value) {
+      return `'${shortText(text, 20)}'`;
     }
 
-    const parsed = new Date(text);
-    if (!Number.isNaN(parsed.getTime())) {
-      return dateToIso(
-        parsed.getFullYear(),
-        parsed.getMonth() + 1,
-        parsed.getDate()
-      );
-    }
-
-    return "";
+    return readDateText(text).rest ? `'${shortText(text, 20)}' → ${value}만 넣음` : "";
   }
 
   function isoToExcelDate(value) {
@@ -1200,6 +1238,11 @@
     }
   }
 
+  function getShownCategory() {
+    const key = document.querySelector(".pm-work-category-tab.is-active")?.dataset.pmCategoryFilter || "";
+    return WORK_CATEGORIES.includes(key) ? key : "";
+  }
+
   function addRow() {
     if (!state.canWrite) {
       return;
@@ -1211,6 +1254,12 @@
         config,
         false
       );
+
+    // [기계]처럼 분류를 골라 보는 중이면 그 분류로 넣는다. 그러지 않으면 새 줄이 숨은 채로 생긴다.
+    const shownCategory = getShownCategory();
+    if (shownCategory && config.columns.some(col => col.field === "category")) {
+      newRow.category = shownCategory;
+    }
 
     state.rows.push(newRow);
     renderTable();
@@ -1235,6 +1284,13 @@
       );
 
       wrap?.scrollTo({ top: wrap.scrollHeight, behavior: "smooth" });
+
+      // 표는 화면 전체와 같이 스크롤되므로, 맨 아래에 생긴 새 줄로 옮겨 바로 적게 한다.
+      // 칸 높이가 글 길이에 맞게 다시 잡힌 뒤(약 0.1초)에 옮겨야 새 줄이 화면 안에 들어온다.
+      rowElement
+        ?.querySelector('[data-pm-field="equipmentName"]')
+        ?.focus({ preventScroll: true });
+      window.setTimeout(() => rowElement?.scrollIntoView({ block: "center" }), 120);
     });
   }
 
@@ -1428,7 +1484,7 @@
     return config.importSignals.some(field => normalizeString(row[field]));
   }
 
-  function importRowsFromWorksheet(workbook, sheetName, config) {
+  function importRowsFromWorksheet(workbook, sheetName, config, lostDates = []) {
     const worksheet = workbook.Sheets[sheetName];
     const matrix = window.XLSX.utils.sheet_to_json(worksheet, {
       header: 1,
@@ -1465,6 +1521,11 @@
           row[col.field] = col.type === "date"
             ? valueToIsoDate(raw)
             : normalizeString(raw);
+
+          const lost = col.type === "date" ? describeLostDate(raw, row[col.field]) : "";
+          if (lost) {
+            lostDates.push({ row, config, header: col.header, text: lost });
+          }
         });
 
         return row;
@@ -1567,6 +1628,7 @@
 
       const matched = [];
       const imported = [];
+      const lostDates = [];
       const importedRowsBySheetName = new Map();
 
       getSheetConfigs().forEach(config => {
@@ -1575,7 +1637,7 @@
           return;
         }
 
-        let rows = importRowsFromWorksheet(workbook, sheetName, config);
+        let rows = importRowsFromWorksheet(workbook, sheetName, config, lostDates);
 
         if (
           state.view === "work" &&
@@ -1608,9 +1670,18 @@
         .map(config => `${config.name} ${imported.filter(row => row.sheetKey === config.key).length}건`)
         .join(" · ");
 
+      // 날짜로 넣지 못한 칸을 조용히 비우지 않고, 불러오기 전에 어디인지 알려 준다.
+      const lostDateLines = lostDates
+        .filter(item => imported.includes(item.row))
+        .map(item => `· ${describeRow(item.row, imported).name} ${item.header}: ${item.text}`);
+      const lostDateNotice = lostDateLines.length
+        ? `\n\n날짜로 넣지 못한 칸이 ${lostDateLines.length}개 있습니다.\n${limitLines(lostDateLines).join("\n")}\n` +
+          "연·월·일이 모두 있어야 합니다(예: 2026-08-21). 불러온 뒤 화면에서 넣어 주세요."
+        : "";
+
       const confirmed = window.confirm(
         `Excel의 ${matched.length}개 Sheet를 ${getViewLabel()}에 불러옵니다.\n` +
-        `해당 Sheet의 현재 내용은 Excel 내용으로 교체됩니다.\n\n${description}\n\n계속할까요?`
+        `해당 Sheet의 현재 내용은 Excel 내용으로 교체됩니다.\n\n${description}${lostDateNotice}\n\n계속할까요?`
       );
 
       if (!confirmed) {
