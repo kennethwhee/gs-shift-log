@@ -88,6 +88,7 @@
     historyAssetTag: "",
     subview: "overview",
     busy: false,
+    assetsDrawnLocked: false,
     backfillRunning: false,
     auditRunning: false,
     operationSyncCompleted: false,
@@ -3161,6 +3162,7 @@
     elements.assetGroups.innerHTML = html || `
       <div class="empty-state compact">선택한 상태의 Blower가 없습니다.</div>
     `;
+    state.assetsDrawnLocked = state.busy || state.unifiedRefreshBusy;
   }
 
   function readAveragePeriod() {
@@ -10441,7 +10443,8 @@
 
   function renderBusyState() {
     state.busy = actionBusy || blockingDataLoad !== 0 || pendingDataMutations > 0;
-    elements.refreshButton.disabled = isMobileMonitoringView() || !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy;
+    const locked = isMobileMonitoringView() || !hasAuthenticatedWriteAccess() || state.busy || state.unifiedRefreshBusy;
+    elements.refreshButton.disabled = locked;
     if (elements.unifiedRefreshResume) {
       const logResume = state.unifiedLogResume?.replacementAutoVersion === 3;
       elements.unifiedRefreshResume.hidden = !state.unifiedRuntimeResume && !logResume;
@@ -10461,6 +10464,12 @@
       state.busy ||
       state.vibrationPolling ||
       state.vibrationApplying;
+    /* LOCKED_CARD_REDRAW_V1
+     * '기계팀 확인'과 날짜 수정(✎)은 그릴 때의 잠금 상태로 굳어, 불러오거나 저장하는 동안 그리면 끝난 뒤에도 회색으로 남았다.
+     * 잠금이 바뀔 때마다 칸을 맞추고, 잠긴 채 그린 카드는 풀릴 때 한 번 다시 그려 안내 버튼 이름까지 맞춘다. */
+    elements.assetGroups?.querySelectorAll?.("[data-mechanical-check], [data-mechanical-edit], [data-mechanical-save]")
+      .forEach(control => { control.disabled = locked; });
+    if (!locked && state.assetsDrawnLocked) renderAssets();
   }
 
   async function syncOperationChanges(days = 14) {
