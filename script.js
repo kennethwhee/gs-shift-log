@@ -121952,7 +121952,10 @@ if (
           height /
           220
         )
-      : 1000;
+      /* PC: 실제 너비에 맞춰 그려 글자가 옆으로 늘어나지 않게 한다 (그림 높이 275px, 양옆 여백 24px) */
+      : chart.clientWidth > 24
+        ? Math.round((chart.clientWidth - 24) * height / 275)
+        : 1000;
 
 
   const padding = {
@@ -122142,8 +122145,10 @@ if (
 
             <text
               x="${
-                isRequest ||
-                isWarning
+                isMobileChart && (
+                  isRequest ||
+                  isWarning
+                )
                   ? width - padding.right - 7
                   : width - padding.right + 7
               }"
@@ -122151,8 +122156,10 @@ if (
                 level
               ) + 4}"
               text-anchor="${
-                isRequest ||
-                isWarning
+                isMobileChart && (
+                  isRequest ||
+                  isWarning
+                )
                   ? "end"
                   : "start"
               }"
@@ -122526,6 +122533,25 @@ if (
       ${dateLabelHtml}
     </svg>
   `;
+
+
+  /* PC: 창 너비가 바뀌거나 숨어 있다가 보이면 그 너비로 한 번 더 그린다 */
+  if (
+    !isMobileChart &&
+    typeof window.ResizeObserver === "function" &&
+    chart.dataset.widthObserved !== "true"
+  ) {
+    let drawnWidth = chart.clientWidth;
+
+    chart.dataset.widthObserved = "true";
+
+    new window.ResizeObserver(() => {
+      if (!chart.clientWidth || chart.clientWidth === drawnWidth) return;
+
+      drawnWidth = chart.clientWidth;
+      renderArmRollBoxChart();
+    }).observe(chart);
+  }
 }
 
   /* =========================================================
