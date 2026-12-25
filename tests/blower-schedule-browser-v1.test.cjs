@@ -304,6 +304,24 @@ test('next and last server slot times render in KST including midnight rollover'
   assert.equal(f.elements.get('blowerScheduleProgress').textContent, '예약 연결 확인 필요');
 });
 
+test('설비가 모두 반영되고 업무일지 읽기만 남은 예약은 부분 완료가 아니라 완료로 보인다', () => {
+  const f = controllerBrowser(); install(f.root);
+  const line = slot => {
+    f.calls.controllers[0].onState({busy: false, status: {version: 'blower-schedule-v2', enabled: true, thisDevice: true, revision: 1, agentDriven: true,
+      timing: {intervalHours: 24, startTime: '00:00', timeZone: 'Asia/Seoul'}, nextSlotAt: '2026-12-25T15:00:00.000Z',
+      latestSlot: {slotKey: '2026-12-24T15:00:00.000Z', claimedAt: '2026-12-24T15:00:03.000Z', ...slot}}});
+    return f.elements.get('blowerScheduleLast').textContent.replace(/^최근 예약 · [^·]+ · /, '');
+  };
+  assert.equal(line({state: 'partial', targetCount: 27, completedCount: 27, failedCount: 0}), '완료 · 반영 27건 · 남은 업무일지는 다음 예약에 이어서 확인');
+  assert.equal(line({state: 'complete', targetCount: 27, completedCount: 27, failedCount: 0}), '완료 · 반영 27건');
+  assert.equal(line({state: 'partial', targetCount: 27, completedCount: 25, failedCount: 2}), '부분 완료 · 반영 25건 · 실패 2건');
+  assert.equal(line({state: 'partial', targetCount: 27, completedCount: 20, failedCount: 0}), '부분 완료 · 반영 20건', '다 반영되지 않았으면 부분 완료 그대로');
+  assert.equal(line({state: 'partial', targetCount: 0, completedCount: 0, failedCount: 0}), '부분 완료 · 반영 0건');
+  assert.equal(line({state: 'failed', targetCount: 27, completedCount: 0, failedCount: 27}), '실패 · 반영 0건');
+  assert.equal(line({state: 'interrupted', targetCount: 0, completedCount: 0, failedCount: 0}), '중단 · 반영 0건');
+  assert.equal(line({state: 'running', targetCount: 0, completedCount: 0, failedCount: 0}), '진행 중 · 반영 0건');
+});
+
 test('only Blower loads scheduling scripts once; the diary main only links to that page', () => {
   for (const relative of ['index.html', 'maintenance/blower-history.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', relative), 'utf8');
