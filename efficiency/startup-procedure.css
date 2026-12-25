@@ -239,6 +239,42 @@
 .spr-ref-table :is(th, td) { padding: 5px 8px; border: 1px solid #cfd8e3; text-align: center; vertical-align: middle; white-space: nowrap; }
 .spr-ref-table th { background: #d3eff7; color: #0f3446; font-weight: 700; white-space: normal; overflow-wrap: normal; } /* 머리글은 띄어쓰기에서만 줄바꿈(엑셀처럼) — 넓은 실적 표가 화면·A4 폭에 들어오게, 좁으면 옆으로 밀어 보기 */
 .spr-ref-table tbody tr:hover > td { background: #f3f9fc; }
+
+/* 비상 정지 계획(STOP_PLANS_V1, 12-25): 표 위 상황 고르기 단추 + 고른 상황 머리. 표 칸은 절차 탭과 같고, 보기 전용 */
+.spr[data-spr-kind="stop"] { --spr-tone: #be123c; --spr-tone-bg: #fff1f3; --spr-tone-line: #f5b5c2; }
+.spr[data-spr-kind="stop"] .spr-edit-slot { display: none; }
+.spr-tabs button[data-spr-tab="stop"]:hover:not([aria-selected="true"]) { color: #be123c; }
+.spr-stop { display: grid; gap: 8px; margin-bottom: 10px; }
+.spr-stop-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; padding: 8px 10px; border: 1px solid var(--spr-line); border-radius: 8px; background: #f8fafc; }
+.spr-stop-group { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.spr-stop-gname { color: var(--spr-muted); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.spr-stop-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.spr .spr-stop-chip { min-height: 30px; padding: 2px 11px 2px 9px; border-radius: 15px; font-size: 13.5px; white-space: nowrap; }
+.spr .spr-stop-chip::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: #94a3b8; }
+.spr .spr-stop-chip.is-now::before { background: #be123c; }
+.spr .spr-stop-chip.is-std::before { background: #f59e0b; }
+.spr .spr-stop-chip.is-trip::before { background: #475569; }
+.spr .spr-stop-chip.is-tbn::before { background: #1d4ed8; }
+.spr .spr-stop-chip[aria-pressed="true"] { border-color: var(--spr-tone); background: var(--spr-tone); color: #fff; font-weight: 700; }
+.spr .spr-stop-chip[aria-pressed="true"]::before { background: #fff; }
+.spr .spr-stop-chip.is-dim:not([aria-pressed="true"]) { opacity: .4; }
+.spr-stop-head { display: grid; gap: 3px; padding: 9px 12px; border: 1px solid var(--spr-tone-line); border-left: 4px solid var(--spr-tone); border-radius: 8px; background: var(--spr-tone-bg); }
+.spr-stop-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.spr-stop-title h4 { margin: 0; font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
+.spr-stop-mode { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 750; letter-spacing: 0; white-space: nowrap; }
+.spr-stop-mode.is-now { background: #be123c; color: #fff; }
+.spr-stop-mode.is-std { background: #f59e0b; color: #422006; }
+.spr-stop-mode.is-trip { background: #475569; color: #fff; }
+.spr-stop-mode.is-tbn { background: #1d4ed8; color: #fff; }
+.spr-stop-ref { color: var(--spr-muted); font-size: 12.5px; }
+.spr-stop-when, .spr-stop-time { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; font-size: 13.5px; }
+.spr-stop-when b, .spr-stop-time b { color: var(--spr-tone); font-size: 12.5px; }
+.spr-stop-time { color: var(--spr-muted); font-size: 12.5px; }
+.spr-src { margin-left: 6px; color: #8a96a8; font-size: 11px; font-weight: 500; white-space: nowrap; } /* 줄 끝 근거(6장 · 정지 지침서 · 훈련 …) */
+.spr-note .spr-src { color: #a08442; }
+.spr-at-tag { border: 1px solid var(--spr-tone-line); background: var(--spr-tone-bg); color: var(--spr-tone); }
+.spr-step.is-pre .spr-at-tag { border-color: #e2e8f0; background: #e2e8f0; color: #475569; } /* 판단 단계(0분 전)는 회색 */
+.spr-min .spr-est { margin: 0; font-size: 11.5px; font-weight: 600; }
 @media screen and (min-width: 769px) and (max-width: 1280px) {
   .spr-body, .spr-body.is-toc-hidden { grid-template-columns: minmax(0, 1fr); }
   .spr-toc, .spr .spr-body.is-toc-hidden .spr-toc-rail { display: none; }
@@ -335,6 +371,21 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView :is(.spr-up-list, .spr-up-p) { font-size: 12px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-lead { font-size: 11.5px; }
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-up-lists { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  /* 비상 정지 계획(STOP_PLANS_V1): 탭 일곱 개라 마지막 '비상 정지 계획'은 셋째 줄 폭 전체, 상황 단추는 묶음마다 줄을 나눠 감싼다 */
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-tabs button[data-spr-tab="stop"] { grid-column: 1 / -1; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop { gap: 6px; margin-bottom: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-pick { gap: 6px; padding: 6px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-group { gap: 3px 4px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-gname { flex: 1 1 100%; font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr .spr-stop-chip { min-height: 28px; padding: 1px 9px 1px 7px; border-radius: 14px; font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-head { padding: 7px 8px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-title h4 { font-size: 14px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-mode { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-ref { font-size: 10.5px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView :is(.spr-stop-when, .spr-stop-time) { grid-template-columns: minmax(0, 1fr); gap: 0; font-size: 12px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-stop-time { font-size: 11px; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-src { margin-left: 4px; font-size: 10px; white-space: normal; }
+  html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-step > .spr-datacell:empty { display: none; } /* 확인 값이 없는 단계는 빈 띠 없이 */
 }
 
 /* ---------------- 출력(PROC_PRINT_V1): A4 가로(여백 8mm → 내용 폭 1060px), 여러 장 ----------------
@@ -354,6 +405,8 @@
 .spr-report col.spr-col-step { width: 186px; }
 .spr-report col.spr-col-data { width: 236px; }
 .spr-report .spr-step { break-inside: avoid; page-break-inside: avoid; }
+.spr-report-head h1 .spr-stop-mode { margin-left: 6px; font-size: 10.5px; vertical-align: 3px; } /* 비상 정지 계획: 제목 옆 정지 방식 */
+.spr-report .spr-src { font-size: 8.5px; }
 .spr-report .spr-ref-section { margin: 0 0 10px; }
 .spr-report .spr-ref-title { margin: 6px 0 4px; font-size: 12px; }
 .spr-report .spr-ref-scroll { overflow: visible; }
