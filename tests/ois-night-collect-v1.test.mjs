@@ -2,14 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { onRequestGet as oisGet } from '../functions/api/ois-data-requests.js';
 import { onRequestGet, onRequestPost } from '../functions/api/ois-night-collect.js';
-import { NIGHT_USER_ID, canCollectAtNight, kstDate, nightDates, planNight, readNight, runNightCollectStep, setNightEnabled } from '../functions/_shared/ois-night-collect-v1.js';
+import { NIGHT_ITEMS, NIGHT_USER_ID, canCollectAtNight, kstDate, nightDates, nightId, planNight, readNight, runNightCollectStep, setNightEnabled } from '../functions/_shared/ois-night-collect-v1.js';
 import { hiddenExcelLaneToHold, shouldRetryOnce } from '../functions/_shared/ois-request-rules-v1.js';
 
 // OIS_NIGHT_COLLECT_V1: 새벽 자동 수집(2026-12-25)
-const view = createRequire(import.meta.url)('../maintenance/ois-night-collect-v1.js');
+const load = createRequire(import.meta.url);
+const view = load('../maintenance/ois-night-collect-v1.js');
 const at = text => Date.parse(text + '+09:00');
 const iso = text => new Date(at(text)).toISOString();
 const MORNING = ['water_environment', 'limestone_stock', 'turbine_gear_pinion', 'silo_level', 'steam_status'];
@@ -76,7 +80,7 @@ test('실패하면 5분·1시간·3시간 뒤에 다시 해 보고 멈춘다. �
   const run = (count, now) => plan([...rest, ...tries.slice(0, count).map(fail)], now);
   assert.equal(run(1, '2026-12-25T00:25:00').next, null);
   assert.deepEqual(wants(run(1, '2026-12-25T00:25:30')), ['2026-12-24', 'silo_level']);
-  assert.equal(run(1, '2026-12-25T00:25:30').next[0].id, 'night-20261224-silo_level-2');
+  assert.equal(run(1, '2026-12-25T00:25:30').next[0].id, '20261224-0004-4000-8000-000000000002');
   assert.equal(run(2, '2026-12-25T01:25:59').next, null);
   assert.deepEqual(wants(run(3, '2026-12-25T04:26:30')), ['2026-12-24', 'silo_level']);
   const done = state(run(4, '2026-12-25T23:00:00'), 'silo');
@@ -86,6 +90,49 @@ test('실패하면 5분·1시간·3시간 뒤에 다시 해 보고 멈춘다. �
   assert.deepEqual(wants(next([...rest, ...tries.map(fail)])), ['2026-12-24', 'silo_level']);
   assert.equal(next([...rest, ...tries.map(fail), fail('2026-12-26T00:22:00')]).next, null);
   assert.equal(state(next([...rest, ...tries.map(fail), fail('2026-12-26T00:22:00')]), 'silo', 1).tries, 5);
+});
+
+test('요청 번호는 회사 PC가 받는 모양이고 서로 겹치지 않는다', async t => {
+  const types = [...new Set(NIGHT_ITEMS.map(item => item.type))];
+  const ids = ['2026-12-24', '2026-12-25'].flatMap(date => types.flatMap(type => [1, 2, 11].map(count => nightId(date, type, count))));
+  assert.equal(new Set(ids).size, 2 * 7 * 3);
+  for (const id of ids) assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+  // 2026-12-25 11:52 운영: 회사 PC의 진짜 Silo 전달 코드가 다른 모양의 번호를 거절했다.
+  const { deliverSiloResultV1 } = load('../local-tools/ois-agent/silo-result-delivery-v1.cjs');
+  const directory = mkdtempSync(join(tmpdir(), 'silo-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const result = { targetDate: '2026-12-24', bioSilo: 17 };
+  const deliver = requestId => deliverSiloResultV1({ requestId, result, agentId: 'pc', directory, log() {}, wait: async () => {},
+    request: async ({ body }) => ({ ok: true, item: { id: body.requestId, requestType: 'silo_level', status: 'complete', targetDate: '2026-12-24', agentId: 'pc', result: body.result } }) });
+  const id = plan([...older, ...everything('2026-12-24', '2026-12-25T00:21:00').filter(item => item.request_type !== 'silo_level')], '2026-12-25T00:22:00').next[0].id;
+  assert.equal((await deliver(id)).item.id, id);
+  await assert.rejects(deliver('night-20261224-silo_level-1'), /Invalid SILO request ID/);
+});
+
+test('껐다 켜면 못 받은 것을 기다리지 않고 다시 해 본다', async t => {
+  const f = fixture(); t.after(f.close);
+  const fail = when => row('silo_level', '2026-12-24', when, { status: 'failed', requested_by_id: NIGHT_USER_ID, has_result: 0, error_message: '24시 값을 읽지 못했습니다.' });
+  const rows = [...older, ...everything('2026-12-24', '2026-12-25T00:21:00').filter(item => item.request_type !== 'silo_level'),
+    ...['2026-12-25T00:20:30', '2026-12-25T00:26:00', '2026-12-25T01:26:30', '2026-12-25T04:27:00'].map(fail)];
+  assert.equal(plan(rows, '2026-12-25T09:00:00').next, null);
+  const again = plan(rows, '2026-12-25T09:00:00', { since: at('2026-12-25T08:59:30') });
+  assert.deepEqual([...wants(again), again.next[0].id], ['2026-12-24', 'silo_level', nightId('2026-12-24', 'silo_level', 5)]);
+  // 켠 뒤에 또 실패하면 다시 간격을 두고 기다린다
+  assert.equal(plan([...rows, fail('2026-12-25T09:00:30')], '2026-12-25T09:05:00', { since: at('2026-12-25T08:59:30') }).next, null);
+
+  // 서버: 두 번 실패해 한 시간을 기다리던 것도 껐다 켜면 다음에 살필 때 바로 만든다
+  const now = at('2026-12-25T09:00:00');
+  const step = minutes => runNightCollectStep(f.db, { now: now + minutes * 60000 });
+  await setNightEnabled(f.db, true, '1002', at('2026-12-24T20:00:00'));
+  f.done(nightDates(now), iso('2026-12-25T01:00:00'), (type, date) => type === 'bed_ash_level' && date === '2026-12-24');
+  for (const [count, minutes] of [[1, 8], [2, 2]]) f.insert(nightId('2026-12-24', 'bed_ash_level', count), 'bed_ash_level', '2026-12-24', 'failed', NIGHT_USER_ID, now - minutes * 60000);
+  assert.equal(await step(0), 'idle');
+  assert.equal(await step(10), 'idle');
+  await setNightEnabled(f.db, false, '1002', now + 11 * 60000);
+  await setNightEnabled(f.db, true, '1002', now + 12 * 60000);
+  assert.equal(await step(20), 'created');
+  assert.deepEqual(f.rows().filter(item => item.status === 'pending').map(item => item.id), [nightId('2026-12-24', 'bed_ash_level', 3)]);
 });
 
 test('OIS가 통째로 안 되면 한 시간에 한 번만 두드리고, 살아나면 곧 이어서 받는다', () => {
@@ -156,7 +203,14 @@ function fixture() {
       { method, headers: employeeNo ? { Authorization: `Bearer token-${employeeNo}` } : {}, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }) });
     return { status: response.status, body: await response.json() };
   };
-  return { sqlite, db, connect, insert, api, rows: () => sqlite.prepare('SELECT * FROM ois_data_requests ORDER BY requested_at, id').all(), close: () => sqlite.close() };
+  /* 여러 날짜의 자료를 모두 받은 것으로 둔다. except가 참인 것만 비운다. */
+  const done = (dates, when, except) => {
+    for (const date of dates) for (const type of ALL) if (!except(type, date)) {
+      sqlite.prepare(`INSERT INTO ois_data_requests VALUES (?,?,?,'complete','1001','시험',?,?,?,'pc',?,'',?,?)`).run(`${type}-${date}`, type, date, when, when, when,
+        JSON.stringify({ unitOneProduction: 1, unitTwoProduction: 1, totalProduction: 2, steamSalesLowPressure: 1, steamSalesHighPressure: 1, steamSales: 2 }), when, when);
+    }
+  };
+  return { sqlite, db, connect, insert, done, api, rows: () => sqlite.prepare('SELECT * FROM ois_data_requests ORDER BY requested_at, id').all(), close: () => sqlite.close() };
 }
 
 test('켜기 전에는 아무것도 하지 않고, 켜면 1분에 한 걸음씩만 만든다', async t => {
@@ -200,21 +254,21 @@ test('사람이 조회하는 동안에는 기다리고, 오래 남은 요청은 
 test('회사 PC가 꺼져 남은 요청은 실패로 정리한 뒤 다시 만든다', async t => {
   const f = fixture(); t.after(f.close);
   const now = at('2026-12-25T02:00:00');
-  await setNightEnabled(f.db, true, '1002', now - 60000);
-  f.insert('night-20261224-silo_level-1', 'silo_level', '2026-12-24', 'processing', NIGHT_USER_ID, at('2026-12-25T00:20:00'));
+  await setNightEnabled(f.db, true, '1002', at('2026-12-24T20:00:00'));
+  f.insert(nightId('2026-12-24', 'silo_level', 1), 'silo_level', '2026-12-24', 'processing', NIGHT_USER_ID, at('2026-12-25T00:20:00'));
   let cleaned = 0;
   const expire = async () => { cleaned += 1; f.sqlite.prepare("UPDATE ois_data_requests SET status='failed', completed_at=?, error_message='시간 초과' WHERE status='processing'").run(new Date(now).toISOString()); };
   assert.equal(await runNightCollectStep(f.db, { now, expire }), 'expired');
   assert.equal(cleaned, 1);
   assert.equal(await runNightCollectStep(f.db, { now: now + 60000, expire }), 'created');
-  assert.ok(!f.rows().some(item => item.id === 'night-20261224-silo_level-2'), '실패한 것은 5분 뒤에 다시');
+  assert.ok(!f.rows().some(item => item.id === nightId('2026-12-24', 'silo_level', 2)), '실패한 것은 5분 뒤에 다시');
 
   // 회사 PC가 꺼졌을 때 사람이 눌러 두고 간 요청이 남아 있어도 막히지 않는다
   f.sqlite.exec('DELETE FROM ois_data_requests');
   f.insert('left', 'steam_status', '2026-12-24', 'pending', '1001', at('2026-12-24T22:30:00'));
   assert.equal(await runNightCollectStep(f.db, { now: now + 120000, expire: async () => f.sqlite.exec("UPDATE ois_data_requests SET status='failed' WHERE id='left'") }), 'expired');
   assert.equal(await runNightCollectStep(f.db, { now: now + 180000 }), 'created');
-  assert.ok(f.rows().some(item => item.id === 'night-20261224-steam_status-1'));
+  assert.ok(f.rows().some(item => item.id === nightId('2026-12-24', 'steam_status', 1)));
 });
 
 test('상태는 누구나 보고, 켜고 끄기는 최고관리자만 한다', async t => {
@@ -237,11 +291,7 @@ test('회사 PC가 확인하면 자동 수집이 한 걸음 나아가고, 다음
   await setNightEnabled(f.db, true, '1002', Date.now() - 60000);
   // 사흘 자료를 모두 받은 것으로 두고 그저께 Bed Ash만 비운다(시험하는 시각과 관계없이 같은 결과).
   const dates = nightDates(Date.now());
-  const done = new Date().toISOString();
-  for (const date of dates) for (const type of ALL) if (!(date === dates[1] && type === 'bed_ash_level')) {
-    f.sqlite.prepare(`INSERT INTO ois_data_requests VALUES (?,?,?,'complete','1001','시험',?,?,?,'pc',?,'',?,?)`).run(`${type}-${date}`, type, date, done, done, done,
-      JSON.stringify({ unitOneProduction: 1, unitTwoProduction: 1, totalProduction: 2, steamSalesLowPressure: 1, steamSalesHighPressure: 1, steamSales: 2 }), done, done);
-  }
+  f.done(dates, new Date().toISOString(), (type, date) => date === dates[1] && type === 'bed_ash_level');
   const poll = async () => {
     const waits = [];
     const response = await oisGet({ env: { DB: f.db, OIS_AGENT_KEY: 'agent-key' }, waitUntil: promise => waits.push(promise),
