@@ -272,9 +272,12 @@
       table.classList.add(`${P}-company-table`);
     }
 
+    // SOLID_FUEL_LIST_RANGE_V1: 'Silo별 평균'이 비어 있을 때(1일 등) 아래 목록의 #A · #B 표시를 통계 카드로 잘못 꾸미지 않게 그 안에서만 찾는다.
+    const siloStats = document.getElementById("siloStats");
+
     ["#A", "#B", "Day"].forEach(label => {
       const node = exact(
-        document,
+        siloStats,
         label,
         "strong,b,span,div"
       );

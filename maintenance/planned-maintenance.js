@@ -8,7 +8,9 @@
   const TEMPLATE_VERSION = "20260824-maintenance-template-exceljs-v3";
   const management = window.GSManagement;
 
-  if (!management) {
+  const mergeTool = window.GSManagementMerge;
+
+  if (!management || !mergeTool) {
     throw new Error("관리 공통 모듈을 불러오지 못했습니다.");
   }
 
@@ -236,6 +238,7 @@
     version: 0,
     recordId: "",
     rows: [],
+    baseRows: [],
     dirty: false,
     loading: false,
     lastModifiedBy: "",
@@ -245,6 +248,8 @@
 
   const elements = {
     authWarning: document.getElementById("plannedMaintenanceAuthWarning"),
+    authWarningText: document.getElementById("plannedMaintenanceAuthWarningText"),
+    loginLink: document.getElementById("plannedMaintenanceLoginLink"),
     title: document.getElementById("plannedMaintenancePageTitle"),
     yearSelect: document.getElementById("plannedMaintenanceYearSelect"),
     addRowButton: document.getElementById("plannedMaintenanceAddRowButton"),
@@ -864,6 +869,12 @@
     syncActionAvailability();
   }
 
+  function showAuthWarning(text, { login = false } = {}) {
+    elements.authWarning.hidden = !text;
+    elements.authWarningText.textContent = text;
+    elements.loginLink.hidden = !login;
+  }
+
   async function fetchDocument() {
     const url = new URL(API_URL, window.location.origin);
     url.searchParams.set("year", String(state.year));
@@ -900,13 +911,16 @@
       const item = result.item;
 
       state.canWrite = result.permissions.canWrite === true;
-      elements.authWarning.hidden = state.canWrite;
-      elements.authWarning.textContent =
-        "공유 조회 전용입니다. 저장은 업무일지에서 로그인한 사용자만 가능합니다.";
+      showAuthWarning(
+        state.canWrite
+          ? ""
+          : "공유 조회 전용입니다. 저장은 업무일지에서 로그인한 사용자만 가능합니다."
+      );
 
       state.version = Number(item.version || 0);
       state.recordId = normalizeString(item.id);
       state.rows = normalizeStoredRows(item.rows);
+      state.baseRows = getPersistableRows();
       state.lastModifiedBy = normalizeString(
         item.lastModifiedBy || item.updatedByName
       );
@@ -926,9 +940,9 @@
     } catch (error) {
       console.error("계획정비 불러오기 오류:", error);
       state.canWrite = false;
-      elements.authWarning.hidden = false;
-      elements.authWarning.textContent =
-        "공유 자료를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+      showAuthWarning(
+        "자료를 불러오지 못했습니다. 잠시 후 [다시 불러오기]를 눌러 주세요."
+      );
       management.showToast(
         error instanceof Error
           ? error.message
@@ -937,6 +951,7 @@
       );
 
       state.rows = [];
+      state.baseRows = [];
       state.version = 0;
       state.recordId = "";
       state.lastModifiedBy = "";
@@ -949,63 +964,228 @@
     }
   }
 
+  /* [PLANNED_MERGE_SAVE_V1] 2026-12-25
+
+     두 사람이 같이 고치면 줄·칸 단위로 합쳐서 저장한다.
+     - 다른 시트·다른 줄·다른 칸을 고쳤으면 묻지 않고 둘 다 남긴다.
+     - 같은 칸을 서로 다르게 고친 경우에만 누구 것으로 할지 묻는다.
+     - 저장한 뒤 서버가 돌려준 내용과 보낸 내용을 비교해, 빠지거나 바뀐 칸이 있으면 알려 준다. */
+  function getMergeFields() {
+    return [
+      ...new Set(
+        getSheetConfigs().flatMap(config =>
+          config.columns.map(col => col.field)
+        )
+      )
+    ];
+  }
+
+  function describeRow(row, rows) {
+    const sheetKey = resolveRowSheetKey(row);
+    const config = getSheetConfigByKey(sheetKey);
+    const number = rows
+      .filter(item => resolveRowSheetKey(item) === sheetKey)
+      .findIndex(item => item.id === row.id) + 1;
+
+    return {
+      config,
+      name: `${config?.name || ""} ${number > 0 ? `${number}번` : ""}`.trim()
+    };
+  }
+
+  function shortText(value, limit = 30) {
+    const text = normalizeString(value).replace(/\s+/g, " ");
+    return text.length > limit ? `${text.slice(0, limit)}…` : (text || "빈칸");
+  }
+
+  function limitLines(lines, limit = 8) {
+    return lines.length > limit
+      ? [...lines.slice(0, limit), `외 ${lines.length - limit}칸`]
+      : lines;
+  }
+
+  function conflictQuestion(conflicts, name, mine, theirs) {
+    const who = name ? `${name}님` : "다른 분";
+
+    const lines = conflicts.map(item => {
+      if (item.kind === "deleted-by-me") {
+        return `${describeRow(item.theirs, theirs).name} '${shortText(item.theirs.equipmentName || item.theirs.reason)}': 내가 지웠지만 ${who}이 고침 → 남겨 둠`;
+      }
+
+      const row = describeRow(item.mine, mine);
+      if (item.kind === "deleted-by-other") {
+        return `${row.name} '${shortText(item.mine.equipmentName || item.mine.reason)}': ${who}이 지웠지만 내가 고침 → 남겨 둠`;
+      }
+
+      const column = row.config?.columns.find(col => col.field === item.field);
+      return `${row.name} ${normalizeToken(column?.header) ? column.header.replace(/\s+/g, " ") : ""}: ` +
+        `${who} '${shortText(item.theirs[item.field])}' / 나 '${shortText(item.mine[item.field])}'`;
+    });
+
+    return `${who}이 먼저 저장한 내용과 다르게 고친 곳이 있습니다.\n\n` +
+      `${limitLines(lines).join("\n")}\n\n` +
+      "내가 고친 것으로 저장할까요?\n" +
+      "[취소]를 누르면 저장하지 않고 화면에 그대로 둡니다.";
+  }
+
+  function findChangedOnSave(sent, saved) {
+    const savedById = new Map(saved.map(row => [row.id, row]));
+    const lines = [];
+
+    sent.forEach(row => {
+      const kept = savedById.get(row.id);
+      const target = describeRow(row, sent);
+
+      (target.config?.columns || []).forEach(col => {
+        const before = normalizeString(row[col.field]).replace(/\r\n?/g, "\n");
+        const after = normalizeString(kept?.[col.field]).replace(/\r\n?/g, "\n");
+        if (before && before !== after) {
+          lines.push(
+            `${target.name} ${col.header.replace(/\s+/g, " ")}: '${shortText(before)}' → '${shortText(after)}'`
+          );
+        }
+      });
+    });
+
+    return lines;
+  }
+
+  async function putDocument(version, rows) {
+    const response = await fetch(API_URL, {
+      method: "PUT",
+      headers: management.getAuthHeaders({
+        "Content-Type": "application/json; charset=utf-8"
+      }),
+      body: JSON.stringify({
+        year: state.year,
+        unit: STORAGE_UNIT,
+        type: state.view,
+        version,
+        rows
+      }),
+      cache: "no-store"
+    });
+
+    return {
+      response,
+      data: await management.parseJsonResponse(response)
+    };
+  }
+
+  function askLoginToSave() {
+    showAuthWarning(
+      "로그인이 만료되어 저장하지 못했습니다. 이 화면은 그대로 두고, 새 창에서 로그인한 뒤 [저장]을 다시 눌러 주세요.",
+      { login: true }
+    );
+    management.showToast("로그인이 만료되어 저장하지 못했습니다.", "error");
+    setDirty(state.dirty);
+  }
+
   async function saveDocument() {
     if (state.loading) {
       return;
     }
 
     if (!state.canWrite || !management.getSessionToken()) {
-      management.showToast("로그인 정보가 없습니다.", "error");
+      askLoginToSave();
       return;
     }
 
     setLoading(true);
     elements.statusText.textContent = "저장 중";
 
+    let base = state.baseRows;
+    let version = state.version;
+    let rows = getPersistableRows();
+    let otherName = "";
+    const otherRows = new Set();
+
     try {
-      const rows = getPersistableRows();
-      const response = await fetch(API_URL, {
-        method: "PUT",
-        headers: management.getAuthHeaders({
-          "Content-Type": "application/json; charset=utf-8"
-        }),
-        body: JSON.stringify({
-          year: state.year,
-          unit: STORAGE_UNIT,
-          type: state.view,
-          version: state.version,
-          rows
-        }),
-        cache: "no-store"
-      });
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const { response, data } = await putDocument(version, rows);
 
-      const data = await management.parseJsonResponse(response);
+        if (response.ok && data.ok) {
+          const item = data.item || {};
+          state.version = Number(item.version || 0);
+          state.recordId = normalizeString(item.id);
+          state.rows = normalizeStoredRows(
+            Array.isArray(item.rows) ? item.rows : rows
+          );
+          state.baseRows = getPersistableRows();
+          state.lastModifiedBy = normalizeString(
+            item.lastModifiedBy || item.updatedByName
+          );
+          state.updatedAt = normalizeString(item.updatedAt);
+          state.legacyRowsDetected = false;
 
-      if (!response.ok || !data.ok) {
-        if (response.status === 409) {
-          throw new Error("다른 사용자가 먼저 수정했습니다. 다시 불러온 뒤 저장해 주세요.");
+          renderTable();
+          updateModifierText();
+          setDirty(false);
+          showAuthWarning("");
+
+          management.showToast(
+            "계획정비 기록을 저장했습니다." +
+              (otherRows.size > 0
+                ? ` ${otherName ? `${otherName}님` : "다른 분"}이 고친 ${otherRows.size}줄도 함께 반영했습니다.`
+                : ""),
+            "success"
+          );
+
+          const changed = findChangedOnSave(rows, state.rows);
+          if (changed.length > 0) {
+            window.alert(
+              "저장하면서 바뀐 칸이 있습니다. 확인해 주세요.\n\n" +
+              limitLines(changed, 10).join("\n")
+            );
+          }
+          return;
         }
 
-        throw new Error(data.message || "계획정비 기록 저장에 실패했습니다.");
+        if (response.status === 401) {
+          askLoginToSave();
+          return;
+        }
+
+        if (response.status !== 409) {
+          throw new Error(data.message || "계획정비 기록 저장에 실패했습니다.");
+        }
+
+        const latest = Array.isArray(data.item?.rows)
+          ? data.item
+          : (await fetchDocument()).item;
+        const theirs = (Array.isArray(latest.rows) ? latest.rows : [])
+          .map(row => ({ ...row, sheetKey: resolveRowSheetKey(row) }));
+        const merged = mergeTool.merge3({
+          base,
+          mine: rows,
+          theirs,
+          fields: getMergeFields()
+        });
+
+        if (
+          merged.conflicts.length > 0 &&
+          !window.confirm(
+            conflictQuestion(
+              merged.conflicts,
+              normalizeString(latest.lastModifiedBy),
+              rows,
+              theirs
+            )
+          )
+        ) {
+          setDirty(true);
+          management.showToast("저장하지 않았습니다. 고친 내용은 화면에 그대로 있습니다.");
+          return;
+        }
+
+        merged.taken.forEach(key => otherRows.add(key));
+        otherName = normalizeString(latest.lastModifiedBy) || otherName;
+        base = theirs;
+        rows = merged.rows;
+        version = Number(latest.version || 0);
       }
 
-      const item = data.item || {};
-      state.version = Number(item.version || 0);
-      state.recordId = normalizeString(item.id);
-      state.rows = normalizeStoredRows(
-        Array.isArray(item.rows) ? item.rows : rows
-      );
-      state.lastModifiedBy = normalizeString(
-        item.lastModifiedBy || item.updatedByName
-      );
-      state.updatedAt = normalizeString(item.updatedAt);
-      state.legacyRowsDetected = false;
-
-      renderTable();
-      updateModifierText();
-      setDirty(false);
-
-      management.showToast("계획정비 기록을 저장했습니다.", "success");
+      throw new Error("다른 저장과 계속 겹칩니다. 잠시 뒤 다시 저장해 주세요.");
     } catch (error) {
       console.error("계획정비 저장 오류:", error);
       setDirty(true);
@@ -1687,6 +1867,22 @@
 
     const rowElement = deleteButton.closest("[data-pm-row-id]");
     if (!rowElement) {
+      return;
+    }
+
+    /* 직접 적은 내용이 있는 줄은 지우기 전에 묻는다(새 줄에 자동으로 들어가는 칸만 있으면 묻지 않는다). */
+    const row = state.rows.find(item => item.id === rowElement.dataset.pmRowId);
+    const autoFields = ["category", "createdDate", "issueDate", "author"];
+    if (
+      row &&
+      getActiveSheetConfig().columns.some(
+        col => !autoFields.includes(col.field) && normalizeString(row[col.field])
+      ) &&
+      !window.confirm(
+        `${describeRow(row, state.rows).name} '${shortText(row.equipmentName || row.reason, 40)}' 항목을 지울까요?\n` +
+        "[저장]을 눌러야 지운 것이 저장됩니다."
+      )
+    ) {
       return;
     }
 

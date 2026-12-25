@@ -15,7 +15,7 @@
   >
   <link
     rel="stylesheet"
-    href="planned-maintenance.css?v=20260828-public-return-v1"
+    href="planned-maintenance.css?v=20261225-merge-save-v2"
   >
   <script
     src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1"
@@ -34,7 +34,11 @@
     defer
   ></script>
   <script
-    src="planned-maintenance.js?v=20260828-public-return-v1"
+    src="management-merge-v1.js?v=20261225-v1"
+    defer
+  ></script>
+  <script
+    src="planned-maintenance.js?v=20261225-merge-save-v2"
     defer
   ></script>
 </head>
@@ -104,9 +108,18 @@
       <div
         class="management-auth-warning"
         id="plannedMaintenanceAuthWarning"
+        role="alert"
         hidden
       >
-        공유 조회 전용입니다. 저장은 업무일지에서 로그인한 사용자만 가능합니다.
+        <span id="plannedMaintenanceAuthWarningText">공유 조회 전용입니다. 저장은 업무일지에서 로그인한 사용자만 가능합니다.</span>
+        <a
+          class="management-button pm-login-link"
+          id="plannedMaintenanceLoginLink"
+          href="/"
+          target="_blank"
+          rel="noopener"
+          hidden
+        >새 창에서 로그인</a>
       </div>
 
       <section class="management-panel">

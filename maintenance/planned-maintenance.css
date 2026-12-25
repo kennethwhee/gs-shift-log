@@ -1230,3 +1230,13 @@ body.pm-public-readonly .planned-maintenance-table textarea {
     white-space: nowrap !important;
   }
 }
+
+/* PLANNED_MERGE_SAVE_V1: 저장하다 로그인이 만료됐을 때 새 창 로그인 */
+.pm-login-link {
+  margin-left: 10px;
+  text-decoration: none;
+}
+
+.pm-login-link[hidden] {
+  display: none;
+}

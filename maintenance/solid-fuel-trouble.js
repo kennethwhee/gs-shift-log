@@ -6,6 +6,10 @@
   // GS_EFFICIENCY_MOBILE_MENU_V1: screen width does not remove authenticated server permissions.
   const SILO_OPTIONS=[["","선택 안 함"],["#A","Storage #A"],["#B","Storage #B"],["Day","Day Silo"]];
   const state={troubles:[],unloads:[],issues:[],companies:[],filterCompanies:[],companyDirectory:[],user:null,permissions:{canCreate:false,canEdit:false,canDelete:false,canUploadPhoto:false,canManageUnloading:false,canManageCompanies:false},loading:false,saving:false,mode:"month",tab:"unload",photoScale:1};
+  /* SOLID_FUEL_LIST_RANGE_V1 (2026-12-25)
+     위 조회 조건(월 · 기간 · 전체)은 통계와 [전체] 목록에 쓴다. 아래 날짜 단추가 그 밖의 날을 볼 때는
+     그 날이 든 달을 따로 불러온다. (예전에는 1일에 [<]를 누르면 지난달 기록이 있어도 0건으로 보였다.) */
+  const listRange={from:"",to:"",filters:{},months:new Map(),generation:0};
   const contactsState={rows:[],companies:[],loading:false,saving:false,loaded:false,failed:false,canManage:false,editingId:"",version:0,conflict:false,opener:null};
   const $=id=>document.getElementById(id);
   const e={
@@ -58,7 +62,7 @@
   function durationValue(x){if(x?.durationKnown===false||x?.durationMinutes===null||x?.durationMinutes===undefined||x?.durationMinutes==="")return null;const n=Number(x.durationMinutes);return Number.isFinite(n)?n:null}
   function abnormal(x){return Boolean(x?.abnormal)||/Trouble|막힘|문제발생|문제 발생|불량|덩어리/i.test(String(x?.note||""))}
   function troubleById(id){return state.troubles.find(x=>x.id===id)||state.issues.find(x=>x.sourceEntity==="trouble"&&x.id===id)?.sourceRecord||null}
-  function unloadById(id){return state.unloads.find(x=>x.id===id)||state.issues.find(x=>x.sourceEntity==="unloading"&&x.id===id)?.sourceRecord||null}
+  function unloadById(id){return state.unloads.find(x=>x.id===id)||extraUnloads().find(x=>x.id===id)||state.issues.find(x=>x.sourceEntity==="unloading"&&x.id===id)?.sourceRecord||null}
   async function readTroubleById(id){
     if(!id)return null;
     const known=troubleById(id);
@@ -83,6 +87,27 @@
     try{if(window.opener&&!window.opener.closed)window.opener.postMessage({type:"solid-fuel:receipt-changed",date:value},location.origin)}catch(_){}
   }
   function setText(el,v){if(el)el.textContent=String(v??"")}
+  function tonsText(value){return `${Number(value).toLocaleString("ko-KR",{maximumFractionDigits:6})} t`}
+  /* SOLID_FUEL_MISSING_DEPARTURE_V1 (2026-12-25)
+     마감(혼소율 계산 · 회의자료)은 출고 시각이 있는 차만 입고량에 넣는다. 출고 시각 없이 저장하려 하면 먼저 묻는다. */
+  function missingDeparture(x){return Boolean(x?.fuelType)&&x?.receiptTons!=null&&!String(x?.departureTime||"").trim()}
+  function confirmMissingDeparture(record,input,status){
+    if(!missingDeparture(record))return true;
+    if(confirm(`출고 시각이 비어 있습니다.\n이대로 저장하면 이 차(${fuelTypeLabel(record.fuelType)} ${tonsText(record.receiptTons)})는 마감 입고량에서 빠집니다.\n\n출고 시각 없이 저장할까요?`))return true;
+    setEditorStatus(status,"출고 시각을 입력한 뒤 저장해 주세요.");
+    input?.focus();
+    return false
+  }
+  /* SOLID_FUEL_KEEP_DRAFT_V1 (2026-12-25)
+     적던 내용이 있으면 닫기 전에 묻는다(창 밖 누름 · ESC · × · 취소 · 새로고침). 적은 것이 없으면 그냥 닫는다. */
+  const drafts=new Map();
+  function draftState(form){
+    return JSON.stringify([...(form?.elements||[])].filter(x=>/^(?:INPUT|SELECT|TEXTAREA)$/.test(x.tagName)&&x.type!=="hidden"&&!x.readOnly)
+      .map(x=>x.type==="checkbox"?x.checked:x.type==="file"?[...x.files].map(file=>`${file.name}:${file.size}`):String(x.value||"").trim()))
+  }
+  function rememberDraft(form){drafts.set(form,draftState(form))}
+  function draftChanged(form){return drafts.has(form)&&drafts.get(form)!==draftState(form)}
+  function mayClose(form){return !draftChanged(form)||confirm("적던 내용이 있습니다. 저장하지 않고 닫을까요?")}
   function setEditorStatus(el,msg,show=true){if(!el)return;delete el.dataset.timeError;el.textContent=msg||"";el.hidden=!show}
   function isAnonymous(){return !state.user}
   function hasPermission(name){return !isAnonymous()&&state.permissions?.[name]===true}
@@ -329,13 +354,110 @@
       e.troubleBody.append(tr)
     })
   }
+  /* ---------- 아래 목록이 볼 수 있는 날짜 범위(SOLID_FUEL_LIST_RANGE_V1) ---------- */
+  function extraUnloads(){return [...listRange.months.values()].flatMap(x=>x.rows)}
+  function listCovers(from,to){return (!listRange.from||from>=listRange.from)&&(!listRange.to||to<=listRange.to)}
+  function monthsBetween(from,to){
+    const months=[],last=to.slice(0,7);let [y,m]=from.slice(0,7).split("-").map(Number);
+    for(let i=0;i<24;i++){
+      const month=`${y}-${String(m).padStart(2,"0")}`;months.push(month);
+      if(month>=last)break;
+      m+=1;if(m>12){m=1;y+=1}
+    }
+    return months
+  }
+  // 보려는 날짜 가운데 위 조회 결과에 들어 있지 않은 달
+  function missingMonths(from,to){
+    return monthsBetween(from,to).filter(month=>{
+      const b=monthBounds(month);
+      return !listCovers(from>b.from?from:b.from,to<b.to?to:b.to)
+    })
+  }
+  function listRangeStatus(from,to){
+    const found=missingMonths(from,to).map(month=>listRange.months.get(month)?.status||"needed");
+    return ["failed","loading","needed"].find(status=>found.includes(status))||"ready"
+  }
+  async function ensureListRange(from,to){
+    if(state.loading)return;
+    const months=missingMonths(from,to).filter(month=>{const known=listRange.months.get(month);return !known||known.status==="failed"});
+    if(!months.length)return;
+    const generation=listRange.generation;
+    months.forEach(month=>listRange.months.set(month,{status:"loading",rows:[]}));
+    unloadTable();
+    await Promise.all(months.map(async month=>{
+      const url=new URL(API,location.origin);
+      Object.entries({...monthBounds(month),...listRange.filters}).forEach(([key,value])=>{if(value)url.searchParams.set(key,value)});
+      url.searchParams.set("_",Date.now());
+      let found={status:"failed",rows:[]};
+      try{
+        const response=await api(url.toString(),{headers:headers()});
+        found={status:"ready",rows:Array.isArray(response.unloadingLogs)?response.unloadingLogs:[]}
+      }catch(err){console.error("하역기록 추가 조회 실패:",err)}
+      if(generation===listRange.generation)listRange.months.set(month,found)
+    }));
+    if(generation===listRange.generation)unloadTable()
+  }
+  function unloadKey(x){return x.id||[x.unloadingDate,x.arrivalTime,x.departureTime,x.companyName,x.vehicleNo,x.receiptTons].join("|")}
+  // 서버와 같은 순서: 날짜(정렬 방향) → 출고 시각 있는 것 먼저 → 출고 시각 → id
+  function listedUnloads(){
+    const base=state.unloads.map(row=>({row,extra:false})),more=extraUnloads();
+    if(!more.length)return base;
+    const known=new Set(state.unloads.map(unloadKey)),direction=listRange.filters.sort==="asc"?1:-1,textOf=value=>String(value||"");
+    return [...base,...more.filter(row=>!known.has(unloadKey(row))).map(row=>({row,extra:true}))].sort((a,b)=>
+      direction*textOf(a.row.unloadingDate).localeCompare(textOf(b.row.unloadingDate))||
+      Number(!a.row.departureTime)-Number(!b.row.departureTime)||
+      textOf(a.row.departureTime).localeCompare(textOf(b.row.departureTime))||
+      textOf(a.row.id).localeCompare(textOf(b.row.id)))
+  }
+  window.__solidFuelList={covers:listCovers,status:listRangeStatus,ensure:ensureListRange,filtered:()=>Boolean(listRange.filters.company||listRange.filters.vehicle||listRange.filters.search)};
+  // 저장한 차가 아래 목록에 보이게 그 날짜로 옮긴다(이미 보이는 목록이면 그대로 둔다).
+  function showSavedDate(date){
+    if(!/^20\d\d-\d\d-\d\d$/.test(String(date||""))||typeof CustomEvent!=="function"||!document.dispatchEvent)return;
+    document.dispatchEvent(new CustomEvent("solid-fuel:show-date",{detail:{date}}))
+  }
+
   function unloadTable(){
-    e.unloadBody.replaceChildren();if(!state.unloads.length){e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">조회 조건에 해당하는 하역시간 내역이 없습니다.</td></tr>`;return}
-    state.unloads.forEach((x,i)=>{const tr=document.createElement("tr"),m=durationValue(x),cls=Number.isFinite(m)?(m>=180?"is-very-long":m>=120?"is-long":""):"";if(abnormal(x))tr.classList.add("abnormal-row");tr.innerHTML=`<td class="no">${i+1}</td><td class="date">${esc(String(x.unloadingDate||"").replace(/-/g,".")||"-")}</td><td class="clock">${esc(x.arrivalTime||"-")}</td><td class="clock">${esc(x.departureTime||"-")}</td><td class="duration"><span class="duration-badge ${cls}">${esc(durationShort(m))}</span></td><td class="fuel-type"><span class="fuel-pill ${x.fuelType?"is-"+esc(x.fuelType):""}">${esc(fuelTypeLabel(x.fuelType))}</span></td><td class="receipt-ton">${x.receiptTons==null?"-":esc(Number(x.receiptTons).toLocaleString("ko-KR",{maximumFractionDigits:6}))+" t"}</td><td class="company">${esc(x.companyName||"-")}</td><td class="vehicle">${esc(x.vehicleNo||"-")}</td><td class="silo"><span class="silo-pill">${esc(x.siloRoute||"-")}</span></td><td class="unload-note">${esc(x.note||"-")}</td><td class="actions">${unloadActionsHtml(x)}</td>`;e.unloadBody.append(tr)})
+    const rows=listedUnloads();
+    e.unloadBody.replaceChildren();if(!rows.length){e.unloadBody.innerHTML=`<tr data-list-empty="1"><td colspan="12" class="empty">조회 조건에 해당하는 하역시간 내역이 없습니다.</td></tr>`;return}
+    rows.forEach(({row:x,extra},i)=>{const tr=document.createElement("tr"),m=durationValue(x),cls=Number.isFinite(m)?(m>=180?"is-very-long":m>=120?"is-long":""):"",noDeparture=missingDeparture(x);if(abnormal(x))tr.classList.add("abnormal-row");if(extra)tr.dataset.extra="1";if(noDeparture)tr.dataset.missingDeparture=String(x.receiptTons);tr.innerHTML=`<td class="no">${i+1}</td><td class="date">${esc(String(x.unloadingDate||"").replace(/-/g,".")||"-")}</td><td class="clock">${esc(x.arrivalTime||"-")}</td><td class="clock">${noDeparture?`<span class="sf-missing-departure" title="출고 시각이 없어 마감 입고량에서 빠집니다.">없음</span>`:esc(x.departureTime||"-")}</td><td class="duration"><span class="duration-badge ${cls}">${esc(durationShort(m))}</span></td><td class="fuel-type"><span class="fuel-pill ${x.fuelType?"is-"+esc(x.fuelType):""}">${esc(fuelTypeLabel(x.fuelType))}</span></td><td class="receipt-ton">${x.receiptTons==null?"-":esc(Number(x.receiptTons).toLocaleString("ko-KR",{maximumFractionDigits:6}))+" t"}</td><td class="company">${esc(x.companyName||"-")}</td><td class="vehicle">${esc(x.vehicleNo||"-")}</td><td class="silo"><span class="silo-pill">${esc(x.siloRoute||"-")}</span></td><td class="unload-note">${esc(x.note||"-")}</td><td class="actions">${unloadActionsHtml(x)}</td>`;e.unloadBody.append(tr)})
   }
   function render(){syncAccessMode();companyLists();summary();groupStats();troubleTable();unloadTable();setText(e.status,`${state.issues.length}건 조회 완료`);setText(e.unloadStatus,`${state.unloads.length}건 조회 완료`);renderCompanyManager();setBusy()}
 
-  async function load(){if(state.loading)return;state.loading=true;setBusy();setText(e.status,"조회 중...");setText(e.unloadStatus,"조회 중...");try{const r=await api(buildUrl(),{headers:headers()});state.troubles=Array.isArray(r.items)?r.items:[];state.unloads=Array.isArray(r.unloadingLogs)?r.unloadingLogs:[];state.issues=Array.isArray(r.issueItems)?r.issueItems:state.troubles.map(x=>({...x,sourceEntity:"trouble",sourceRecord:x}));state.companies=Array.isArray(r.companies)?r.companies:[];state.filterCompanies=Array.isArray(r.filterCompanies)?r.filterCompanies:state.companies;state.companyDirectory=Array.isArray(r.companyDirectory)?r.companyDirectory:state.companies.map(name=>({name,isActive:true}));state.user=r.user&&typeof r.user==="object"?r.user:null;state.permissions=normalizePermissions(r.permissions);render()}catch(err){console.error(err);state.troubles=[];state.unloads=[];state.issues=[];state.user=null;state.permissions=normalizePermissions(null);render();setText(e.status,"조회 실패");setText(e.unloadStatus,"조회 실패");e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">${esc(err.message||"조회 실패")}</td></tr>`;e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">${esc(err.message||"조회 실패")}</td></tr>`}finally{state.loading=false;setBusy();document.documentElement.dataset.solidFuelLoaded="1";document.dispatchEvent(new Event("solid-fuel:loaded"))}}
+  async function load(){
+    if(state.loading)return;
+    state.loading=true;setBusy();
+    setText(e.status,"조회 중...");setText(e.unloadStatus,"조회 중...");
+    const query=new URL(buildUrl()),param=key=>query.searchParams.get(key)||"";
+    // 앞서 따로 불러오던 달은 새 조회 조건과 섞이지 않게 버린다.
+    listRange.generation+=1;listRange.months.clear();
+    try{
+      const r=await api(query.toString(),{headers:headers()});
+      state.troubles=Array.isArray(r.items)?r.items:[];
+      state.unloads=Array.isArray(r.unloadingLogs)?r.unloadingLogs:[];
+      state.issues=Array.isArray(r.issueItems)?r.issueItems:state.troubles.map(x=>({...x,sourceEntity:"trouble",sourceRecord:x}));
+      state.companies=Array.isArray(r.companies)?r.companies:[];
+      state.filterCompanies=Array.isArray(r.filterCompanies)?r.filterCompanies:state.companies;
+      state.companyDirectory=Array.isArray(r.companyDirectory)?r.companyDirectory:state.companies.map(name=>({name,isActive:true}));
+      state.user=r.user&&typeof r.user==="object"?r.user:null;
+      state.permissions=normalizePermissions(r.permissions);
+      listRange.from=param("from");listRange.to=param("to");
+      listRange.filters={company:param("company"),vehicle:param("vehicle"),search:param("search"),sort:param("sort")||"desc"};
+      render()
+    }catch(err){
+      console.error(err);
+      state.troubles=[];state.unloads=[];state.issues=[];state.user=null;state.permissions=normalizePermissions(null);
+      // 조회에 실패한 화면에서 날짜 단추가 '기록 없음'으로 보이지 않게, 불러온 범위도 비운다.
+      listRange.from="";listRange.to="";listRange.filters={};
+      render();
+      setText(e.status,"조회 실패");setText(e.unloadStatus,"조회 실패");
+      e.troubleBody.innerHTML=`<tr><td colspan="8" class="empty">${esc(err.message||"조회 실패")}</td></tr>`;
+      e.unloadBody.innerHTML=`<tr><td colspan="12" class="empty">${esc(err.message||"조회 실패")}</td></tr>`
+    }finally{
+      state.loading=false;setBusy();
+      document.documentElement.dataset.solidFuelLoaded="1";
+      document.dispatchEvent(new Event("solid-fuel:loaded"))
+    }
+  }
   function switchTab(tab){state.tab=tab;document.querySelectorAll("[data-tab]").forEach(b=>b.classList.toggle("is-active",b.dataset.tab===tab));document.querySelectorAll("[data-tab-panel]").forEach(p=>{const active=p.dataset.tabPanel===tab;p.classList.toggle("is-active",active);p.hidden=!active})}
 
 
@@ -376,6 +498,7 @@
     e.rFiles.value="";
     setEditorStatus(e.rStatus,"",false);
     syncRecordKind();
+    rememberDraft(e.rForm);
     e.rModal.hidden=false;
     document.body.style.overflow="hidden";
     setTimeout(()=>e.rDate.focus(),0)
@@ -385,6 +508,7 @@
     if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";
     setEditorStatus(e.rStatus,"",false)
   }
+  function askCloseRecord(){if(!state.saving&&mayClose(e.rForm))closeRecord()}
   async function saveRecord(ev){
     ev.preventDefault();
     if(state.saving||!canCreateRecord())return;
@@ -415,6 +539,7 @@
       siloRoute:e.rSilo.value,
       note:e.rNote.value.trim()
     };
+    if(!confirmMissingDeparture(common,e.rDeparture,e.rStatus))return;
     const payload={entity:kind==="trouble"?"combined":"unloading",...common};
     if(kind==="trouble"){
       payload.occurrenceDate=common.unloadingDate;
@@ -434,7 +559,8 @@
       }
       closeRecord();
       switchTab("unload");
-      await load()
+      await load();
+      showSavedDate(common.unloadingDate)
     }catch(err){
       console.error("통합 기록 저장 실패:",err);
       if(saved){
@@ -465,8 +591,9 @@
   }
 
   function existingPhotos(x){const p=Array.isArray(x?.photos)?x.photos:[];e.existing.replaceChildren();e.existing.hidden=!p.length;p.forEach(v=>{const d=document.createElement("div");d.className="existing-photo";const deleteControl=!v.legacy&&canUploadPhoto()?`<button class="photo-delete" type="button" data-action="delete-photo" data-photo-id="${esc(v.id)}">삭제</button>`:`<span>${v.legacy?"원본":""}</span>`;d.innerHTML=`<button class="thumb" style="width:100%;height:90px;border:0;border-radius:0" type="button" data-action="photo" data-url="${esc(v.url)}"><img src="${esc(v.url)}" alt="샘플 사진"></button><div class="existing-meta"><span>${esc(v.name||"샘플 사진")}</span>${deleteControl}</div>`;e.existing.append(d)})}
-  function openTrouble(x=null){if(!canEditTrouble())return;e.tTitle.textContent="이슈내역 수정";e.tId.value=x?.id||"";e.tVersion.value=x?.version||"";e.tDate.value=x?.occurrenceDate||today();companyLists();ensureOption(e.tCompany,x?.companyName||"");e.tCompany.value=x?.companyName||"";e.tVehicle.value=x?.vehicleNo||"";e.tEquipment.value=x?.equipment||"";e.tNote.value=x?.note||"";e.tFiles.value="";e.tFiles.disabled=!canUploadPhoto();existingPhotos(x);setEditorStatus(e.tStatus,"",false);e.tModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.tDate.focus(),0)}
+  function openTrouble(x=null){if(!canEditTrouble())return;e.tTitle.textContent="이슈내역 수정";e.tId.value=x?.id||"";e.tVersion.value=x?.version||"";e.tDate.value=x?.occurrenceDate||today();companyLists();ensureOption(e.tCompany,x?.companyName||"");e.tCompany.value=x?.companyName||"";e.tVehicle.value=x?.vehicleNo||"";e.tEquipment.value=x?.equipment||"";e.tNote.value=x?.note||"";e.tFiles.value="";e.tFiles.disabled=!canUploadPhoto();existingPhotos(x);setEditorStatus(e.tStatus,"",false);rememberDraft(e.tForm);e.tModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.tDate.focus(),0)}
   function closeTrouble(){e.tModal.hidden=true;if(e.photoModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";setEditorStatus(e.tStatus,"",false)}
+  function askCloseTrouble(){if(!state.saving&&mayClose(e.tForm))closeTrouble()}
   async function upload(id,files){if(!canUploadPhoto())return;const a=[...(files||[])];if(!a.length)return;const f=new FormData();f.set("recordId",id);a.forEach(x=>f.append("files",x));await api(API,{method:"POST",headers:headers(),body:f})}
   async function saveTrouble(ev){ev.preventDefault();if(state.saving||!canEditTrouble())return;const id=e.tId.value.trim(),editing=!!id,p={entity:"trouble",occurrenceDate:e.tDate.value,companyName:e.tCompany.value.trim(),vehicleNo:e.tVehicle.value.trim(),equipment:e.tEquipment.value.trim(),note:e.tNote.value.trim()};if(editing){p.id=id;p.version=Number(e.tVersion.value||0)}state.saving=true;setBusy();setEditorStatus(e.tStatus,editing?"수정 내용을 저장하는 중입니다.":"Trouble 기록을 저장하는 중입니다.");try{const r=await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(p)});const saved=editing?id:(r.recordId||r.id);if(r.version)e.tVersion.value=String(r.version);if(canUploadPhoto()&&e.tFiles.files.length){setEditorStatus(e.tStatus,"기록 저장 완료 · 샘플 사진 업로드 중...");await upload(saved,e.tFiles.files)}closeTrouble();await load()}catch(err){setEditorStatus(e.tStatus,err.message||"저장 실패");if(err.status===409)await load()}finally{state.saving=false;setBusy()}}
 
@@ -487,9 +614,11 @@
     populateSiloSelect(e.uSilo,x?.siloRoute||"",true);
     e.uNote.value=x?.note||"";
     updateUnloadDuration();setEditorStatus(e.uStatus,"",false);
+    rememberDraft(e.uForm);
     e.uModal.hidden=false;document.body.style.overflow="hidden";setTimeout(()=>e.uDate.focus(),0)
   }
   function closeUnload(){e.uModal.hidden=true;if(e.photoModal.hidden&&e.tModal.hidden&&e.rModal.hidden&&e.companyModal.hidden&&e.cModal.hidden)document.body.style.overflow="";setEditorStatus(e.uStatus,"",false)}
+  function askCloseUnload(){if(!state.saving&&mayClose(e.uForm))closeUnload()}
   async function saveUnload(ev){
     ev.preventDefault();
     if(state.saving||!canEditUnloading())return;
@@ -509,12 +638,14 @@
       siloRoute:e.uSilo.value,
       note:e.uNote.value.trim()
     };
+    if(!confirmMissingDeparture(p,e.uDeparture,e.uStatus))return;
     if(editing){p.id=id;p.version=Number(e.uVersion.value||0)}
     state.saving=true;setBusy();setEditorStatus(e.uStatus,editing?"하역시간 수정 중...":"하역시간 저장 중...");
     try{
       await api(API,{method:editing?"PUT":"POST",headers:headers({"Content-Type":"application/json"}),body:JSON.stringify(p)});
       notifyReceiptChanged(p.unloadingDate);
-      closeUnload();await load()
+      closeUnload();await load();
+      showSavedDate(p.unloadingDate)
     }catch(err){
       setEditorStatus(e.uStatus,err.message||"저장 실패");if(err.status===409)await load()
     }finally{
@@ -553,6 +684,7 @@
     if(!canManageCompanies())return;
     renderCompanyManager();
     if(e.companyNameInput)e.companyNameInput.value="";
+    rememberDraft(e.companyAddForm);
     e.companyModal.hidden=false;
     document.body.style.overflow="hidden";
     setTimeout(()=>e.companyNameInput?.focus(),0)
@@ -562,6 +694,8 @@
     e.companyModal.hidden=true;
     if(e.photoModal.hidden&&e.tModal.hidden&&e.uModal.hidden&&e.rModal.hidden&&e.cModal.hidden)document.body.style.overflow=""
   }
+
+  function askCloseCompanyManager(){if(!state.saving&&mayClose(e.companyAddForm))closeCompanyManager()}
 
   async function addCompany(ev){
     ev.preventDefault();
@@ -692,8 +826,10 @@
     contactsState.editingId=row?.id||"";contactsState.version=Number(row?.version||0);contactsState.conflict=false;
     e.cEditorTitle.textContent=row?"연락처 수정":"연락처 등록";
     e.cCompany.value=row?.companyName||"";e.cDriver.value=row?.driverName||"";e.cPhone.value=row?.phoneNumber||"";
-    contactFormNotice("");e.cForm.hidden=false;setContactBusy();e.cCompany.focus()
+    contactFormNotice("");e.cForm.hidden=false;rememberDraft(e.cForm);setContactBusy();e.cCompany.focus()
   }
+  function contactDraftFree(){return e.cForm.hidden||mayClose(e.cForm)}
+  function askCloseContacts(){if(!contactsState.saving&&contactDraftFree())closeContacts()}
   function cancelContactEditor(){
     if(contactsState.saving)return;
     e.cForm.hidden=true;e.cForm.reset();contactsState.editingId="";contactsState.conflict=false;contactFormNotice("");e.cNew.focus()
@@ -734,18 +870,18 @@
   }
   function bindContacts(){
     e.contactManage.addEventListener("click",openContacts);
-    e.cClose.addEventListener("click",closeContacts);e.cDone.addEventListener("click",closeContacts);
-    e.cNew.addEventListener("click",()=>startContactEditor());e.cCancel.addEventListener("click",cancelContactEditor);
+    e.cClose.addEventListener("click",askCloseContacts);e.cDone.addEventListener("click",askCloseContacts);
+    e.cNew.addEventListener("click",()=>{if(contactDraftFree())startContactEditor()});e.cCancel.addEventListener("click",()=>{if(contactDraftFree())cancelContactEditor()});
     e.cRefresh.addEventListener("click",loadContacts);e.cSearch.addEventListener("input",renderContacts);
     e.cForm.addEventListener("submit",saveContact);
     e.cList.addEventListener("click",ev=>{
       const button=ev.target.closest("[data-contact-action]");
       if(!button)return;
       const row=contactsState.rows.find(item=>item.id===button.dataset.contactId);
-      if(button.dataset.contactAction==="edit")startContactEditor(row);
+      if(button.dataset.contactAction==="edit"){if(contactDraftFree())startContactEditor(row)}
       else if(button.dataset.contactAction==="delete")deleteContact(row)
     });
-    e.cModal.addEventListener("click",ev=>{if(ev.target===e.cModal)closeContacts()});
+    e.cModal.addEventListener("click",ev=>{if(ev.target===e.cModal)askCloseContacts()});
     e.cModal.addEventListener("keydown",ev=>{
       if(ev.key!=="Tab")return;
       const controls=[...e.cModal.querySelectorAll('button:not([disabled]),input:not([disabled]),a[href],[tabindex="0"]')].filter(el=>!el.closest("[hidden]")&&el.getClientRects().length);
@@ -770,12 +906,12 @@
     e.createRecord.addEventListener("click",openRecord);
     e.companyManage.addEventListener("click",openCompanyManager);
     e.companyAddForm.addEventListener("submit",addCompany);
-    e.companyClose.addEventListener("click",closeCompanyManager);
-    e.companyCancel.addEventListener("click",closeCompanyManager);
+    e.companyClose.addEventListener("click",askCloseCompanyManager);
+    e.companyCancel.addEventListener("click",askCloseCompanyManager);
     e.companyModal.addEventListener("click",ev=>{
       const t=ev.target.closest("[data-company-action]");
       if(t?.dataset.companyAction==="toggle")return toggleCompany(t.dataset.companyName,t.dataset.nextActive==="1");
-      if(ev.target===e.companyModal)closeCompanyManager()
+      if(ev.target===e.companyModal)askCloseCompanyManager()
     });
 
     e.mode.addEventListener("click",ev=>{
@@ -797,9 +933,9 @@
     e.rFilesClear?.addEventListener("click",()=>{e.rFiles.value="";syncRecordKind()});
     [e.rArrival,e.rDeparture].forEach(x=>bindSimpleTimeInput(x,e.rStatus,updateRecordDuration));
     e.rForm.addEventListener("submit",saveRecord);
-    e.rClose.addEventListener("click",closeRecord);
-    e.rCancel.addEventListener("click",closeRecord);
-    e.rModal.addEventListener("click",ev=>{if(ev.target===e.rModal)closeRecord()});
+    e.rClose.addEventListener("click",askCloseRecord);
+    e.rCancel.addEventListener("click",askCloseRecord);
+    e.rModal.addEventListener("click",ev=>{if(ev.target===e.rModal)askCloseRecord()});
 
     e.troubleBody.addEventListener("click",ev=>{
       const t=ev.target.closest("[data-action]");if(!t)return;
@@ -818,22 +954,22 @@
     });
 
     e.tForm.addEventListener("submit",saveTrouble);
-    e.tClose.addEventListener("click",closeTrouble);
-    e.tCancel.addEventListener("click",closeTrouble);
+    e.tClose.addEventListener("click",askCloseTrouble);
+    e.tCancel.addEventListener("click",askCloseTrouble);
     e.tModal.addEventListener("click",ev=>{
       const t=ev.target.closest("[data-action]");
       if(t){
         if(t.dataset.action==="photo")return showPhoto(t.dataset.url);
         if(t.dataset.action==="delete-photo")return delPhoto(t.dataset.photoId)
       }
-      if(ev.target===e.tModal)closeTrouble()
+      if(ev.target===e.tModal)askCloseTrouble()
     });
 
     e.uForm.addEventListener("submit",saveUnload);
-    e.uClose.addEventListener("click",closeUnload);
-    e.uCancel.addEventListener("click",closeUnload);
+    e.uClose.addEventListener("click",askCloseUnload);
+    e.uCancel.addEventListener("click",askCloseUnload);
     [e.uArrival,e.uDeparture].forEach(x=>bindSimpleTimeInput(x,e.uStatus,updateUnloadDuration));
-    e.uModal.addEventListener("click",ev=>{if(ev.target===e.uModal)closeUnload()});
+    e.uModal.addEventListener("click",ev=>{if(ev.target===e.uModal)askCloseUnload()});
 
     e.photoClose.addEventListener("click",closePhoto);
     e.zoomIn.addEventListener("click",()=>applyZoom(state.photoScale+.25));
@@ -847,12 +983,17 @@
 
     document.addEventListener("keydown",ev=>{
       if(ev.key!=="Escape")return;
-      if(!e.cModal.hidden){ev.preventDefault();return closeContacts()}
+      if(!e.cModal.hidden){ev.preventDefault();return askCloseContacts()}
       if(!e.photoModal.hidden)return closePhoto();
-      if(!e.rModal.hidden)return closeRecord();
-      if(!e.tModal.hidden)return closeTrouble();
-      if(!e.uModal.hidden)return closeUnload();
-      if(!e.companyModal.hidden)closeCompanyManager()
+      if(!e.rModal.hidden)return askCloseRecord();
+      if(!e.tModal.hidden)return askCloseTrouble();
+      if(!e.uModal.hidden)return askCloseUnload();
+      if(!e.companyModal.hidden)askCloseCompanyManager()
+    });
+    window.addEventListener("beforeunload",ev=>{
+      const open=[[e.rModal,e.rForm],[e.tModal,e.tForm],[e.uModal,e.uForm],[e.companyModal,e.companyAddForm],[e.cModal,e.cForm.hidden?null:e.cForm]];
+      if(!open.some(([modal,form])=>!modal.hidden&&form&&draftChanged(form)))return;
+      ev.preventDefault();ev.returnValue=""
     })
   }
   async function init(){
@@ -926,6 +1067,32 @@
     return String(node?.textContent||"").replace(/\s+/g," ").trim();
   }
 
+  /* SOLID_FUEL_LIST_RANGE_V1: 지금 보려는 날짜 범위. [전체]는 위에서 조회한 결과 그대로라 범위가 없다. */
+  function wantedRange(){
+    if(view.mode==="all") return null;
+    return view.mode==="week" ? weekBounds() : {from:view.anchor,to:view.anchor};
+  }
+
+  function rangeStatus(){
+    const range = wantedRange(), list = window.__solidFuelList;
+    return range && list ? list.status(range.from,range.to) : "ready";
+  }
+
+  // 위 조회 결과에 없는 달이면 따로 불러온다. 이미 있으면 아무것도 하지 않는다.
+  function requestRange(){
+    const range = wantedRange(), list = window.__solidFuelList;
+    if(range && list) list.ensure(range.from,range.to);
+  }
+
+  function emptyMessage(){
+    const status = rangeStatus();
+    if(status==="loading" || status==="needed") return "하역기록을 불러오는 중입니다.";
+    if(status==="failed") return "하역기록을 불러오지 못했습니다. 날짜 단추를 다시 눌러 주세요.";
+    if(view.mode==="all") return "조회 조건에 해당하는 하역시간 내역이 없습니다.";
+    const when = view.mode==="week" ? "이번주" : String(view.anchor).slice(5).replace("-",".");
+    return `${window.__solidFuelList?.filtered?.() ? "조회 조건에 맞는 " : ""}${when} 하역기록이 없습니다.`;
+  }
+
   function findTabBar(){
     const navs = [...document.querySelectorAll("nav.tabs")];
     return navs.find(nav=>{
@@ -989,7 +1156,7 @@
   /* SOLID_FUEL_FILTERED_COUNT_FIX_R7 */
   /* SOLID_FUEL_FILTERED_COUNT_SCOPE_FIX_R9_1 */
   /* SOLID_FUEL_UNLOAD_TONNAGE_SUMMARY_R14 */
-  function updateUnloadSummary(visible,totalTonnage){
+  function updateUnloadSummary(visible,totalTonnage,missing={count:0,tons:0}){
     const panel = document.getElementById("unloadPanel");
     const headerInfo = panel?.querySelector(".sheet-head > div");
     if(headerInfo){
@@ -998,7 +1165,8 @@
 
     const status = document.getElementById("unloadStatusText");
     if(status && !["조회 중...", "조회 실패"].includes(status.textContent)){
-      status.textContent = `${visible}건 조회 완료`;
+      const range = rangeStatus();
+      status.textContent = range==="ready" ? `${visible}건 조회 완료` : range==="failed" ? "불러오지 못함" : "불러오는 중";
     }
 
     const head = panel?.querySelector(".sheet-head");
@@ -1036,6 +1204,22 @@
         maximumFractionDigits:2
       })} t`;
     }
+
+    /* SOLID_FUEL_MISSING_DEPARTURE_V1: 마감 입고량에서 빠지는 차가 있으면 총 입고량 앞에 알린다. */
+    let warning = document.getElementById("solidFuelMissingDeparture");
+    if(!warning && missing.count){
+      warning = document.createElement("span");
+      warning.id = "solidFuelMissingDeparture";
+      warning.className = "sf-missing-departure-note";
+      summary.before(warning);
+    }
+    if(warning){
+      warning.hidden = !missing.count;
+      head.classList.toggle("has-missing-departure",Boolean(missing.count));
+      warning.textContent = missing.count
+        ? `출고 시각 없음 ${missing.count}대 · ${missing.tons.toLocaleString("ko-KR",{minimumFractionDigits:2,maximumFractionDigits:2})} t · 마감에서 빠짐`
+        : "";
+    }
   }
 
   /* SOLID_FUEL_FILTERED_COUNT_VISIBLE_SCOPE_FIX_R10 */
@@ -1048,6 +1232,7 @@
     view.applying = true;
     let visible = 0;
     let totalTonnage = 0;
+    const missing = {count:0,tons:0};
     try{
       // SOLID_FUEL_UNLOAD_LIST_QUICK_FREEZE_FIX_R2
       // MutationObserver watches tbody childList. If the synthetic empty row
@@ -1068,10 +1253,15 @@
 
       rows.forEach(row=>{
         const dateValue = rowDate(row,dateIndex);
-        const show = dateValue ? inView(dateValue) : true;
+        // 날짜 단추 때문에 따로 불러온 줄은 [전체](위 조회 결과)에 섞지 않는다.
+        const show = row.dataset.extra==="1" && view.mode==="all" ? false : dateValue ? inView(dateValue) : true;
         row.hidden = !show;
         if(show){
           visible++;
+          if(row.dataset.missingDeparture){
+            missing.count++;
+            missing.tons += Number(row.dataset.missingDeparture) || 0;
+          }
           /* SOLID_FUEL_VISIBLE_SEQUENCE_ASSIGN_R1 */
           const noCellIndex = noIndex >= 0 ? noIndex : 0;
           if(row.cells?.[noCellIndex]){
@@ -1094,18 +1284,23 @@
           empty.className = "solid-fuel-inline-empty-row";
           const cell = document.createElement("td");
           cell.colSpan = Math.max(1,table.querySelectorAll("thead th").length);
-          cell.textContent = labels.empty;
           empty.appendChild(cell);
+          empty.cells[0].textContent = emptyMessage();
           body.appendChild(empty);
+        }else{
+          empty.cells[0].textContent = emptyMessage();
         }
       }else if(empty){
         empty.remove();
       }
+      // 불러온 줄이 하나도 없을 때의 안내도 지금 보는 날짜에 맞춘다(조회 실패 안내는 그대로 둔다).
+      const nativeEmpty = body.querySelector('tr[data-list-empty] > td');
+      if(nativeEmpty) nativeEmpty.textContent = emptyMessage();
     } finally {
       view.applying = false;
     }
     updateButtons();
-    updateUnloadSummary(visible,totalTonnage);
+    updateUnloadSummary(visible,totalTonnage,missing);
   }
 
   function makeButton(label,attrs={}){
@@ -1160,6 +1355,7 @@
         view.anchor = addDays(view.anchor,Number(button.dataset.unloadListShift));
         view.mode = "day";
         applyFilter();
+        requestRange();
         return;
       }
 
@@ -1172,6 +1368,35 @@
         view.mode = "day";
       }
       applyFilter();
+      requestRange();
+    });
+
+    // [조회]를 누르면 조회한 결과를 모두 보여 주고, [초기화]는 처음처럼 오늘로 돌아간다.
+    document.getElementById("filterForm")?.addEventListener("submit",()=>{
+      view.mode = "all";
+      updateButtons();
+    });
+    document.getElementById("resetBtn")?.addEventListener("click",()=>{
+      view.mode = "day";
+      view.anchor = localDateValue(new Date());
+      updateButtons();
+    });
+    document.addEventListener("solid-fuel:loaded",()=>{
+      applyFilter();
+      requestRange();
+    });
+    // 방금 저장한 차가 지금 목록에 없으면 그 날짜로 옮긴다.
+    document.addEventListener("solid-fuel:show-date",event=>{
+      const date = event.detail?.date;
+      if(!parseLocalDate(date)) return;
+      const list = window.__solidFuelList;
+      const shown = view.mode==="all" ? list?.covers(date,date) : inView(date);
+      if(!shown){
+        view.mode = "day";
+        view.anchor = date;
+      }
+      applyFilter();
+      requestRange();
     });
 
     const table = findUnloadingTable();

@@ -1086,7 +1086,11 @@
         if(disposed||container.dataset.cfvUsageInputMode==='manual'||generation!==receiptSyncGeneration||epoch!==selectionEpoch||queryMode(container)!=='daily'||container.querySelector('[data-cfv7-date]')?.value!==date||current!==specSignature||String(authHeaders().Authorization||authHeaders().authorization||'')!==auth)return false;
         if(payload.receiptStart!==p.startLocal||payload.receiptEnd!==p.endLocal||payload.source!=='solid-fuel-unloading'||payload.basis!=='completed-unloading-departure')throw new Error('입고량 조회 범위가 다릅니다.');
         setReceiptAutoValues(payload.receipts);receiptSyncState={status:'ready',signature:specSignature,value:payload.receipts.organic};
-        const oc=Number(payload.counts?.organic||0),mc=Number(payload.counts?.manure||0);receiptSource(`입고기록 자동 · 완료 하역 기준 · 유기성 ${oc}건 · 축분 ${mc}건`,'ready');
+        const oc=Number(payload.counts?.organic||0),mc=Number(payload.counts?.manure||0);
+        // SOLID_FUEL_MISSING_DEPARTURE_V1: 출고 시각이 없어 입고량에서 빠진 차가 있으면 '입고량' 옆에 알린다.
+        const omitted=[['유기성',payload.missingDeparture?.organic],['축분',payload.missingDeparture?.manure]].filter(([,item])=>Number(item?.count)>0).map(([label,item])=>`${label} ${Number(item.count)}대(${num(Number(item.tons)||0,2)}t)`);
+        if(omitted.length)receiptSource(`출고 시각이 없어 빠진 차: ${omitted.join(' · ')} · 고형연료 관리에서 확인한 뒤 다시 계산해 주세요.`,'error');
+        else receiptSource(`입고기록 자동 · 완료 하역 기준 · 유기성 ${oc}건 · 축분 ${mc}건`,'ready');
         updateOrganicInventoryUsage();
         if(reference&&storesReady())calculate();
         return true;

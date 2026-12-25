@@ -5609,3 +5609,145 @@ input {
     font-size: 16px !important;
   }
 }
+
+/* =========================================================
+   MANHOLE_SAFE_STATE_V1 (2026-12-25)
+
+   - 미확인: 흰 바탕 + 점선 + '?'. Close(진한 회색)와 헷갈리지 않게 한다.
+   - 불러오기 실패·로그인 만료 안내는 화면 위에 계속 둔다.
+========================================================= */
+
+.manhole-legend.is-unknown {
+  background: #ffffff;
+}
+
+.manhole-legend.is-unknown::before {
+  border: 1px dashed #2f3a46;
+  background: #ffffff;
+}
+
+.manhole-legend[hidden],
+.manhole-close-unknown[hidden],
+.manhole-alert[hidden],
+.manhole-alert .management-button[hidden] {
+  display: none !important;
+}
+
+.manhole-diagram-status-symbol.is-unknown {
+  border: 1.5px dashed #2f3a46 !important;
+  background: #ffffff !important;
+}
+
+.manhole-diagram-status-symbol.is-unknown::before {
+  content: none !important;
+  display: none !important;
+}
+
+.manhole-diagram-status-symbol.is-unknown::after {
+  content: "?" !important;
+  display: flex !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transform: none !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  color: #b3261e !important;
+  font-family: Arial, sans-serif !important;
+  font-size: 11px !important;
+  font-weight: 900 !important;
+  line-height: 1 !important;
+  opacity: 1 !important;
+}
+
+.manhole-list-panel
+.manhole-table
+tbody
+tr.is-unknown
+> td {
+  background: #fffaf0 !important;
+}
+
+.manhole-list-panel
+.manhole-table
+tbody
+tr.is-unknown
+select[data-manhole-status-select] {
+  border-color: #c9a441 !important;
+  border-style: dashed !important;
+  color: #8a5a00 !important;
+}
+
+.manhole-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-width: 2px;
+  border-color: #d9534f;
+  background: #fff1f0;
+  color: #9b2222;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.manhole-alert__actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.manhole-alert__actions .management-button {
+  text-decoration: none;
+}
+
+.manhole-close-unknown {
+  margin-left: auto;
+}
+
+@media screen and (max-width: 760px) {
+  .manhole-diagram-status-symbol.is-unknown {
+    border-width: 1px !important;
+  }
+
+  .manhole-diagram-status-symbol.is-unknown::after {
+    font-size: 6px !important;
+  }
+
+  .management-meta {
+    flex-wrap: wrap;
+  }
+
+  .manhole-close-unknown {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .manhole-alert {
+    font-size: 13px;
+  }
+
+  /* '미확인'·'확인 불가' 글자가 잘리지 않을 만큼만 상태 칸을 넓힌다. */
+  .manhole-list-panel
+  .manhole-table
+  tbody
+  tr[data-manhole-row]
+  > td.manhole-status-cell {
+    flex: 0 0 60px !important;
+  }
+
+  .manhole-list-panel
+  .manhole-table
+  tbody
+  tr[data-manhole-row].is-unknown
+  select[data-manhole-status-select] {
+    letter-spacing: -0.06em !important;
+  }
+}

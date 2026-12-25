@@ -13,7 +13,7 @@
   >
   <link
     rel="stylesheet"
-    href="manhole-management.css?v=20261224-legend-v23"
+    href="manhole-management.css?v=20261225-safe-state-v24"
   >
   <script
     src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1"
@@ -24,7 +24,11 @@
     defer
   ></script>
   <script
-    src="manhole-management.js?v=20261224-group-open-v23"
+    src="management-merge-v1.js?v=20261225-v1"
+    defer
+  ></script>
+  <script
+    src="manhole-management.js?v=20261225-safe-state-v24"
     defer
   ></script>
 </head>
@@ -74,11 +78,27 @@
 
     <main class="management-main">
       <div
-        class="management-auth-warning"
-        id="manholeAuthWarning"
+        class="management-auth-warning manhole-alert"
+        id="manholeAlert"
+        role="alert"
         hidden
       >
-        로그인 정보가 없습니다. GS Shift Log에서 로그인한 뒤 다시 열어 주세요.
+        <span id="manholeAlertText"></span>
+        <span class="manhole-alert__actions">
+          <a
+            class="management-button"
+            id="manholeAlertLogin"
+            href="/"
+            target="_blank"
+            rel="noopener"
+            hidden
+          >새 창에서 로그인</a>
+          <button
+            type="button"
+            class="management-button"
+            id="manholeAlertReload"
+          >다시 불러오기</button>
+        </span>
       </div>
 
       <section class="management-panel">
@@ -113,6 +133,7 @@
           <div class="management-toolbar__right">
             <span class="manhole-legend is-open">Open · 노란색</span>
             <span class="manhole-legend is-close">Close · 진한 회색</span>
+            <span class="manhole-legend is-unknown" id="manholeUnknownLegend" hidden>미확인 · 점선</span>
           </div>
         </div>
 
@@ -123,6 +144,12 @@
           ></span>
           <strong id="manholeStatusText">불러오는 중</strong>
           <span id="manholeModifierText"></span>
+          <button
+            type="button"
+            class="management-button manhole-close-unknown"
+            id="manholeCloseUnknownButton"
+            hidden
+          ></button>
         </div>
 
         <div class="manhole-summary" id="manholeSummary">
@@ -135,7 +162,7 @@
             <strong id="manholeCloseCount">0</strong>
           </article>
           <article>
-            <span>미선택 개소</span>
+            <span>미확인 개소</span>
             <strong id="manholeUnknownCount">0</strong>
           </article>
         </div>

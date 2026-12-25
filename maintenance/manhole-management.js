@@ -7,11 +7,36 @@
   const management =
     window.GSManagement;
 
-  if (!management) {
+  const mergeTool =
+    window.GSManagementMerge;
+
+  if (
+    !management ||
+    !mergeTool
+  ) {
     throw new Error(
       "관리 공통 모듈을 불러오지 못했습니다."
     );
   }
+
+  /*
+    [MANHOLE_SAFE_STATE_V1] 2026-12-25
+
+    - 저장된 상태를 불러오지 못했으면 Close로 보이지 않게 한다.
+      목록은 '확인 불가', 개소 수는 '–', 도면은 점선 '?'로 두고 저장을 막는다.
+    - 저장한 적이 없는 맨홀은 Close가 아니라 '미확인'이다.
+    - 두 사람이 같이 고치면 맨홀·칸 단위로 합쳐 저장한다.
+      같은 칸을 서로 다르게 고친 경우에만 누구 것으로 할지 묻는다.
+    - 화면을 열어 둔 채 다른 창에 다녀오면 최신 상태를 다시 불러온다.
+  */
+  const MERGE_FIELDS = [
+    "status",
+    "changeDate",
+    "note"
+  ];
+
+  const REFRESH_AFTER_MS =
+    15000;
 
   /*
     1호기 Excel 양식의 위치/개소를 기준으로 만든 공통 마스터입니다.
@@ -402,16 +427,41 @@
     unit: "1",
     version: 0,
     rows: [],
+    baseRows: [],
     dirty: false,
     loading: false,
+    /* loading: 불러오는 중 · ready: 서버 기록을 보여 주는 중 · failed: 상태를 모름 */
+    view: "loading",
+    alert: "",
     lastModifiedBy: "",
-    updatedAt: ""
+    updatedAt: "",
+    loadedAt: 0
   };
 
   const elements = {
-    authWarning:
+    alert:
       document.getElementById(
-        "manholeAuthWarning"
+        "manholeAlert"
+      ),
+    alertText:
+      document.getElementById(
+        "manholeAlertText"
+      ),
+    alertLogin:
+      document.getElementById(
+        "manholeAlertLogin"
+      ),
+    alertReload:
+      document.getElementById(
+        "manholeAlertReload"
+      ),
+    closeUnknownButton:
+      document.getElementById(
+        "manholeCloseUnknownButton"
+      ),
+    unknownLegend:
+      document.getElementById(
+        "manholeUnknownLegend"
       ),
     closeButton:
       document.getElementById(
@@ -487,7 +537,7 @@
     return MASTER_LOCATIONS.map(
       item => ({
         ...item,
-        status: "close",
+        status: "",
         changeDate: "",
         note: ""
       })
@@ -510,7 +560,8 @@
       return "close";
     }
 
-    return "close";
+    /* 빈칸·모르는 값은 미확인. Close로 바꿔 보여 주지 않는다. */
+    return "";
   }
 
   function mergeStoredRows(
@@ -569,18 +620,36 @@
   }
 
   function setLoading(
-    loading
+    loading,
+    { lockTable = true } = {}
   ) {
     state.loading =
       Boolean(loading);
 
+    if (
+      lockTable ||
+      !state.loading
+    ) {
+      elements.tableBody
+        ?.querySelectorAll("select, input")
+        .forEach(
+          control => {
+            control.disabled =
+              state.loading ||
+              state.view !== "ready";
+          }
+        );
+    }
+
     [
-      elements.saveButton
+      elements.saveButton,
+      elements.closeUnknownButton
     ].forEach(
       button => {
         if (button) {
           button.disabled =
-            state.loading;
+            state.loading ||
+            state.view !== "ready";
         }
       }
     );
@@ -616,7 +685,13 @@
         state.version > 0
       );
 
-    if (state.dirty) {
+    if (state.view === "loading") {
+      elements.statusText.textContent =
+        "불러오는 중";
+    } else if (state.view === "failed") {
+      elements.statusText.textContent =
+        "맨홀 상태를 불러오지 못함";
+    } else if (state.dirty) {
       elements.statusText.textContent =
         "저장되지 않은 변경사항 있음";
     } else if (state.version > 0) {
@@ -659,7 +734,7 @@
       return "is-close";
     }
 
-    return "";
+    return "is-unknown";
   }
 
   function getStatusSelectHtml(
@@ -668,11 +743,16 @@
     const no =
       Number(row.no);
 
+    if (state.view !== "ready") {
+      return `<select data-manhole-status-select="${no}" aria-label="${no}번 ${management.escapeHtml(row.location)} 상태" disabled><option value="" selected>${state.view === "loading" ? "…" : "확인 불가"}</option></select>`;
+    }
+
     return `
       <select
         data-manhole-status-select="${no}"
         aria-label="${no}번 ${management.escapeHtml(row.location)} 상태"
       >
+        ${row.status ? "" : '<option value="" selected disabled>미확인</option>'}
         <option value="open" ${row.status === "open" ? "selected" : ""}>Open</option>
         <option value="close" ${row.status === "close" ? "selected" : ""}>Close</option>
       </select>
@@ -923,9 +1003,12 @@
     const hasClose =
       statuses.includes("close");
 
+    const hasUnknown =
+      statuses.includes("");
+
     if (
       hasOpen &&
-      hasClose
+      (hasClose || hasUnknown)
     ) {
       return "mixed";
     }
@@ -934,7 +1017,11 @@
       return "open";
     }
 
-    if (hasClose) {
+    /* 두 번호 중 하나라도 모르면 Close로 칠하지 않는다. */
+    if (
+      hasClose &&
+      !hasUnknown
+    ) {
       return "close";
     }
 
@@ -1079,6 +1166,7 @@
                 value="${management.escapeHtml(row.changeDate)}"
                 data-manhole-date="${row.no}"
                 aria-label="${row.no}번 개폐일자"
+                ${state.view === "ready" ? "" : "disabled"}
               >
             </td>
             <td class="manhole-note-cell">
@@ -1089,6 +1177,7 @@
                 maxlength="1000"
                 placeholder="비고"
                 aria-label="${row.no}번 비고"
+                ${state.view === "ready" ? "" : "disabled"}
               >
             </td>
           </tr>
@@ -1125,14 +1214,70 @@
       }
     );
 
+    /* 상태를 모를 때 0으로 보이면 '모두 닫힘'으로 읽히므로 숫자를 비운다. */
+    const known =
+      state.view === "ready";
+
     elements.openCount.textContent =
-      String(openCount);
+      known ? String(openCount) : "–";
 
     elements.closeCount.textContent =
-      String(closeCount);
+      known ? String(closeCount) : "–";
 
     elements.unknownCount.textContent =
-      String(unknownCount);
+      known ? String(unknownCount) : "–";
+
+    if (elements.unknownLegend) {
+      elements.unknownLegend.hidden =
+        known && unknownCount === 0;
+    }
+
+    if (elements.closeUnknownButton) {
+      elements.closeUnknownButton.hidden =
+        !known || unknownCount === 0;
+
+      elements.closeUnknownButton.textContent =
+        `미확인 ${unknownCount}개소 모두 Close로`;
+    }
+  }
+
+  function formatClock(
+    value
+  ) {
+    const date =
+      new Date(value || "");
+
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+
+    const pad =
+      number => String(number).padStart(2, "0");
+
+    return `${date.getFullYear()}. ${date.getMonth() + 1}. ${date.getDate()}. ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  /* 화면 위에 계속 보이는 안내. 잠깐 떴다 사라지는 알림과 따로 둔다. */
+  function renderAlert() {
+    if (!elements.alert) {
+      return;
+    }
+
+    elements.alert.hidden =
+      !state.alert;
+
+    elements.alertText.textContent =
+      state.alert;
+
+    const needsLogin =
+      /로그인/.test(state.alert);
+
+    elements.alertLogin.hidden =
+      !needsLogin;
+
+    elements.alertReload.hidden =
+      !state.alert ||
+      state.dirty;
   }
 
   /* MANHOLE_UNIT_RENDER_ORDER_FIX_V33_1
@@ -1152,13 +1297,19 @@ function render() {
     renderSummary();
 
     elements.modifierText.textContent =
+      state.view === "ready" &&
       state.lastModifiedBy
-        ? `마지막 수정: ${state.lastModifiedBy}`
+        ? `마지막 수정: ${[
+            state.lastModifiedBy,
+            formatClock(state.updatedAt)
+          ].filter(Boolean).join(" · ")}`
         : "";
 
     setDirty(
       state.dirty
     );
+
+    renderAlert();
   }
 
   function findRow(
@@ -1262,89 +1413,202 @@ function render() {
     setDirty(true);
   }
 
-  async function loadDocument() {
-    setLoading(true);
+  async function fetchDocument(
+    unit
+  ) {
+    const response =
+      await fetch(
+        `${API_URL}?unit=${encodeURIComponent(unit)}`,
+        {
+          method: "GET",
+          headers:
+            management.getAuthHeaders(),
+          cache: "no-store"
+        }
+      );
 
-    elements.statusText.textContent =
-      "불러오는 중";
+    const payload =
+      await management.parseJsonResponse(
+        response
+      );
+
+    if (
+      !response.ok ||
+      payload?.ok !== true ||
+      !Array.isArray(payload?.content?.rows)
+    ) {
+      const error =
+        new Error(
+          payload?.message ||
+          "서버 응답을 확인하지 못했습니다."
+        );
+
+      error.status =
+        response.status;
+
+      throw error;
+    }
+
+    return payload;
+  }
+
+  function applyDocument(
+    payload
+  ) {
+    state.version =
+      Number(
+        payload?.version
+      ) || 0;
+
+    state.rows =
+      mergeStoredRows(
+        payload?.content?.rows
+      );
+
+    state.baseRows =
+      createSaveRows();
+
+    state.lastModifiedBy =
+      String(
+        payload?.lastModifiedBy ||
+        ""
+      );
+
+    state.updatedAt =
+      String(
+        payload?.updatedAt ||
+        ""
+      );
+
+    state.loadedAt =
+      Date.now();
+
+    state.view = "ready";
+    state.alert = "";
+    state.dirty = false;
+  }
+
+  function resetDocument(
+    view,
+    alert = ""
+  ) {
+    state.version = 0;
+    state.rows =
+      cloneMasterRows();
+    state.baseRows = [];
+    state.lastModifiedBy = "";
+    state.updatedAt = "";
+    state.loadedAt = 0;
+    state.view = view;
+    state.alert = alert;
+    state.dirty = false;
+  }
+
+  function loadFailureText(
+    error
+  ) {
+    if (error?.status === 401) {
+      return management.getSessionToken()
+        ? "로그인이 만료되어 맨홀 상태를 볼 수 없습니다."
+        : "로그인해야 맨홀 상태를 볼 수 있습니다.";
+    }
+
+    return "맨홀 상태를 불러오지 못했습니다.";
+  }
+
+  let loadSequence = 0;
+  let lastTryAt = 0;
+
+  /* quiet: 이미 보여 주는 상태를 그대로 둔 채 서버에 새로 확인한다. */
+  async function loadDocument(
+    { quiet = false } = {}
+  ) {
+    const sequence =
+      ++loadSequence;
+
+    lastTryAt =
+      Date.now();
+
+    if (!quiet) {
+      resetDocument("loading");
+      render();
+    }
+
+    setLoading(
+      true,
+      { lockTable: !quiet }
+    );
 
     try {
-      const response =
-        await fetch(
-          `${API_URL}?unit=${encodeURIComponent(state.unit)}`,
-          {
-            method: "GET",
-            headers:
-              management.getAuthHeaders()
-          }
-        );
-
       const payload =
-        await management.parseJsonResponse(
-          response
+        await fetchDocument(
+          state.unit
         );
 
-      if (!response.ok) {
-        throw new Error(
-          payload?.message ||
-          "맨홀 개폐관리 데이터를 불러오지 못했습니다."
-        );
+      if (sequence !== loadSequence) {
+        return;
       }
 
-      state.version =
-        Number(
-          payload?.version
-        ) || 0;
+      if (
+        quiet &&
+        (
+          state.dirty ||
+          Number(payload.version) ===
+            state.version
+        )
+      ) {
+        /* 바뀐 것이 없으면 다시 그리지 않는다. 고치는 중이면 저장할 때 합친다. */
+        if (!state.dirty) {
+          state.loadedAt =
+            Date.now();
+        }
 
-      state.rows =
-        mergeStoredRows(
-          payload?.content?.rows
-        );
+        state.alert = "";
+        renderAlert();
+        return;
+      }
 
-      state.lastModifiedBy =
-        String(
-          payload?.lastModifiedBy ||
-          ""
-        );
-
-      state.updatedAt =
-        String(
-          payload?.updatedAt ||
-          ""
-        );
-
-      state.dirty = false;
-
+      applyDocument(payload);
       render();
 
     } catch (error) {
+      if (sequence !== loadSequence) {
+        return;
+      }
+
       console.error(
         "맨홀 개폐관리 조회 오류:",
         error
       );
 
-      state.version = 0;
-      state.rows =
-        cloneMasterRows();
-      state.lastModifiedBy = "";
-      state.updatedAt = "";
-      state.dirty = false;
+      if (
+        quiet &&
+        state.view === "ready"
+      ) {
+        state.alert =
+          `${error?.status === 401 ? "로그인이 만료되어 " : ""}최신 상태를 확인하지 못했습니다. ` +
+          `지금 보이는 것은 ${formatClock(state.loadedAt)}에 불러온 상태입니다.`;
+
+      } else {
+        resetDocument(
+          "failed",
+          `${loadFailureText(error)} 이 화면으로 개폐 상태를 판단하지 마세요.`
+        );
+      }
 
       render();
 
-      management.showToast(
-        error?.message ||
-        "데이터를 불러오지 못했습니다.",
-        "error"
-      );
-
     } finally {
-      setLoading(false);
+      if (sequence === loadSequence) {
+        setLoading(false);
+      }
     }
   }
 
-  function createSaveRows() {
-    return state.rows.map(
+  function createSaveRows(
+    rows = state.rows
+  ) {
+    return rows.map(
       row => ({
         no: row.no,
         status: row.status,
@@ -1356,101 +1620,243 @@ function render() {
     );
   }
 
-  async function saveDocument() {
-    if (state.loading) {
-      return;
+  async function putDocument(
+    version,
+    rows
+  ) {
+    const response =
+      await fetch(
+        API_URL,
+        {
+          method: "PUT",
+          headers:
+            management.getAuthHeaders({
+              "Content-Type":
+                "application/json"
+            }),
+          body:
+            JSON.stringify({
+              unit:
+                state.unit,
+              version,
+              content: {
+                rows
+              }
+            })
+        }
+      );
+
+    return {
+      response,
+      payload:
+        await management.parseJsonResponse(
+          response
+        )
+    };
+  }
+
+  function whoText(
+    name
+  ) {
+    return name
+      ? `${name}님`
+      : "다른 분";
+  }
+
+  /* 같은 칸을 서로 다르게 고쳤을 때만 묻는다. */
+  function conflictQuestion(
+    conflicts,
+    name
+  ) {
+    const who =
+      whoText(name);
+
+    const labels = {
+      status: "상태",
+      changeDate: "개폐일자",
+      note: "비고"
+    };
+
+    const statusLabels = {
+      open: "Open",
+      close: "Close",
+      "": "미확인"
+    };
+
+    const statusKeys =
+      new Set(
+        conflicts
+          .filter(item => item.field === "status")
+          .map(item => item.key)
+      );
+
+    const show =
+      (row, field) =>
+        field === "status"
+          ? statusLabels[row?.status || ""]
+          : (row?.[field] || "빈칸");
+
+    const lines =
+      conflicts
+        /* 상태가 다르면 날짜도 따라 다르므로 상태만 보여 준다. */
+        .filter(
+          item =>
+            item.field !== "changeDate" ||
+            !statusKeys.has(item.key)
+        )
+        .map(
+          item => {
+            const place =
+              MASTER_LOCATIONS.find(
+                location =>
+                  String(location.no) === item.key
+              );
+
+            return `${item.key}번 ${place?.location || ""} ${labels[item.field] || ""}: ` +
+              `${who} ${show(item.theirs, item.field)} / 나 ${show(item.mine, item.field)}`;
+          }
+        );
+
+    const visible =
+      lines.slice(0, 8);
+
+    if (lines.length > visible.length) {
+      visible.push(
+        `외 ${lines.length - visible.length}칸`
+      );
     }
 
-    const token =
-      management.getSessionToken();
+    return `${who}이 먼저 저장한 내용과 다르게 고친 맨홀이 있습니다.\n\n` +
+      `${visible.join("\n")}\n\n` +
+      "내가 고친 것으로 저장할까요?\n" +
+      "[취소]를 누르면 저장하지 않고 화면에 그대로 둡니다.";
+  }
 
-    if (!token) {
-      management.showToast(
-        "로그인 정보가 없어 저장할 수 없습니다.",
-        "error"
-      );
+  async function saveDocument() {
+    if (
+      state.loading ||
+      state.view !== "ready"
+    ) {
       return;
     }
 
     setLoading(true);
 
+    let base =
+      state.baseRows;
+
+    let version =
+      state.version;
+
+    let rows =
+      createSaveRows();
+
+    let otherName = "";
+
+    const otherRows =
+      new Set();
+
     try {
-      const response =
-        await fetch(
-          API_URL,
-          {
-            method: "PUT",
-            headers:
-              management.getAuthHeaders({
-                "Content-Type":
-                  "application/json"
-              }),
-            body:
-              JSON.stringify({
-                unit:
-                  state.unit,
-                version:
-                  state.version,
-                content: {
-                  rows:
-                    createSaveRows()
-                }
-              })
-          }
-        );
-
-      const payload =
-        await management.parseJsonResponse(
-          response
-        );
-
-      if (
-        response.status === 409
+      for (
+        let attempt = 0;
+        attempt < 4;
+        attempt += 1
       ) {
-        const shouldReload =
-          window.confirm(
-            "다른 사용자가 먼저 수정했습니다. 최신 내용을 다시 불러올까요?"
-          );
+        const {
+          response,
+          payload
+        } = await putDocument(
+          version,
+          rows
+        );
 
-        if (shouldReload) {
-          await loadDocument();
+        if (
+          response.ok &&
+          payload?.ok === true
+        ) {
+          applyDocument(payload);
+          render();
+
+          management.showToast(
+            `${state.unit}호기 맨홀 개폐상태를 저장했습니다.` +
+              (
+                otherRows.size > 0
+                  ? ` ${whoText(otherName)}이 바꾼 ${otherRows.size}곳도 함께 반영했습니다.`
+                  : ""
+              ),
+            "success"
+          );
+          return;
         }
 
-        return;
+        if (response.status === 409) {
+          const latest =
+            Array.isArray(payload?.current?.content?.rows)
+              ? payload.current
+              : await fetchDocument(
+                  state.unit
+                );
+
+          const theirs =
+            createSaveRows(
+              mergeStoredRows(
+                latest.content.rows
+              )
+            );
+
+          const merged =
+            mergeTool.merge3({
+              base,
+              mine: rows,
+              theirs,
+              key: "no",
+              fields: MERGE_FIELDS
+            });
+
+          if (
+            merged.conflicts.length > 0 &&
+            !window.confirm(
+              conflictQuestion(
+                merged.conflicts,
+                latest.lastModifiedBy
+              )
+            )
+          ) {
+            management.showToast(
+              "저장하지 않았습니다. 고친 내용은 화면에 그대로 있습니다."
+            );
+            return;
+          }
+
+          merged.taken.forEach(
+            key => otherRows.add(key)
+          );
+
+          otherName =
+            latest.lastModifiedBy ||
+            otherName;
+
+          base = theirs;
+          rows = merged.rows;
+          version =
+            Number(latest.version) || 0;
+          continue;
+        }
+
+        const error =
+          new Error(
+            payload?.message ||
+            "맨홀 개폐관리 저장에 실패했습니다."
+          );
+
+        error.status =
+          response.status;
+
+        throw error;
       }
 
-      if (!response.ok) {
-        throw new Error(
-          payload?.message ||
-          "맨홀 개폐관리 저장에 실패했습니다."
-        );
-      }
-
-      state.version =
-        Number(
-          payload?.version
-        ) ||
-        state.version + 1;
-
-      state.lastModifiedBy =
-        String(
-          payload?.lastModifiedBy ||
-          management.getUserName() ||
-          ""
-        );
-
-      state.updatedAt =
-        String(
-          payload?.updatedAt ||
-          ""
-        );
-
-      setDirty(false);
-      render();
-
-      management.showToast(
-        `${state.unit}호기 맨홀 개폐상태를 저장했습니다.`,
-        "success"
+      throw new Error(
+        "다른 저장과 계속 겹칩니다. 잠시 뒤 다시 저장해 주세요."
       );
 
     } catch (error) {
@@ -1458,6 +1864,12 @@ function render() {
         "맨홀 개폐관리 저장 오류:",
         error
       );
+
+      if (error?.status === 401) {
+        state.alert =
+          "로그인이 만료되어 저장하지 못했습니다. 이 화면은 그대로 두고, 새 창에서 로그인한 뒤 [저장]을 다시 눌러 주세요.";
+        renderAlert();
+      }
 
       management.showToast(
         error?.message ||
@@ -1468,6 +1880,66 @@ function render() {
     } finally {
       setLoading(false);
     }
+  }
+
+  /* 처음 쓰는 호기는 모두 미확인이라, 확인을 마친 뒤 한 번에 Close로 바꿀 수 있게 한다. */
+  function closeUnknownRows() {
+    if (
+      state.loading ||
+      state.view !== "ready"
+    ) {
+      return;
+    }
+
+    const targets =
+      state.rows.filter(
+        row => !row.status
+      );
+
+    const count =
+      targets.reduce(
+        (sum, row) =>
+          sum + (Number(row.count) || 0),
+        0
+      );
+
+    if (
+      targets.length === 0 ||
+      !window.confirm(
+        `미확인 ${count}개소를 모두 Close로 바꿀까요?\n` +
+          "현장에서 닫힌 것을 확인했을 때만 눌러 주세요.\n\n" +
+          "[저장]을 눌러야 저장됩니다."
+      )
+    ) {
+      return;
+    }
+
+    targets.forEach(
+      row => {
+        row.status = "close";
+      }
+    );
+
+    setDirty(true);
+    render();
+  }
+
+  /* 다른 창에 다녀오면 최신 상태를 새로 확인한다. 고치는 중이면 건드리지 않는다. */
+  function refreshAfterReturn() {
+    if (
+      document.visibilityState === "hidden" ||
+      state.loading ||
+      state.dirty ||
+      Date.now() - lastTryAt <
+        (state.view === "ready" ? REFRESH_AFTER_MS : 3000)
+    ) {
+      return;
+    }
+
+    loadDocument({
+      quiet:
+        state.view === "ready"
+    });
   }
 
   async function changeUnit(
@@ -1496,10 +1968,6 @@ function render() {
 
     state.unit =
       nextUnit;
-
-    state.version = 0;
-    state.rows = [];
-    state.dirty = false;
 
     await loadDocument();
   }
@@ -1683,6 +2151,38 @@ function render() {
       saveDocument
     );
 
+  elements.closeUnknownButton
+    ?.addEventListener(
+      "click",
+      closeUnknownRows
+    );
+
+  elements.alertReload
+    ?.addEventListener(
+      "click",
+      () => {
+        if (
+          !state.loading &&
+          !state.dirty
+        ) {
+          loadDocument({
+            quiet:
+              state.view === "ready"
+          });
+        }
+      }
+    );
+
+  window.addEventListener(
+    "focus",
+    refreshAfterReturn
+  );
+
+  document.addEventListener(
+    "visibilitychange",
+    refreshAfterReturn
+  );
+
   const isMobileAppEntry =
     new URLSearchParams(
       window.location.search
@@ -1751,18 +2251,6 @@ function render() {
     }
   );
 
-  const hasToken =
-    Boolean(
-      management.getSessionToken()
-    );
-
-  elements.authWarning.hidden =
-    hasToken;
-
-  state.rows =
-    cloneMasterRows();
-
-  render();
   loadDocument();
 })();
 

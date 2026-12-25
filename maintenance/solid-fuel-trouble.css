@@ -2437,3 +2437,47 @@ body.solid-fuel-readonly #companyModal{
   #contactModal .contact-table tr{grid-template-columns:minmax(0,1fr)}
   #contactModal .contact-actions{grid-column:1;grid-row:4;margin-top:9px;justify-content:flex-start;padding-left:0!important}
 }
+
+/* SOLID_FUEL_MISSING_DEPARTURE_V1 (2026-12-25)
+   출고 시각이 없어 마감 입고량에서 빠지는 차를 목록과 총 입고량 옆에 알린다. */
+.sf-missing-departure{
+  display:inline-block;
+  padding:2px 8px;
+  border:1px solid #e6a6a1;
+  border-radius:999px;
+  background:#fff1f0;
+  color:#b3261e;
+  font-size:11px;
+  font-weight:800;
+  line-height:1.3;
+  white-space:nowrap;
+}
+.sf-missing-departure-note{
+  display:inline-flex;
+  align-items:center;
+  min-height:34px;
+  padding:5px 12px;
+  border:1px solid #e6a6a1;
+  border-radius:9px;
+  background:#fff1f0;
+  color:#b3261e;
+  font-size:12px;
+  font-weight:800;
+  line-height:1.3;
+}
+#unloadPanel .sheet-head #solidFuelMissingDeparture{color:#b3261e!important;font-size:12px!important;font-weight:800!important}
+.sf-missing-departure-note[hidden]{display:none!important}
+@media (min-width:761px){
+  .sf-missing-departure-note{order:2;margin-left:auto;white-space:nowrap}
+  .sf-missing-departure-note:not([hidden]) + #solidFuelUnloadTonnageSummary.solid-fuel-unload-tonnage-summary{margin-left:0!important}
+}
+/* 창이 좁으면(효율팀 창 안에서 볼 때 등) 날짜 단추를 가리지 않게 알림을 아래 줄로 내린다. */
+@media (min-width:761px) and (max-width:1260px){
+  #unloadPanel > .sheet-head.has-missing-departure{flex-wrap:wrap!important}
+  .has-missing-departure > .sf-missing-departure-note{order:9;flex:0 0 100%;min-height:0;margin-left:0;padding:7px 12px}
+  .has-missing-departure > .sf-missing-departure-note:not([hidden]) + #solidFuelUnloadTonnageSummary.solid-fuel-unload-tonnage-summary{margin-left:auto!important}
+}
+@media (max-width:760px){
+  .sf-missing-departure-note{flex:0 0 100%;min-height:0;padding:6px 8px}
+  .sf-missing-departure{padding:1px 5px;font-size:10px}
+}
