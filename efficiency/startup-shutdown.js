@@ -2296,12 +2296,12 @@
       Object.freeze({ key: 'tieIn', name: 'Tie-in', color: '#2563eb', planOf: plan => ({ name: 'Tie-in', hour: plan.tieInHour }) }),
       Object.freeze({ key: 'tieOut', name: 'Tie-out', color: '#475569', planOf: plan => ({ name: 'Tie-out', hour: M.tieOutHour(plan) }) })
     ]);
-    const ACTUAL_LINE_OPACITY = '.42'; // 실제 곡선(연하게). 계획 선은 진한 점선
+    const ACTUAL_LINE_OPACITY = '.28'; // 실제 곡선(연하게 — 12-25 사용자 '실제선은 조금 더 안 보이는 방향으로' A안: .42 → .28, 굵기 2.6 → 2). 계획 선은 진한 점선
     const PLAN_DASH = '6 4'; // 실제 곡선이 있는 계획 선
     const ACTUAL_OUTPUT_BAR = Object.freeze({ color: '#0891b2', opacity: '.42' }); // 실제 발전량 막대(연한 청록 — 계획 하늘색 막대·#2 Load 파랑과 구별)
     /* CURVE_TIDY_V1(사용자 12-25 07:36 '계획선이랑 실제선이랑 정신없어 보임 · 실제 --- 글자가 선이랑 겹쳐서 안 보이는 것도 있어') — 실제 값을 겹쳐 그릴 때만:
-       - 실제 시점 글자는 그래프 안에서 빼서 '실제 18:10'만 맨 위 주요 시점 글자 줄에 같이 둔다(자리가 없을 때만 위에 한 줄 ACTUAL_ROW).
-         이름·계획 비교는 그래프 위 요약 줄에만(07:58 '여기 너무 복잡하지 않음?'). 세로 실선은 그 글자 아래에서 그래프 바닥까지(그래프 안 선·점을 가리지 않음)
+       - 실제 시점 글자는 그래프 안에서 빼서 '실제 보일러 점화 18:10'처럼 맨 위 주요 시점 글자 줄 바로 위 한 줄에 둔다(ACTUAL_ROW, 겹치면 한 줄 더).
+         계획 비교(빠름·늦음)는 그래프 위 요약 줄과 마우스로. 세로 실선은 그 글자 아래에서 그래프 바닥까지(그래프 안 선·점을 가리지 않음)
        - 실제 곡선은 계획 선 아래에 그린다(계획 점선·점·값 숫자가 위로 또렷이). 투명 대신 같은 연한 색이라 실제 곡선끼리 겹쳐도 진해지지 않는다
        - 계획 값 숫자는 같은 값이 이어지면 처음과 바뀌는 곳에만(출력과 같은 규칙 — 100·67이 줄줄이 붙지 않게), 계획 점은 작게(PLAN_DOT) */
     const ACTUAL_ROW = 18;
@@ -2330,7 +2330,7 @@
     }
     /* 실제 시점 목록 — 그래프 범위(표 첫 칸 ~ 마지막 칸) 안 시점만. 그래프 위 요약 줄에는 '보일러 점화 12/22 18:10 [50분 빠름]'처럼
        이름·시각·차이만(CURVE_TIDY_V1 — 사용자 12-25 08:09 '여기가 뭔가 정리가 필요해 보이는데'): 줄 머리 '실제 시점' 하나, 날짜는 앞 시점과 바뀔 때만.
-       예전 전체 글 '실제 보일러 점화 12/22 18:10 (계획 19:00 · 50분 빠름)'은 text — 마우스(title)와 그래프 '실제 18:10' 글자 title. */
+       예전 전체 글 '실제 보일러 점화 12/22 18:10 (계획 19:00 · 50분 빠름)'은 text — 마우스(title)와 그래프 '실제 보일러 점화 18:10' 글자 title. */
     function actualSummary(plan) {
       if (!actualOn()) return [];
       const window = M.actualWindow(plan);
@@ -2361,29 +2361,46 @@
       // 선 모양은 CSS로(휴대폰 그래프는 .ssp-chart svg 너비를 700px로 고정하므로 범례 안에 svg를 쓰지 않음): 계획 진한 선 · 실제 연한 선
       return `<span class="ssp-legend-actual"><span><i class="ssp-legend-plan-line" aria-hidden="true"></i>계획</span><span><i class="ssp-legend-actual-line" aria-hidden="true"></i>실제</span></span>${extra}`;
     }
-    /* 실제 시점 글자 자리(CURVE_TIDY_V1). 사용자 12-25 07:58 '여기 너무 복잡하지 않음?'(요약 줄 · 실제 글자 줄 · 계획 글자 줄이 같은 말을 되풀이)
-       → 이름과 계획 비교는 그래프 위 요약 줄에만 두고, 그래프에는 '실제 18:10'만. 줄을 따로 만들지 않고 맨 위 주요 시점 글자 줄(row 0)에 같이 둔다:
-       제 시각 자리에 두되 맨 위 계획 글자(avoid)·앞 글자와 겹치면 가까운 쪽으로 비킨다 — 세로선이 글자 밑에서 곧게 내려가는 만큼만.
-       그 줄에 자리가 없으면 그 위 한 줄(row 1), 두 줄 다 없으면 SHIFT까지 더 비키고 세로선을 글자 밑에서 꺾는다.
-       rows = row 0 위에 더 쓴 줄 수(0 또는 1) — 그만큼 그래프를 내린다(chartMarkup). */
-    function actualPillLayout(plan, list, clocks, { x, X0, X1, textWidth, avoid = [] }) {
+    /* 실제 시점 글자 상자 폭(CSS .ssp-actual-mark-text: 굵게 10.5px — 화면·출력 같은 크기): 이 PC 글꼴 그대로 canvas로 잰다(+5% — svg 글자가 조금 더 넓게 그려짐).
+       PC마다 글꼴(Pretendard · 맑은 고딕 …)이 달라도 상자가 글자에 맞는다. 못 재면(시험 등) 어림셈. 좌우 여백 6px씩. */
+    const ACTUAL_PILL_FONT = "700 10.5px Pretendard, 'Noto Sans KR', sans-serif";
+    let actualPillCanvas;
+    function actualPillWidth(label) {
+      let text = null;
+      try {
+        if (actualPillCanvas === undefined) actualPillCanvas = document.createElement('canvas').getContext?.('2d') || null;
+        if (actualPillCanvas) {
+          actualPillCanvas.font = ACTUAL_PILL_FONT;
+          const width = actualPillCanvas.measureText(label).width;
+          if (finite(width) && width > 0) text = width * 1.05;
+        }
+      } catch (error) { actualPillCanvas = null; }
+      if (text === null) text = [...label].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 9.8 : /[0-9A-Z#]/.test(char) ? 6.6 : /[ :.\-ilj']/.test(char) ? 3.6 : 6.2), 0);
+      return text + 12;
+    }
+    /* 실제 시점 글자 자리(CURVE_TIDY_V1 → 12-25 08:42 사용자 그림 '그냥 이렇게'): '실제 보일러 점화 18:10'처럼 이름 + 시각을
+       맨 위 주요 시점 글자 줄(보일러 점화 · 연료 전환 · Tie-in) 바로 위 한 줄(row 1)에 모아 둔다 — 실제 글자끼리 한 줄로 가지런히, 계획 글자와는 안 겹침.
+       제 시각 자리(세로선 바로 위)가 먼저. 앞 글자와 겹치면 세로선이 글자 밑에서 곧게 내려가는 만큼만 비키고, 그래도 안 되면 그 위 한 줄(row 2),
+       두 줄 다 없으면 상자 끝에서 SHIFT까지 더 비키고 세로선을 글자 밑에서 꺾는다. rows = 쓴 줄 수(1 또는 2) — 그만큼 그래프를 내린다(chartMarkup).
+       (07:58 '여기 너무 복잡하지 않음?'은 범례·요약 줄 얘기였음 — 08:09. 잠깐 '실제 18:10'만 두었던 것을 되돌림) */
+    function actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth }) {
       if (!actualOn()) return { items: [], rows: 0 };
-      const stamps = clocks.map(c => M.wallMs(c.date, c.time)), taken = [avoid.slice(), []], items = [], GAP = 4, SHIFT = 44;
+      const stamps = clocks.map(c => M.wallMs(c.date, c.time)), taken = { 1: [], 2: [] }, items = [], GAP = 4, SHIFT = 44;
+      const clamp = (value, width) => Math.min(Math.max(value, X0 + width / 2), X1 - width / 2); // 그래프 밖(X0 ~ X1)으로 나가지 않게
       const spot = (row, px, width, limit) => { // 겹치지 않는 가장 가까운 가운데 자리(없으면 undefined)
-        const clamp = value => Math.min(Math.max(value, X0 + width / 2), X1 - width / 2);
-        const free = cx => taken[row].every(([l, r]) => cx + width / 2 + GAP <= l || cx - width / 2 - GAP >= r);
-        return [clamp(px), ...taken[row].flatMap(([l, r]) => [clamp(l - GAP - width / 2), clamp(r + GAP + width / 2)])]
+        const free = cx => taken[row].every(([l, r]) => cx + width / 2 + GAP <= l + 1e-6 || cx - width / 2 - GAP >= r - 1e-6); // 바로 옆 자리(경계)는 소수 오차로 떨어지지 않게
+        return [clamp(px, width), ...taken[row].flatMap(([l, r]) => [clamp(l - GAP - width / 2, width), clamp(r + GAP + width / 2, width)])]
           .filter(cx => free(cx) && Math.abs(cx - px) <= limit).sort((a, b) => Math.abs(a - px) - Math.abs(b - px))[0];
       };
       let rows = 0;
       for (const mark of actualSummary(plan)) {
         const index = M.wallIndex(plan, mark.wall, list, stamps);
         if (index === null) continue;
-        const px = x(index), label = `실제 ${M.wallText(mark.wall).slice(-5)}`, width = textWidth(label) * 0.86 + 12;
-        // 세로선이 글자 밑에서 곧게 내려가는 자리 먼저(row 0 → row 1), 없으면 꺾이는 자리(SHIFT까지), 그래도 없으면 row 1 어디든
+        const px = x(index), label = `실제 ${mark.name} ${M.wallText(mark.wall).slice(-5)}`, width = pillWidth(label);
+        // 세로선이 글자 밑에서 곧게 내려가는 자리 먼저(row 1 → row 2), 없으면 꺾이는 자리(상자 끝에서 SHIFT까지), 그래도 없으면 row 2 어디든
         const straight = width / 2 - 3;
-        const [row, cx] = [[0, straight], [1, straight], [0, SHIFT], [1, SHIFT], [1, Infinity]].map(([r, limit]) => [r, spot(r, px, width, limit)])
-          .find(([, value]) => value !== undefined) || [1, Math.min(Math.max(px, X0 + width / 2), X1 - width / 2)];
+        const [row, cx] = [[1, straight], [2, straight], [1, straight + SHIFT], [2, straight + SHIFT], [2, Infinity]].map(([r, limit]) => [r, spot(r, px, width, limit)])
+          .find(([, value]) => value !== undefined) || [2, clamp(px, width)];
         taken[row].push([cx - width / 2, cx + width / 2]);
         rows = Math.max(rows, row);
         items.push({ mark, px, cx, width, row, label });
@@ -2414,7 +2431,7 @@
         if (item.series) planned.add(item.series);
         const light = tint(item.color, Number(ACTUAL_LINE_OPACITY)); // 같은 연한 색(겹쳐도 안 진해짐). 색 글자가 #rrggbb가 아니면 예전처럼 투명도로
         const stroke = light ? `stroke="${light}"` : `stroke="${item.color}" stroke-opacity="${ACTUAL_LINE_OPACITY}"`;
-        paths.push(`<path d="${d}" fill="none" ${stroke} stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"><title>${escape(`실제 ${item.name} (${item.tags.join(' · ')})`)}</title></path>`);
+        paths.push(`<path d="${d}" fill="none" ${stroke} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line"><title>${escape(`실제 ${item.name} (${item.tags.join(' · ')})`)}</title></path>`);
         if (forPrint) return;
         // 화면: 칸마다 마우스를 올리면 실제·계획·차이
         const digits = actualDigits(item);
@@ -2425,8 +2442,8 @@
           hits.push(`<circle cx="${x(index).toFixed(1)}" cy="${y(cell.actual).toFixed(1)}" r="7" class="ssp-actual-hit"><title>${escape(text)}</title></circle>`);
         });
       });
-      // 실제 시점(CURVE_TIDY_V1): '실제 18:10' 글자는 맨 위 주요 시점 글자 줄(actualPillLayout — 자리가 없으면 그 위 한 줄), 연한 세로 실선은 글자 아래에서 그래프 바닥까지.
-      // 글자를 옆으로 비킨 경우엔 글자 밑에서 꺾어 제 시각 자리로 내려간다. 이름·계획 비교는 그래프 위 요약 줄과 마우스(title)로.
+      // 실제 시점(CURVE_TIDY_V1): '실제 보일러 점화 18:10' 글자는 맨 위 주요 시점 글자 줄 바로 위 한 줄(actualPillLayout — 자리가 없으면 그 위 한 줄),
+      // 연한 세로 실선은 글자 아래에서 그래프 바닥까지(계획 글자 줄은 글자 흰 바탕 뒤로 지나감). 글자를 옆으로 비킨 경우엔 글자 밑에서 꺾어 제 시각 자리로 내려간다. 계획 비교는 위 요약 줄과 마우스(title)로.
       const lines = [], labels = [];
       for (const { mark, px, cx, width, row, label } of pills.items) {
         const top = Y0 - 19 - row * ACTUAL_ROW, bottom = top + 15, left = cx - width / 2;
@@ -2462,8 +2479,8 @@
         mark.top = !(mark.fx - last.fx < 66 && last.top);
         return mark;
       }, { fx: -Infinity, top: false });
-      // 실제 시점 글자('실제 18:10', CURVE_TIDY_V1): 맨 위 주요 시점 글자 줄에 같이 — 그 글자를 피해 옆으로, 자리가 없을 때만 위에 한 줄 더(그만큼 그래프를 내린다)
-      const pills = actualPillLayout(plan, list, clocks, { x, X0, X1, textWidth, avoid: milestones.filter(mark => mark.top).map(mark => (w => [mark.fx - w / 2, mark.fx + w / 2])(textWidth(mark.label) + 4)) });
+      // 실제 시점 글자('실제 보일러 점화 18:10', CURVE_TIDY_V1): 맨 위 주요 시점 글자 줄 바로 위 한 줄(겹치면 그 위 한 줄 더) — 그만큼 그래프를 내린다
+      const pills = actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth: actualPillWidth });
       const actualLane = pills.rows * ACTUAL_ROW;
       const Y0 = 26 + lane + actualLane;
       const fitMax = 230 * EV.font / 11;

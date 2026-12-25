@@ -133,7 +133,7 @@
 .ssp-legend-actual i.ssp-legend-plan-line, .ssp-legend-actual i.ssp-legend-actual-line { display: inline-block; width: 24px; height: 0; border-radius: 0; background: none; vertical-align: middle; }
 /* 계획 = 진한 점선, 실제 = 연한 실선(사용자 12-23 10:06·11:53) */
 .ssp-legend-actual i.ssp-legend-plan-line { border-top: 2.5px dashed #334155; }
-.ssp-legend-actual i.ssp-legend-actual-line { border-top: 3px solid #334155; opacity: .38; }
+.ssp-legend-actual i.ssp-legend-actual-line { border-top: 2.5px solid #334155; opacity: .3; } /* 실제 곡선(연하고 가는 실선)과 같은 모양 */
 .ssp-legend-actual-item i { width: 18px; height: 3px; border-radius: 2px; opacity: .5; }
 .ssp-legend-actual-item.is-bar i { width: 10px; height: 10px; border-radius: 1px; opacity: .42; } /* 실제 발전량 막대 */
 .ssp-report-legend .ssp-legend-actual-item.is-bar i { width: 9px; height: 9px; opacity: .42; }
