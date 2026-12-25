@@ -123,7 +123,7 @@
     byId('siloPlaceholder').hidden = show;
     byId('siloPlaceholderTitle').textContent = needsStorageReference() ? '기준점 높이 입력 필요' : '재료 높이 확인';
     byId('siloPlaceholderMessage').textContent = needsStorageReference()
-      ? '왼쪽의 Sounding 기준점 높이에 실제 설치 높이(mm)를 입력하세요. 측정값이 계산 범위에 들어오면 재고와 그림이 표시됩니다.'
+      ? '‘Sounding 기준점 높이’ 칸에 실제 설치 높이(mm)를 입력하세요. 측정값이 계산 범위에 들어오면 재고와 그림이 표시됩니다.'
       : model.id === 'bio-storage' && result.status !== 'ok'
         ? byId('resultMessage').textContent
         : model.kind === 'capacity'
@@ -379,7 +379,69 @@ if (selectedModel.id === 'fly-ash') {
       byId('error-' + key).textContent = show ? error.message : '';
     });
     renderResult(result);
+    renderSavedSettings();
     return result;
+  }
+  // GS_SILO_SAVED_SETTINGS_V1 (2026-12-25)
+  // 센서 높이차·기준점 높이·밀도 같은 기준값을 이 기기에 기억한다. 재는 값(Sounding)은 기억하지 않는다.
+  // 시험 삼아 넣은 값이 다음 사람에게 남지 않도록 [이 기기에 기억]을 눌렀을 때만 저장하고, 쓰고 있는 동안 항상 화면에 적는다.
+  var STORAGE_KEY = 'gsShiftLog.siloCalculator.v1';
+  function readMemory() {
+    try {
+      var memory = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || '{}');
+      return memory && typeof memory === 'object' && !Array.isArray(memory) ? memory : {};
+    } catch (error) { return {}; }
+  }
+  function writeMemory(change) {
+    try {
+      var memory = readMemory();
+      change(memory);
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
+      return true;
+    } catch (error) { return false; }
+  }
+  function savedSettings(id) {
+    var all = readMemory().settings, saved = all && typeof all === 'object' ? all[id] : null;
+    return saved && typeof saved === 'object'
+      ? engine.getChangedSettings(id, Object.assign(engine.getDefaults(id), saved)) || {} : {};
+  }
+  function startingValues(id) { return Object.assign(engine.getDefaults(id), savedSettings(id)); }
+  function sameSettings(first, second) {
+    var keys = Object.keys(first);
+    return keys.length === Object.keys(second).length && keys.every(function (key) { return first[key] === second[key]; });
+  }
+  function describeSettings(settings) {
+    return selectedModel.inputs.filter(function (field) { return Object.prototype.hasOwnProperty.call(settings, field.key); })
+      .map(function (field) {
+        return (field.key === 'offset' ? '센서 높이차' : field.label) + ' ' + format(settings[field.key]) + ' ' + field.unit;
+      }).join(' · ');
+  }
+  function renderSavedSettings(message) {
+    var current = usingExample ? null : engine.getChangedSettings(selectedModel.id, readValues());
+    var saved = savedSettings(selectedModel.id), hasSaved = Object.keys(saved).length > 0;
+    var same = !!current && sameSettings(current, saved);
+    byId('savedSettings').hidden = !current || (same && !hasSaved && !message);
+    if (!current) return;
+    byId('savedSettings').className = 'saved-settings' + (same ? '' : ' is-changed');
+    byId('savedSettingsText').textContent = message || (same
+      ? '이 기기에 기억한 기준값을 씁니다: ' + describeSettings(saved)
+      : '기준값이 ' + (hasSaved ? '기억한 값과' : '기본값과') + ' 다릅니다: ' + (describeSettings(current) || '기본값'));
+    byId('saveSettingsButton').hidden = same;
+    byId('useSavedButton').hidden = same || !hasSaved;
+    byId('clearSettingsButton').hidden = !(same && hasSaved);
+  }
+  function applySettings(values) {
+    Object.keys(controls).forEach(function (key) {
+      if (key !== 'sounding') controls[key].value = values[key] === undefined ? '' : String(values[key]);
+    });
+    recalculate();
+  }
+  function storeSettings(settings) {
+    var id = selectedModel.id;
+    return writeMemory(function (memory) {
+      if (!memory.settings || typeof memory.settings !== 'object') memory.settings = {};
+      if (Object.keys(settings).length) memory.settings[id] = settings; else delete memory.settings[id];
+    });
   }
   function loadValues(values, example) {
     Object.keys(controls).forEach(function (key) { controls[key].value = values[key] === undefined ? '' : String(values[key]); });
@@ -481,7 +543,7 @@ if (selectedModel.id === 'fly-ash') {
         recalculate();
       });
     });
-    loadValues(engine.getDefaults(selectedModel.id), false);
+    loadValues(startingValues(selectedModel.id), false);
     if (mobileLayout) mobileLayout.sync();
   }
   // GS_SILO_MOBILE_COMPACT_V2: one live set of controls, moved at the mobile breakpoint.
@@ -491,13 +553,16 @@ if (selectedModel.id === 'fly-ash') {
     var resultPanel = document.querySelector('.result-panel');
     var details = byId('detailNumbers');
     var range = byId('rangeNote');
+    var savedNote = byId('savedSettings');
     var grid = resultPanel.parentNode;
     var media = window.matchMedia('(max-width: 650px)');
     var savedFields = [];
     var detailsAnchor = document.createComment('Desktop calculation details');
     var rangeAnchor = document.createComment('Desktop input range');
+    var savedAnchor = document.createComment('Desktop saved settings');
     details.parentNode.insertBefore(detailsAnchor, details);
     range.parentNode.insertBefore(rangeAnchor, range);
+    savedNote.parentNode.insertBefore(savedAnchor, savedNote);
     var settings = element('section', 'panel mobile-settings-panel');
     settings.id = 'mobileSettings';
     settings.setAttribute('aria-labelledby', 'mobileSettingsTitle');
@@ -534,6 +599,7 @@ if (selectedModel.id === 'fly-ash') {
         // Results come directly after the measured value; settings remain accessible.
         grid.insertBefore(settings, resultPanel.nextSibling);
         grid.insertBefore(details, settings.nextSibling);
+        settings.appendChild(savedNote);
         settings.appendChild(range);
         settings.hidden = settingsFields.children.length === 0;
         details.classList.add('mobile-detail-panel');
@@ -542,6 +608,7 @@ if (selectedModel.id === 'fly-ash') {
       } else {
         restoreFields();
         rangeAnchor.parentNode.insertBefore(range, rangeAnchor.nextSibling);
+        savedAnchor.parentNode.insertBefore(savedNote, savedAnchor.nextSibling);
         detailsAnchor.parentNode.insertBefore(details, detailsAnchor.nextSibling);
         settings.hidden = true;
         if (settings.parentNode) settings.parentNode.removeChild(settings);
@@ -561,7 +628,10 @@ if (selectedModel.id === 'fly-ash') {
     option.value = model.id;
     select.appendChild(option);
   });
-  select.addEventListener('change', function () { chooseModel(select.value); });
+  select.addEventListener('change', function () {
+    chooseModel(select.value);
+    writeMemory(function (memory) { memory.model = selectedModel.id; });
+  });
   form.addEventListener('submit', function (event) {
     event.preventDefault();
     submitted = true;
@@ -570,6 +640,18 @@ if (selectedModel.id === 'fly-ash') {
   });
   byId('exampleButton').addEventListener('click', function () { loadValues(selectedModel.example, true); });
   byId('resetButton').addEventListener('click', function () { loadValues(engine.getDefaults(selectedModel.id), false); });
+  byId('saveSettingsButton').addEventListener('click', function () {
+    var current = usingExample ? null : engine.getChangedSettings(selectedModel.id, readValues());
+    if (!current) return;
+    if (storeSettings(current)) renderSavedSettings(Object.keys(current).length ? '' : '기억한 값을 지웠습니다. 다음에도 기본값으로 엽니다.');
+    else renderSavedSettings('이 브라우저에서는 기억할 수 없습니다. 열 때마다 기준값을 넣어 주세요.');
+  });
+  byId('useSavedButton').addEventListener('click', function () { applySettings(startingValues(selectedModel.id)); });
+  byId('clearSettingsButton').addEventListener('click', function () {
+    if (!storeSettings({})) return;
+    applySettings(engine.getDefaults(selectedModel.id));
+    renderSavedSettings('기억한 값을 지우고 기본값으로 바꿨습니다.');
+  });
   byId('referenceHeightButton').addEventListener('click', function () {
     if (!controls.referenceHeight) return;
     touched.referenceHeight = true;
@@ -594,7 +676,7 @@ if (selectedModel.id === 'fly-ash') {
     }
   });
   window.addEventListener('pageshow', syncBackLink);
-  chooseModel(engine.MODELS[0].id);
+  chooseModel(readMemory().model || engine.MODELS[0].id);
   syncBackLink();
   mobileLayout = createMobileLayout();
   byId('calculatorWorkspace').hidden = false;

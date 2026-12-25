@@ -146,6 +146,8 @@
       return { status: 'missing' };
     }
     if (typeof raw !== 'number' && typeof raw !== 'string') return { status: 'invalid' };
+    // '9,980'처럼 천 단위 쉼표를 넣은 숫자도 받는다. 자리가 맞지 않는 쉼표('9,98')는 잘못 적은 것으로 본다.
+    if (typeof raw === 'string' && /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(raw.trim())) raw = raw.trim().replace(/,/g, '');
     if (typeof raw === 'string' && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(raw.trim())) {
       return { status: 'invalid' };
     }
@@ -176,6 +178,23 @@
       values[field.key] = n;
     });
     return { values: values, errors: errors };
+  }
+  // GS_SILO_SAVED_SETTINGS_V1: 재는 값(Sounding)을 뺀 계산 기준값 가운데 기본값과 다른 것만 돌려준다.
+  // 하나라도 계산에 쓸 수 없는 값이면 null(기억하지 않는다).
+  function getChangedSettings(id, supplied) {
+    var model = getModel(id);
+    if (!model) return null;
+    var fields = model.inputs.filter(function (field) { return field.key !== 'sounding'; });
+    var filled = fields.filter(function (field) {
+      return !(field.defaultValue === '' && parseNumber((supplied || {})[field.key]).status === 'missing');
+    });
+    var checked = validateFields({ inputs: filled }, supplied || {});
+    if (checked.errors.length) return null;
+    var changed = {};
+    filled.forEach(function (field) {
+      if (field.defaultValue === '' || checked.values[field.key] !== field.defaultValue) changed[field.key] = checked.values[field.key];
+    });
+    return changed;
   }
   function checkedSuccess(model, values) {
     // Even finite inputs may overflow when multiplied; never expose Infinity/NaN.
@@ -357,5 +376,5 @@ var cylinderVolume = Math.PI * geometry.radius * geometry.radius * (geometry.bot
     return result(model, 'unverified', '계산 모델 확인이 필요합니다.');
   }
   return Object.freeze({ VERSION: VERSION, MODELS: MODELS, getModel: getModel, getDefaults: getDefaults,
-    parseNumber: parseNumber, getBioStorageRange: getBioStorageRange, calculate: calculate });
+    parseNumber: parseNumber, getBioStorageRange: getBioStorageRange, getChangedSettings: getChangedSettings, calculate: calculate });
 });

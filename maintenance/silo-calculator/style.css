@@ -267,3 +267,11 @@ body.silo-calculator .back-link:hover{background:#244564}
   }
   #siloCalculatorPage .detail-numbers.mobile-detail-panel h3 { margin: 0 0 8px; color: var(--ink); font-size: 14px; }
 }
+
+/* GS_SILO_SAVED_SETTINGS_V1 */
+#siloCalculatorPage .saved-settings{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;margin:10px 0 0;padding:7px 10px;border-radius:7px;background:#edf6f2;color:#285f52;font-size:11px;line-height:1.5}
+#siloCalculatorPage .saved-settings[hidden]{display:none}
+#siloCalculatorPage .saved-settings.is-changed{background:#fff6e6;color:#79520f}
+#siloCalculatorPage .saved-settings > span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
+#siloCalculatorPage .saved-settings .button,#siloCalculatorPage .saved-settings .text-button{min-height:32px;padding:4px 10px}
+@media(pointer:coarse){#siloCalculatorPage .saved-settings .button,#siloCalculatorPage .saved-settings .text-button{min-height:44px}}

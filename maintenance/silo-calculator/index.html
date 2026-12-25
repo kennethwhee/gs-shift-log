@@ -6,10 +6,10 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="description" content="설비별 Sounding과 벌크밀도로 SILO 재고를 환산합니다.">
   <title>SILO 재고 계산 · GS Shift Log</title>
-  <link rel="stylesheet" href="style.css?v=8.0.0-20261020&amp;soundingInput=20261021-v1&amp;mobileCompact=20261021-v2">
+  <link rel="stylesheet" href="style.css?v=8.0.0-20261020&amp;soundingInput=20261021-v1&amp;mobileCompact=20261021-v2&amp;savedSettings=20261225-v1">
   <script src="/maintenance/shift-log-navigation.js?v=20260828-navigation-public-v1" defer></script>
-  <script src="calculator.js?v=9.0.0-20261026-excel-parity" defer></script>
-  <script src="app.js?v=9.0.0-20261026-excel-parity&amp;soundingInput=20261021-v1&amp;mobileCompact=20261021-v2" defer></script>
+  <script src="calculator.js?v=9.0.0-20261026-excel-parity&amp;savedSettings=20261225-v1" defer></script>
+  <script src="app.js?v=9.0.0-20261026-excel-parity&amp;soundingInput=20261021-v1&amp;mobileCompact=20261021-v2&amp;savedSettings=20261225-v1" defer></script>
 <!-- GS_SILO_SOUNDING_INPUT_V1 -->
 <!-- GS_SILO_MOBILE_COMPACT_V2 -->
 </head>
@@ -46,6 +46,13 @@
               <button class="text-button" id="resetButton" type="button">기본값으로</button>
             </div>
           </form>
+          <!-- GS_SILO_SAVED_SETTINGS_V1 -->
+          <div class="saved-settings" id="savedSettings" role="status" hidden>
+            <span id="savedSettingsText"></span>
+            <button class="button" id="saveSettingsButton" type="button">이 기기에 기억</button>
+            <button class="text-button" id="useSavedButton" type="button">기억한 값 쓰기</button>
+            <button class="text-button" id="clearSettingsButton" type="button">기억 지우기</button>
+          </div>
           <p class="live-hint">입력하면 결과와 그림이 바로 갱신됩니다.</p>
           <div id="detailNumbers" class="detail-numbers" aria-live="polite" hidden>
             <h3>계산 상세</h3>
