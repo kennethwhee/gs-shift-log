@@ -6006,7 +6006,8 @@ async function registerReplacement(database, user, body, source = {}) {
       tagNumber,
       eventType: "replacement",
       eventDate,
-      runtimeHours: beforeRuntime,
+      // 지난 교체의 당시 운전시간은 알 수 없다. 지금 누적시간을 적지 않고 비워 둔다(화면에 '-').
+      runtimeHours: 0,
       issueType,
       actionType,
       note,
@@ -16295,6 +16296,7 @@ export const __blowerHistoryTest = {
   buildAssetState,
   handlePost,
   editCurrentManualReplacement,
+  registerReplacement,
   ensureSchema,
   ensureBlowerHistorySchemaReady,
   loadAssetStates,
