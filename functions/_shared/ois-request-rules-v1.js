@@ -29,7 +29,7 @@ export function dayNotReadyMessage(targetDate, now = Date.now()) {
  * 16번 중 16번이 바로 다시 누르면 성공했다. 값이 없어서 난 실패(24시 값·재고값)는 다시 하지 않는다.
  */
 const RETRY_REQUEST_TYPES = new Set(['limestone_stock', 'auxiliary_materials']);
-const TRANSIENT_FAILURE = /Protocol error|No resource with given identifier|LOG SHEET 메뉴 (?:조회 실패|전환을 확인하지 못)/;
+const TRANSIENT_FAILURE = /Protocol error|No resource with given identifier|LOG SHEET 메뉴 (?:조회 실패|전환을 확인하지 못)|LOG SHEET 조회 화면이 열리지 않|부재료 LOG SHEET 응답을 받지 못/;
 export const AUTO_RETRY_MARK = '자동으로 한 번 더 조회 중';
 
 export function shouldRetryOnce(row, errorMessage) {
@@ -66,3 +66,23 @@ export function fillSteamHalves(result, olderResult) {
   filled.salesRate = filled.complete && total > 0 ? Math.round(number(filled.steamSales) / total * 100000) / 1000 : null;
   return filled;
 }
+
+/* 4) 숨김 Excel은 한 번에 하나만 --------------------------------------------------
+ * Bed Ash(OIS 줄)와 혼소율·유기성 Silo·일일운전·Blower·기동 실적(Excel 줄)은 회사 PC의 같은 숨김 Excel을 쓴다.
+ * 두 줄을 한꺼번에 내주면 서로 부딪쳐 하나가 실패하고 회사 PC의 Excel 조회가 멈춘다(2026-12-18 06:52).
+ * 그래서 하나만 내주고, 나머지는 앞의 것이 끝난 뒤 다음 확인 때 내준다. 먼저 누른 것이 먼저이고,
+ * 새벽 자동 수집은 사람이 누른 것보다 뒤다. 돌려주는 값은 이번에 미룰 줄 이름('ois'·'excel')이다.
+ */
+const HIDDEN_EXCEL_TYPES = Object.freeze({
+  ois: new Set(['bed_ash_level']),
+  excel: new Set(['cofiring_daily', 'cofiring_period', 'organic_silo_dataparc', 'daily_operation_data', 'blower_runtime_probe', 'startup_actual_minute'])
+});
+
+export function hiddenExcelLaneToHold(candidates, isAutomatic = () => false) {
+  const { ois, excel } = candidates || {};
+  if (!HIDDEN_EXCEL_TYPES.ois.has(ois?.request_type) || !HIDDEN_EXCEL_TYPES.excel.has(excel?.request_type)) return '';
+  if (isAutomatic(ois)) return 'ois';
+  return String(ois.requested_at || '') <= String(excel.requested_at || '') ? 'excel' : 'ois';
+}
+
+export const withoutHiddenExcel = (lane, requestTypes) => requestTypes.filter(type => !HIDDEN_EXCEL_TYPES[lane].has(type));

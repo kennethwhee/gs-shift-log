@@ -1,0 +1,262 @@
+/* OIS_NIGHT_COLLECT_V1 (2026-12-25) — 새벽 자동 수집
+ *
+ * 회사 PC가 몇 초마다 보내는 "할 일 있나요?"(next_lanes)를 시계로 쓴다. 따로 켜 둘 프로그램이 없다.
+ * 1분에 한 번, 어제 자료 가운데 아직 없는 것만 조회 요청을 만들어 둔다. 그 뒤는 사람이 버튼을 누른 것과
+ * 똑같이 회사 PC가 조회하고 서버가 저장한다. 지난 밤 기록은 ois_data_requests에 그대로 남는다.
+ *
+ * 지키는 것
+ *  - 이미 받은 자료는 다시 조회하지 않는다. 사람이 고쳐 저장한 값도 그대로 둔다.
+ *  - 사람이 조회하는 중이면 끝날 때까지 기다린다.
+ *  - 한 번에 한 묶음만 만들고, 끝난 뒤에 다음 묶음을 만든다.
+ *  - 실패하면 간격을 벌려 세 번까지만 더 해 본다. OIS가 통째로 안 되면 한 시간에 한 번만 두드린다.
+ *  - 회사 PC가 꺼져 있던 밤은, 켜진 뒤 최근 3일 안에서 빠진 것을 이어서 받는다.
+ */
+
+export const NIGHT_USER_ID = 'auto-night';
+export const NIGHT_USER_NAME = '자동 수집';
+
+const MINUTE = 60000;
+const DAY = 24 * 60 * MINUTE;
+const KST = 9 * 60 * MINUTE;
+const LOOKBACK_DAYS = 3;
+const REST = 10 * MINUTE;            // 할 일이 없을 때 다시 볼 때까지
+const PEOPLE_WINDOW = 30 * MINUTE;   // 이 안에 누른 사람 요청이 남아 있으면 양보한다
+const PENDING_LIFE = 60 * MINUTE;    // 사람이 만든 요청과 같은 유효 시간
+const START_MINUTE = 20;             // 00:20. 전일 24시 값은 00:15쯤 다 들어온다
+const SETTLED_MINUTE = 15;           // 00:15 전에 받은 것은 24시 값이 빠졌을 수 있다
+const SALES_MINUTE = 4 * 60 + 20;    // 04:20. 증기 판매량은 새벽 4시쯤 올라온다
+
+const OUTAGE_COUNT = 3;              // 성공 없이 이만큼 이어서 실패하면 OIS가 안 되는 것으로 본다
+const OUTAGE_REST = 60 * MINUTE;
+const PC_OFF = /연동 프로그램의 응답 시간이 초과/;   // 회사 PC가 꺼진 것이지 OIS가 안 된 것이 아니다
+
+const GAPS = [5, 60, 180];           // 실패한 뒤 다시 할 때까지(분)
+/* group: 같은 번호끼리 한 번에 만든다(오전회의 다섯 가지는 회사 PC가 함께 조회한다).
+ * Bed Ash는 혼소율·Blower와 같은 숨김 Excel을 쓰므로 맨 뒤에 혼자 둔다. */
+export const NIGHT_ITEMS = Object.freeze([
+  { key: 'water', type: 'water_environment', label: '수처리', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'limestone', type: 'limestone_stock', label: '석회석', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'gear', type: 'turbine_gear_pinion', label: 'Gear / Pinion', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'silo', type: 'silo_level', label: 'Silo Level', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'steamProduction', type: 'steam_status', label: '증기 생산', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'steamSales', type: 'steam_status', label: '증기 판매', from: SALES_MINUTE, group: 1, gaps: [30, 60, 120] },
+  { key: 'auxiliary', type: 'auxiliary_materials', label: '부재료', from: START_MINUTE, group: 2, gaps: GAPS },
+  { key: 'bedAsh', type: 'bed_ash_level', label: 'Bed Ash', from: START_MINUTE, group: 3, gaps: GAPS }
+].map(Object.freeze));
+
+const TYPES = [...new Set(NIGHT_ITEMS.map(item => item.type))];
+/* 일곱 가지를 모두 조회할 줄 아는 회사 PC가 확인할 때만 움직인다. */
+export const canCollectAtNight = requestTypes => TYPES.every(type => requestTypes.includes(type));
+const ACTIVE = new Set(['pending', 'processing']);
+
+const iso = ms => new Date(ms).toISOString();
+const time = value => Date.parse(value || '');
+const shiftDay = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * DAY).toISOString().slice(0, 10);
+const midnight = date => Date.parse(date + 'T00:00:00+09:00');
+export const kstDate = ms => new Date(ms + KST).toISOString().slice(0, 10);
+export const nightDates = now => Array.from({ length: LOOKBACK_DAYS }, (_, index) => shiftDay(kstDate(now), -1 - index));
+
+const isAuto = row => row.requested_by_id === NIGHT_USER_ID;
+const isLive = (row, now) => ACTIVE.has(row.status) && time(row.expires_at) >= now;
+const isStale = (row, now) => ACTIVE.has(row.status) && !(time(row.expires_at) >= now);
+
+/* 그 날짜 값이 다 들어온 뒤에 받은 완료 결과인가 */
+function hasValue(item, row, settledAt) {
+  if (row.status !== 'complete' || Number(row.has_result) !== 1 || !(time(row.completed_at) >= settledAt)) return false;
+  if (item.key === 'steamProduction') return Number(row.has_production) === 1;
+  if (item.key === 'steamSales') return Number(row.has_sales) === 1;
+  return true;
+}
+
+/* OIS가 살아 있는가: 마지막으로 성공한 조회를 만든 때(okAt)와, 통째로 안 될 때 쉬는 시각(restUntil).
+ * Bed Ash는 OIS가 아니라 DataPARC에서 읽으므로 따로 본다. */
+const fromOis = type => type !== 'bed_ash_level';
+function pulseOf(rows) {
+  const ois = rows.filter(row => fromOis(row.request_type));
+  const okAt = Math.max(0, ...ois.filter(row => row.status === 'complete').map(row => time(row.requested_at)));
+  const failed = ois.filter(row => isAuto(row) && row.status === 'failed' && time(row.requested_at) > okAt && !PC_OFF.test(row.error_message));
+  return { okAt, restUntil: failed.length >= OUTAGE_COUNT ? Math.max(...failed.map(row => time(row.completed_at))) + OUTAGE_REST : 0 };
+}
+
+/* 한 가지 자료의 지금 상태: done · running · skipped · waiting · failed · due */
+function stateOf(item, date, { rows, saved, resets, now, pulse }) {
+  const mine = rows.filter(row => row.target_date === date && row.request_type === item.type)
+    .sort((a, b) => a.requested_at < b.requested_at ? -1 : 1);
+  const dayEnd = midnight(date) + DAY;
+  const got = mine.filter(row => hasValue(item, row, dayEnd + SETTLED_MINUTE * MINUTE))
+    .sort((a, b) => time(a.completed_at) - time(b.completed_at))[0];
+  if (got) return { state: 'done', at: got.completed_at, auto: isAuto(got) };
+  // 조회 기록은 없어도 값이 저장돼 있으면(엑셀로 올렸거나 직접 고친 날) 덮어쓰지 않는다.
+  const kept = saved.find(row => row.type === item.type && row.date === date);
+  if (kept) return { state: 'done', at: kept.at, auto: false };
+  const live = mine.find(row => isLive(row, now));
+  if (live) return { state: 'running', at: live.requested_at, auto: isAuto(live) };
+  if (item.group === 1 && resets.includes(date)) return { state: 'skipped' };
+
+  const today = midnight(kstDate(now));
+  const due = Math.max(dayEnd + item.from * MINUTE, today + START_MINUTE * MINUTE);
+  const auto = mine.filter(isAuto);
+  const tries = auto.filter(row => time(row.requested_at) >= due);
+  // 지난 밤에 이미 해 본 날짜는 밤마다 한 번씩만 더 해 본다.
+  const limit = auto.some(row => time(row.requested_at) < today) ? 1 : item.gaps.length + 1;
+  const last = auto.at(-1);
+  const known = last ? { tries: auto.length, message: last.status === 'failed' ? last.error_message : '아직 OIS에 값이 없습니다.' } : {};
+  if (now < due) return { state: 'waiting', nextAt: iso(due) };
+  if (tries.length >= limit) return { state: 'failed', ...known };
+  let nextAt = fromOis(item.type) ? pulse.restUntil : 0;
+  if (last && tries.length) {
+    // 내가 실패한 뒤에 다른 자료가 성공했으면 OIS는 살아 있으니 짧게 기다린다.
+    const gap = pulse.okAt > time(last.requested_at) ? item.gaps[0] : item.gaps[tries.length - 1];
+    nextAt = Math.max(nextAt, time(last.completed_at || last.updated_at) + gap * MINUTE);
+  }
+  return now < nextAt ? { state: 'waiting', nextAt: iso(nextAt), ...known } : { state: 'due', ...known };
+}
+
+/* 최근 3일의 상태와 지금 만들 묶음. 저장·조회는 하지 않는다. */
+export function planNight({ rows, saved = [], resets = [], now }) {
+  const pulse = pulseOf(rows);
+  const days = nightDates(now).map(date => ({
+    date,
+    items: NIGHT_ITEMS.map(item => ({ item, ...stateOf(item, date, { rows, saved, resets, now, pulse }) }))
+  }));
+  const isDue = entry => entry.state === 'due';
+  const day = days.find(value => value.items.some(isDue));
+  let next = null;
+  if (day) {
+    const due = day.items.filter(isDue);
+    const group = Math.min(...due.map(entry => entry.item.group));
+    const types = [...new Set(due.filter(entry => entry.item.group === group).map(entry => entry.item.type))];
+    next = types.map(type => ({
+      type,
+      date: day.date,
+      // 같은 순간에 두 번 만들어도 한 번만 들어가도록 번호를 정해 둔다.
+      id: `night-${day.date.replaceAll('-', '')}-${type}-${rows.filter(row => isAuto(row) && row.request_type === type && row.target_date === day.date).length + 1}`
+    }));
+  }
+  const waits = days.flatMap(value => value.items).filter(entry => entry.state === 'waiting').map(entry => time(entry.nextAt));
+  return { days, next, wakeAt: Math.min(now + REST, ...waits) };
+}
+
+/* ---- 저장된 것 읽기 ---- */
+async function all(statement) {
+  try {
+    const result = await statement.all();
+    return Array.isArray(result?.results) ? result.results : [];
+  } catch (error) {
+    if (/no such table/i.test(String(error?.message))) return [];
+    throw error;
+  }
+}
+
+const marks = list => list.map(() => '?').join(',');
+const steamHas = keys => `CASE WHEN request_type = 'steam_status' AND status = 'complete' AND json_valid(result_json)
+  THEN ${keys.map(key => `json_extract(result_json, '$.${key}') IS NOT NULL`).join(' AND ')} ELSE 0 END`;
+
+const readRows = (db, dates) => all(db.prepare(`
+  SELECT id, request_type, target_date, status, requested_by_id, requested_at, completed_at, updated_at, expires_at,
+    substr(error_message, 1, 200) AS error_message, result_json IS NOT NULL AS has_result,
+    ${steamHas(['unitOneProduction', 'unitTwoProduction', 'totalProduction'])} AS has_production,
+    ${steamHas(['steamSalesLowPressure', 'steamSalesHighPressure', 'steamSales'])} AS has_sales
+  FROM ois_data_requests
+  WHERE request_type IN (${marks(TYPES)}) AND target_date IN (${marks(dates)})
+`).bind(...TYPES, ...dates));
+
+/* 1·2호기 값이 다 저장된 날짜(석회석 사용량, 부재료) */
+const readSaved = async (db, dates) => (await Promise.all([
+  all(db.prepare(`
+    SELECT 'limestone_stock' AS type, usage_date AS date, MAX(updated_at) AS at FROM limestone_usage_records
+    WHERE usage_date IN (${marks(dates)}) GROUP BY usage_date HAVING COUNT(DISTINCT unit_no) >= 2
+  `).bind(...dates)),
+  all(db.prepare(`
+    SELECT 'auxiliary_materials' AS type, record_date AS date, MAX(updated_at) AS at FROM auxiliary_material_daily
+    WHERE record_date IN (${marks(dates)}) AND is_complete = 1 GROUP BY record_date HAVING COUNT(DISTINCT unit_no) >= 2
+  `).bind(...dates))
+])).flat();
+
+/* 오전회의에서 사람이 일부러 비워 둔 날짜 */
+const readResets = async (db, dates) => (await all(db.prepare(`
+  SELECT target_date FROM morning_meeting_auto_history_overrides
+  WHERE reset_active = 1 AND target_date IN (${marks(dates)})
+`).bind(...dates))).map(row => row.target_date);
+
+async function readDays(db, now) {
+  const dates = nightDates(now);
+  const [rows, saved, resets] = await Promise.all([readRows(db, dates), readSaved(db, dates), readResets(db, dates)]);
+  return { rows, saved, resets };
+}
+
+const readSettings = async db => (await all(db.prepare(
+  'SELECT enabled, updated_at, agent_seen_at FROM ois_night_collect_settings_v1 WHERE singleton = 1'
+)))[0] || null;
+
+const readPeople = (db, now) => all(db.prepare(`
+  SELECT id FROM ois_data_requests
+  WHERE status IN ('pending', 'processing') AND requested_at >= ? AND expires_at >= ? AND requested_by_id <> ?
+  LIMIT 1
+`).bind(iso(now - PEOPLE_WINDOW), iso(now), NIGHT_USER_ID));
+
+/* ---- 회사 PC가 확인할 때마다 한 걸음 ---- */
+const sleeping = new WeakMap();      // DB마다 다음에 볼 시각
+
+export async function runNightCollectStep(db, { now = Date.now(), expire = null } = {}) {
+  const until = sleeping.get(db);
+  if (until > now && until - now <= REST) return 'asleep';
+  sleeping.set(db, (Math.floor(now / MINUTE) + 1) * MINUTE);
+
+  const settings = await readSettings(db);
+  if (Number(settings?.enabled) !== 1) return 'off';
+  if (!(time(settings.agent_seen_at) > now - 5 * MINUTE)) {
+    await db.prepare('UPDATE ois_night_collect_settings_v1 SET agent_seen_at = ? WHERE singleton = 1').bind(iso(now)).run();
+  }
+  const [found, people] = await Promise.all([readDays(db, now), readPeople(db, now)]);
+  const { rows } = found;
+  if (rows.some(row => isStale(row, now))) {
+    // 회사 PC가 꺼져 끝나지 못한 요청(사람이 누른 것 포함). 실패로 정리한 뒤 다음 1분에 다시 본다.
+    await expire?.(db);
+    return 'expired';
+  }
+  if (people.length) return 'people';
+  if (rows.some(row => isAuto(row) && isLive(row, now))) return 'running';
+
+  const { next, wakeAt } = planNight({ ...found, now });
+  if (!next) {
+    sleeping.set(db, wakeAt);
+    return 'idle';
+  }
+  await db.batch(next.map(({ id, type, date }) => db.prepare(`
+    INSERT INTO ois_data_requests (id, request_type, target_date, status, requested_by_id, requested_by_name,
+      requested_at, started_at, completed_at, agent_id, result_json, error_message, expires_at, updated_at)
+    SELECT ?, ?, ?, 'pending', ?, ?, ?, NULL, NULL, '', NULL, '', ?, ?
+    WHERE NOT EXISTS (SELECT 1 FROM ois_data_requests
+      WHERE request_type = ? AND target_date = ? AND status IN ('pending', 'processing') AND expires_at >= ?)
+    ON CONFLICT(id) DO NOTHING
+  `).bind(id, type, date, NIGHT_USER_ID, NIGHT_USER_NAME, iso(now), iso(now + PENDING_LIFE), iso(now), type, date, iso(now))));
+  return 'created';
+}
+
+/* ---- 화면에 보여 줄 것 ---- */
+export async function readNight(db, now = Date.now()) {
+  const [settings, found] = await Promise.all([readSettings(db), readDays(db, now)]);
+  const { days } = planNight({ ...found, now });
+  return {
+    enabled: Number(settings?.enabled) === 1,
+    changedAt: settings?.updated_at || '',
+    agentSeenAt: settings?.agent_seen_at || '',
+    now: iso(now),
+    days: days.map(day => ({
+      date: day.date,
+      items: day.items.map(({ item, ...state }) => ({ key: item.key, label: item.label, ...state }))
+    }))
+  };
+}
+
+export async function setNightEnabled(db, enabled, employeeNo, now = Date.now()) {
+  await db.prepare(`CREATE TABLE IF NOT EXISTS ois_night_collect_settings_v1 (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    updated_by TEXT NOT NULL, updated_at TEXT NOT NULL,
+    agent_seen_at TEXT NOT NULL DEFAULT '')`).run();
+  await db.prepare(`INSERT INTO ois_night_collect_settings_v1 (singleton, enabled, updated_by, updated_at) VALUES (1, ?, ?, ?)
+    ON CONFLICT(singleton) DO UPDATE SET enabled = excluded.enabled, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
+    .bind(enabled ? 1 : 0, employeeNo, iso(now)).run();
+}
