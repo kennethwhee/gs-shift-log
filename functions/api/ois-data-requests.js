@@ -19,7 +19,8 @@ import { BOUNDARY_RECOVERY_PREFIX, ensureBoundaryRecoverySchema, loadBoundaryRec
   validateBoundaryRecoveryView, boundaryRecoveryQueueStatements, validBoundaryRecoveryReuse,
   findBoundaryRecoveryRequest } from "../_shared/blower-boundary-recovery-v1.js";
 import bedAshMinuteContract from "../../efficiency/bed-ash-minute-contract.js";
-import { AUTO_RETRY_MARK, DAY_CLOSED_REQUEST_TYPES, dayNotReadyMessage, fillSteamHalves, shouldRetryOnce } from "../_shared/ois-request-rules-v1.js";
+import { AUTO_RETRY_MARK, DAY_CLOSED_REQUEST_TYPES, dayNotReadyMessage, fillSteamHalves, hiddenExcelLaneToHold, shouldRetryOnce, withoutHiddenExcel } from "../_shared/ois-request-rules-v1.js";
+import { NIGHT_USER_ID, canCollectAtNight, runNightCollectStep } from "../_shared/ois-night-collect-v1.js";
 import { SOLAR_KEYS, addDays as shiftSolarDay, toDailyMap, withoutShiftedSolar } from "../_shared/solar-day-align-v1.js";
 
 "use strict";
@@ -12483,6 +12484,12 @@ async function handleAgentNextLaneRequests(
     }).catch(() => console.error("Blower 예약 처리 일시 중단, 다음 Agent 연결에서 재확인")));
   }
 
+  // OIS_NIGHT_COLLECT_V1: 회사 PC의 확인을 시계로 써서, 켜져 있으면 1분에 한 번 어제 자료 중 빠진 것을 살핀다.
+  if (canCollectAtNight(oisRequestTypes) && typeof context.waitUntil === "function") {
+    context.waitUntil(runNightCollectStep(context.env.DB, { expire: expireOldRequests })
+      .catch(error => console.error("새벽 자동 수집 일시 중단, 다음 확인 때 다시 살핍니다:", String(error?.message || error).slice(0, 200))));
+  }
+
   await ensureOisQueuePerformanceIndexes(
     context.env.DB
   );
@@ -12515,6 +12522,10 @@ async function handleAgentNextLaneRequests(
   };
 
 
+  // OIS_REQUEST_RULES_V1: 이번 확인에서 내줄 수 있는 종류. 숨김 Excel이 겹치면 미룬 줄에서만 줄인다.
+  const claimableTypes = { ois: oisRequestTypes, excel: excelRequestTypes };
+
+
   /*
     첫 시도는 후보 SELECT 한 번으로 두 lane을 함께 찾는다.
 
@@ -12539,8 +12550,8 @@ async function handleAgentNextLaneRequests(
       candidates =
         await findNextOisAgentLaneCandidates(
           context.env.DB,
-          oisRequestTypes,
-          excelRequestTypes,
+          claimableTypes.ois,
+          claimableTypes.excel,
           unresolvedLanes.ois,
           unresolvedLanes.excel
         );
@@ -12587,6 +12598,10 @@ async function handleAgentNextLaneRequests(
     }
 
 
+    const heldLane = hiddenExcelLaneToHold(candidates, row => row.requested_by_id === NIGHT_USER_ID);
+    if (heldLane) claimableTypes[heldLane] = withoutHiddenExcel(heldLane, claimableTypes[heldLane]);
+
+
     const claimLaneNames = [];
 
 
@@ -12606,6 +12621,10 @@ async function handleAgentNextLaneRequests(
           ) {
             return;
           }
+
+
+          // 미룬 줄은 다음 반복에서 겹치지 않는 다른 요청을 찾는다.
+          if (laneName === heldLane) return;
 
 
           const candidate =
