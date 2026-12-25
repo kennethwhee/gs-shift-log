@@ -39,7 +39,7 @@ test('page: return button is shown only when the page was opened from the 업무
 
 test('page: unsaved changes are asked about once, and cancel keeps the page', () => {
   const source = read('maintenance/manhole-management.js');
-  const block = source.slice(source.indexOf('  let leaveConfirmed = false;'), source.indexOf('  const hasToken =')); assert.match(block, /gs-shift-log-before-return/);
+  const block = source.slice(source.indexOf('  let leaveConfirmed = false;'), source.lastIndexOf('  loadDocument();\n})();')); assert.match(block, /gs-shift-log-before-return/);
   const listeners = {}, state = {dirty: false}, asked = []; let answer = true;
   const window = {addEventListener: (type, fn) => { listeners[type] = fn; }, confirm: message => { asked.push(message); return answer; }};
   vm.runInNewContext(block, {window, state});
