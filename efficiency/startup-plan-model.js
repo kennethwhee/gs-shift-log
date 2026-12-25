@@ -389,6 +389,7 @@
   /* 승온율 기준 글(표 안내·그래프 범례·출력 머리): "270~550℃ 40℃/h, 그 외 80℃/h" / 시작 온도가 없으면 "550℃ 미만 40℃/h, 이상 80℃/h" */
   function heatingText(heating) {
     const temp = value => format(value, 0), rate = value => format(value);
+    if (rate(heating.below) === rate(heating.above)) return `${rate(heating.below)}℃/h`; // 구간 안팎 승온율이 같으면 한 번만(DESIGN_POLISH_V1): '80℃/h'
     return zoneStart(heating) === null
       ? `${temp(heating.pivot)}℃ 미만 ${rate(heating.below)}℃/h, 이상 ${rate(heating.above)}℃/h`
       : `${temp(heating.from)}~${temp(heating.pivot)}℃ ${rate(heating.below)}℃/h, 그 외 ${rate(heating.above)}℃/h`;

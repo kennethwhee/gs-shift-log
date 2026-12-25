@@ -267,7 +267,8 @@
   function advSummary(plan) {
     const heating = plan?.heating || {};
     const zone = finite(heating.below) && finite(heating.pivot)
-      ? `승온율 ${finite(heating.from) ? `${heating.from}~${heating.pivot}℃` : `${heating.pivot}℃까지`} ${heating.below}℃/h${finite(heating.above) ? ` · 그 외 ${heating.above}℃/h` : ''}` : '';
+      ? heating.above === heating.below ? `승온율 ${heating.below}℃/h` // 구간 안팎이 같으면 한 번만(DESIGN_POLISH_V1)
+        : `승온율 ${finite(heating.from) ? `${heating.from}~${heating.pivot}℃` : `${heating.pivot}℃까지`} ${heating.below}℃/h${finite(heating.above) ? ` · 그 외 ${heating.above}℃/h` : ''}` : '';
     const marks = [['ignitionHour', '점화'], ['fuelSwitchHour', '연료 전환'], ['tieInHour', 'Tie-in']]
       .filter(([key]) => finite(plan?.[key])).map(([key, name]) => `${name} ${plan[key]}hr`);
     return [zone, ...marks].filter(Boolean).join(' · ') || '정하지 않음';
@@ -2298,7 +2299,8 @@
     ]);
     const ACTUAL_LINE_OPACITY = '.28'; // 실제 곡선(연하게 — 12-25 사용자 '실제선은 조금 더 안 보이는 방향으로' A안: .42 → .28, 굵기 2.6 → 2). 계획 선은 진한 점선
     const PLAN_DASH = '6 4'; // 실제 곡선이 있는 계획 선
-    const ACTUAL_OUTPUT_BAR = Object.freeze({ color: '#0891b2', opacity: '.42' }); // 실제 발전량 막대(연한 청록 — 계획 하늘색 막대·#2 Load 파랑과 구별)
+    const ACTUAL_OUTPUT_BAR = Object.freeze({ color: '#0891b2', opacity: '.3' }); // 실제 발전량 막대(연한 청록 — 계획 하늘색 막대·#2 Load 파랑과 구별). 12-25 실제 곡선을 연하게 한 만큼 .42 → .3(계획 막대보다 연하게)
+    const ACTUAL_GAP_TONE = Object.freeze({ early: ['#eff6ff', '#1d4ed8'], late: ['#fff1e6', '#c2410c'], on: ['#f1f5f9', '#475569'] }); // 차이 배지 [바탕, 글자]: 빠름 파랑 · 늦음 주황 · 계획대로 회색
     /* CURVE_TIDY_V1(사용자 12-25 07:36 '계획선이랑 실제선이랑 정신없어 보임 · 실제 --- 글자가 선이랑 겹쳐서 안 보이는 것도 있어') — 실제 값을 겹쳐 그릴 때만:
        - 실제 시점 글자는 그래프 안에서 빼서 '실제 보일러 점화 18:10'처럼 맨 위 주요 시점 글자 줄 바로 위 한 줄에 둔다(ACTUAL_ROW, 겹치면 한 줄 더).
          계획 비교(빠름·늦음)는 그래프 위 요약 줄과 마우스로. 세로 실선은 그 글자 아래에서 그래프 바닥까지(그래프 안 선·점을 가리지 않음)
@@ -2337,22 +2339,15 @@
       const planWall = hour => finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
       const anchors = { ignition: planWall(finite(plan.ignitionHour) ? plan.ignitionHour : 0), tieIn: planWall(plan.tieInHour), tieOut: planWall(M.tieOutHour(plan)) };
       const marks = M.actualMarks(M.actualConfig(plan), state.actual.data, window ? { start: window.start, end: window.end } : null, anchors);
-      let lastDay = '';
       return ACTUAL_MARK_STYLE.filter(style => finite(marks[style.key])).sort((a, b) => marks[a.key] - marks[b.key]).map(style => {
         const wall = marks[style.key], { name: planName, hour } = style.planOf(plan), planned = finite(hour) ? actualPlanWall(plan, hour) : Number.NaN;
         const gap = Number.isFinite(planned) ? Math.round((wall - planned) / 60000) : null;
         const gapText = gap === null ? '' : Math.abs(gap) < 1 ? '계획대로' : `${waitLabel(Math.abs(gap))} ${gap > 0 ? '늦음' : '빠름'}`;
         const text = `실제 ${style.name} ${M.wallText(wall)}${gap === null ? '' : ` (계획 ${M.wallText(planned).slice(-5)} · ${gapText})`}`;
-        const title = ` title="${escape(gap === null ? text : `${text} — 계획 '${planName}' ${hour}hr ${M.wallText(planned)}`)}"`;
-        const [day, clock] = M.wallText(wall).split(' '), when = day === lastDay ? clock : `${day} ${clock}`;
-        lastDay = day;
-        const badge = gapText ? ` <em class="ssp-actual-gap${gap > 0 ? ' is-late' : gap < 0 ? ' is-early' : ''}">${escape(gapText)}</em>` : '';
-        return { ...style, wall, gap, text, html: `<span class="ssp-actual-sum" style="--mark:${style.color}"${title}><b>${escape(style.name)}</b> ${escape(when)}${badge}</span>` };
+        const tip = gap === null ? text : `${text} — 계획 '${planName}' ${hour}hr ${M.wallText(planned)}`; // 그래프 글자에 마우스를 올리면
+        return { ...style, wall, gap, gapText, text, tip };
       });
     }
-    /* 그래프 위 요약 줄(화면·출력): '실제 시점' 머리 + 시점들 */
-    const actualSummaryRow = (summary, report = false) => summary.length
-      ? `<div class="ssp-actual-summary${report ? ' is-report' : ''}"><span class="ssp-actual-summary-title">실제 시점</span>${summary.map(item => item.html).join('')}</div>` : '';
     function actualLegend(plan) {
       if (!actualOn()) return '';
       const extra = (outputBars(plan) ? `<span class="ssp-legend-actual-item is-bar"><i style="background:${ACTUAL_OUTPUT_BAR.color}"></i>실제 발전량</span>` : '') +
@@ -2363,27 +2358,27 @@
     }
     /* 실제 시점 글자 상자 폭(CSS .ssp-actual-mark-text: 굵게 10.5px — 화면·출력 같은 크기): 이 PC 글꼴 그대로 canvas로 잰다(+5% — svg 글자가 조금 더 넓게 그려짐).
        PC마다 글꼴(Pretendard · 맑은 고딕 …)이 달라도 상자가 글자에 맞는다. 못 재면(시험 등) 어림셈. 좌우 여백 6px씩. */
-    const ACTUAL_PILL_FONT = "700 10.5px Pretendard, 'Noto Sans KR', sans-serif";
+    const ACTUAL_PILL_FAMILY = "Pretendard, 'Noto Sans KR', sans-serif";
     let actualPillCanvas;
-    function actualPillWidth(label) {
-      let text = null;
+    function actualTextWidth(text, size) {
       try {
         if (actualPillCanvas === undefined) actualPillCanvas = document.createElement('canvas').getContext?.('2d') || null;
         if (actualPillCanvas) {
-          actualPillCanvas.font = ACTUAL_PILL_FONT;
-          const width = actualPillCanvas.measureText(label).width;
-          if (finite(width) && width > 0) text = width * 1.05;
+          actualPillCanvas.font = `700 ${size}px ${ACTUAL_PILL_FAMILY}`;
+          const width = actualPillCanvas.measureText(text).width;
+          if (finite(width) && width > 0) return width * 1.05;
         }
       } catch (error) { actualPillCanvas = null; }
-      if (text === null) text = [...label].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 9.8 : /[0-9A-Z#]/.test(char) ? 6.6 : /[ :.\-ilj']/.test(char) ? 3.6 : 6.2), 0);
-      return text + 12;
+      return [...text].reduce((sum, char) => sum + (/[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af\u4e00-\u9fff]/.test(char) ? 9.8 : /[0-9A-Z#]/.test(char) ? 6.6 : /[ :.\-ilj']/.test(char) ? 3.6 : 6.2), 0) * size / 10.5;
     }
+    const actualPillWidth = label => actualTextWidth(label, 10.5) + 12; // '실제 보일러 점화 18:10'(굵게 10.5px, 좌우 6px씩)
+    const actualBadgeWidth = gap => actualTextWidth(gap, 9.5) + 10; // 오른쪽 차이 배지 '50분 빠름'(굵게 9.5px, 좌우 5px씩)
     /* 실제 시점 글자 자리(CURVE_TIDY_V1 → 12-25 08:42 사용자 그림 '그냥 이렇게'): '실제 보일러 점화 18:10'처럼 이름 + 시각을
        맨 위 주요 시점 글자 줄(보일러 점화 · 연료 전환 · Tie-in) 바로 위 한 줄(row 1)에 모아 둔다 — 실제 글자끼리 한 줄로 가지런히, 계획 글자와는 안 겹침.
        제 시각 자리(세로선 바로 위)가 먼저. 앞 글자와 겹치면 세로선이 글자 밑에서 곧게 내려가는 만큼만 비키고, 그래도 안 되면 그 위 한 줄(row 2),
        두 줄 다 없으면 상자 끝에서 SHIFT까지 더 비키고 세로선을 글자 밑에서 꺾는다. rows = 쓴 줄 수(1 또는 2) — 그만큼 그래프를 내린다(chartMarkup).
        (07:58 '여기 너무 복잡하지 않음?'은 범례·요약 줄 얘기였음 — 08:09. 잠깐 '실제 18:10'만 두었던 것을 되돌림) */
-    function actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth }) {
+    function actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth, badgeWidth }) {
       if (!actualOn()) return { items: [], rows: 0 };
       const stamps = clocks.map(c => M.wallMs(c.date, c.time)), taken = { 1: [], 2: [] }, items = [], GAP = 4, SHIFT = 44;
       const clamp = (value, width) => Math.min(Math.max(value, X0 + width / 2), X1 - width / 2); // 그래프 밖(X0 ~ X1)으로 나가지 않게
@@ -2396,14 +2391,15 @@
       for (const mark of actualSummary(plan)) {
         const index = M.wallIndex(plan, mark.wall, list, stamps);
         if (index === null) continue;
-        const px = x(index), label = `실제 ${mark.name} ${M.wallText(mark.wall).slice(-5)}`, width = pillWidth(label);
+        const px = x(index), label = `실제 ${mark.name} ${M.wallText(mark.wall).slice(-5)}`, badge = mark.gapText || '';
+        const main = pillWidth(label), width = main + (badge ? badgeWidth(badge) : 0); // 계획과 비교한 차이는 상자 오른쪽 배지로(DESIGN_POLISH_V1)
         // 세로선이 글자 밑에서 곧게 내려가는 자리 먼저(row 1 → row 2), 없으면 꺾이는 자리(상자 끝에서 SHIFT까지), 그래도 없으면 row 2 어디든
         const straight = width / 2 - 3;
         const [row, cx] = [[1, straight], [2, straight], [1, straight + SHIFT], [2, straight + SHIFT], [2, Infinity]].map(([r, limit]) => [r, spot(r, px, width, limit)])
           .find(([, value]) => value !== undefined) || [2, clamp(px, width)];
         taken[row].push([cx - width / 2, cx + width / 2]);
         rows = Math.max(rows, row);
-        items.push({ mark, px, cx, width, row, label });
+        items.push({ mark, px, cx, width, row, label, main, badge });
       }
       return { items, rows };
     }
@@ -2445,11 +2441,13 @@
       // 실제 시점(CURVE_TIDY_V1): '실제 보일러 점화 18:10' 글자는 맨 위 주요 시점 글자 줄 바로 위 한 줄(actualPillLayout — 자리가 없으면 그 위 한 줄),
       // 연한 세로 실선은 글자 아래에서 그래프 바닥까지(계획 글자 줄은 글자 흰 바탕 뒤로 지나감). 글자를 옆으로 비킨 경우엔 글자 밑에서 꺾어 제 시각 자리로 내려간다. 계획 비교는 위 요약 줄과 마우스(title)로.
       const lines = [], labels = [];
-      for (const { mark, px, cx, width, row, label } of pills.items) {
+      for (const { mark, px, cx, width, row, label, main = width, badge = '' } of pills.items) {
         const top = Y0 - 19 - row * ACTUAL_ROW, bottom = top + 15, left = cx - width / 2;
         const d = px >= left + 3 && px <= left + width - 3 ? `M${px.toFixed(1)} ${bottom}V${Y1}` : `M${cx.toFixed(1)} ${bottom}V${bottom + 3}H${px.toFixed(1)}V${Y1}`;
-        lines.push(`<path d="${d}" fill="none" stroke="${mark.color}" stroke-width="1.6" opacity=".45" class="ssp-actual-mark-line"/>`);
-        labels.push(`<g class="ssp-actual-mark"><rect x="${left.toFixed(1)}" y="${top}" width="${width.toFixed(1)}" height="15" rx="3" fill="#fff" stroke="${mark.color}" stroke-width=".9"/><text x="${cx.toFixed(1)}" y="${top + 11}" fill="${mark.color}" class="ssp-actual-mark-text">${escape(label)}</text><title>${escape(mark.text)}</title></g>`);
+        lines.push(`<path d="${d}" fill="none" stroke="${mark.color}" stroke-width="1.4" opacity=".35" class="ssp-actual-mark-line"/>`);
+        const [bg, fg] = ACTUAL_GAP_TONE[mark.gap > 0 ? 'late' : mark.gap < 0 ? 'early' : 'on'], gapWidth = width - main - 2;
+        const gapBox = badge ? `<rect x="${(left + main).toFixed(1)}" y="${top + 2}" width="${gapWidth.toFixed(1)}" height="11" rx="2" fill="${bg}"/><text x="${(left + main + gapWidth / 2).toFixed(1)}" y="${top + 10.7}" style="fill:${fg}" class="ssp-actual-mark-gap">${escape(badge)}</text>` : '';
+        labels.push(`<g class="ssp-actual-mark"><rect x="${left.toFixed(1)}" y="${top}" width="${width.toFixed(1)}" height="15" rx="3" fill="#fff" stroke="${mark.color}" stroke-width=".9"/><text x="${(left + main / 2).toFixed(1)}" y="${top + 11}" fill="${mark.color}" class="ssp-actual-mark-text">${escape(label)}</text>${gapBox}<title>${escape(mark.tip || mark.text)}</title></g>`);
       }
       return { planned, outputPoints, under: lines.join(''), paths: paths.join(''), hits: hits.join(''), pills: labels.join('') };
     }
@@ -2480,7 +2478,7 @@
         return mark;
       }, { fx: -Infinity, top: false });
       // 실제 시점 글자('실제 보일러 점화 18:10', CURVE_TIDY_V1): 맨 위 주요 시점 글자 줄 바로 위 한 줄(겹치면 그 위 한 줄 더) — 그만큼 그래프를 내린다
-      const pills = actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth: actualPillWidth });
+      const pills = actualPillLayout(plan, list, clocks, { x, X0, X1, pillWidth: actualPillWidth, badgeWidth: actualBadgeWidth });
       const actualLane = pills.rows * ACTUAL_ROW;
       const Y0 = 26 + lane + actualLane;
       const fitMax = 230 * EV.font / 11;
@@ -2681,15 +2679,13 @@
         </svg>`;
       if (forPrint) return svg; // 출력: 제목·범례·개요·참고 사항은 보고서 틀(printHtml)이 그린다
       /* 지금(CHART_HEAD_V2): 제목·범례 두 줄로. 그래프 범위 안이면 보라 선이 알려 주므로 따로 안 쓰고,
-         범위 밖일 때만 범례 줄 끝에 작게 '● 지금 12/18(금) 17:46 · 0시까지 1일 18시간'(끝난 뒤면 '그래프 끝 지남') */
+         그래프 시작 전일 때만 범례 줄 끝에 작게 '● 지금 12/18(금) 17:46 · 0시까지 1일 18시간'(DESIGN_POLISH_V1: 그래프 끝이 지난 계획은 안 보임) */
       const wall = M.nowWall(), first = clocks[0], last = clocks[clocks.length - 1];
       const firstAt = Date.parse(`${first.date}T${first.time}:00Z`), lastAt = Date.parse(`${last.date}T${last.time}:00Z`), zeroAt = plan.baseTime ? Date.parse(plan.baseTime + ':00Z') : Number.NaN;
-      const nowTag = !plan.baseTime || now ? '' : `<span class="ssp-legend-now"><span class="ssp-now-dot"></span>지금 ${escape(wallLabel(wall))}${wall < firstAt && wall < zeroAt ? ` · 0시까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : wall > lastAt ? ' · 그래프 끝 지남' : ''}</span>`;
-      const summary = actualSummary(plan); // 실제 점화·연료 전환·Tie-in 시각(실제 값이 있을 때만 한 줄 더)
-      const actualRow = actualSummaryRow(summary);
+      const nowTag = !plan.baseTime || now || wall > lastAt ? '' : `<span class="ssp-legend-now"><span class="ssp-now-dot"></span>지금 ${escape(wallLabel(wall))}${wall < firstAt && wall < zeroAt ? ` · 0시까지 ${escape(waitLabel((zeroAt - wall) / 60000))}` : ''}</span>`; // 그래프 끝이 지난 계획(실적 보기)은 안 보임(DESIGN_POLISH_V1)
       return `<figcaption><strong>${escape(title)}</strong>${plan.documentDate ? `<span>${escape(plan.documentDate)}</span>` : ''}</figcaption>
         <div class="ssp-legend">${legend}${actualLegend(plan)}<span class="ssp-legend-rate">승온: ${escape(M.heatingText(plan.heating))}</span>${nowTag}</div>
-        ${actualRow}${svg}`;
+        ${svg}`;
     }
     function renderChart() {
       // 그래프는 실제 화면 폭으로 그린다(창을 넓히면 글자는 그대로, 시간 간격만 넓어짐). 숨겨져 폭을 모르면 1100.
@@ -2722,7 +2718,6 @@
       const body = `<div class="ssp ssp-report ssp-report-curve">
         <header class="ssp-report-head"><div><p class="ssp-report-kicker">기동 커브</p><h1>${escape(title)}</h1><p>${escape(sub)}</p></div>${markTable}</header>
         <div class="ssp-report-legend">${legend}${actualLegend(plan)}<span class="ssp-report-rule">${rule}</span></div>
-        ${actualSummaryRow(actualSummary(plan), true)}
         <figure class="ssp-chart ssp-report-chart">${svg}</figure>
         ${bottom}
         ${reportFoot(state.current)}
