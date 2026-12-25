@@ -1363,7 +1363,7 @@ async function getStoredWeatherForecast(
 }
 
 
-async function getStoredWeatherForecastHistory(
+export async function getStoredWeatherForecastHistory(
   database,
   startDate,
   endDate
@@ -1669,6 +1669,37 @@ async function fetchWeatherNuriForecast(
       timeoutId
     );
   }
+}
+
+
+/* =========================================================
+  새벽 자동 수집(OIS_NIGHT_COLLECT_V1)이 쓴다.
+
+  날씨누리에서 그 날짜 날씨를 받아 저장한다.
+  받지 못하면 저장된 자료를 그대로 둔다.
+========================================================= */
+
+export async function collectWeatherForecast(
+  database,
+  targetDate
+) {
+  await ensureWeatherForecastTable(
+    database
+  );
+
+
+  const fetchedItem =
+    await fetchWeatherNuriForecast(
+      targetDate
+    );
+
+
+  return fetchedItem
+    ? await saveWeatherForecast(
+        database,
+        fetchedItem
+      )
+    : null;
 }
 
 

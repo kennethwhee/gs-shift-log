@@ -345,7 +345,7 @@ function extractEpsisSourceDate(
   POST + form 방식으로 조회
 ========================================================= */
 
-async function fetchEpsisSmpPrice(
+export async function fetchEpsisSmpPrice(
   targetDate
 ) {
   const compactDate =
