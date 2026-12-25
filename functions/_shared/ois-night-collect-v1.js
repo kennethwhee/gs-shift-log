@@ -44,7 +44,13 @@ export const NIGHT_ITEMS = Object.freeze([
   { key: 'bedAsh', type: 'bed_ash_level', label: 'Bed Ash', from: START_MINUTE, group: 3, gaps: GAPS }
 ].map(Object.freeze));
 
-const TYPES = [...new Set(NIGHT_ITEMS.map(item => item.type))];
+/* 요청 번호에 넣는 자료 번호. 한 번 정한 것은 바꾸지 않는다. */
+const TYPE_NO = Object.freeze({ water_environment: 1, limestone_stock: 2, turbine_gear_pinion: 3, silo_level: 4, steam_status: 5, auxiliary_materials: 6, bed_ash_level: 7 });
+const TYPES = Object.keys(TYPE_NO);
+/* 요청 번호는 날짜·자료·몇 번째인지로 정한다. 같은 순간에 두 번 만들어도 한 번만 들어간다.
+ * 회사 PC의 Silo 전달 프로그램이 UUID 모양이 아닌 번호를 거절하므로, 사람이 누른 요청과 같은 모양으로 만든다. */
+export const nightId = (date, type, count) =>
+  `${date.replaceAll('-', '')}-${String(TYPE_NO[type]).padStart(4, '0')}-4000-8000-${String(count).padStart(12, '0')}`;
 /* 일곱 가지를 모두 조회할 줄 아는 회사 PC가 확인할 때만 움직인다. */
 export const canCollectAtNight = requestTypes => TYPES.every(type => requestTypes.includes(type));
 const ACTIVE = new Set(['pending', 'processing']);
@@ -79,7 +85,7 @@ function pulseOf(rows) {
 }
 
 /* 한 가지 자료의 지금 상태: done · running · skipped · waiting · failed · due */
-function stateOf(item, date, { rows, saved, resets, now, pulse }) {
+function stateOf(item, date, { rows, saved, resets, now, since, pulse }) {
   const mine = rows.filter(row => row.target_date === date && row.request_type === item.type)
     .sort((a, b) => a.requested_at < b.requested_at ? -1 : 1);
   const dayEnd = midnight(date) + DAY;
@@ -96,7 +102,7 @@ function stateOf(item, date, { rows, saved, resets, now, pulse }) {
   const today = midnight(kstDate(now));
   const due = Math.max(dayEnd + item.from * MINUTE, today + START_MINUTE * MINUTE);
   const auto = mine.filter(isAuto);
-  const tries = auto.filter(row => time(row.requested_at) >= due);
+  const tries = auto.filter(row => time(row.requested_at) >= Math.max(due, since));
   // 지난 밤에 이미 해 본 날짜는 밤마다 한 번씩만 더 해 본다.
   const limit = auto.some(row => time(row.requested_at) < today) ? 1 : item.gaps.length + 1;
   const last = auto.at(-1);
@@ -112,12 +118,13 @@ function stateOf(item, date, { rows, saved, resets, now, pulse }) {
   return now < nextAt ? { state: 'waiting', nextAt: iso(nextAt), ...known } : { state: 'due', ...known };
 }
 
-/* 최근 3일의 상태와 지금 만들 묶음. 저장·조회는 하지 않는다. */
-export function planNight({ rows, saved = [], resets = [], now }) {
+/* 최근 3일의 상태와 지금 만들 묶음. 저장·조회는 하지 않는다.
+ * since: 마지막으로 켠 시각. 껐다 켜면 못 받은 것을 처음부터 다시 해 본다. */
+export function planNight({ rows, saved = [], resets = [], now, since = 0 }) {
   const pulse = pulseOf(rows);
   const days = nightDates(now).map(date => ({
     date,
-    items: NIGHT_ITEMS.map(item => ({ item, ...stateOf(item, date, { rows, saved, resets, now, pulse }) }))
+    items: NIGHT_ITEMS.map(item => ({ item, ...stateOf(item, date, { rows, saved, resets, now, since, pulse }) }))
   }));
   const isDue = entry => entry.state === 'due';
   const day = days.find(value => value.items.some(isDue));
@@ -129,8 +136,7 @@ export function planNight({ rows, saved = [], resets = [], now }) {
     next = types.map(type => ({
       type,
       date: day.date,
-      // 같은 순간에 두 번 만들어도 한 번만 들어가도록 번호를 정해 둔다.
-      id: `night-${day.date.replaceAll('-', '')}-${type}-${rows.filter(row => isAuto(row) && row.request_type === type && row.target_date === day.date).length + 1}`
+      id: nightId(day.date, type, rows.filter(row => isAuto(row) && row.request_type === type && row.target_date === day.date).length + 1)
     }));
   }
   const waits = days.flatMap(value => value.items).filter(entry => entry.state === 'waiting').map(entry => time(entry.nextAt));
@@ -218,7 +224,7 @@ export async function runNightCollectStep(db, { now = Date.now(), expire = null 
   if (people.length) return 'people';
   if (rows.some(row => isAuto(row) && isLive(row, now))) return 'running';
 
-  const { next, wakeAt } = planNight({ ...found, now });
+  const { next, wakeAt } = planNight({ ...found, now, since: time(settings.updated_at) || 0 });
   if (!next) {
     sleeping.set(db, wakeAt);
     return 'idle';
@@ -237,7 +243,7 @@ export async function runNightCollectStep(db, { now = Date.now(), expire = null 
 /* ---- 화면에 보여 줄 것 ---- */
 export async function readNight(db, now = Date.now()) {
   const [settings, found] = await Promise.all([readSettings(db), readDays(db, now)]);
-  const { days } = planNight({ ...found, now });
+  const { days } = planNight({ ...found, now, since: time(settings?.updated_at) || 0 });
   return {
     enabled: Number(settings?.enabled) === 1,
     changedAt: settings?.updated_at || '',
