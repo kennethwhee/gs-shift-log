@@ -45,7 +45,8 @@ function fixture({edited = {}, receipts = {sludgeTotal: 148.38, sludgeTruckCount
   vm.runInContext(cut('async function createMorningMeetingWorkbook()', 'function bindMorningMeetingTemplateUpload()'), ctx);
   return {ctx, log, elements, message, run: () => ctx.createMorningMeetingWorkbook()};
 }
-const own = log => log.confirms.filter(item => item.multiline === true);
+// 다른 '누락된 자동 수치' 안내(전력·증기·날씨)는 이 시험의 대상이 아니다.
+const own = log => log.confirms.filter(item => item.title !== '누락된 자동 수치');
 
 test('a card opened before the trucks were registered still exports the current count and tonnage', async () => {
   const f = fixture(); await f.run(); assert.deepEqual(f.log.errors, ['STOP']);

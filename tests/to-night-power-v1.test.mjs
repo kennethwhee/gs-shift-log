@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync, existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
 import {createHash, webcrypto} from 'node:crypto';
@@ -10,7 +10,9 @@ if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const base = process.env.TO_POWER_SOURCE_ROOT || (existsSync(path.join(root, 'functions/api/to-night-power.js')) ? root : path.join(root, 'files'));
 const apiSource = readFileSync(path.join(base, 'functions/api/to-night-power.js'), 'utf8');
-const api = await import('data:text/javascript;base64,' + Buffer.from(apiSource).toString('base64'));
+// data: 모듈은 상대 경로 import를 못 읽으므로 공유 모듈만 파일 주소로 바꿔 준다.
+const sharedUrl = name => pathToFileURL(path.join(base, 'functions/_shared', name)).href;
+const api = await import('data:text/javascript;base64,' + Buffer.from(apiSource.replace(/'\.\.\/_shared\/([\w.-]+)'/g, (_, name) => JSON.stringify(sharedUrl(name)))).toString('base64'));
 const sandbox = {module: {exports: {}}, console};
 vm.runInNewContext(readFileSync(path.join(base, 'maintenance/to-night-power.js'), 'utf8'), sandbox);
 const pure = sandbox.module.exports;

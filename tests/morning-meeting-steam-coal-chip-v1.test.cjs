@@ -16,7 +16,7 @@ test('the card keeps the server coal rule through normalize and merge', () => {
 
 test('chips sit inside the rows so the card keeps its height', () => {
   assert.match(steam, /const COAL_CHIP_CLASS = "morning-steam-coal-chip"/);
-  assert.match(steam, /value\.insertAdjacentElement\("beforebegin", chip\)/);
+  assert.match(steam, /row\.insertBefore\(chip, value\)/);
   assert.doesNotMatch(steam, /card\.appendChild\(note\)/);
   assert.match(steam, /text: "석탄 0"/);
   assert.match(steam, /text: "석탄 확인 전"/);

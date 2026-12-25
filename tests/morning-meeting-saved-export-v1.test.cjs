@@ -72,7 +72,10 @@ function checkCells(cells, values) {
 function generationFixture(f, duringPermission = () => {}) {
   const cells = installWriter(f.ctx), errors = [], confirms = [];
   if (f.ctx.morningMeetingClosedCofiring && !f.ctx.morningMeetingClosedCofiring.loadSavedForWorkbook) f.ctx.morningMeetingClosedCofiring.loadSavedForWorkbook=async()=>null;
-  const state = {templateFile:{arrayBuffer:async()=>new ArrayBuffer(0)},shiftPart:{reportDate:DATE},analysis:{team:{reportDate:DATE}}};
+  // FINAL_WEATHER_MISSING_V1: 회의일(다음 날) 날씨가 없으면 누락 안내가 뜨므로 날씨가 있는 상태로 시험한다.
+  const MEETING = new Date(Date.parse(DATE+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  const state = {templateFile:{arrayBuffer:async()=>new ArrayBuffer(0)},shiftPart:{reportDate:DATE},analysis:{team:{reportDate:DATE}},
+    morningWeatherDate:MEETING,morningWeather:{sourceDate:MEETING,condition:'맑음',temperature:20,minimumTemperature:15,maximumTemperature:27}};
   Object.assign(f.ctx, {
     getMorningMeetingWorkbookElements: () => ({}), getMorningMeetingWorkbookState: () => state,
     hideMorningMeetingWorkbookError(){}, synchronizeMorningMeetingPreviewText(){},
