@@ -83258,6 +83258,17 @@ function getCurrentAuxiliaryMaterialMonthValue() {
 }
 
 
+/*
+  EFFICIENCY_DAY_DEFAULT_V1 (2026-12-25)
+  처음 여는 월은 전일이 속한 달이다. 매월 1일에 새 달의 빈 화면이 열리지 않게 한다.
+*/
+function getDefaultAuxiliaryMaterialMonthValue() {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  return formatAuxiliaryMaterialIsoDate(yesterday).slice(0, 7);
+}
+
+
 /* =====================================================
   선택한 월의 시작일·종료일 계산
 
@@ -83755,7 +83766,7 @@ function initializeAuxiliaryMaterialDateControls() {
   */
   applyAuxiliaryMaterialMonthRange(
     elements.monthInput.value ||
-    currentMonthValue
+    getDefaultAuxiliaryMaterialMonthValue()
   );
 
   /*
@@ -86340,11 +86351,9 @@ function renderAuxiliaryMaterialFixedDensitySettings() {
 
 
       definition.input.value =
-        Number.isFinite(
-          Number(
-            value
-          )
-        )
+        Number(
+          value
+        ) > 0
           ? Number(
               value
             ).toFixed(
@@ -94777,9 +94786,18 @@ async function createAuxiliaryMaterialLinkedLimestoneUsageBatch(
     }
   }
 
+  // 24시 재고가 아직 없는 날(오늘, 00:15 전의 전일)은 석회석 계산을 요청하지 않는다.
+  const closedClock = new Date(Date.now() - 15 * 60 * 1000);
+  closedClock.setDate(closedClock.getDate() - 1);
+  const lastClosedDate = formatAuxiliaryMaterialIsoDate(closedClock);
+
   const missingDates =
     expectedDates.filter(
       usageDate => {
+        if (usageDate > lastClosedDate) {
+          return false;
+        }
+
         const item =
           historyByDate.get(
             usageDate
@@ -94909,9 +94927,17 @@ function getAuxiliaryMaterialLinkedLimestoneNotice(
   return "석회석 사용량은 모두 저장자료를 사용합니다.";
 }
 
-async function createAuxiliaryMaterialOisQuery() {
+async function createAuxiliaryMaterialOisQuery(
+  options = {}
+) {
   try {
+    // 빠진 날 채우기(AUXILIARY_MISSING_DAYS_V1)는 화면 날짜와 상관없이 정해 준 기간을 쓴다.
+    const fillRange =
+      options?.fillRange || null;
+
+
     const range =
+      fillRange ||
       readAuxiliaryMaterialDateRange();
 
     if (
@@ -94942,6 +94968,11 @@ async function createAuxiliaryMaterialOisQuery() {
 
         expectedDayCount:
           range.dayCount,
+
+        fillsMissingDays:
+          Boolean(
+            fillRange
+          ),
 
         requestItems: [],
 
@@ -117642,16 +117673,6 @@ openLogDetail =
     15;
 
 
-/*
-  자동 교체 확정 기준
-
-  직전 기록보다 30%p 이상 감소하면
-  별도의 교체 문구가 없어도 교체된 것으로 확정한다.
-*/
-const REPLACEMENT_DROP =
-  30;
-
-
   const WARNING_SESSION_KEY =
     "gsShiftLog.armRollBoxWarning";
 
@@ -118610,7 +118631,7 @@ function isConfirmedArmRollBoxReplacement(
   }
 
 
-  return /교체(?:가|를)?(?:완료|함|하였음|했음|됨|되었음|실시완료|실시함|완료됨)/
+  return /교체(?:가|를)?(?:완료|함|하였음|했음|됨|되었음|실시(?!예정|요청|필요|계획|바람|할|여부|전|시)|완료됨)/
     .test(
       compactText
     );
@@ -119066,6 +119087,11 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
       new Map();
 
 
+    // 날짜별 마지막 값만 두면 교체 직전 레벨을 잃으므로, 근무별 기록을 따로 모은다.
+    const timeline =
+      [];
+
+
     const ensureRow = (
       date
     ) => {
@@ -119259,6 +119285,14 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
                 seriesKey
               }
             );
+
+
+            timeline.push({
+              ...extracted,
+              ...sourceInfo,
+              seriesKey,
+              date
+            });
           }
         );
 
@@ -119305,20 +119339,7 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
       );
 
 
-    /* =====================================================
-      수치 급감 자동 교체 확정
-
-      직전 측정값보다 30%p 이상 감소하면
-      업무내용에 교체 문구가 없어도 교체 확정으로 처리한다.
-
-      기존 변수명 suspectedEvents는
-      아래쪽 연결 코드 오류 방지를 위해 그대로 유지한다.
-    ====================================================== */
-
-    const suspectedEvents =
-      [];
-
-
+    // 직전 기록과의 간격·변화량
     ARM_ROLL_BOX_SERIES.forEach(
       series => {
         let previous =
@@ -119387,73 +119408,6 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
                   100
                 ) /
                 100;
-
-
-              const eventKey =
-                `${series.key}||${row.date}`;
-
-
-              /*
-                수치가 기준 이상 급감하면
-                교체 의심이 아니라 교체 확정으로 등록한다.
-
-                같은 날짜·같은 대상이 업무내용으로 이미
-                교체 확정된 경우에는 중복 등록하지 않는다.
-              */
-
-              if (
-                delta <=
-                  -REPLACEMENT_DROP &&
-                !confirmedMap.has(
-                  eventKey
-                )
-              ) {
-                suspectedEvents.push({
-                  target:
-                    series.key,
-
-                  baseTarget:
-                    series.target,
-
-                  unit:
-                    series.unit,
-
-                  role:
-                    series.role,
-
-                  date:
-                    row.date,
-
-                  /*
-                    기존 suspected를 사용하지 않고
-                    즉시 confirmed로 처리한다.
-                  */
-
-                  detectionType:
-                    "confirmed",
-
-                  detectionReason:
-                    "level-drop",
-
-                  sourceText:
-                    `수치 급감 자동 교체 확정 · 직전 ${formatArmRollBoxNumber(
-                      previous.level
-                    )}% → ${formatArmRollBoxNumber(
-                      record.level
-                    )}% (${formatArmRollBoxSigned(
-                      delta
-                    )})`,
-
-                  logId:
-                    record.logId,
-
-                  shift:
-                    record.shift,
-
-                  author:
-                    record.author
-                });
-              }
             }
 
 
@@ -119469,64 +119423,15 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
     );
 
 
-    const eventMap =
-      new Map();
-
-
-    [
-      ...confirmedMap.values(),
-      ...suspectedEvents
-    ].forEach(
-      event => {
-        const key =
-          `${event.target}||${event.date}`;
-
-
-        const current =
-          eventMap.get(
-            key
-          );
-
-
-        if (
-          !current ||
-          event.detectionType ===
-            "confirmed"
-        ) {
-          eventMap.set(
-            key,
-            event
-          );
-        }
-      }
-    );
-
-
-    const replacementEvents = [
-      ...eventMap.values()
-    ].sort(
-      (
-        firstEvent,
-        secondEvent
-      ) => {
-        const targetOrder =
-          String(
-            firstEvent.target
-          ).localeCompare(
-            String(
-              secondEvent.target
-            )
-          );
-
-
-        return (
-          targetOrder ||
-          firstEvent.date.localeCompare(
-            secondEvent.date
-          )
-        );
-      }
-    );
+    // ARM_ROLL_REPLACEMENT_V1: 적어 둔 교체일 → 교체 완료·실시 문구 → 수치 급감 순서로 판단한다.
+    const replacementEvents =
+      window.GSArmRollBoxReplacement.findEvents({
+        timeline,
+        textEvents: [
+          ...confirmedMap.values()
+        ],
+        series: ARM_ROLL_BOX_SERIES
+      });
 
 
     replacementEvents.forEach(
@@ -119613,6 +119518,7 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
 
 
         const preLevel =
+          event.preLevel ??
           preRow?.[
             event.target
           ]?.level ??
@@ -119743,8 +119649,9 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
               "confirmed" &&
             (
               !maximumDate ||
+              // 야간 일지에 적은 교체일은 다음 날이다.
               event.date <=
-                maximumDate
+                addArmRollBoxDays(maximumDate, 1)
             )
           );
         }
@@ -120262,6 +120169,20 @@ if (
     badge.setAttribute(
       "aria-label",
       "BOX 레벨 경고 건수"
+    );
+
+
+    // 좁은 메뉴에서 'BOX' 글자를 가리지 않게 단추 위쪽 모서리에 둔다.
+    badge.style.setProperty(
+      "top",
+      "-7px",
+      "important"
+    );
+
+    badge.style.setProperty(
+      "right",
+      "4px",
+      "important"
     );
 
 
@@ -121264,7 +121185,7 @@ function renderArmRollBoxReplacementTable() {
             hasCycleIncrease
               ? `${formatArmRollBoxSigned(
                   event.cycleIncrease
-                )}%p`
+                )}`
               : "-";
 
 
@@ -121272,7 +121193,7 @@ function renderArmRollBoxReplacementTable() {
             hasCycleAverage
               ? `${formatArmRollBoxSigned(
                   event.cycleAverage
-                )}%p/일`
+                )}/일`
               : "-";
 
 
@@ -141997,6 +141918,48 @@ async function applyMorningMeetingTemplateFile(
     → 2026-08-31 실적
   ====================================================== */
 
+  /*
+    SOLAR_DAY_ALIGN_V1 (2026-12-25)
+    기준 취합본은 보통 앞서 만든 최종 엑셀이다. 최종 엑셀의 날짜 칸(B4)은 회의일이고
+    그 안의 태양광은 회의 전날 실적이라, 날짜 칸 그대로 저장하면 하루씩 밀린다.
+    TO가 입력한 일일 발전량과 맞는 날을 실적일로 쓰고, 확인할 수 없으면 회의 전날로 본다.
+  */
+  const resolveSolarSourceDate =
+    async (reportDate, dailyGeneration) => {
+      const previousDate =
+        getPreviousSolarSourceDate(reportDate);
+
+      const matchesToInput =
+        async date => {
+          try {
+            const response =
+              await fetch(
+                `/api/to-night-power?date=${date}`,
+                {
+                  headers:
+                    typeof getShiftLogAuthHeaders === "function"
+                      ? getShiftLogAuthHeaders()
+                      : { Accept: "application/json" },
+                  cache: "no-store"
+                }
+              );
+            const payload = await response.json();
+            const value = payload?.item?.values?.solarDailyGeneration;
+            return typeof value === "number" && Math.abs(value - dailyGeneration) <= 0.6;
+          } catch {
+            return false;
+          }
+        };
+
+      const [isPreviousDay, isReportDay] =
+        await Promise.all([previousDate, reportDate].map(matchesToInput));
+
+      return isReportDay && !isPreviousDay
+        ? reportDate
+        : previousDate;
+    };
+
+
   const getPreviousSolarSourceDate =
     value => {
       const normalizedDate =
@@ -142922,27 +142885,14 @@ const extractSolarValues =
       }
 
 
-      /*
-        중요:
-
-        시트 내부 날짜가 이미 실제 실적일이다.
-
-        예:
-        파일명 08.07
-        시트 날짜 08.06
-        → 실제 저장일 08.06
-
-        여기서 하루를 더 빼지 않는다.
-      */
-
-      const sourceDate =
+      const reportDate =
         findSheetDate(
           worksheet
         );
 
 
       if (
-        !sourceDate
+        !reportDate
       ) {
         throw new Error(
           "일일발전현황에서 실제 실적 기준일을 확인하지 못했습니다."
@@ -142950,14 +142900,17 @@ const extractSolarValues =
       }
 
 
+      const sourceDate =
+        await resolveSolarSourceDate(
+          reportDate,
+          solarDailyGeneration
+        );
+
+
       const solarValues = {
         sourceDate,
 
-        /*
-          기존 아래 코드와의 호환용
-        */
-        reportDate:
-          sourceDate,
+        reportDate,
 
         sheetName,
 
@@ -143087,8 +143040,8 @@ const extractSolarValues =
         solarDate !==
           dailyDataDate
       ) {
-        console.warn(
-          "태양광 누적값 자료 날짜 불일치:",
+        console.log(
+          "태양광 누적값은 앞선 날짜 자료라 카드에 직접 넣지 않습니다:",
           {
             solarDate,
             dailyDataDate,
@@ -143378,6 +143331,10 @@ const extractSolarValues =
       applyTemplateSolarToCurrentDailyData();
 
 
+    // 방금 저장한 확정 누적에서 이어 세도록 전력 카드의 월·년 누적을 다시 읽는다.
+    void window.toNightPower?.refreshMeeting?.();
+
+
     if (
       elements.templateAction
     ) {
@@ -143395,7 +143352,7 @@ const extractSolarValues =
 
           `회의자료 ${solarValues.reportDate}`,
 
-          `자료일 ${solarValues.sourceDate}`,
+          `태양광 실적일 ${solarValues.sourceDate}`,
 
           `일일 ${solarValues.solarDailyGeneration} kWh`,
 
@@ -143411,11 +143368,9 @@ const extractSolarValues =
     /* =================================================
       현재 자동수치 날짜와 비교
 
-      예:
-      첨부 8/14
-      실제 데이터 8/13
-      자동수치 8/13
-      → 정상
+      기준 취합본은 앞선 회의 때 만든 파일이라 태양광 실적일이
+      자동수치 날짜보다 앞서는 것이 정상이다.
+      뒤 날짜 파일을 붙인 경우만 알린다.
     ================================================== */
 
     const dailyDataDate =
@@ -143430,12 +143385,12 @@ const extractSolarValues =
 
     if (
       dailyDataDate &&
-      dailyDataDate !==
+      dailyDataDate <
         solarValues.sourceDate
     ) {
       showMorningMeetingWorkbookError(
         [
-          "일일발전현황과 자동수치의 자료 날짜가 다릅니다.",
+          "기준 취합본이 자동수치보다 뒤 날짜의 파일입니다. 파일을 확인해 주세요.",
 
           `회의자료: ${solarValues.reportDate}`,
 
@@ -166272,11 +166227,50 @@ let dailyDataForWorkbook =
     : { ...dailyData };
 
 const finalWorkbookMissingItemsV9 =
-  Array.isArray(finalWorkbookCurrentValueBundleV9?.missing)
-    ? finalWorkbookCurrentValueBundleV9.missing
-    : typeof finalWorkbookCurrentValueCollectorV9.getMissing === "function"
-      ? finalWorkbookCurrentValueCollectorV9.getMissing(dailyData)
-      : [];
+  [
+    ...(
+      Array.isArray(finalWorkbookCurrentValueBundleV9?.missing)
+        ? finalWorkbookCurrentValueBundleV9.missing
+        : typeof finalWorkbookCurrentValueCollectorV9.getMissing === "function"
+          ? finalWorkbookCurrentValueCollectorV9.getMissing(dailyData)
+          : []
+    )
+  ];
+
+/*
+  FINAL_WEATHER_MISSING_V1 (2026-12-25)
+  신북 날씨가 없으면 최종 엑셀의 '날씨:'와 대기온도가 말없이 빈칸으로 나갔다(11/27~).
+  누락 안내에 함께 알린다. 조건은 상단 날씨 칸을 채우는 조건과 같다.
+*/
+const finalMeetingDateV1 =
+  scheduleDate.toISOString().slice(0, 10);
+
+const finalWeatherV1 =
+  state.morningWeather && typeof state.morningWeather === "object"
+    ? state.morningWeather
+    : {};
+
+const hasFinalWeatherV1 =
+  String(state.morningWeatherDate || "").trim() === finalMeetingDateV1 &&
+  String(finalWeatherV1.sourceDate || finalWeatherV1.targetDate || "").trim() === finalMeetingDateV1 &&
+  Boolean(String(finalWeatherV1.condition ?? "").trim()) &&
+  ["temperature", "minimumTemperature", "maximumTemperature"].every(key => {
+    const text = String(finalWeatherV1[key] ?? "").trim();
+    return text !== "" && Number.isFinite(Number(text));
+  });
+
+if (!hasFinalWeatherV1) {
+  finalWorkbookMissingItemsV9.push({
+    key: "weather",
+    label: `신북 날씨 (${Number(finalMeetingDateV1.slice(5, 7))}/${Number(finalMeetingDateV1.slice(8, 10))})`
+  });
+}
+
+// POWER_INPUT_CHECK_V1: 자릿수가 이상한 발전량·송전량도 만들기 전에 알린다.
+const finalPowerWarningV1 =
+  suppressAutomaticWorkbookValues
+    ? ""
+    : window.toNightPower?.inputWarning?.(dailyData) || "";
 
 /* ===================================================
   COFIRING_CLOSED_RECEIPT_CHECK_V1
@@ -166388,13 +166382,14 @@ if (
 
 if (
   !suppressAutomaticWorkbookValues &&
-  finalWorkbookMissingItemsV9.length > 0
+  (finalWorkbookMissingItemsV9.length > 0 || finalPowerWarningV1)
 ) {
   const finalWorkbookMissingMessageV9 =
     [
       ...finalWorkbookMissingItemsV9.map(item => {
         return `- ${item?.label || item?.key || "알 수 없는 항목"}`;
       }),
+      ...(finalPowerWarningV1 ? [`- 확인: ${finalPowerWarningV1}`] : []),
       "",
       "그래도 진행하시겠습니까?"
     ].join("\n");
@@ -166404,10 +166399,11 @@ if (
   if (typeof showCompactConfirm === "function") {
     finalWorkbookContinueV9 = Boolean(
       await showCompactConfirm({
-        title: "누락된 자동 수치",
+        title: finalWorkbookMissingItemsV9.length > 0 ? "누락된 자동 수치" : "전력 수치 확인",
         message: finalWorkbookMissingMessageV9,
         confirmText: "예",
-        cancelText: "아니오"
+        cancelText: "아니오",
+        multiline: true
       })
     );
   } else {
@@ -230043,7 +230039,7 @@ if (
 
   날짜 역할:
   1. 업무내용 기준일
-     - 기본 오늘
+     - 기본: 정오 전 전일, 정오부터 오늘
      - 자료 분석·폴더 파일 선택 기준
 
   2. 주말 취합 기간
@@ -230142,6 +230138,52 @@ if (
       )
     ].join(
       "-"
+    );
+  }
+
+
+  /*
+    EFFICIENCY_DAY_DEFAULT_V1 (2026-12-25)
+    오전회의 자료는 전날 실적으로 만든다. 11-19~12-25 오전 조회는 전일 214건, 당일 29건이었고
+    당일 조회는 하루가 끝나지 않아 실패했다.
+    그래서 정오 전에는 전일, 정오부터는 오늘을 처음 날짜로 둔다.
+    직접 고른 날짜는 그날 안에는 그대로 두고, 날이 바뀐 뒤 메뉴를 다시 열 때만 새로 정한다.
+  */
+  let defaultedOn =
+    "";
+
+
+  function getDefaultWorkDate() {
+    const today =
+      getTodayDate();
+
+
+    defaultedOn =
+      today;
+
+
+    return new Date().getHours() < 12
+      ? addDateDays(today, -1)
+      : today;
+  }
+
+
+  function renewDefaultWorkDate() {
+    if (
+      !defaultedOn ||
+      defaultedOn === getTodayDate() ||
+      getWeekendMode().enabled
+    ) {
+      return;
+    }
+
+
+    setWorkDate(
+      getDefaultWorkDate(),
+      {
+        loadAuto:
+          false
+      }
     );
   }
 
@@ -230389,7 +230431,7 @@ if (
         state.workDate
       )
         ? state.workDate
-        : getTodayDate();
+        : getDefaultWorkDate();
 
 
     state.workDate =
@@ -230465,7 +230507,7 @@ if (
       state.workDate
     )
       ? state.workDate
-      : getTodayDate();
+      : getDefaultWorkDate();
   }
 
 
@@ -230818,7 +230860,7 @@ if (
         workDate
       )
         ? workDate
-        : getTodayDate();
+        : getDefaultWorkDate();
     };
 
 
@@ -230843,10 +230885,20 @@ if (
         state.workDate
       )
         ? state.workDate
-        : getTodayDate();
+        : getDefaultWorkDate();
 
 
     render();
+
+
+    document
+      .getElementById(
+        "efficiencyMorningMeetingTab"
+      )
+      ?.addEventListener(
+        "click",
+        renewDefaultWorkDate
+      );
 
 
     if (
@@ -231275,9 +231327,20 @@ if (
   }
 
 
+  /*
+    EFFICIENCY_DAY_DEFAULT_V1 (2026-12-25)
+    자동수치는 전일까지만 있으므로 처음 보여 줄 달은 전일이 속한 달이다.
+    (매월 1일에 새 달의 빈 표가 열리지 않게 한다)
+  */
   function getCurrentMonth() {
     const now =
       new Date();
+
+
+    now.setDate(
+      now.getDate() -
+      1
+    );
 
 
     return [
@@ -234610,7 +234673,7 @@ function renderTableHead() {
         </span>
 
         <small>
-          MWh
+          kWh
         </small>
       </th>
 
@@ -234622,7 +234685,7 @@ function renderTableHead() {
         </span>
 
         <small>
-          MWh
+          kWh
         </small>
       </th>
 
@@ -235646,6 +235709,17 @@ function renderRows(
         });
       };
 
+      // POWER_INPUT_CHECK_V1: 발전량·송전량 비율이 평소와 크게 다른 날은 색으로 알려 준다(값은 그대로).
+      const powerCheck =
+        window.toNightPower?.inputWarning?.({
+          generatorEcmsGen1: numberOrNull(readValue("powerProduction", powerValues.production)),
+          epowerTransmission: numberOrNull(readValue("powerSales", powerValues.sales))
+        }) || "";
+
+      const powerClassName =
+        powerCheck ? "is-power is-needs-check" : "is-power";
+
+
       /*
         Gear / Pinion 결합 셀
       */
@@ -235911,9 +235985,6 @@ function renderRows(
             "석회석 1호기",
 
           displayOptions: {
-            unit:
-              "ton",
-
             numberOptions: {
               minimumFractionDigits:
                 2,
@@ -235941,9 +236012,6 @@ function renderRows(
             "석회석 2호기",
 
           displayOptions: {
-            unit:
-              "ton",
-
             numberOptions: {
               minimumFractionDigits:
                 2,
@@ -236176,9 +236244,6 @@ function renderRows(
             "증기 판매",
 
           displayOptions: {
-            unit:
-              "ton",
-
             numberOptions: {
               maximumFractionDigits:
                 2
@@ -236205,9 +236270,6 @@ function renderRows(
             "증기 생산",
 
           displayOptions: {
-            unit:
-              "ton",
-
             numberOptions: {
               maximumFractionDigits:
                 2
@@ -236234,18 +236296,15 @@ function renderRows(
             powerValues.production,
 
           className:
-            "is-power",
+            powerClassName,
 
           title:
-            "전력 생산량",
+            powerCheck ? `${powerCheck} 입력값을 확인해 주세요.` : "전력 생산량",
 
           label:
             "전력 생산",
 
           displayOptions: {
-            scale:
-              0.001,
-
             numberOptions: {
               minimumFractionDigits:
                 0,
@@ -236264,18 +236323,15 @@ function renderRows(
             powerValues.sales,
 
           className:
-            "is-power",
+            powerClassName,
 
           title:
-            "전력 판매량",
+            powerCheck ? `${powerCheck} 입력값을 확인해 주세요.` : "전력 판매량",
 
           label:
             "전력 판매",
 
           displayOptions: {
-            scale:
-              0.001,
-
             numberOptions: {
               minimumFractionDigits:
                 0,
@@ -238852,6 +238908,12 @@ function initialize() {
     state.initialized =
       true;
 
+    const checkStyle =
+      document.createElement("style");
+    checkStyle.textContent =
+      "#efficiencyTeamModal #efficiencyMorningMeetingAutoHistoryTable td.is-needs-check { background: #ffefc4 !important; color: #8a5a00 !important; }";
+    document.head.append(checkStyle);
+
     bindEvents();
 
     renderTableHead();
@@ -238867,12 +238929,42 @@ function initialize() {
   자동수치 기록 탭 열기
 ====================================================== */
 
+  let openedOn =
+    new Date().toDateString();
+
+
+  // 화면을 켜 둔 채 날이 바뀌었으면 처음 달을 다시 정하고, 어제 읽은 표는 새로 읽는다.
+  function renewDay() {
+    const today =
+      new Date().toDateString();
+
+
+    if (
+      today === openedOn ||
+      state.editing ||
+      state.saving ||
+      state.loading
+    ) {
+      return;
+    }
+
+
+    openedOn = today;
+    state.month = getCurrentMonth();
+    state.cache.clear();
+    updateMonthControls();
+  }
+
+
   function openView() {
     if (
       !initialize()
     ) {
       return;
     }
+
+
+    renewDay();
 
 
     /*
@@ -240061,6 +240153,14 @@ function getDisplayRange() {
   */
   isAuxiliaryMaterialOisRangeStillSelected =
     function isDailyRangeSelected() {
+      if (
+        auxiliaryMaterialOisQueryState
+          .fillsMissingDays ===
+          true
+      ) {
+        return true;
+      }
+
       try {
         const range =
           getOisRange();
@@ -240078,6 +240178,124 @@ function getDisplayRange() {
         return false;
       }
     };
+
+  /* =====================================================
+    AUXILIARY_MISSING_DAYS_V1 (2026-12-25)
+
+    석회석 사용량만 있고 SOx·NOx·약품 값이 없는 날도 줄이 생겨서
+    '저장일수'만 보면 빠진 날을 알 수 없었다(11/26·27, 12/20~22).
+    하루 24칸 중 22칸도 안 되는 날을 빠진 날로 보고, 버튼을 눌렀을 때만 채운다.
+  ====================================================== */
+  const MISSING_BUTTON_ID = "auxiliaryMaterialMissingDaysButton";
+  const FILLED_SAMPLE_COUNT = 22;
+
+  function getMissingDays() {
+    // 조회가 끝난 범위만 판단한다(불러오기 전의 빈 화면을 '빠짐'으로 보지 않는다).
+    const [startDate, loadedEndDate] =
+      String(auxiliaryMaterialHistoryState.loadedRangeKey || "").split("|");
+
+    if (
+      !isValidAuxiliaryMaterialIsoDate(startDate) ||
+      !isValidAuxiliaryMaterialIsoDate(loadedEndDate)
+    ) {
+      return [];
+    }
+
+    const clock = new Date(Date.now() - 15 * 60 * 1000);
+    const lastClosedDate = moveDate(localIso(clock), -1);
+    const endDate = loadedEndDate < lastClosedDate ? loadedEndDate : lastClosedDate;
+    const samples = new Map();
+
+    (auxiliaryMaterialHistoryState.items || []).forEach(item => {
+      const unit = Number(item?.unitNo);
+      if (unit !== 1 && unit !== 2) return;
+      const counts = samples.get(item.recordDate) || {};
+      counts[unit] = Number(item.sampleCount) || 0;
+      samples.set(item.recordDate, counts);
+    });
+
+    const missing = [];
+    for (let date = startDate; date && date <= endDate; date = moveDate(date, 1)) {
+      const counts = samples.get(date) || {};
+      const count = Math.min(counts[1] || 0, counts[2] || 0);
+      if (count < FILLED_SAMPLE_COUNT) missing.push({ date, count });
+      if (missing.length > 366) break;
+    }
+    return missing;
+  }
+
+  function formatMissingDays(days, limit) {
+    const shown = days.slice(0, limit).map(({ date }) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`);
+    return shown.join(", ") + (days.length > limit ? ` 외 ${days.length - limit}일` : "");
+  }
+
+  function renderMissingDays() {
+    const elements = getAuxiliaryMaterialElements();
+    const counts = elements.view?.querySelector(".auxiliary-material-table-counts");
+    if (!counts) return;
+
+    const missing = getMissingDays();
+    let button = document.getElementById(MISSING_BUTTON_ID);
+
+    if (!button) {
+      const style = document.createElement("style");
+      style.textContent = `
+        #${MISSING_BUTTON_ID} { min-height: 30px; padding: 0 11px; border: 1px solid #e2b04a; border-radius: 999px;
+          background: #fff6e0; color: #8a5a00; font: inherit; font-size: 12px; font-weight: 800; white-space: nowrap; cursor: pointer; }
+        #${MISSING_BUTTON_ID}:hover:not(:disabled) { background: #ffedc2; }
+        #${MISSING_BUTTON_ID}:disabled { opacity: .55; cursor: default; }
+        #${MISSING_BUTTON_ID}[hidden] { display: none; }
+        #auxiliaryMaterialTableBody tr.is-missing-day td.is-date strong { color: #a86400; }
+        @media (max-width: 768px) { #${MISSING_BUTTON_ID} { display: none; } }`;
+      document.head.append(style);
+
+      button = document.createElement("button");
+      button.type = "button";
+      button.id = MISSING_BUTTON_ID;
+      button.addEventListener("click", () => void fillMissingDays());
+      counts.append(button);
+    }
+
+    button.hidden = missing.length < 1;
+    button.disabled = auxiliaryMaterialOisQueryState.isRunning === true;
+    button.textContent = `빠진 날 ${missing.length}일 채우기`;
+    button.title = `${formatMissingDays(missing, 31)} · SOx·NOx·약품 값이 없거나 일부 시간만 있습니다.`;
+
+    if (elements.savedDays && missing.length > 0) {
+      const saved = new Set((auxiliaryMaterialHistoryState.items || []).map(item => item.recordDate));
+      const missingDates = new Set(missing.map(item => item.date));
+      elements.savedDays.textContent = `${[...saved].filter(date => !missingDates.has(date)).length}일`;
+    }
+
+    missing.forEach(({ date, count }) => {
+      const row = elements.tableBody?.querySelector(`tr[data-record-date="${date}"]`);
+      row?.classList.add("is-missing-day");
+      row?.querySelector("td.is-date")?.setAttribute("title", count > 0 ? `24시간 중 ${count}시간 값만 저장됨` : "OIS 값이 저장되지 않은 날");
+    });
+  }
+
+  async function fillMissingDays() {
+    const missing = getMissingDays();
+    if (missing.length < 1 || auxiliaryMaterialOisQueryState.isRunning === true) return;
+
+    // 한 번에 62일까지만 요청할 수 있어 오래된 날은 다음에 이어서 채운다.
+    const endDate = missing[missing.length - 1].date;
+    const days = missing.filter(({ date }) => date > moveDate(endDate, -62));
+    const minutes = Math.max(1, Math.ceil(days.length * 13 / 60));
+
+    const approved = await showCompactConfirm({
+      title: `빠진 날 ${days.length}일을 채울까요?`,
+      message: `${formatMissingDays(days, 12)}\nOIS에서 다시 읽어 저장합니다. 이미 채워진 날은 그대로 둡니다. (약 ${minutes}분)`,
+      confirmText: "채우기",
+      cancelText: "취소",
+      multiline: true
+    });
+    if (!approved) return;
+
+    const startDate = days[0].date;
+    void createAuxiliaryMaterialOisQuery({ fillRange: validateRange(startDate, endDate) });
+    renderMissingDays();
+  }
 
   /*
     일반 화면도 1·2호기 통합표로 출력
@@ -240125,6 +240343,8 @@ function getDisplayRange() {
       table?.classList.add(
         "is-combined-layout"
       );
+
+      renderMissingDays();
     };
 
   /*
@@ -240142,6 +240362,21 @@ function getDisplayRange() {
 
       renderAuxiliaryMaterialFixedDensitySettings();
 
+      const missing =
+        getMissingDays();
+
+      if (
+        args[0]?.silent !== true &&
+        result?.range &&
+        missing.length > 0
+      ) {
+        setAuxiliaryMaterialStatus(
+          `${result.range.startDate} ~ ${result.range.endDate} · ` +
+            `${document.getElementById("auxiliaryMaterialSavedDays")?.textContent} 저장 · 빠진 날 ${missing.length}일`,
+          "complete"
+        );
+      }
+
       return result;
     };
 
@@ -240155,6 +240390,8 @@ function getDisplayRange() {
       originalSetOisButtonState(
         isRunning
       );
+
+      renderMissingDays();
 
       const elements =
         getAuxiliaryMaterialElements();
@@ -240197,7 +240434,7 @@ function initializeDailyControls() {
     return;
   }
 
-  const today =
+  let today =
     localIso(
       new Date()
     );
@@ -240205,13 +240442,13 @@ function initializeDailyControls() {
   /*
     OIS 기준일 기본값은 기존처럼 전일
   */
-  const defaultDate =
+  let defaultDate =
     moveDate(
       today,
       -1
     ) || today;
 
-  const currentMonth =
+  let currentMonth =
     today.slice(
       0,
       7
@@ -240249,7 +240486,7 @@ function initializeDailyControls() {
     !elements.monthInput.value
   ) {
     elements.monthInput.value =
-      currentMonth;
+      defaultDate.slice(0, 7);
   }
 
   if (
@@ -240525,6 +240762,35 @@ function initializeDailyControls() {
     nextQueryDateButton,
     startLabel
   );
+
+  /*
+    화면을 켜 둔 채 날이 바뀌면, 메뉴를 다시 열 때
+    오늘·전일·조회 월을 새로 잡는다(기간지정으로 고른 날짜는 그대로).
+  */
+  function renewDay() {
+    const now =
+      localIso(new Date());
+
+    if (now === today) {
+      return;
+    }
+
+    today = now;
+    defaultDate = moveDate(today, -1) || today;
+    currentMonth = today.slice(0, 7);
+    elements.monthInput.max = currentMonth;
+    elements.startDateInput.max = today;
+    elements.endDateInput.max = today;
+
+    if (!periodModeInput.checked) {
+      applyAuxiliaryMaterialMonthRange(defaultDate.slice(0, 7));
+      applyDate(defaultDate);
+    }
+  }
+
+  document
+    .getElementById("efficiencyAuxiliaryMaterialsTab")
+    ?.addEventListener("click", renewDay, true);
 
   function getSelectedMonthRange() {
     return getAuxiliaryMaterialMonthRange(
