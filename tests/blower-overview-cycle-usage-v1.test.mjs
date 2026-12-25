@@ -11,6 +11,7 @@ const assessment = require('../maintenance/blower-runtime-assessment.js');
 const read = path => fs.readFileSync(new URL('../' + path, import.meta.url), 'utf8');
 const source = read('maintenance/blower-history.js');
 const css = read('maintenance/blower-readable-compact-v1.css');
+const tabCss = read('maintenance/blower-history.css');
 const html = read('maintenance/blower-history.html');
 const START = '2026-08-26T23:40:00.000Z', END = '2026-12-24T15:03:00.000Z';
 const CYCLES = { fbhe: 90, seal_pot: 180, organic_fuel: 180, flyash_bag: 180, flyash_silo: 180, limestone: 180 };
@@ -130,7 +131,7 @@ test('교체주기를 정하지 않은 설비는 미설정', () => {
   }
 });
 
-test('색은 교체 알림을 따르고, 기계팀 확인을 한 설비는 설비별 탭처럼 평소 색', () => {
+test('색은 교체 예정·임박·초과를 따른다', () => {
   for (const [hours, severity] of [[1000, 'normal'], [2030, 'warning'], [2110, 'critical'], [2303.4, 'overdue']]) {
     const item = blower('104HHL60AP631', 'fbhe', hours), card = page([item]).overview(item);
     assert.match(card, new RegExp(`class="all-overview-card-shell[^"]*" data-overview-layout="compact" data-severity="${severity}" data-cycle-usage="true"`));
@@ -139,11 +140,24 @@ test('색은 교체 알림을 따르고, 기계팀 확인을 한 설비는 설�
       assert.ok(css.includes(`.all-overview-card-shell[data-severity="${severity}"] ${part}var(--${severity});}`), `${severity} ${part}`);
     }
   }
-  const checked = blower('104HHL10AN631', 'seal_pot', 4693.9, { mechanicalCheck: { version: 1, active: true, decision: 'confirm', mode: 'recorded', checkedAt: END } });
-  const view = page([checked]);
-  assert.equal(view.severity(checked), 'deferred');
-  assert.equal(usage(view.overview(checked)).text, '109%');
-  assert.doesNotMatch(css, /data-severity="deferred"\][^{]*overview-cycle/);
+});
+
+test('기계팀 확인은 알림만 끈다: 주기를 넘은 사용률은 전체 현황과 설비별 탭 모두 빨간색', () => {
+  const item = blower('104HHL10AN631', 'seal_pot', 4693.9, { mechanicalCheck: { version: 1, active: true, decision: 'confirm', mode: 'recorded', checkedAt: END } });
+  const view = page([item]), overview = view.overview(item), tab = view.tab(item);
+  assert.equal(view.severity(item), 'deferred', '교체 알림에서는 그대로 빠짐');
+  assert.deepEqual([usage(overview).text, tabUsage(tab)], ['109%', '109%']);
+  assert.match(overview, /data-severity="deferred" data-cycle-usage="true"/);
+  assert.match(tab, /class="asset-card" data-severity="deferred"/);
+  assert.match(tab, /class="cycle-deadline-metric deferred"/);
+  assert.match(tab, /class="cycle-usage-metric deferred"/);
+  for (const rule of ['.overview-cycle-usage > strong {color:var(--overdue);}', '.overview-cycle-track > span {background:var(--overdue);}']) {
+    assert.ok(css.includes(`.all-overview-card-shell[data-severity="deferred"] ${rule}`), rule);
+  }
+  for (const rule of ['.asset-card[data-severity="deferred"] .progress-bar { background: var(--overdue); }',
+    '.cycle-deadline-metric.deferred > strong { color: var(--overdue); }', '.cycle-usage-metric.deferred > strong { color: var(--overdue); }']) {
+    assert.ok(tabCss.includes(rule), rule);
+  }
 });
 
 test('카드 배치: 누적시간 바로 아래 한 줄만 늘고, 줄 수와 격자 칸 수가 맞는다', () => {
@@ -156,5 +170,7 @@ test('카드 배치: 누적시간 바로 아래 한 줄만 늘고, 줄 수와 �
   for (const list of rows) assert.equal(list.length, 7);
   // 늘어난 한 칸을 빼면 예전 배치와 같다
   assert.deepEqual(rows.map(list => list.filter((_, index) => index !== 3).join(' ')), ['29px 16px 25px 16px 31px note', '46px 32px 24px 28px 58px note']);
-  assert.equal((html.match(/overviewUsage=20261225-v1/g) || []).length, 2, '바뀐 화면 파일 두 개의 주소를 새로 고침');
+  for (const file of ['blower-history\\.js', 'blower-history\\.css', 'blower-readable-compact-v1\\.css']) {
+    assert.match(html, new RegExp(`${file}\\?[^"]*overviewUsage=20261225-v\\d"`), `${file}: 바뀐 파일의 주소를 새로 고침`);
+  }
 });
