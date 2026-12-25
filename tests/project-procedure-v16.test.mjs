@@ -185,7 +185,7 @@ test('the step list on the left starts hidden (12-18), opens from a slim rail an
   assert.match(view, /<div class="spr-toc-head"><span data-spr-toc-label>단계 목록<\/span><button type="button" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /<button type="button" class="spr-toc-rail" data-spr-toc-toggle aria-controls="sprToc"/);
   assert.match(view, /toc: saved\.tocOpen === true,/, 'hidden unless the user opened it; the old toc value (true by the old default) is ignored');
-  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc(?:, follow: state\.follow)?(?:, link: state\.link)? \}\)/);
+  assert.match(view, /writeStore\(\{ tab: state\.key, base: state\.base, tocOpen: state\.toc(?:, follow: state\.follow)?(?:, link: state\.link)?(?:, \.\.\.\(STOP \? \{ stop: stopId \} : \{\}\))? \}\)/);
   assert.match(view, /\$\('\[data-spr-body\]'\)\.classList\.toggle\('is-toc-hidden', !state\.toc\)/);
   const css = read('efficiency/startup-procedure.css');
   assert.match(css, /\.spr-body\.is-toc-hidden \{ grid-template-columns: 30px minmax\(0, 1fr\); \}/);
@@ -243,8 +243,8 @@ test('print / PDF: the current tab as an A4 landscape report on several pages, h
   assert.match(css, /#efficiencyStartupProcedureView \.spr-print,/, 'phones hide the print buttons');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261220-v8"/, page);
-    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261220-v7"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261225-v9"/, page);
+    assert.match(html, /\/efficiency\/startup-procedure\.js\?v=20261225-v8"/, page);
   }
   for (const file of ['efficiency/vendor/html2canvas.min.js', 'efficiency/vendor/jspdf.umd.min.js']) assert.ok(fs.statSync(new URL(file, root)).size > 100000, file);
 });
@@ -286,7 +286,7 @@ test("'비정상 운전' tab: manual chapter 6 Operation Upsets (Korean translat
   assert.equal(upsetFrozen, true);
   // 탭·화면
   const js = read('efficiency/startup-procedure.js');
-  assert.match(js, /const KEYS = \[\.\.\.PROC_KEYS, \.\.\.REF_KEYS, \.\.\.\(UPSET \? \['upset'\] : \[\]\)\];/, 'reference tabs after Shut Down, 비정상 운전 last');
+  assert.match(js, /const KEYS = \[\.\.\.PROC_KEYS, \.\.\.REF_KEYS, \.\.\.\(UPSET \? \['upset'\] : \[\]\)(?:, \.\.\.\(STOP \? \['stop'\] : \[\]\))?\];/, 'reference tabs after Shut Down, then 비정상 운전 (12-25: 비상 정지 계획 after it)');
   assert.match(js, /const UPSET_TAB = '비정상 운전';/);
   assert.match(js, /\$\('\.spr-base'\)\.hidden = state\.key === 'upset'(?: \|\| isRef\(state\.key\))?;/, 'no base time for a list without times');
   assert.match(js, /const listName = upset \? '항목 목록' : (?:ref \? '표 목록' : )?'단계 목록';\n\s+panel\.querySelectorAll\('\[data-spr-toc-label\]'\)\.forEach/, 'list name follows the tab, open or folded');
@@ -396,7 +396,7 @@ test('Cold·Hot base time follows the CURVE 0시 (PROC_BASE_LINK_V1): 0시 + 보
   assert.match(js, /const LINK_KEYS = \['cold', 'hot'\];/);
   assert.match(js, /link: Object\.fromEntries\(LINK_KEYS\.map\(key => \[key, saved\.link\?\.\[key\] !== false\]\)\)/, 'on by default, remembered per tab');
   assert.match(js, /return \{ value: new Date\(zero \+ hours \* 3600000\)\.toISOString\(\)\.slice\(0, 16\), zero: live\.baseTime, hours, title: live\.title \};/, 'CURVE 0시 + 보일러 점화 hr');
-  assert.match(js, /const baseOf = key => linked\(key\)\?\.value \?\? state\.base\[key\];/);
+  assert.match(js, /const baseOf = key => linked\(key\)\?\.value \?\? state\.base\[baseKey\(key\)\] \?\? '';/); // 비상 정지 계획(STOP_PLANS_V1)은 상황마다 기준 시각
   assert.doesNotMatch(js.replace(/state\.base\[state\.key\] = /g, ''), /state\.base\[state\.key\]/, 'every read goes through baseOf');
   assert.match(js, /if \(LINK_KEYS\.includes\(state\.key\)\) state\.link\[state\.key\] = false; \/\/ 직접 적으면/);
   assert.match(js, /root\.addEventListener\('gs-startup-base', \(\) => \{ if \(!panel\.hidden && LINK_KEYS\.includes\(state\.key\)\) \{ renderBase\(\); renderSteps\(\); \} \}\);/);
