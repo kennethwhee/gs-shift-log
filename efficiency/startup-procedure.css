@@ -257,6 +257,7 @@
 .spr .spr-stop-chip.is-tbn::before { background: #1d4ed8; }
 .spr .spr-stop-chip[aria-pressed="true"] { border-color: var(--spr-tone); background: var(--spr-tone); color: #fff; font-weight: 700; }
 .spr .spr-stop-chip[aria-pressed="true"]::before { background: #fff; }
+.spr .spr-stop-chip[aria-pressed="true"]:hover:not(:disabled) { border-color: #9f1239; background: #9f1239; } /* 12-25: 고른 단추 위에 마우스(폰은 누른 뒤 남는 hover)가 있어도 흰 글자가 보이게 — 공통 button:hover가 배경을 밝게 덮던 것 */
 .spr .spr-stop-chip.is-dim:not([aria-pressed="true"]) { opacity: .4; }
 .spr-stop-head { display: grid; gap: 3px; padding: 9px 12px; border: 1px solid var(--spr-tone-line); border-left: 4px solid var(--spr-tone); border-radius: 8px; background: var(--spr-tone-bg); }
 .spr-stop-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }

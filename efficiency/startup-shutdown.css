@@ -1042,6 +1042,28 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssp .ssp-situ-opt .ssp-situ-del:hover:not(:disabled) { color: #b42318; background: #fef3f2; border-color: #fecdca; }
 .ssp-situ-opt.is-blank b { color: #475569; }
 .ssp-situ-none { margin: 0; padding: 10px 12px; color: #94a3b8; font-size: 12.5px; line-height: 1.45; }
+/* 비상 정지 계획(STOP_CURVES_V1, 12-25): 긴급정비 정지 기준 아래 9개 상황 단추 — 절차서 [비상 정지 계획] 탭과 같은 이름·점 색(정지 방식) */
+.ssp-situ-stop { display: grid; gap: 7px; padding: 10px 12px; background: #fbfcfe; }
+.ssp-situ-stop-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin: 0; }
+.ssp-situ-stop-head b { color: #1e293b; font-size: 14px; font-weight: 750; }
+.ssp-situ-stop-head small { color: #64748b; font-size: 12.5px; }
+.ssp-situ-stop-group { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; }
+.ssp-situ-stop-gname { flex: 0 0 112px; color: #64748b; font-size: 12.5px; font-weight: 700; }
+.ssp-situ-stop-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ssp-situ-stop-chip { position: relative; display: inline-flex; align-items: center; min-height: 30px; padding: 2px 11px 2px 9px; border: 1px solid #d5dde8; border-radius: 15px; background: #fff; color: #334155; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.ssp-situ-stop-chip:hover { border-color: #b9c5d8; background: #f3f6fb; }
+.ssp .ssp-situ-stop-chip input[type="radio"] { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; opacity: 0; pointer-events: none; } /* 단추 모양 — 라디오는 숨기고 키보드 초점은 단추 테두리로 */
+.ssp-situ-stop-chip:has(input:focus-visible) { outline: 2px solid #94a3b8; outline-offset: 1px; } /* 키보드로 옮길 때만 테두리 */
+.ssp-situ-stop-chip::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #94a3b8; }
+.ssp-situ-stop-chip.is-now::before { background: #be123c; }
+.ssp-situ-stop-chip.is-std::before { background: #f59e0b; }
+.ssp-situ-stop-chip.is-trip::before { background: #475569; }
+.ssp-situ-stop-chip.is-tbn::before { background: #1d4ed8; }
+.ssp-situ-stop-chip.is-on, .ssp-situ-stop-chip.is-on:hover { border-color: var(--situ, #b42318); background: var(--situ, #b42318); color: #fff; font-weight: 700; }
+.ssp-situ-stop-chip.is-on::before { background: #fff; }
+.ssp-situ-stop-detail { margin: 0; color: #94a3b8; font-size: 12.5px; line-height: 1.45; }
+.ssp-situ-stop-detail.is-on { color: #475569; }
+.ssp-situ-stop-detail b { margin-right: 6px; color: var(--situ, #b42318); font-weight: 750; }
 /* 다른 방법: [○ 지난 계획 복사][저장된 계획 ▼] [○ 빈 계획 상황 없이 처음부터] */
 .ssp-situ-more { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
 .ssp-situ-more .ssp-situ-opt { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 1px solid #dfe5ee; border-radius: 8px; }

@@ -699,6 +699,21 @@
                 <small>${escape([item.description, `${unitLabel(item.unit)} 계획`, `${item.createdByName || ''} ${monthDay(item.createdAt)} 등록`.trim()].filter(Boolean).join(' · '))}</small></label>
               <button type="button" class="ssp-situ-del" data-situ-tpl-delete="${escape(item.id)}" title="이 팀 표준 지우기 (등록한 사람·최고관리자)" aria-label="팀 표준 ${escape(item.name)} 지우기">×</button></div>`).join('');
     }
+    /* 비상 정지 계획(STOP_CURVES_V1, 정지만): 긴급정비 정지 기준 아래 단추 묶음 — 절차서 [비상 정지 계획] 탭과 같은 9개 상황·이름·점 색.
+       단추도 name="situ" 라디오라 고르기·만들기·두 번 누르기는 다른 기준과 같다. 고른 단추의 설명은 묶음 아래 한 줄 */
+    const STOP_HINT = '단추를 고르면 그 상황의 커브·주요 작업·근거가 채워진 계획이 열립니다.';
+    function stopChips(list) {
+      if (!list.length) return '';
+      const groups = M.STOP_GROUPS || [];
+      return `<div class="ssp-situ-stop" role="group" aria-label="비상 정지 계획">
+              <p class="ssp-situ-stop-head"><b>비상 정지 계획</b><small>절차서 [비상 정지 계획] 탭과 같은 9개 상황 — 판단·조치 순서가 주요 작업으로</small></p>
+              ${groups.map(group => {
+                const chips = list.filter(std => std.stop.group === group.key);
+                return chips.length ? `<div class="ssp-situ-stop-group"><span class="ssp-situ-stop-gname">${escape(group.name)}</span><span class="ssp-situ-stop-chips">${chips.map(std => `<label class="ssp-situ-stop-chip is-${escape(std.stop.tone)}" title="${escape(`${std.name} — ${std.detail}`)}"><input type="radio" name="situ" value="std:${std.key}"><span>${escape(std.stop.short)}</span></label>`).join('')}</span></div>` : '';
+              }).join('')}
+              <p class="ssp-situ-stop-detail" data-situ-stop-detail>${STOP_HINT}</p>
+            </div>`;
+    }
     function renderCards() {
       const keep = chosen(), keepKind = tiles().find(input => input.checked)?.value || '';
       $('cards').innerHTML = items.map(item => `<label class="ssp-situ-card is-${item.key}" data-situ-card="${item.key}">
@@ -710,7 +725,8 @@
         const own = standards.filter(std => std.situation === item.key);
         const team = templates ? templates.filter(row => row.situation === item.key) : [];
         return `<div class="ssp-situ-basis is-${item.key}" data-situ-basis="${item.key}" role="radiogroup" aria-label="${escape(item.name)} 기준" hidden>
-              ${own.map(std => `<label class="ssp-situ-opt"><input type="radio" name="situ" value="std:${std.key}"><b>${escape(std.name)}</b><small>${escape(std.detail)}</small></label>`).join('')}
+              ${own.filter(std => !std.stop).map(std => `<label class="ssp-situ-opt"><input type="radio" name="situ" value="std:${std.key}"><b>${escape(std.name)}</b><small>${escape(std.detail)}</small></label>`).join('')}
+              ${stopChips(own.filter(std => std.stop))}
               ${teamRows(item.key)}
               ${!own.length && templates !== null && !team.length ? '<p class="ssp-situ-none">아직 팀 표준이 없습니다. 이 상황으로 만든 계획을 저장한 뒤 [표준으로 등록]하면 다음부터 여기 나옵니다.</p>' : ''}
               ${!own.length ? `<label class="ssp-situ-opt is-blank"><input type="radio" name="situ" value="blank:${item.key}"><b>빈 계획으로 시작</b><small>${escape(item.name)} 상황만 표시</small></label>` : ''}
@@ -738,7 +754,13 @@
       $('bases-empty').hidden = Boolean(kindKey);
       $('bases-empty').textContent = value === 'copy' ? '지난 계획을 복사해 만듭니다 — 기준은 고르지 않아도 됩니다.'
         : value === 'blank:' ? '상황 없이 빈 계획으로 만듭니다.' : '위에서 상황을 고르면 그 상황에 쓸 기준이 여기 나옵니다.';
-      form.querySelectorAll('.ssp-situ-opt').forEach(opt => opt.classList.toggle('is-on', Boolean(opt.querySelector('input:checked'))));
+      form.querySelectorAll('.ssp-situ-opt, .ssp-situ-stop-chip').forEach(opt => opt.classList.toggle('is-on', Boolean(opt.querySelector('input:checked'))));
+      const stopDetail = $('stop-detail'); // 비상 정지 계획: 고른 단추의 이름·설명(아니면 안내)
+      if (stopDetail) {
+        const std = value.startsWith('std:stop:') ? standards.find(item => item.key === value.slice(4)) : null;
+        stopDetail.innerHTML = std ? `<b>${escape(std.name)}</b> ${escape(std.detail)}` : STOP_HINT;
+        stopDetail.classList.toggle('is-on', Boolean(std));
+      }
       $('create').disabled = busy || !value || (value === 'copy' && !$('copy').value);
       $('create').textContent = busy ? '만드는 중…' : shutdown ? '만들기' : confirming ? '이대로 만들기' : '다음 →';
     }
@@ -1038,7 +1060,7 @@
       }
     });
     form.addEventListener('dblclick', event => {
-      if (confirming || !event.target.closest('.ssp-situ-opt, .ssp-situ-card') || !chosen() || $('create').disabled) return;
+      if (confirming || !event.target.closest('.ssp-situ-opt, .ssp-situ-card, .ssp-situ-stop-chip') || !chosen() || $('create').disabled) return;
       if (shutdown) void create(); else enterConfirm();
     });
     form.addEventListener('submit', event => { event.preventDefault(); if (shutdown || confirming) void create(); else enterConfirm(); });

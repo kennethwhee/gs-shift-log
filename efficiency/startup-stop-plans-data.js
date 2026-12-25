@@ -9,7 +9,10 @@
    단계 모양은 절차서 탭(startup-procedure-data.js)과 같다: { min, pre, no, name, data, blocks } + 이 탭만 쓰는 칸
    - at: 분 대신 시간 칸에 보이는 글(판단 · 정지 직후 · 복전 뒤 …) — 기준 시각 계산·지금 단계에서는 빠진다
    - est: 분이 실적·훈련으로 잡은 예상이라 '약'을 붙인다
-   - blocks[].src: 그 줄의 근거(작은 회색 글) */
+   - blocks[].src: 그 줄의 근거(작은 회색 글)
+   12-25 15:26 사용자 결정(STOP_PLANS_V2): 냉각 속도 = 정식 절차서(6장)대로 가능한 한 빨리 500℃ 미만(엑셀 냉각속도 표는 안 씀),
+   회 누출 뒤 Fan = 맡김 → Fan·Blower 정지 + I.D Fan 최소(음압)로 누출부터 멈추고 강제 냉각, 한 호기 표준 정지 = 맡김 → 4.3 온도 조건·작업 그대로(시각은 예상),
+   Coal Feeder 정지 순서 = 지침서 문구 그대로(감발 4.1.6 · 650℃ 4.3) */
 (function (root) {
   'use strict';
   const freeze = value => {
@@ -49,7 +52,7 @@
     data: [['연소로 온도', '< 500 ℃'], ['예상 (Cyclone 출구 실적)', '2h 519 · 3h 475 ℃']],
     blocks: [
       item('1) Fan·Blower 운전을 이어 가며 연소로 500℃ 미만 확인', '6장'),
-      note('※ 확인 필요: 엑셀 긴급정비 냉각속도 표는 600℃까지 최대 100℃/h(내화재) — 6장의 \'가능한 한 빨리\'와 어느 쪽을 따를지')
+      note('※ 냉각 속도는 정식 절차서(6장)대로 가능한 한 빨리 500℃ 미만 — 엑셀 긴급정비 커브의 냉각속도 표(600℃까지 최대 100℃/h)는 쓰지 않음', '6장')
     ]
   });
   // 긴급정비 냉각·정비(실적 주요 작업)
@@ -60,7 +63,7 @@
       item('2) 실적 주요 작업(참고): 1h 강제 냉각·Bed Ash Cooler 배출·SCR 정지 → 8h FBHE Manhole 개방·유동사 배출 시작 → 12h Drum 충수·배수로 강제 냉각 → 20h FBHE 유동사 배출 완료', '실적'),
       ...extra,
       item(`${3 + extra.length}) Combustor 내부 약 50℃ 이하에서 진입 점검`, '정지 지침서 4.2.6'),
-      note('※ 온도·작업 시각 계획은 CURVE [새 계획] → 긴급정비 정지(실적 표준 · 엑셀 긴급정비 커브)')
+      note('※ 온도·작업 시각 계획은 CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획(같은 이름 단추)')
     ]
   });
   // 표준 정지(과열기3·재열기, FBHE 과열기): 감발 → 정지 지침서 4.3 Shut Down Procedure(Cyclone 출구 온도 기준 시각)
@@ -119,6 +122,9 @@
       ]
     }
   ];
+  // 표준 정지(12-25 결정): 한 호기만 세워도 4.3의 온도 조건·작업 그대로 — 시각은 예상, 실제는 Cyclone 출구 온도로 판단
+  const STD_TIME = '분 = 정지 지침서 4.3 Shut Down Procedure 시각(예상) — 한 호기만 세울 때도 Cyclone 출구 온도 조건(650·550·170·150·70℃)으로 판단';
+  const oneUnit = note('※ 한 호기만 세울 때도 4.3의 온도 조건·작업을 그대로 따르고 시각은 예상으로 봄 — 4.3의 \'Turbine 정지 후 Bypass\'는 해당 호기 Tie-out → Bypass로 읽음', '정지 지침서 4.3');
   const leakAlso = (n, fbhe = false) => item(`${n}) 함께 볼 것: Make-up 량 비정상 증가 · I.D Fan Damper 개도 동시 Open · Back Pass 양압 순간 변화 · Tube Leak Detector 알람 · Bed·FBHE 온도 변화${fbhe ? ' — FBHE 튜브는 주변 Bed가 비산해 그 Section Air Flow가 눈에 띄게 늘어남' : ''}`, '정지 지침서 5.2');
 
   root.GSStartupStopPlanData = freeze({
@@ -244,7 +250,7 @@
         id: 'tube-conv', group: 'tube', name: '과열기3·재열기', title: '과열기3 · 재열기(대류부) 튜브 누설', ref: '6장 6.2.3',
         mode: '표준 정지', tone: 'std', baseLabel: 'Coal Feeder 최소(감발 끝) · Cyclone 출구 800℃',
         when: '튜브 파열 부위에서 뚜렷한 소음 — 심하면 부하 감소, 주증기보다 급수 과다(감온기 Spray 감안)',
-        timeNote: '분 = 정지 지침서 4.3 Shut Down Procedure 시각(Cyclone 출구 온도 기준)',
+        timeNote: STD_TIME,
         steps: [
           {
             pre: true, at: '판단', no: '1', name: '튜브 누설 판단',
@@ -262,7 +268,8 @@
             data: [['Cyclone 출구', '800 ℃'], ['Coal Feeder (A~D)', '4 t/h'], ['P.A 압력', '1150 → 1000 mmH₂O']],
             blocks: [
               item('1) Coal Feeder A·B·C·D 최소량 4 t/h 유지, Bed Ash Handling 계속, Bed Temp 800℃ 이상(Spiess Valve Manual)', '정지 지침서 4.3'),
-              item('2) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지(4.3은 Plant 정지 기준 \'Turbine 정지 후 Bypass\')', '정지 지침서 4.3 · 실적')
+              item('2) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지(4.3은 Plant 정지 기준 \'Turbine 정지 후 Bypass\')', '정지 지침서 4.3 · 실적'),
+              oneUnit
             ]
           },
           afterStop('5', 'Tie-out 뒤'),
@@ -273,7 +280,7 @@
         id: 'tube-fbhe-sh', group: 'tube', name: 'FBHE 과열기', title: 'FBHE 과열기(1-2 · 2-1 · 2-2) 튜브 누설', ref: '6장 6.2.4',
         mode: '표준 정지', tone: 'std', baseLabel: 'Coal Feeder 최소(감발 끝) · Cyclone 출구 800℃',
         when: 'FBHE 부근에서 뚜렷한 소음 — 부하 감소, 주증기보다 급수 소비량 과다(감온기 Spray 감안)',
-        timeNote: '분 = 정지 지침서 4.3 Shut Down Procedure 시각(Cyclone 출구 온도 기준)',
+        timeNote: STD_TIME,
         steps: [
           {
             pre: true, at: '판단', no: '1', name: '튜브 누설 판단',
@@ -293,7 +300,8 @@
               item('1) [BCO] Spiess Valve 닫음', '6장'),
               item('2) [BCO] FBHE Blower 기동 → FBHE 챔버 회를 유동화해 굳는 것(Cementing) 방지, FBHE 회를 연소로로 비움', '6장'),
               item('3) Coal Feeder 최소 유지, Bed Ash Handling 계속', '정지 지침서 4.3'),
-              item('4) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지', '정지 지침서 4.3 · 실적')
+              item('4) 해당 호기 Tie-out 뒤 Bypass 운전 — 다른 호기·터빈은 운전 유지', '정지 지침서 4.3 · 실적'),
+              oneUnit
             ]
           },
           afterStop('5', 'Tie-out 뒤'),
@@ -338,7 +346,7 @@
         id: 'ash-leak', group: 'other', name: '회 누출', title: 'CFB 연소로 · FBHE · Seal Pot 회 누출', ref: '6장 6.3',
         mode: '상당하면 즉시 정지', tone: 'now', baseLabel: '보일러 정지(Emergency Stop)',
         when: '연소로·FBHE·Seal Pot에서 회가 새어 나올 때 — 누출이 상당하면 즉시 정지',
-        timeNote: '0분 뒤 냉각·정비 시각은 CURVE 긴급정비 정지 커브로 계획',
+        timeNote: '0분 뒤 냉각·정비 시각은 CURVE 정지 [새 계획] → 비상 정지 계획 \'회 누출\' — 누출이 멎은 뒤 강제 냉각',
         steps: [
           {
             pre: true, at: '판단', no: '1', name: '누출 확인 · 접근 통제',
@@ -359,15 +367,26 @@
             ]
           },
           {
-            min: 0, no: '3', name: '즉시 정지',
+            min: 0, no: '3', name: '즉시 정지 · Fan 정지(음압 유지)',
+            data: [['P.A·S.A Fan · Blower', '모두 정지'], ['I.D Fan', '최소 유량 · 음압']],
             blocks: [
               item('1) [BCO] Emergency Stop → 보일러 Trip 확인, I.D Fan Forcing 여부·Lube Oil Pump 기동 확인', '정지 지침서 5.1'),
               tieOut(2),
-              note('※ 확인 필요: 정지 뒤 Fan을 돌려 식힐지(누출 부위로 고온 회가 더 나올 수 있음) — 6장에 정해진 절차 없음')
+              item('3) [BCO] P.A·S.A Fan, FBHE·Seal Pot Blower 정지 — I.D Fan만 최소 유량으로 연소로를 음압으로 두어 누출 부위로 회가 밀려 나오지 않게', '정지 지침서 4.2.6 · 6장 6.1'),
+              note('※ 6장에 정해진 절차가 없어 정한 것: 유동화 공기가 만드는 양압이 누출 부위로 고온 회를 밀어내므로, Fan으로 식히기보다 누출을 먼저 멈춤')
             ]
           },
           afterStop('4'),
-          coolEmergency('5', [item('3) 누출 부위 정비는 내부 온도를 확인한 뒤', '6장 6.1')])
+          {
+            at: '누출 멎은 뒤', no: '5', name: '강제 냉각 · 정비 준비',
+            blocks: [
+              item('1) [현장·BCO] 누출 부위에서 회가 더 나오지 않는 것을 확인한 뒤 Fan·Blower 기동 → 강제 냉각 — 누출 부위 감시 계속', '정지 지침서 4.3'),
+              item('2) 장기 정지 절차에 따라 냉각 운전', '6장'),
+              item('3) 누출 부위 정비는 내부 온도를 확인한 뒤', '6장 6.1'),
+              item('4) Combustor 내부 약 50℃ 이하에서 진입 점검', '정지 지침서 4.2.6'),
+              note('※ 온도·작업 시각 계획은 CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획 \'회 누출\'')
+            ]
+          }
         ]
       },
       {

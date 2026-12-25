@@ -853,11 +853,14 @@
   ]);
   const newEmergency = () => ({ cooling: clone(EMERGENCY_STANDARD.cooling), tasks: clone(EMERGENCY_STANDARD.tasks), loadCurve: clone(EMERGENCY_STANDARD.loadCurve), corrections: {}, split: false });
   const emergencyStopKey = unit => unit === 'unit2' ? 'load2' : 'load1';
-  /* 엑셀 B2 제목: [2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve (정지 시간이 비면 날짜 없이) */
+  /* 엑셀 B2 제목: [2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve (정지 시간이 비면 날짜 없이).
+     비상 정지 계획(STOP_CURVES_V1)으로 만든 제목 '[… 비상 정지 · 수냉벽 튜브 누설] #2호기 …'이면 그 이름 그대로 날짜·호기만 바꾼다 */
   function emergencyTitle(plan) {
     const base = String(plan?.baseTime || '');
     const date = /^\d{4}-\d{2}-\d{2}/.test(base) ? `${Number(base.slice(0, 4))}년 ${Number(base.slice(5, 7))}월 ${Number(base.slice(8, 10))}일 ` : '';
-    return `[${date}긴급정비] #${plan?.unit === 'unit2' ? 2 : 1}호기 Boiler Shut-down Curve`;
+    const unit = `#${plan?.unit === 'unit2' ? 2 : 1}호기`, stop = stopTitleItem(plan?.title);
+    if (stop) return `[${date}비상 정지 · ${stop.name}] ${unit} ${STOP_SUFFIX[stop.curve]}`;
+    return `[${date}긴급정비] ${unit} Boiler Shut-down Curve`;
   }
   /* 새 긴급정비 커브: 엑셀 칸(-4 ~ 32hr), 정지 호기 Load 100·95·75·40 → 0시부터 0, 다른 호기는 처음 100 → 105(엑셀 10·11행) */
   function newEmergencyPlan(unit = 'unit2', today = '', baseTime = '') {
@@ -1643,6 +1646,178 @@
     })
   });
   // HISTORY_END
+  /* ---------------- 비상 정지 계획(STOP_CURVES_V1, 12-25) ----------------
+     사용자 12-25 14:42 '정지 커브 계획에도 만들어서 넣어줘' — 절차서 [비상 정지 계획] 탭(startup-stop-plans-data.js)과 같은 9개 상황을
+     [새 계획] → 긴급정비 정지 아래 단추로 고르면: 커브 = 상황에 맞는 실적·지침서 값, 주요 작업 = 탭의 판단·조치(칸 시각에 60자),
+     화살표 = 그 구간에 지킬 것, 개요 = 근거, 참고 사항 = 확인이 필요한 것. 상황 칸은 긴급정비 정지 그대로(서버 저장 모양 그대로 — 새 칸 없음).
+     커브 종류:
+       cool  = 즉시 정지 + 강제 냉각: 긴급정비 정지 실적 5건 중간값(HISTORY_STANDARDS.emergency)을 -2시부터 그대로
+       guide = 감발 후 표준 정지: 정지 지침서 4.3 Shut Down Procedure의 Cyclone 출구 온도(0시 800 → 2h 650 → 3h 550 → 22h 170 → 23h 150 → 27h 70℃),
+               칸 사이 직선(procedureValues). 이 호기 감발 95 → 40%(4.1), 다른 호기·Tie-out 뒤 발전량은 긴급정비 실적(약 95% · 72 MW)
+       trip  = Plant 트립 + Bottle up: 0시 뒤 온도 = 2024-06-10 Plant 트립 → Bottle up 실적(두 호기 Cyclone 출구 평균 1h 660 · 2h 633 · 3h 605℃,
+               3.3h 뒤 재점화), 두 보일러·터빈 모두 0
+       tbn   = 터빈 트립(보일러는 서지 않음): TBN 트립 실적 2건(2025-10-23 12:07 · 2025-12-10 12:05 — 보일러 1대 운전 중)의 Runback 30%·
+               온도(1h 828 · 2h 810℃)·병입(1.4 · 2.2h) → 2h 병입 20 MW, 4h 170 MW(Load Up 속도는 예시)
+       leak  = 회 누출(12-25 15:26 결정 — Claude에게 맡김): 정지 직후 Fan·Blower 정지 + I.D Fan 최소(음압)로 누출부터 멈춤 = 0~2h Bottle up 실적,
+               2h 뒤 누출이 멎어 강제 냉각 = 긴급정비 실적(1h부터)을 2시간 늦춰 이음
+     12-25 15:26 사용자 결정: 냉각 속도 = 정식 절차서(6장) — 엑셀 냉각속도 표는 안 씀 / 한 호기 표준 정지 = 4.3 온도 조건·작업 그대로(시각은 예상) /
+     Coal Feeder 정지 순서 = 지침서 문구 그대로(그래프 글자는 순서 없이)
+     제목: '[2026년 12월 25일 비상 정지 · 수냉벽 튜브 누설] #2호기 Boiler Shut-down Curve' — emergencyTitle이 이 모양을 알아보고 0시·호기를 따라간다 */
+  const STOP_FULL = { temp: 880, load: 95, output: 170 }; // 전 부하 운전(실적 Cyclone 출구 약 880℃, Load 약 95%)
+  const STOP_LEAK_HOLD = 2; // 회 누출: Fan을 세우고 누출이 멎기를 기다리는 시간(예 — 늦게 멎으면 [일정 밀기])
+  const STOP_CURVES = Object.freeze({
+    cool() {
+      const spec = HISTORY_STANDARDS.emergency, from = spec.hours.indexOf(-2);
+      const pick = list => Object.fromEntries(spec.hours.slice(from).map((hour, index) => [String(hour), list[from + index]]).filter(([, value]) => isFiniteNumber(value)));
+      return { hours: spec.hours.slice(from), temp: pick(spec.temp), load: pick(spec.load), other: pick(spec.other), output: pick(spec.output) };
+    },
+    guide() {
+      const list = [-3, -2, -1, 0, 1, 2, 3, 6, 9, 12, 15, 18, 22, 23, 27];
+      return {
+        hours: list,
+        temp: procedureValues([[-120, STOP_FULL.temp], [0, 800], [120, 650], [180, 550], [1320, 170], [1380, 150], [1620, 70]], list, { before: 'hold', digits: 0 }),
+        load: procedureValues([[-120, STOP_FULL.load], [-60, 40], [0, 40]], list, { before: 'hold', zero: [179, 100000], digits: 0 }),
+        other: procedureValues([[0, STOP_FULL.load]], list, { before: 'hold', after: 'hold', digits: 0 }),
+        output: procedureValues([[-120, STOP_FULL.output], [-60, 115], [0, 115], [60, 72]], list, { before: 'hold', after: 'hold', digits: 0 })
+      };
+    },
+    trip() {
+      const list = [-2, -1, 0, 1, 2, 3], at = values => Object.fromEntries(list.map((hour, index) => [String(hour), values[index]]));
+      return { hours: list, temp: at([STOP_FULL.temp, STOP_FULL.temp, STOP_FULL.temp, 660, 633, 605]), load: at([95, 95, 0, 0, 0, 0]), other: at([95, 95, 0, 0, 0, 0]), output: at([170, 170, 0, 0, 0, 0]) };
+    },
+    leak() {
+      const spec = HISTORY_STANDARDS.emergency, at = hour => spec.hours.indexOf(hour);
+      const cool = spec.hours.filter(hour => hour >= 1).map(hour => [hour + STOP_LEAK_HOLD, spec.temp[at(hour)]]); // 강제 냉각 = 실적 1h부터를 2시간 늦춤
+      const list = [-2, -1, 0, 1, 2, ...cool.map(([hour]) => hour)];
+      const before = (values, after) => Object.fromEntries(list.map(hour => [String(hour), hour <= 0 ? values[at(hour)] : after]));
+      return {
+        hours: list,
+        temp: { '-2': spec.temp[at(-2)], '-1': spec.temp[at(-1)], 0: spec.temp[at(0)], 1: 660, 2: 633, ...Object.fromEntries(cool.map(([hour, value]) => [String(hour), value])) },
+        load: before(spec.load, 0), other: before(spec.other, 94), output: before(spec.output, 72) // 정지 뒤 다른 호기 약 94% · 발전량 약 72 MW(실적 중간값)
+      };
+    },
+    tbn() {
+      const list = [-2, -1, 0, 1, 2, 3, 4];
+      const at = values => Object.fromEntries(list.map((hour, index) => [String(hour), values[index]]).filter(([, value]) => isFiniteNumber(value)));
+      const load = [95, 95, 40, 30, 30, null, 95]; // 3h는 비움(병입 뒤 Load Up — 선은 2h·4h를 이음)
+      return { hours: list, temp: at([895, 895, 890, 828, 810, null, 900]), load: at(load), other: at(load), output: at([170, 170, 0, 0, 20, null, 170]) };
+    }
+  });
+  const STOP_SUFFIX = Object.freeze({ cool: 'Boiler Shut-down Curve', guide: 'Boiler Shut-down Curve', leak: 'Boiler Shut-down Curve', trip: 'Plant Trip Curve', tbn: 'TBN Trip Curve' });
+  const stopTab = name => `판단·조치 순서 전체(누가 무엇을)는 절차서 [비상 정지 계획] 탭 '${name}'`;
+  const STOP_COOLING = '냉각 속도: 정식 절차서(6장)대로 연소로를 가능한 한 빨리 500℃ 미만 — 엑셀 긴급정비 커브의 냉각속도 표(600℃까지 최대 100℃/h)는 쓰지 않음';
+  const STOP_ENTRY = 'Combustor 50℃ 이하 진입 점검';
+  const STOP_COOL_BASIS = '온도·Load·발전량 = 긴급정비 정지 실적 5건(2024~) 시간별 중간값 · 0시 = 보일러 정지(연료 차단·Tie-out) · 다른 호기·터빈은 운전 유지';
+  const STOP_GUIDE_BASIS = ['Cyclone 출구 온도 = 정지 지침서 4.3 표(0시 800 → 2h 650 → 3h 550 → 22h 170 → 23h 150 → 27h 70℃), 칸 사이는 직선 · 0시 = Coal Feeder 최소(감발 끝)',
+    'Load: 이 호기 감발 95 → 40%(4.1), 3h Burner 소화 뒤 0 · 다른 호기 95% · Tie-out 뒤 발전량 약 72 MW = 긴급정비 정지 실적 중간값'];
+  // 정지 지침서 4.3 표의 시각 작업(두 표준 정지 계획 같음) — 그래프 상자에 들어가게 짧게, 전체는 절차서 탭
+  const STOP_GUIDE_EVENTS = { 2: '650℃ Feeder 정지 · Burner 점화', 3: '550℃ Burner 소화 · SCR 정지', 22: '170℃ Drum 감압 · Drain', 23: '150℃ FBHE M/H Open', 27: '70℃ Combustor M/H · 자연 냉각' };
+  const STOP_GUIDE_NOTES = ["한 호기만 세울 때도 정지 지침서 4.3의 온도 조건·작업을 그대로 — 칸 시각은 예상, 실제는 Cyclone 출구 온도로 판단 · 4.3의 'Turbine 정지 후 Bypass'는 해당 호기 Tie-out → Bypass(다른 호기·터빈 운전 유지)"];
+  const STOP_TRIP_NOTES = ['재기동 방식: 정지 8시간 이내·Bed 650℃ 넘음 = Hot Start(기동 지침서 Rev.3) — [기동 조건] 탭에서 확인, 기동 커브는 [새 계획] → 기동 → Hot Start 실적 표준(같은 2024-06-10 실적)',
+    '전 부하에서 트립하면 처음 몇 시간 온도는 실적 곡선(Load 약 40%에서 트립)보다 높을 수 있음'];
+  const STOP_STANDARDS = Object.freeze([
+    { id: 'tube-ww', group: 'tube', tone: 'now', short: '수냉벽', name: '수냉벽 튜브 누설', curve: 'cool',
+      detail: '즉시 정지 · 6장 6.2.1 · 긴급정비 실적 냉각 커브 · 500·300·150℃ 작업',
+      events: { '-1': '누설 판단 · 보고 · 정지 결정', 0: 'Emergency 정지 · Tie-out', 1: 'Drum 최대 급수 · Fan·Blower 운전', 3: '연소로 500℃ 미만 확인',
+        7: '300℃ 미만 → 증발기 배수', 16: '150℃ 미만 → Spiess Valve 닫음', 40: STOP_ENTRY },
+      arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.2.1 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 '수냉벽'과 같은 상황", STOP_COOL_BASIS,
+        '주요 작업 시각 = 6장 온도 조건(500·300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(연소로 온도는 Cyclone 출구와 다름)'],
+      notes: [STOP_COOLING, stopTab('수냉벽')] },
+    { id: 'tube-fbhe-evap', group: 'tube', tone: 'now', short: 'FBHE 증발기', name: 'FBHE 증발기 튜브 누설', curve: 'cool',
+      detail: '즉시 정지 · 6장 6.2.2 · 긴급정비 실적 냉각 커브 · Spiess Valve · FBHE 유동화',
+      events: { '-1': '챔버 온도 급락 → 누설 판단', 0: 'Emergency 정지 · Spiess Valve 닫음', 1: 'FBHE Blower 운전 · 유동화',
+        7: '300℃ 미만 → 증발기 배수', 16: '챔버 150℃ 미만 · Blower 트립 판단', 40: STOP_ENTRY },
+      arrows: [{ from: 0, to: 16, text: 'FBHE 유동화 — 챔버 150℃↑ 동안 (6장)', color: 'orange' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.2.2 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 'FBHE 증발기'와 같은 상황", STOP_COOL_BASIS,
+        '주요 작업 시각 = 6장 온도 조건(300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(FBHE 챔버 온도는 Cyclone 출구와 다름)'],
+      notes: ['누설이 심하고 챔버 150℃ 미만이면 FBHE Blower 트립 — 연소로로 들어간 물이 순간 증발하면 과압, 물은 회 배출구로 회와 함께 컨테이너에(6장)', stopTab('FBHE 증발기')] },
+    { id: 'tube-conv', group: 'tube', tone: 'std', short: '과열기3·재열기', name: '과열기3·재열기 튜브 누설', curve: 'guide',
+      detail: '감발 후 표준 정지 · 6장 6.2.3 · 정지 지침서 4.3 시각·온도(27시간)',
+      events: { '-3': '누설 판단(소음·급수 과다) · 보고', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Coal Feeder 최소 · Tie-out',
+        ...STOP_GUIDE_EVENTS },
+      arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 3, to: 22, text: '통풍 최소 · Bed Ash 배출하며 냉각', color: 'blue' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.2.3 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 '과열기3·재열기'", ...STOP_GUIDE_BASIS],
+      notes: [...STOP_GUIDE_NOTES, stopTab('과열기3·재열기')] },
+    { id: 'tube-fbhe-sh', group: 'tube', tone: 'std', short: 'FBHE 과열기', name: 'FBHE 과열기 튜브 누설', curve: 'guide',
+      detail: '감발 후 표준 정지 · 6장 6.2.4 · 정지 지침서 4.3 · FBHE 유동화(Cementing 방지)',
+      events: { '-3': 'FBHE 부근 소음 → 누설 판단', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Spiess Valve 닫음 · Tie-out',
+        ...STOP_GUIDE_EVENTS },
+      arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 0, to: 23, text: 'FBHE 유동화 — Cementing 방지 (6장)', color: 'orange' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.2.4 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'FBHE 과열기'", ...STOP_GUIDE_BASIS],
+      notes: [...STOP_GUIDE_NOTES, stopTab('FBHE 과열기')] },
+    { id: 'tube-eco', group: 'tube', tone: 'now', short: '절탄기', name: '절탄기 튜브 누설', curve: 'cool',
+      detail: '정지 · 빠른 냉각 · 6장 6.2.5 · 긴급정비 실적 냉각 커브 · 2 bar/min 감압',
+      events: { '-1': '급수 증가·SH3 온도↑ → 누설 판단', 0: '연료·석회석 차단 · Tie-out', 1: '2 bar/min 감압 · Fan·Blower 운전', 3: '연소로 500℃ 미만 확인', 40: STOP_ENTRY },
+      arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.2.5 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 '절탄기'와 같은 상황", STOP_COOL_BASIS,
+        '주요 작업 시각 = 6장 온도 조건(500℃)에 실적 커브가 닿는 칸 — 실제는 연소로 온도로 판단'],
+      notes: [STOP_COOLING, stopTab('절탄기')] },
+    { id: 'ash-leak', group: 'other', tone: 'now', short: '회 누출', name: '회 누출', curve: 'leak',
+      detail: '상당하면 즉시 정지 · 6장 6.3 · Fan 정지·ID Fan 최소로 누출을 멈춘 뒤 강제 냉각',
+      events: { '-1': '회 누출 확인 · 접근 통제 · 보고', 0: 'Emergency Stop · Tie-out', 1: 'Fan·Blower 정지 · ID Fan 최소(음압)',
+        2: '누출 멎음 확인 → 강제 냉각 시작', 42: 'Combustor 50℃ 이하 → 누출 부위 정비' },
+      arrows: [{ from: 0, to: 2, text: 'Fan 정지 · 누출 멈춤', color: 'purple' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.3 · 6.1 · 정지 지침서 5.1 · 4.2.6 — 절차서 [비상 정지 계획] 탭 '회 누출'과 같은 상황",
+        '온도: 0~2h = Fan(P.A·S.A·FBHE·Seal Pot) 정지 · I.D Fan 최소로 둔 구간(2024-06-10 Bottle up 실적), 2h 뒤 = 누출이 멎어 강제 냉각(긴급정비 정지 실적 5건 중간값을 2시간 늦춰 이음) · 다른 호기·터빈은 운전 유지',
+        '누출이 늦게 멎으면 [일정 밀기]로 2h 뒤 칸을 그만큼 뒤로 — 주요 작업 시각도 같이 옮겨짐'],
+      notes: ["판단(6장에 정해진 절차 없음): 유동화 공기가 만드는 양압이 누출 부위로 고온 회를 밀어내므로, 정지 직후 Fan·Blower를 세우고 I.D Fan만 최소로 돌려 음압 유지 → 누출이 멎은 것을 확인한 뒤 강제 냉각(근거: 6장 6.1 양압 경고 · 정지 지침서 4.2.6 'ID Fan 최소 유량, 나머지 Fan·Blower 정지')",
+        'CFB 운전 중에는 점검하려고 Man Door·압력 탭·개구부를 열지 말 것 — 고온 가스·회 분출(6장 6.1)', stopTab('회 누출')] },
+    { id: 'bfp-trip', group: 'other', tone: 'trip', short: 'BFP 전부 트립', name: 'BFP 전부 트립', curve: 'trip',
+      detail: '보일러·터빈 정지 · 6장 6.4 · Bottle up(2024-06-10 실적) · Hot 재기동',
+      events: { '-1': 'BFP 1대 트립 → 예비 60초 인수', 0: 'BFP 전부 트립 → TBN 정지·Bottle up', 1: '보조 보일러 → 공정 증기 재공급', 3: 'Drum 충수 → #1 재점화(1시간 뒤 #2)' },
+      arrows: [{ from: 0, to: 3, text: 'Bottle up — Drum 수위·열 보존', color: 'purple' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.4 · 비상모의훈련 08-22 — 절차서 [비상 정지 계획] 탭 'BFP 전부 트립'",
+        '두 보일러·터빈 모두 정지 → Bottle up · 0시 = BFP 전부 트립 · 0시 뒤 온도 = 2024-06-10 Plant 트립 → Bottle up 실적(두 호기 Cyclone 출구 평균)',
+        '재기동 칸(3h)은 같은 실적의 재점화 시각(3.3h) — 실제는 원인 제거·Drum 충수 뒤'],
+      notes: [...STOP_TRIP_NOTES, stopTab('BFP 전부 트립')] },
+    { id: 'blackout', group: 'other', tone: 'trip', short: '소내 정전', name: '소내 정전', curve: 'trip',
+      detail: '자동 트립 · 6장 6.5 · 07-21 훈련 시각 · Bottle up 실적 · 복전 뒤 재기동',
+      events: { 0: 'Black Out 트립 · EDG·HSBT 확인', 1: '보조 보일러 → 공정 증기 재공급', 2: '154 kV 복전 → BOP 재기동', 3: 'Drum 충수 → #1 재점화(2시간 뒤 #2)' },
+      arrows: [{ from: 0, to: 3, text: 'Bottle up — 연소용 공기·급수 즉시 중단', color: 'purple' }],
+      overview: ["기준: 운전 매뉴얼 6장 6.5 · 비상모의훈련 07-21·09-22·09-24·10-24 — 절차서 [비상 정지 계획] 탭 '소내 정전'",
+        '두 보일러·터빈 트립 · 0시 = Black Out · 1시간 안 작업 = 07-21 훈련 진행 시각 · 0시 뒤 온도 = 2024-06-10 Plant 트립 → Bottle up 실적',
+        '복전·재기동 칸(2·3h)은 같은 실적의 재점화 시각(3.3h)에 맞춘 예시 — 실제는 154 kV 복전 뒤'],
+      notes: [...STOP_TRIP_NOTES, 'UPS로 계속 동작: Drum 수위계 · PORV · ID Fan 모터 윤활유 펌프 · ICMS · BFP 윤활유 펌프 등 — 목록은 절차서 탭(6장 6.5)', stopTab('소내 정전')] },
+    { id: 'tbn-trip', group: 'other', tone: 'tbn', short: '터빈 트립', name: '터빈 트립', curve: 'tbn',
+      detail: '터빈 트립 · 보일러는 Runback 운전 유지 · 실적 2건 병입 1.4~2.2시간',
+      events: { 0: 'TBN 트립 · 전력거래소 보고', 1: 'HRH 전환 · Runback 30~35% 안정', 2: 'TBN Reset → FSNL → 병입 20 MW', 3: '2호기 Tie-in → Load Up', 4: '165~170 MW CC Mode' },
+      arrows: [{ from: 0, to: 2, text: 'Runback · HP/LP Bypass 운전(발전 0)', color: 'blue' }],
+      overview: ["기준: TBN Generator Trip 비상대응운전지침서 Rev.1 · 비상모의훈련 07-28·07-30·08-31·10-29 — 절차서 [비상 정지 계획] 탭 '터빈 트립'",
+        '보일러는 서지 않음 — 두 호기 Runback(훈련 47 → 35%, 실적 30%) · HP·LP Bypass 운전 · 0시 = 터빈 트립',
+        '온도·Load·병입 시각 = TBN 트립 실적 2건(2025-10-23 · 2025-12-10, 보일러 1대 운전 중) — 병입 뒤 Load Up 속도는 예시'],
+      notes: ['재기동 Tie-in 때 고압 공정 증기 약 2시간 중단 — 사업개발팀 사전 통보(훈련)',
+        'Run Back 뒤 Air Flow 급감으로 SOx 초과 사례(훈련 08-31) — Limestone·Ammonia 투입 증가', stopTab('터빈 트립')] }
+  ].map(item => Object.freeze({ ...item, arrows: Object.freeze(item.arrows.map(row => Object.freeze({ ...row }))), events: Object.freeze({ ...item.events }),
+    overview: Object.freeze(item.overview.slice()), notes: Object.freeze(item.notes.slice()) })));
+  const STOP_GROUPS = Object.freeze([Object.freeze({ key: 'tube', name: '보일러 튜브 누설' }), Object.freeze({ key: 'other', name: '그 밖의 정지 상황' })]);
+  const stopStandard = id => STOP_STANDARDS.find(item => item.id === id) || null;
+  /* 제목 '[…비상 정지 · 이름] #N호기 …'의 이름(아는 이름만) — 0시·호기를 바꿀 때 자동 제목이 따라가게 */
+  function stopTitleItem(title) {
+    const match = /^\[(?:\d{4}년 \d{1,2}월 \d{1,2}일 )?비상 정지 · ([^\]]+)\] #[12]호기 /.exec(String(title || '').trim());
+    return match ? STOP_STANDARDS.find(item => item.name === match[1]) || null : null;
+  }
+  /* 비상 정지 계획으로 새 정지 계획: load = 고른 호기, other = 다른 호기 */
+  function stopPlan(spec, target, today, base) {
+    if (!spec) return null;
+    const curve = STOP_CURVES[spec.curve]();
+    const plan = newShutdownPlan(target, today);
+    plan.baseTime = base;
+    setHours(plan, curve.hours.slice());
+    const own = target === 'unit1' ? 'load1' : 'load2', other = target === 'unit1' ? 'load2' : 'load1';
+    plan.series.temp = { ...curve.temp };
+    plan.series[own] = { ...curve.load };
+    plan.series[other] = { ...curve.other };
+    plan.series.output = { ...curve.output };
+    plan.events = Object.fromEntries(Object.entries(spec.events).map(([hour, text]) => [String(hour), text]));
+    plan.arrows = spec.arrows.map(row => arrowRow(row.from, row.to, row.text, row));
+    plan.overview = spec.overview.join('\n');
+    plan.notes = spec.notes.join('\n\n');
+    plan.situation = 'emergency';
+    plan.title = `[비상 정지 · ${spec.name}] #${target === 'unit1' ? 1 : 2}호기 ${STOP_SUFFIX[spec.curve]}`;
+    plan.title = emergencyTitle(plan); // 0시 날짜를 넣은 같은 모양
+    return plan;
+  }
   /* [새 계획] 창에 보이는 기준 목록(상황 카드 안 첫 줄들) */
   // 실적 표준(HISTORY_V1)을 상황 카드의 첫 줄로 — [새 계획] 창의 '추천'도 이것을 먼저 골라 둔다
   const historyItems = kind => Object.entries(HISTORY_STANDARDS).filter(([, spec]) => spec.kind === kind)
@@ -1657,7 +1832,10 @@
       ...historyItems('shutdown'),
       Object.freeze({ key: 'excel:emergency', situation: 'emergency', name: '엑셀 표준 긴급정비 커브', detail: '정지 시간·호기만 넣으면 Cyclone 온도·발전량·주요 작업 시각 자동 계산' }),
       Object.freeze({ key: 'procedure:planned', situation: 'planned', name: '절차서 표준', detail: '감발 → 소화·Bottle up → 강제 냉각 → FBHE Sand 배출(58시간)' }),
-      Object.freeze({ key: 'procedure:standby', situation: 'standby', name: '절차서 정지 구간', detail: '감발 → 소화·Bottle up, 강제 냉각 없이 6시간 · 재기동 조건 표시' })
+      Object.freeze({ key: 'procedure:standby', situation: 'standby', name: '절차서 정지 구간', detail: '감발 → 소화·Bottle up, 강제 냉각 없이 6시간 · 재기동 조건 표시' }),
+      // 비상 정지 계획(STOP_CURVES_V1): 긴급정비 정지 기준 목록 아래 단추 묶음(stop = 단추 이름·묶음·정지 방식 색)
+      ...STOP_STANDARDS.map(item => Object.freeze({ key: `stop:${item.id}`, situation: 'emergency', name: `${item.name} 비상 정지 계획`, detail: item.detail,
+        stop: Object.freeze({ short: item.short, group: item.group, tone: item.tone }) }))
     ])
   });
   /* 자동 제목: 기동 '[2026년 12월] #2호기 Cold Start-Up Curve', 계획정비 '[2026년 12월 계획정비] #2호기 Boiler Shut-down Curve',
@@ -1705,6 +1883,7 @@
       return plan;
     }
     if (String(key || '').startsWith('history:')) return historyPlan(HISTORY_STANDARDS[String(key).slice(8)], target, today, base);
+    if (String(key || '').startsWith('stop:')) return stopPlan(stopStandard(String(key).slice(5)), target, today, base); // 비상 정지 계획(STOP_CURVES_V1)
     const spec = PROCEDURE_STANDARDS[String(key || '').replace(/^procedure:/, '')];
     if (!spec || !String(key).startsWith('procedure:')) return null;
     const shutdown = spec.kind === 'shutdown', points = PROCEDURE_POINTS[spec.points];
@@ -2265,6 +2444,7 @@
     ACTUAL_TAG, ACTUAL_LIMITS, ACTUAL_SERIES, ACTUAL_COLORS, ACTUAL_SERIES_COLORS, ACTUAL_TAG_HINTS, actualDefaults, cleanActual, actualConfig, actualTags, actualStepTags, actualColor, actualShownItems,
     actualWindow, actualMerge, actualItemPoints, actualValueAt, wallIndex, wallMs, actualMarks, fuelDoneHour, fuelDonePlan, tieOutHour, actualCompare,
     SITUATIONS, situationOf, situationTitle, PROCEDURE_POINTS, procedureValues, HISTORY_STANDARDS, STANDARDS, standardPlan, blankSituationPlan, copyTitle, planFromSource, recommendStart,
+    STOP_STANDARDS, STOP_GROUPS, STOP_CURVES, stopStandard, stopTitleItem,
     CONDITION_AMBIENT, BOILER_LIMITS, START_MODES, slowerMode, boilerMode, boilerModeByHours, TURBINE_CURVES, turbineCurve, CONDITION_TAGS, CONDITION_TAG_FIELDS, cleanConditionTags, conditionTagList,
     runState, leastSquares, coolingFit, fitTempAt, fitShaky, fitFrom, fitHoursTo, conditionChanges, projectionPoints, conditionReport, conditionAdvice, unitStartCondition, startReason,
     COOLING, coolRatio, coolHours, coolAhead, boilerTempAt, turbineTempsAt, predictPoints, startAdvice, CALC_MAX_HOURS, startForecast, restartForecast,
