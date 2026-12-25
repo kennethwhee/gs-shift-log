@@ -218883,6 +218883,16 @@ function render() {
   const meetingDate =
     getMeetingDate();
 
+  // WEATHER_ACTUAL_HOUR_V1: 09시가 지난 뒤 받으면 10~12시 예보가 온다. 실제로 받은 시각을 그대로 보여 준다.
+  const forecastHour =
+    /T(\d{2}:\d{2})/.exec(
+      weatherByDate.get(
+        meetingDate
+      )?.forecastTime ||
+      ""
+    )?.[1] ||
+    FORECAST_HOUR;
+
   const dateElement =
     byId(
       "efficiencyMorningMeetingAutoWeatherDate"
@@ -218895,7 +218905,7 @@ function render() {
       isIsoDate(
         meetingDate
       )
-        ? `${shortDate(meetingDate)} · ${FORECAST_HOUR}`
+        ? `${shortDate(meetingDate)} · ${forecastHour}`
         : "-";
   }
 
@@ -219057,7 +219067,7 @@ function render() {
       )} %`;
 
     const temperatureTitle =
-      `${meetingDate} ${FORECAST_HOUR} 기온 ` +
+      `${meetingDate} ${forecastHour} 기온 ` +
       `${meetingTemperature}℃`;
 
     const minMaxTitle =
@@ -219068,7 +219078,7 @@ function render() {
     setValue(
       "efficiencyMorningMeetingAutoWeatherCondition",
       item.condition,
-      `${meetingDate} ${FORECAST_HOUR} ` +
+      `${meetingDate} ${forecastHour} ` +
       `${item.sourceCondition || item.condition}`
     );
 
@@ -219087,12 +219097,12 @@ function render() {
     setValue(
       "efficiencyMorningMeetingAutoWeatherHumidity",
       humidityText,
-      `${meetingDate} ${FORECAST_HOUR} 습도 ${humidityText}`
+      `${meetingDate} ${forecastHour} 습도 ${humidityText}`
     );
 
     card.title =
       `기상청 날씨누리 · ` +
-      `${meetingDate} ${FORECAST_HOUR} · ` +
+      `${meetingDate} ${forecastHour} · ` +
       `${item.condition} · ` +
       `${temperatureText} · ` +
       `최저/최고 ${minMaxText} · ` +
