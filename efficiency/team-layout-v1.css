@@ -136,6 +136,7 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingView :is(.efficiency-mor
 html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-upload-card__action { font-size: 11px !important; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingWorkDateStatus,
 html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingWeekendStatus { font-size: 11px !important; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingWorkDateStatus { white-space: normal !important; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-shift-column__header button { font-size: 11px; }
 
 /* 고를 업무 목록 */
@@ -221,13 +222,75 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-auto-row.is-emphasis > strong { font-size: 14px; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-auto-card__badge { font-size: 10px; }
 
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoSteamCard .efficiency-morning-meeting-auto-card__header > div:first-child {
-  min-width: 0;
+/* 카드 머리글: 상태 문구가 길거나 카드가 좁아도 글자끼리 겹치지 않게.
+   한글 제목은 늘 다 보이고, 자리가 모자라면 작은 영어 제목부터 줄인다 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-auto-card__header > div:first-child { min-width: 0; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-auto-card__header > div:first-child > span {
   overflow: hidden;
-}
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoSteamCard .efficiency-morning-meeting-auto-card__header > div:first-child > span {
-  overflow: hidden;
+  width: 0;
+  min-width: 100%;
   text-overflow: ellipsis;
+}
+
+/* 수처리·석회석: 자리가 모자라면 날짜(위 날짜 막대와 같음)를 통째로 뺀다 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview :is(.is-water, .is-limestone) > .efficiency-morning-meeting-auto-card__header {
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto);
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview :is(.is-water .efficiency-morning-meeting-auto-card__meta, .is-limestone .efficiency-morning-meeting-limestone-date-state) {
+  flex-flow: row-reverse wrap;
+  align-content: flex-start;
+  justify-content: flex-start;
+  gap: 8px 4px;
+  min-width: 0;
+  height: 22px;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview :is(.is-water, .is-limestone) .efficiency-morning-meeting-auto-card__status-actions { order: 1; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview :is(.is-water .efficiency-morning-meeting-auto-card__meta, .is-limestone .efficiency-morning-meeting-limestone-date-state) > small { order: 2; }
+
+/* 터빈·Silo: 단추가 둘이라 날짜를 제목 위(다른 카드의 영어 제목 자리)로 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged > .efficiency-morning-meeting-auto-card__header {
+  grid-template-rows: auto auto;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) auto;
+  gap: 0 4px;
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged > .efficiency-morning-meeting-auto-card__header > div:first-child { grid-area: 2 / 1; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta { display: contents; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta > small {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  width: 0;
+  min-width: 100%;
+  line-height: 13px;
+  text-overflow: ellipsis;
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__status-actions { grid-area: 1 / 2 / 3 / 3; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-turbine-silo-merge__query { grid-area: 1 / 3 / 3 / 4; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta button { padding: 3px 5px; }
+
+/* 전력·증기·유기성: [수정]만 있던 둘째 줄의 빈자리에 날짜를 놓는다 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header > .efficiency-morning-meeting-auto-card__header {
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) auto;
+  column-gap: 4px;
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header > .efficiency-morning-meeting-auto-card__header > div:first-child { grid-area: 1 / 1; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header .efficiency-morning-meeting-auto-card__meta { display: contents; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header .efficiency-morning-meeting-auto-card__meta > .efficiency-morning-meeting-auto-card__badge { grid-area: 1 / 2; justify-self: end; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header .efficiency-morning-meeting-auto-card__meta > button { grid-area: 1 / 3; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header .efficiency-morning-meeting-auto-card__meta > small {
+  grid-area: 2 / 1 / 3 / 4;
+  align-self: center;
+  overflow: hidden;
+  width: 0;
+  min-width: 100%;
+  text-overflow: ellipsis;
+}
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingAutoPreview .morning-card-override-unified-header > .efficiency-morning-meeting-auto-card__header > .morning-card-override-controls {
+  z-index: 1;
+  grid-area: 2 / 1 / 3 / 4;
+  padding-left: 6px;
+  background: #ffffff;
 }
 
 /* 석회석·혼소율·SMP 표 */
@@ -246,15 +309,16 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .smp-preview
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoSmpTable input,
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .morning-card-override-input { font-size: 12.5px !important; }
 
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard .morning-meeting-cofiring-card__meta { max-width: none !important; }
+/* 혼소율: 자리가 모자라면 상태가 잘리지 말고 단추가 다음 줄로 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard > .efficiency-morning-meeting-auto-card__header { grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content) !important; }
+html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard .morning-meeting-cofiring-card__meta {
+  flex-wrap: wrap !important;
+  row-gap: 2px !important;
+  max-width: none !important;
+}
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard .morning-meeting-cofiring-card__meta > :is(button, span) { font-size: 9.5px !important; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard .morning-meeting-cofiring-card__meta > button { height: 22px !important; padding: 0 6px !important; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingAutoCofiringCard .morning-meeting-cofiring-card__meta > #morningMeetingCofiringRefreshButton { padding: 0 !important; }
-
-/* 터빈·Silo 카드는 단추가 둘이라 제목이 잘리지 않게 */
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__header > div:first-child > strong { font-size: 13px; }
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta { gap: 4px; }
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta button { padding: 3px 5px; }
 
 /* 보일러 온도 */
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-boiler-row.is-header > span { font-size: 11px; }
@@ -544,7 +608,13 @@ html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSubviewMenu #h
 /* ---------- 1200px 이상 ---------- */
 @media screen and (min-width: 1200px) {
 
-/* '저장 위치' 안내 글이 단추 밖으로 삐져나오던 것을 단추 옆으로 */
+/* '저장 위치' 안내 글이 단추 밖으로 삐져나오던 것을 단추 옆으로.
+   저장 위치가 먼저 자리를 갖고, 왼쪽 안내 글은 남는 자리에서 줄을 바꾼다 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-actions__message {
+  flex: 1 1 0;
+  min-width: 170px;
+}
+
 html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-output-folder-control {
   position: static;
   flex: 0 1 auto;
@@ -560,7 +630,7 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningM
   position: static;
   flex: 0 1 auto;
   width: max-content;
-  max-width: 260px;
+  max-width: 170px;
   font-size: 11px;
   text-align: right;
 }
@@ -574,8 +644,11 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingView #selectEfficiencyMo
 
 }
 
-/* ---------- 1500px 이상: 자리가 넉넉한 표의 글자 ---------- */
+/* ---------- 1500px 이상: 자리가 넉넉한 화면 ---------- */
 @media screen and (min-width: 1500px) {
+
+/* 저장할 폴더 이름을 더 길게 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #efficiencyMorningMeetingOutputFolderStatus { max-width: 260px; }
 
 /* 혼소율 › 상세 계산표 */
 html body #efficiencyTeamModal #efficiencyCofiringDraftView .cfv6detail-panel-title > strong { font-size: 13px !important; }
@@ -607,14 +680,16 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning
   min-width: 0;
 }
 
-/* 좁은 카드에서는 날짜(위 날짜 막대와 같음)를 빼서 'TURBINE' 제목이 잘리지 않게 */
-html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .is-turbine-silo-merged .efficiency-morning-meeting-auto-card__meta > small { display: none; }
-
 }
 
 @media screen and (min-width: 1024px) and (max-width: 1199px) {
 
 html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-actions { padding-bottom: 20px; }
+
+/* 첨부 카드의 '일일발전현황', ARM ROLL 교체 기록의 이름과 하루 증가량이 잘리지 않게 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-upload-card__content > strong { font-size: 12px !important; }
+html body #efficiencyTeamModal .arm-roll-box-replacement-row__identity > strong { font-size: 11.5px !important; }
+html body #efficiencyTeamModal .arm-roll-box-replacement-row__metrics dd { font-size: 10px !important; }
 
 /* 카드가 좁아 제목이 잘리므로 카드 머리 글자는 예전 크기로 */
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-auto-card__header > div:first-child > strong { font-size: 12px; }
