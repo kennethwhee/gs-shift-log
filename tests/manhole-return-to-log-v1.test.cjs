@@ -8,8 +8,8 @@ const vm = require('node:vm');
 const read = name => fs.readFileSync(path.join(__dirname, '..', name), 'utf8');
 const ORIGIN = 'https://log.test', PAGE = '/maintenance/manhole-management';
 
-test('menu: 맨홀개폐관리 opens in the same tab at the address Cloudflare Pages really serves', () => {
-  const link = read('index.html').match(/<a\b[^>]*\bid="manholeManagementHeaderButton"[^>]*>\s*맨홀개폐관리\s*<\/a>/)?.[0] || '';
+test('menu: 맨홀 개폐관리 opens in the same tab at the address Cloudflare Pages really serves', () => {
+  const link = read('index.html').match(/<a\b[^>]*\bid="manholeManagementHeaderButton"[^>]*>\s*맨홀 개폐관리\s*<\/a>/)?.[0] || '';
   assert.ok(link, '새 창을 여는 button이 아니라 링크');
   // .html을 붙이면 Pages가 주소를 바꿔 보내 돌아가기 표식이 맞지 않는다.
   assert.match(link, new RegExp(`\\bhref="${PAGE}"`)); assert.match(link, new RegExp(`\\bdata-shift-log-target="${PAGE}"`));
@@ -17,8 +17,8 @@ test('menu: 맨홀개폐관리 opens in the same tab at the address Cloudflare P
 
 test('page: return button is shown only when the page was opened from the 업무일지', () => {
   const html = read('maintenance/manhole-management.html'), helper = read('maintenance/shift-log-navigation.js');
-  const button = html.match(/<button\b[^>]*\bid="manholeHomeButton"[^>]*>\s*업무일지로 돌아가기\s*<\/button>/)?.[0] || '';
-  assert.match(button, /\bdata-shift-log-return\b/); assert.match(button, /\bhidden\b/);
+  const button = html.match(/<button\b[^>]*\bid="manholeHomeButton"[^>]*>[\s\S]*?<\/button>/)?.[0] || '';
+  assert.match(button, /\bdata-shift-log-return\b/); assert.match(button, /\bhidden\b/); assert.equal(button.replace(/<[^>]*>/g, '').trim(), '업무일지로 돌아가기');
   const version = read('index.html').match(/shift-log-navigation\.js\?v=([\w-]+)/)[1];
   const order = [`/maintenance/shift-log-navigation.js?v=${version}`, 'manhole-management.js?v='].map(name => html.indexOf(name));
   assert.ok(order[0] > 0 && order[1] > order[0], '돌아가기 기능을 먼저 불러온다'); assert.match(html, /id="manholeCloseButton"[^>]*\bhidden\b/, '휴대폰용 닫기 버튼은 그대로');

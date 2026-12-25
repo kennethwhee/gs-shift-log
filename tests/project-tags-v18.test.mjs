@@ -234,7 +234,7 @@ test('API: rows are checked and cleaned; other sites and bad bodies are refused'
 });
 
 /* ---------------- 메뉴 · 화면 연결 ---------------- */
-test('menu: 계획정비대비 > 태그 관리 (folded) > Yellow Tag · Red Tag, right after 맨홀개폐관리 (PC and phone)', () => {
+test('menu: 계획정비대비 > 태그 관리 (folded) > Yellow Tag · Red Tag, right after 맨홀 개폐관리 (PC and phone)', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     const panel = html.slice(html.indexOf('id="plannedMaintenanceHeaderSubmenuPanel"'));
@@ -242,7 +242,7 @@ test('menu: 계획정비대비 > 태그 관리 (folded) > Yellow Tag · Red Tag,
     const group = panel.indexOf('id="tagManagementHeaderSubmenuPanel"'), yellow = panel.indexOf('id="yellowTagHeaderButton"'), red = panel.indexOf('id="redTagHeaderButton"');
     const groupEnd = panel.indexOf('</div>', group), panelEnd = panel.indexOf('</div>', groupEnd + 6);
     assert.ok(manhole > 0 && toggle > manhole && group > toggle && yellow > group && red > yellow && red < groupEnd && groupEnd < panelEnd,
-      `${page}: 맨홀개폐관리 → 태그 관리 → (Yellow Tag, Red Tag) inside the 계획정비대비 panel`);
+      `${page}: 맨홀 개폐관리 → 태그 관리 → (Yellow Tag, Red Tag) inside the 계획정비대비 panel`);
     assert.match(panel, /<button\s+type="button"\s+class="header-more-subitem header-more-subitem--toggle"\s+id="tagManagementHeaderButton"\s+role="menuitem"\s+aria-haspopup="true"\s+aria-expanded="false"\s+aria-controls="tagManagementHeaderSubmenuPanel"/);
     assert.match(panel.slice(toggle, group), />태그 관리</);
     assert.match(panel, /id="tagManagementHeaderSubmenuPanel"\s+role="group"\s+aria-label="태그 관리 소메뉴"\s+hidden\s*>/, 'folded at first');
@@ -251,7 +251,7 @@ test('menu: 계획정비대비 > 태그 관리 (folded) > Yellow Tag · Red Tag,
     assert.match(panel.slice(yellow, red), />\s*Yellow Tag\s*<\/a>/);
     assert.match(panel.slice(red, groupEnd), />\s*Red Tag\s*<\/a>/);
     assert.match(html, /\/maintenance\/shift-log-navigation\.js/, `${page}: the shared navigation handles data-shift-log-target`);
-    assert.match(html, /<link rel="stylesheet" href="\/assets\/header-tag-menu-v1\.css\?v=20261218-v1">/);
+    assert.match(html, /<link rel="stylesheet" href="\/assets\/header-tag-menu-v1\.css\?v=20261225-v2">/);
     assert.match(html, /<script src="\/assets\/header-tag-menu-v1\.js\?v=20261218-v1" defer><\/script>/);
   }
 });
