@@ -59,6 +59,31 @@ test('아래 단추 줄은 붙박이고 [자료삭제]는 [최종 엑셀 만들�
   assert.equal(remove, 0);
 });
 
+test('숫자 카드 머리글: 상태 문구가 길어도 제목과 겹치지 않게 날짜를 다른 줄에 둔다', () => {
+  const preview = '#efficiencyMorningMeetingAutoPreview ';
+  const at = part => rules.find(r => r.media.endsWith('(min-width: 1024px)') && r.selector.endsWith(preview + part)).body.replace(/\s+/g, ' ');
+  const card = '.efficiency-morning-meeting-auto-card', header = `${card}__header`, meta = `${card}__meta`;
+
+  // 전력·증기·유기성: 첫 줄 [제목 | 상태 | 다시 조회], 둘째 줄 [날짜 … 수정]
+  const daily = '.morning-card-override-unified-header';
+  assert.match(at(`${daily} > ${header}`), /grid-template-columns: minmax\(min-content, 1fr\) minmax\(0, auto\) auto/);
+  assert.match(at(`${daily} > ${header} > div:first-child`), /grid-area: 1 \/ 1/);
+  assert.match(at(`${daily} ${meta}`), /display: contents/);
+  assert.match(at(`${daily} ${meta} > ${card}__badge`), /grid-area: 1 \/ 2/);
+  assert.match(at(`${daily} ${meta} > button`), /grid-area: 1 \/ 3/);
+  assert.match(at(`${daily} ${meta} > small`), /grid-area: 2 \/ 1 \/ 3 \/ 4/);
+  // 날짜가 길어 단추 밑으로 들어가도 단추 글자와 섞이지 않게 바탕을 칠한다
+  assert.match(at(`${daily} > ${header} > .morning-card-override-controls`), /z-index: 1;.*grid-area: 2 \/ 1 \/ 3 \/ 4;.*background: #ffffff/);
+
+  // 터빈·Silo: 날짜는 제목 위
+  const turbine = '.is-turbine-silo-merged';
+  assert.match(at(`${turbine} ${meta} > small`), /grid-area: 1 \/ 1/);
+  assert.match(at(`${turbine} > ${header} > div:first-child`), /grid-area: 2 \/ 1/);
+
+  // 제목 칸은 제목 너비보다 좁아지지 않는다
+  for (const part of [`${daily} > ${header}`, `${turbine} > ${header}`, `:is(.is-water, .is-limestone) > ${header}`]) assert.match(at(part), /grid-template-columns: minmax\(min-content, 1fr\)/, part);
+});
+
 test('화면에서 다른 효율팀 스타일보다 뒤에 읽고 새 script.js를 받게 한다', () => {
   const at = html.indexOf('/efficiency/team-layout-v1.css?v=');
   assert.ok(at > 0);
