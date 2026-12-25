@@ -11,15 +11,8 @@
   font-weight: 700;
 }
 #tagManagementHeaderButton .header-more-subitem__chevron {
-  display: inline-flex;
   flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
   color: #aa671a;
-  font-size: 12px;
-  line-height: 1;
   transition: transform 0.16s ease;
 }
 #tagManagementHeaderButton[aria-expanded="true"] .header-more-subitem__chevron {
@@ -40,4 +33,26 @@
 }
 @media (forced-colors: active) {
   #headerMoreDropdown #tagManagementHeaderSubmenuPanel { border-left-color: CanvasText; }
+}
+
+/* HEADER_MENU_POLISH_V1 / 20261225 — 더보기 메뉴 전체(PC · 휴대폰 공통)
+ * - 꺾쇠를 글자 '⌄' 대신 그림으로 그린다. 글자는 PC 글꼴마다 높이가 달라 위·아래로 치우쳐 보였다.
+ * - 계획정비대비와 태그 관리의 꺾쇠를 같은 세로줄에 맞춘다.
+ * - 메뉴가 열려 있는 동안은 메뉴를 운영 알림(300)보다 위에 둔다. 닫으면 원래대로.
+ */
+#headerMoreDropdown#headerMoreDropdown :is(.header-more-item__chevron, .header-more-subitem__chevron) {
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: var(--menu-chevron) center / 16px no-repeat;
+  mask: var(--menu-chevron) center / 16px no-repeat;
+  font-size: 0;
+  --menu-chevron: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.7%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22m4%206.2%204%204%204-4%22%2F%3E%3C%2Fsvg%3E");
+}
+#headerMoreDropdown[data-header-menu-design="v1"] #plannedMaintenanceHeaderSubmenuPanel #tagManagementHeaderButton { padding-right: 6px; }
+#headerMoreDropdown[data-mobile-menu-compact="v1"] #plannedMaintenanceHeaderSubmenuPanel #tagManagementHeaderButton { padding-right: 4px; }
+.app-header:has(#headerMoreButton[aria-expanded="true"]) { z-index: 310; }
+@media (forced-colors: active) {
+  #headerMoreDropdown#headerMoreDropdown :is(.header-more-item__chevron, .header-more-subitem__chevron) { background: ButtonText; }
 }
