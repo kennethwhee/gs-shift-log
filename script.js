@@ -166476,6 +166476,51 @@ if (!hasFinalWeatherV1) {
   });
 }
 
+/*
+  FINAL_SMP_MISSING_V1 (2026-12-25)
+
+  전력단가가 없으면 최종 엑셀의 전력단가 칸이 말없이 빈칸으로 나갔다.
+  엑셀에 들어가는 날짜(주말이면 시작일+1일부터, 그리고 회의일)를 모두 확인해
+  누락 안내에 함께 알린다. 조건은 엑셀에 쓰는 getSmpItem과 같다.
+*/
+const finalSmpDatesV1 = [];
+
+if (isWeekendMode) {
+  const finalSmpStartV1 = parseMorningMeetingReportDate(weekendStartDateText);
+  const finalSmpEndV1 = parseMorningMeetingReportDate(weekendEndDateText);
+
+  for (
+    let day = finalSmpStartV1 && addMorningMeetingDateDays(finalSmpStartV1, 1);
+    day && day <= finalSmpEndV1;
+    day = addMorningMeetingDateDays(day, 1)
+  ) {
+    finalSmpDatesV1.push(day.toISOString().slice(0, 10));
+  }
+}
+
+finalSmpDatesV1.push(finalMeetingDateV1);
+
+const finalSmpMissingV1 = finalSmpDatesV1.filter(date => {
+  const item = state.smpPriceByDate?.[date];
+  const itemDate = String(item?.sourceDate || item?.targetDate || item?.date || "").trim();
+  const status = String(state.smpPriceStatusByDate?.[date] ?? "").trim();
+
+  return !item ||
+    (/^\d{4}-\d{2}-\d{2}$/.test(itemDate) && itemDate !== date) ||
+    (status !== "" && status !== "complete") ||
+    ["maximum", "minimum", "weightedAverage"].some(key => {
+      const text = String(item[key] ?? "").replaceAll(",", "").trim();
+      return text === "" || !Number.isFinite(Number(text));
+    });
+});
+
+if (finalSmpMissingV1.length > 0) {
+  finalWorkbookMissingItemsV9.push({
+    key: "smp",
+    label: `전력단가 (${finalSmpMissingV1.map(date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`).join(", ")})`
+  });
+}
+
 // POWER_INPUT_CHECK_V1: 자릿수가 이상한 발전량·송전량도 만들기 전에 알린다.
 const finalPowerWarningV1 =
   suppressAutomaticWorkbookValues
@@ -200998,8 +201043,36 @@ async function restoreMorningMeetingSavedCompletedHistoryForDate(
       );
 
 
+    /*
+      SMP_HOLIDAY_RESTORE_V1 (2026-12-25)
+
+      주말·연휴를 한 번에 만들 때는 고른 시작일부터 읽는다.
+      그래야 저장해 둔 전력단가가 날짜마다 카드와 최종 엑셀에 나온다.
+      다른 카드는 아래에서 종료일 자료만 쓴다.
+    */
+    const holidayMode =
+      window
+        .getEfficiencyMorningMeetingWeekendMode?.() ||
+      {};
+
+
+    const holidayStartDate =
+      holidayMode.enabled ===
+        true &&
+      holidayMode.endDate ===
+        normalizedDate &&
+      isValidDate(
+        holidayMode.startDate
+      ) &&
+      holidayMode.startDate <
+        historyStartDate
+        ? holidayMode.startDate
+        : "";
+
+
     requestUrl.searchParams.set(
       "startDate",
+      holidayStartDate ||
       historyStartDate ||
       normalizedDate
     );
