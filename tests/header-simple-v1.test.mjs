@@ -52,6 +52,8 @@ test('승온율 기준·주요 시점 are folded behind one button with a one-li
     '승온율 550℃까지 40℃/h · 그 외 80℃/h · 점화 0hr · 연료 전환 3hr · Tie-in 5hr');
   assert.equal(advSummary({ heating: { below: 40, from: 270, pivot: 550, above: 80 }, ignitionHour: null }), '승온율 270~550℃ 40℃/h · 그 외 80℃/h');
   assert.equal(advSummary({ heating: {} }), '정하지 않음');
+  assert.equal(advSummary({ heating: { below: 80, pivot: 550, above: 80 }, ignitionHour: 0, fuelSwitchHour: 4, tieInHour: 6 }), '승온율 80℃/h · 점화 0hr · 연료 전환 4hr · Tie-in 6hr', '구간 안팎이 같으면 한 번만(DESIGN_POLISH_V1)');
+  assert.equal(advSummary({ heating: { below: 80, from: 270, pivot: 550, above: 80 } }), '승온율 80℃/h');
 });
 
 test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones keep the old view (↻ only, milestones always shown)', () => {
@@ -68,8 +70,8 @@ test('CSS: PC gets the new rows, the menu floats, tabs are underlined; phones ke
   assert.doesNotMatch(css, /\.ssp-toprow > \.ssp-meta \{ display: contents; \}/, 'the old one-long-row layout is gone');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v64/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v65/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

@@ -500,6 +500,8 @@ test('heating zone by temperature (HEATING_ZONE_V2): 40℃/h from 270℃ to 550�
   assert.deepEqual(['1', '2', '3'].map(hour => M.rateChecks(plan)[hour].over), [true, true, true], 'without a start temperature 30 → 270 at 80℃/h is over 40');
   plan.heating.from = 270;
   assert.equal(M.heatingText(plan.heating), '270~550℃ 40℃/h, 그 외 80℃/h');
+  assert.equal(M.heatingText({ ...plan.heating, below: 80 }), '80℃/h', 'same rate inside and outside the zone is written once (DESIGN_POLISH_V1)');
+  assert.equal(M.heatingText({ below: 80, pivot: 550, above: 80 }), '80℃/h');
   const checks = M.rateChecks(plan);
   assert.equal(Object.values(checks).some(check => check.over), false, 'the 2026-12-18 curve has no rate excess');
   assert.deepEqual([checks['1'].limit, checks['3'].limit, checks['4'].limit, checks['10'].limit, checks['11'].limit], [80, 80, 40, 40, 80], 'the previous hour temperature decides: below 270 and from 550 are 80℃/h');
@@ -591,8 +593,9 @@ test('sand plan (SAND_READABLE_V1 · SAND_NOW_LINE_V1 · DONE_AUTOSAVE_V1 · SAV
   assert.match(view, /<td class="ssp-in-cell"><input type="text" inputmode="decimal" data-ssp-sand-field="in"/);
   assert.match(view, /<p class="ssp-now-status" data-ssp-sand-now role="status" aria-live="polite" hidden><\/p>/, 'not .ssp-now-line (the chart line uses that)');
   assert.match(view, /info\.state === 'wait' \? ` · 다음 줄 <b>\$\{escape\(at\(info\.next\)\)\}<\/b>까지/);
-  assert.match(view, /const nowTag = !plan\.baseTime \|\| now \? '' : `<span class="ssp-legend-now">/, 'the curve shows 지금 at the end of the legend row only outside the chart (CHART_HEAD_V2)');
-  assert.match(view, /<span class="ssp-legend-rate">승온: \$\{escape\(M\.heatingText\(plan\.heating\)\)\}<\/span>\$\{nowTag\}<\/div>\n        \$\{actualRow\}\$\{svg\}`;/, 'two rows: title, legend (no third 지금 row; 실제 값 요약 줄은 실제 값이 있을 때만 STARTUP_ACTUAL_V1)');
+  assert.match(view, /const nowTag = !plan\.baseTime \|\| now \|\| wall > lastAt \? '' : `<span class="ssp-legend-now">/, 'the curve shows 지금 at the end of the legend row only before the chart (CHART_HEAD_V2 — a finished plan shows none, DESIGN_POLISH_V1)');
+  assert.doesNotMatch(view, /그래프 끝 지남/, 'no 지금 tag after the chart ends');
+  assert.match(view, /<span class="ssp-legend-rate">승온: \$\{escape\(M\.heatingText\(plan\.heating\)\)\}<\/span>\$\{nowTag\}<\/div>\n        \$\{svg\}`;/, 'two rows: title, legend (no third 지금 row; the 실제 시점 summary row is gone — DESIGN_POLISH_V1 puts the plan gap on the chart labels)');
   assert.match(css, /\.ssp-legend \.ssp-legend-now \{/);
   assert.match(view, /autoSaveDone\(Number\(input\.dataset\.index\), row\.done\)/, '완료 saves right away');
   assert.match(view, /function autoSaveDone\(index, done\) \{\n      if \(!state\.current \|\| !signedIn\(\) \|\| isPhone\(\)\) return;/, 'only a saved plan on a signed-in PC');
@@ -1389,9 +1392,9 @@ test('printouts are report-style: curve on one A4 landscape page, sand plan on A
   assert.match(css, /\.ssp\.ssp-report\.ssp-report-portrait \{ width: 718px; \}/);
   assert.match(css, /#efficiencyStartupShutdownView \.ssp \.ssp-sand-print \{ display: none !important; \}/, 'printing is on the PC');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v64/);
-    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261224-v45/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v65/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v65/);
+    assert.match(read(page), /\/efficiency\/startup-plan-model\.js\?v=20261225-v46/);
   }
 });
 
