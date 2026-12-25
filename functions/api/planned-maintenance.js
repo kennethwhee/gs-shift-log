@@ -1,5 +1,7 @@
 "use strict";
 
+import { recordDocumentRevision } from '../_shared/document-revisions-v1.js';
+
 const MAX_REQUEST_BYTES =
   1024 * 1024;
 
@@ -391,6 +393,11 @@ function normalizeVersion(
   return version;
 }
 
+/* PLANNED_LOGIC_COLUMNS_V1 (2026-12-25)
+   화면(maintenance/planned-maintenance.js)의 Logic 개선 다섯 시트에 있는 칸은 모두 여기에 있어야 한다.
+   빠진 칸은 저장할 때 조용히 버려진다. DCS · 실시간 발전 운영 현황의 Tag와 1~4 Part,
+   Aux. BLR의 제어회신 · 확인및작업 · 작업내용이 그렇게 사라졌었다.
+   (tests/management-merge-save-v1.test.mjs가 화면 칸과 맞는지 확인한다.) */
 function normalizeLogicRow(
   row
 ) {
@@ -444,6 +451,46 @@ function normalizeLogicRow(
     controlReply2:
       normalizeText(
         row?.controlReply2,
+        10000
+      ),
+    tag:
+      normalizeText(
+        row?.tag,
+        500
+      ),
+    part1:
+      normalizeText(
+        row?.part1,
+        10000
+      ),
+    part2:
+      normalizeText(
+        row?.part2,
+        10000
+      ),
+    part3:
+      normalizeText(
+        row?.part3,
+        10000
+      ),
+    part4:
+      normalizeText(
+        row?.part4,
+        10000
+      ),
+    controlReply:
+      normalizeText(
+        row?.controlReply,
+        10000
+      ),
+    confirmWork:
+      normalizeText(
+        row?.confirmWork,
+        10000
+      ),
+    workContent:
+      normalizeText(
+        row?.workContent,
         10000
       ),
     remark:
@@ -707,6 +754,32 @@ async function findRow(
     .first();
 }
 
+/* PLANNED_MERGE_SAVE_V1: 다른 사람이 먼저 저장했으면 덮어쓰지 않고 409와 서버 최신 내용을 돌려준다.
+   화면이 줄·칸 단위로 합쳐서 다시 저장한다. */
+async function conflictResponse(
+  database,
+  scope
+) {
+  return jsonResponse(
+    {
+      ok: false,
+      code:
+        "VERSION_CONFLICT",
+      message:
+        "다른 사용자가 먼저 수정했습니다. 다시 불러와 주세요.",
+      item:
+        rowToItem(
+          await findRow(
+            database,
+            scope
+          ),
+          scope
+        )
+    },
+    409
+  );
+}
+
 export async function onRequestGet(
   context
 ) {
@@ -868,24 +941,18 @@ export async function onRequestPut(
 
     if (!current) {
       if (expectedVersion !== 0) {
-        return jsonResponse(
-          {
-            ok: false,
-            code:
-              "VERSION_CONFLICT",
-            message:
-              "서버 기록 버전이 변경되었습니다. 다시 불러와 주세요."
-          },
-          409
+        return await conflictResponse(
+          context.env.DB,
+          scope
         );
       }
 
       const id =
         crypto.randomUUID();
 
-      await context.env.DB
+      const inserted = await context.env.DB
         .prepare(`
-          INSERT INTO planned_maintenance_documents (
+          INSERT OR IGNORE INTO planned_maintenance_documents (
             id,
             plan_year,
             unit_no,
@@ -915,27 +982,33 @@ export async function onRequestPut(
         )
         .run();
 
+      if (
+        Number(
+          inserted?.meta?.changes || 0
+        ) !== 1
+      ) {
+        return await conflictResponse(
+          context.env.DB,
+          scope
+        );
+      }
+
     } else {
       if (
         Number(current.version) !==
         expectedVersion
       ) {
-        return jsonResponse(
-          {
-            ok: false,
-            code:
-              "VERSION_CONFLICT",
-            message:
-              "다른 사용자가 먼저 수정했습니다. 다시 불러와 주세요.",
-            item:
-              rowToItem(
-                current,
-                scope
-              )
-          },
-          409
+        return await conflictResponse(
+          context.env.DB,
+          scope
         );
       }
+
+      await recordDocumentRevision(
+        context.env.DB,
+        "planned_maintenance_documents",
+        current.id
+      );
 
       const result =
         await context.env.DB
@@ -965,15 +1038,9 @@ export async function onRequestPut(
           result.meta?.changes || 0
         ) !== 1
       ) {
-        return jsonResponse(
-          {
-            ok: false,
-            code:
-              "VERSION_CONFLICT",
-            message:
-              "다른 사용자가 먼저 수정했습니다. 다시 불러와 주세요."
-          },
-          409
+        return await conflictResponse(
+          context.env.DB,
+          scope
         );
       }
     }

@@ -1,5 +1,7 @@
 "use strict";
 
+import { recordDocumentRevision } from '../_shared/document-revisions-v1.js';
+
 const MAX_REQUEST_BYTES =
   512 * 1024;
 
@@ -487,6 +489,49 @@ async function handleGet(
   });
 }
 
+/* MANHOLE_MERGE_SAVE_V1: 다른 사람이 먼저 저장했으면 덮어쓰지 않고 409와 서버 최신 내용을 돌려준다.
+   화면이 맨홀별로 합쳐서 다시 저장한다. */
+async function conflictResponse(
+  database,
+  unit,
+  message
+) {
+  const latest =
+    await getDocument(
+      database,
+      unit
+    );
+
+  return jsonResponse(
+    {
+      ok: false,
+      conflict: true,
+      version:
+        Number(latest?.version) || 0,
+      message,
+      current: {
+        version:
+          Number(latest?.version) || 0,
+        content:
+          parseStoredContent(
+            latest?.content_json
+          ),
+        lastModifiedBy:
+          normalizeText(
+            latest?.last_modified_by_name,
+            200
+          ),
+        updatedAt:
+          normalizeText(
+            latest?.updated_at,
+            80
+          )
+      }
+    },
+    409
+  );
+}
+
 async function readJsonBody(
   request
 ) {
@@ -603,14 +648,10 @@ async function handlePut(
 
   if (!existing) {
     if (requestedVersion !== 0) {
-      return jsonResponse(
-        {
-          ok: false,
-          conflict: true,
-          message:
-            "최신 데이터와 버전이 다릅니다. 다시 불러와 주세요."
-        },
-        409
+      return conflictResponse(
+        context.env.DB,
+        unit,
+        "최신 데이터와 버전이 다릅니다. 다시 불러와 주세요."
       );
     }
 
@@ -619,9 +660,9 @@ async function handlePut(
         unit
       );
 
-    await context.env.DB
+    const inserted = await context.env.DB
       .prepare(`
-        INSERT INTO manhole_management_documents (
+        INSERT OR IGNORE INTO manhole_management_documents (
           id,
           unit_no,
           version,
@@ -647,6 +688,18 @@ async function handlePut(
       )
       .run();
 
+    if (
+      Number(
+        inserted?.meta?.changes
+      ) !== 1
+    ) {
+      return conflictResponse(
+        context.env.DB,
+        unit,
+        "다른 사용자가 먼저 저장했습니다. 다시 불러와 주세요."
+      );
+    }
+
     return jsonResponse({
       ok: true,
       unit,
@@ -668,21 +721,21 @@ async function handlePut(
     currentVersion !==
     requestedVersion
   ) {
-    return jsonResponse(
-      {
-        ok: false,
-        conflict: true,
-        version:
-          currentVersion,
-        message:
-          "다른 사용자가 먼저 수정했습니다. 최신 내용을 다시 불러와 주세요."
-      },
-      409
+    return conflictResponse(
+      context.env.DB,
+      unit,
+      "다른 사용자가 먼저 수정했습니다. 최신 내용을 다시 불러와 주세요."
     );
   }
 
   const nextVersion =
     currentVersion + 1;
+
+  await recordDocumentRevision(
+    context.env.DB,
+    "manhole_management_documents",
+    existing.id
+  );
 
   const result =
     await context.env.DB
@@ -714,14 +767,10 @@ async function handlePut(
       result?.meta?.changes
     ) !== 1
   ) {
-    return jsonResponse(
-      {
-        ok: false,
-        conflict: true,
-        message:
-          "저장 중 데이터가 변경되었습니다. 다시 불러와 주세요."
-      },
-      409
+    return conflictResponse(
+      context.env.DB,
+      unit,
+      "저장 중 데이터가 변경되었습니다. 다시 불러와 주세요."
     );
   }
 

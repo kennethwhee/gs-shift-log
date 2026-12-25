@@ -750,8 +750,26 @@ async function receiptSummaryPeriod(db,startLocal,endLocal){
   return {
     organic:Number(row?.organic_tons||0),
     manure:Number(row?.manure_tons||0),
-    counts:{organic:Number(row?.organic_count||0),manure:Number(row?.manure_count||0)}
+    counts:{organic:Number(row?.organic_count||0),manure:Number(row?.manure_count||0)},
+    missingDeparture:await missingDepartureSummary(db,startLocal,effectiveEndLocal)
   };
+}
+
+/* SOLID_FUEL_MISSING_DEPARTURE_V1: 날짜는 이 기간인데 출고 시각이 없어 위 입고량에서 빠진 차.
+   입고량 계산은 바꾸지 않고, 마감 화면이 알려 줄 수 있게 대수와 톤수만 돌려준다. */
+async function missingDepartureSummary(db,startLocal,endLocal){
+  const result={organic:{count:0,tons:0},manure:{count:0,tons:0}};
+  const rows=await db.prepare(`
+    SELECT fuel_type,COUNT(*) AS trucks,SUM(receipt_tons) AS tons
+    FROM solid_fuel_unloading_logs
+    WHERE deleted_at IS NULL AND receipt_tons IS NOT NULL AND fuel_type IN ('organic','manure')
+      AND departure_time='' AND unloading_date>=? AND (unloading_date||'T00:00')<?
+    GROUP BY fuel_type
+  `).bind(startLocal.slice(0,10),endLocal).all();
+  for(const row of Array.isArray(rows?.results)?rows.results:[]){
+    result[row.fuel_type]={count:Number(row.trucks||0),tons:Number(row.tons||0)};
+  }
+  return result;
 }
 
 // SOLID_FUEL_EMERGENCY_CONTACTS_V1: separate directory; never rewrites unloading history.
@@ -1188,7 +1206,7 @@ export async function onRequestGet(context){
       if(startMs===null||endMs===null||endMs<=startMs||endMs-startMs>31*24*60*60*1000)return json({ok:false,message:"입고량 조회 기간을 확인해 주세요."},400);
       await initialize(context.env.DB);
       const summary=await receiptSummaryPeriod(context.env.DB,receiptStart,receiptEnd);
-      return json({ok:true,receiptStart,receiptEnd,receipts:{organic:summary.organic,manure:summary.manure},counts:summary.counts,source:"solid-fuel-unloading",basis:"completed-unloading-departure"});
+      return json({ok:true,receiptStart,receiptEnd,receipts:{organic:summary.organic,manure:summary.manure},counts:summary.counts,missingDeparture:summary.missingDeparture,source:"solid-fuel-unloading",basis:"completed-unloading-departure"});
     }
     if(receiptDate){
       if(!a.user)return json({ok:false,message:"로그인이 필요합니다."},401);
