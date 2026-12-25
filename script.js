@@ -47948,6 +47948,36 @@ function closeLogDetail() {
 }
 
 /* =========================================================
+  여기서 쓰거나 고친 업무일지인지
+
+  예전 시스템에서 가져온 일지에는 legacyDiaryId가 있다.
+  작성창에서 저장하면 이 값이 빠지고,
+  결재만 하면 서버가 writtenHereAt을 적는다.
+  maintenance/diary-sync-guard-v1.js와 같은 기준이다.
+========================================================= */
+
+function isShiftLogWrittenHere(
+  log
+) {
+  return (
+    !isReadOnlyLegacyShiftLog(
+      log
+    ) &&
+    (
+      !String(
+        log?.legacyDiaryId ||
+        log?.legacy_diary_id ||
+        ""
+      ).trim() ||
+      Boolean(
+        log.writtenHereAt
+      )
+    )
+  );
+}
+
+
+/* =========================================================
   조회용 업무일지 중복 제거
 
   우선순위:
@@ -48025,7 +48055,29 @@ function removeDuplicateSearchLogs(
       /*
         동일한 ID가 다시 들어오면
         마지막으로 불러온 데이터를 사용한다.
+
+        가져온 뒤 여기서 고친 일지는
+        ID가 같은 예전 시스템 사본으로 바꾸지 않는다.
       */
+      const keptLog =
+        uniqueLogMap.get(
+          uniqueKey
+        );
+
+
+      if (
+        keptLog &&
+        isShiftLogWrittenHere(
+          keptLog
+        ) &&
+        isReadOnlyLegacyShiftLog(
+          log
+        )
+      ) {
+        return;
+      }
+
+
       uniqueLogMap.set(
         uniqueKey,
         log
@@ -48036,6 +48088,143 @@ function removeDuplicateSearchLogs(
 
   return [
     ...uniqueLogMap.values()
+  ];
+}
+
+
+/* =========================================================
+  조회 결과로 낼 업무일지 고르기
+
+  같은 날짜 · 근무 · 보직의 일지가 여기에도 있고
+  예전 시스템 사본으로도 있을 때
+
+  - 가져온 그대로인 일지: 사본만 낸다.
+  - 가져온 뒤 여기서 고친 일지: 고친 일지를 낸다.
+    찾는 글이 사본에만 있으면 사본을 낸다.
+  - 여기서 따로 쓴 일지: 둘 다 낸다.
+
+  여기서 쓴 일지가 따로 있는 사본에는
+  '이전일지 원본' 표시를 붙인다.
+========================================================= */
+
+function selectSearchLogs(
+  logs,
+  isMatched
+) {
+  const originals =
+    removeDuplicateSearchLogs(
+      logs.filter(
+        log => {
+          return isReadOnlyLegacyShiftLog(
+            log
+          );
+        }
+      )
+    );
+
+
+  const hereLogs =
+    removeDuplicateSearchLogs(
+      logs.filter(
+        log => {
+          return !isReadOnlyLegacyShiftLog(
+            log
+          );
+        }
+      )
+    );
+
+
+  const originalKeys =
+    new Set(
+      originals.map(
+        getShiftLogGroupKey
+      )
+    );
+
+
+  const writtenLogs =
+    new Map(
+      hereLogs
+        .filter(
+          isShiftLogWrittenHere
+        )
+        .map(
+          log => [
+            getShiftLogGroupKey(
+              log
+            ),
+            log
+          ]
+        )
+    );
+
+
+  return [
+    ...hereLogs.filter(
+      log => {
+        return (
+          (
+            isShiftLogWrittenHere(
+              log
+            ) ||
+            !originalKeys.has(
+              getShiftLogGroupKey(
+                log
+              )
+            )
+          ) &&
+          isMatched(
+            log
+          )
+        );
+      }
+    ),
+
+    ...originals
+      .filter(
+        isMatched
+      )
+      .flatMap(
+        original => {
+          const writtenLog =
+            writtenLogs.get(
+              getShiftLogGroupKey(
+                original
+              )
+            );
+
+
+          if (
+            !writtenLog
+          ) {
+            return [
+              original
+            ];
+          }
+
+
+          if (
+            writtenLog.id ===
+              original.id &&
+            isMatched(
+              writtenLog
+            )
+          ) {
+            return [];
+          }
+
+
+          return [
+            {
+              ...original,
+
+              hasWrittenLog:
+                true
+            }
+          ];
+        }
+      )
   ];
 }
 
@@ -48696,17 +48885,15 @@ if (
 
 
     /*
-      신규 업무일지와 과거 업무일지를 합친다.
+      신규 업무일지와 과거 업무일지를 합쳐
+      조건에 맞는 일지를 고른다.
     */
-    const combinedLogs =
-      removeDuplicateSearchLogs([
-        ...appState.logs,
-        ...legacySearchLogs
-      ]);
-
-
     const matchedLogs =
-      combinedLogs.filter(
+      selectSearchLogs(
+        [
+          ...appState.logs,
+          ...legacySearchLogs
+        ],
         (log) => {
           const logDate =
             String(
@@ -49340,6 +49527,22 @@ function findSearchResultLogById(
 }
 
 /* =========================================================
+  조회 결과의 '이전일지 원본' 표시
+
+  여기서 쓰거나 고친 일지가 따로 있는
+  예전 시스템 사본에만 붙인다.
+========================================================= */
+
+function createSearchOriginalTagHtml(
+  log
+) {
+  return log?.hasWrittenLog
+    ? `<em class="search-original-tag" title="여기서 쓰거나 고친 일지가 따로 있습니다.">이전일지 원본</em>`
+    : "";
+}
+
+
+/* =========================================================
   조회 결과 출력 최종본
 
   PC:
@@ -49537,6 +49740,9 @@ function renderSearchResults(
                       "-"
                     )}
                   </strong>
+                  ${createSearchOriginalTagHtml(
+                    log
+                  )}
                 </div>
               </td>
 
@@ -74117,6 +74323,10 @@ createMobileSearchCardHtml =
                 "-"
               )}
             </strong>
+
+            ${createSearchOriginalTagHtml(
+              log
+            )}
 
             <span>
               ${escapeHtml(
