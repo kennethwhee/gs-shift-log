@@ -733,6 +733,39 @@ button.all-overview-card[data-severity="overdue"]:hover { border-left-color: var
  .all-overview-card-shell[data-overview-layout="compact"] > .all-overview-card.is-assessed {grid-template-rows:46px 32px 24px 28px 58px minmax(min-content,1fr);}
 }
 
+/* Overview V7: 주기 사용(누적 운전시간 ÷ 교체주기) 한 줄. 누적시간 바로 아래에만 더하고 나머지 배치는 그대로 둔다. */
+.all-overview-card-shell[data-overview-layout="compact"][data-cycle-usage] > .all-overview-card.is-assessed {
+  grid-template-rows:29px 16px 25px 15px 16px 31px minmax(min-content,1fr);
+}
+.overview-cycle-usage {display:flex;align-items:center;gap:6px;min-width:0;}
+.overview-cycle-usage > small {flex:0 0 auto;color:#708396;font-size:10px;font-weight:600;line-height:1.3;}
+.overview-cycle-usage > strong {
+  flex:0 0 auto;min-width:34px;margin-left:auto;color:#315b46;font-size:11.5px;font-weight:850;line-height:1.3;
+  text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;
+}
+.overview-cycle-usage.is-empty > strong {color:#697f91;font-weight:700;}
+.overview-cycle-track {flex:1 1 auto;min-width:0;height:5px;overflow:hidden;border-radius:999px;background:#e3e9ee;}
+.overview-cycle-track > span {display:block;height:100%;border-radius:inherit;background:var(--normal);}
+.is-running .overview-cycle-track {background:#d5e7dc;}
+.is-stopped .overview-cycle-track {background:#f1d8d8;}
+.all-overview-card-shell[data-severity="warning"] .overview-cycle-usage > strong {color:var(--warning);}
+.all-overview-card-shell[data-severity="warning"] .overview-cycle-track > span {background:var(--warning);}
+.all-overview-card-shell[data-severity="critical"] .overview-cycle-usage > strong {color:var(--critical);}
+.all-overview-card-shell[data-severity="critical"] .overview-cycle-track > span {background:var(--critical);}
+.all-overview-card-shell[data-severity="overdue"] .overview-cycle-usage > strong {color:var(--overdue);}
+.all-overview-card-shell[data-severity="overdue"] .overview-cycle-track > span {background:var(--overdue);}
+@media (min-width:1181px) and (max-width:1400px) {
+  .overview-cycle-usage > small {font-size:9px;}
+}
+@media (max-width:700px), (max-width:1024px) and (hover:none) and (pointer:coarse) {
+  .overview-cycle-usage {gap:4px;}
+  .overview-cycle-usage > small {font-size:9px;}
+  .overview-cycle-usage > strong {font-size:11px;}
+}
+@media (max-width:380px) {
+  .all-overview-card-shell[data-overview-layout="compact"][data-cycle-usage] > .all-overview-card.is-assessed {grid-template-rows:46px 32px 24px 15px 28px 58px minmax(min-content,1fr);}
+}
+
 /* Overview V6: running tint only; retain V5 stopped tint and all geometry. */
 .all-overview-card-shell[data-overview-layout="compact"].is-running {
   background:#f0f8f2;

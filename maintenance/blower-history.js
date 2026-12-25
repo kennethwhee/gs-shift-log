@@ -2240,6 +2240,28 @@
     return true;
   }
 
+  /* OVERVIEW_CYCLE_USAGE_V1: 전체 현황 카드의 '주기 사용' = 누적 운전시간 ÷ 교체주기. 설비별 탭 카드와 같은 값이고,
+     간헐운전(유기성·축분)도 교체주기를 정해 두었으면 보인다. 확인이 필요한 누적값은 0%가 아니라 '-'로 둔다. */
+  function overviewCycleUsage(asset) {
+    const cycleDays = Number(state.data?.settings?.[asset?.blowerType]?.cycleDays);
+    if (!(cycleDays > 0)) return { percent: null, label: "미설정", title: "교체주기를 설정하면 표시합니다." };
+    const hours = asset.cycleElapsedHours;
+    const runView = window.BlowerUnifiedRefresh?.fbheSealRunView?.(asset, getLatestDataParcRuntimeBasis(asset.tagNumber));
+    if (typeof hours !== "number" || !Number.isFinite(hours) || hours < 0 || (runView && !runView.verified) ||
+        asset.measurementRequired === true || asset.cycleRuntimeState === "unknown" || isLimestoneDisputedAsset(asset) ||
+        ["unknown", "runtime_unknown", "startup_pending"].includes(displaySeverity(asset))) {
+      return { percent: null, label: "-", title: "누적 운전시간을 확인한 뒤 표시합니다." };
+    }
+    const percent = hours / (cycleDays * 24) * 100;
+    return { percent, label: `${Math.round(percent).toLocaleString("ko-KR")}%`,
+      title: `누적 ${hours.toLocaleString("ko-KR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}시간 / 교체주기 ${cycleDays.toLocaleString("ko-KR")}일(${(cycleDays * 24).toLocaleString("ko-KR")}시간)` };
+  }
+
+  function overviewCycleUsageRow(usage) {
+    const track = usage.percent === null ? "" : `<span class="overview-cycle-track" aria-hidden="true"><span style="width:${Math.min(100, usage.percent).toFixed(1)}%"></span></span>`;
+    return `<span class="overview-cycle-usage${usage.percent === null ? " is-empty" : ""}" title="${escapeHtml(usage.title)}"><small>주기 사용</small>${track}<strong>${escapeHtml(usage.label)}</strong></span>`;
+  }
+
   function renderRuntimeAssessmentOverviewCard(asset, info) {
     const { assessment, view, position, replacement, severity, disputedLimestone, transition, maintenance, partialCoverage, preview } = info;
     const operation = assessment.operation;
@@ -2279,7 +2301,8 @@
       ["freshness"].includes(resolutionGuide?.kind) || ["seal_registered_range", "append_boundary_full"].includes(resolutionGuide?.recoveryMode);
     const actionLabel = resolutionAction ? queryResult ? "조회 결과 보기" : resolutionGuide?.kind === "freshness" ? "반영 시각 확인" : "확인 방법"
       : assessment.nextActionKey === "history" && !assessment.requiresReview ? "이력 보기" : assessment.nextActionLabel;
-    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}${operation.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}" data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
+    const cycleUsage = typeof overviewCycleUsage === "function" ? overviewCycleUsage(asset) : null;
+    return `<article class="all-overview-card-shell${operation.state === "stopped" ? " is-stopped" : ""}${operation.state === "running" ? " is-running" : ""}" data-overview-layout="compact" data-severity="${escapeHtml(severity)}"${cycleUsage ? ' data-cycle-usage="true"' : ""} data-runtime-review="${assessment.requiresReview ? "true" : "false"}" data-runtime-scope="${escapeHtml(assessment.scope)}">
       <button type="button" class="all-overview-card is-assessed" data-asset-action="history" data-tag="${escapeHtml(asset.tagNumber)}"
         data-severity="${escapeHtml(severity)}" data-operation-state="${escapeHtml(operationState)}" data-operation-mode="${operation.intermittent ? "intermittent" : "standard"}"
         ${disputedLimestone ? 'data-limestone-display="previous-checkpoint"' : ''} aria-label="${escapeHtml(`${position} 상세 이력 보기`)}">
@@ -2291,6 +2314,7 @@
         </span>
         <span class="overview-runtime-heading"><small>누적 운전시간</small><span class="overview-runtime-scope" data-scope="${escapeHtml(assessment.scope)}">${escapeHtml(assessment.scopeLabel)}</span></span>
         <strong class="overview-runtime-value${assessment.scope === "pending" ? " is-pending" : ""}">${escapeHtml(runtimeText)}</strong>
+        ${cycleUsage ? overviewCycleUsageRow(cycleUsage) : ""}
         <span class="overview-fact-row overview-reference" title="${escapeHtml(`${referenceLabel} ${replacement}`)}"><small>${escapeHtml(referenceLabel)}</small><strong>${escapeHtml(referenceValue)}</strong></span>
         <span class="overview-query-facts" aria-label="${escapeHtml(exactPeriod)}" title="${escapeHtml(exactPeriod)}">
           <span class="overview-fact-row"><small>${manual ? "보정 시각" : "조회 시작"}</small><strong>${escapeHtml(startText)}</strong></span>
