@@ -855,12 +855,15 @@
     );
   }
 
+  let fittedWidth = -1;
+
   function applyColumnWidths() {
     const { columns } = getActiveSheetConfig();
     const cols = elements.table.querySelectorAll("colgroup > col");
     if (cols.length !== columns.length + 2) return;
 
-    const widths = getViewColumnWidths(columns, elements.table.parentElement?.clientWidth || 0);
+    fittedWidth = elements.table.parentElement?.clientWidth || 0;
+    const widths = getViewColumnWidths(columns, fittedWidth);
     const all = [EDGE_COLUMN_WIDTH, ...widths, EDGE_COLUMN_WIDTH];
     all.forEach((width, index) => {
       cols[index].style.width = `${width}px`;
@@ -869,6 +872,18 @@
   }
 
   window.addEventListener("resize", applyColumnWidths);
+
+  /*
+    세로 스크롤바가 생기거나 없어지면 창 크기는 그대로인데 표 자리만 그만큼 달라진다.
+    그때도 칸을 다시 맞추고, 줄바꿈이 달라진 글 칸의 높이를 다시 재도록 알린다.
+  */
+  if (typeof ResizeObserver === "function" && elements.table.parentElement) {
+    new ResizeObserver(() => {
+      if (elements.table.parentElement.clientWidth === fittedWidth) return;
+      applyColumnWidths();
+      document.dispatchEvent(new CustomEvent("planned-maintenance:columns-fitted"));
+    }).observe(elements.table.parentElement);
+  }
 
   function renderTable() {
     ensureVisibleRow();
@@ -2257,6 +2272,13 @@
 
   window.addEventListener(
     "resize",
+    () => {
+      scheduleResize();
+    }
+  );
+
+  document.addEventListener(
+    "planned-maintenance:columns-fitted",
     () => {
       scheduleResize();
     }
