@@ -69,13 +69,14 @@ function checkCells(cells, values) {
   }
   for (const address of ['AN7','AN8','AN9','E11','AM11','AE13']) assert.equal(cells.has(address), false, 'formula '+address);
 }
-function generationFixture(f, duringPermission = () => {}) {
+function generationFixture(f, duringPermission = () => {}, {answer = true, ...stateChanges} = {}) {
   const cells = installWriter(f.ctx), errors = [], confirms = [];
   if (f.ctx.morningMeetingClosedCofiring && !f.ctx.morningMeetingClosedCofiring.loadSavedForWorkbook) f.ctx.morningMeetingClosedCofiring.loadSavedForWorkbook=async()=>null;
-  // FINAL_WEATHER_MISSING_V1: 회의일(다음 날) 날씨가 없으면 누락 안내가 뜨므로 날씨가 있는 상태로 시험한다.
+  // FINAL_WEATHER_MISSING_V1 · FINAL_SMP_MISSING_V1: 회의일(다음 날) 날씨·전력단가가 없으면 누락 안내가 뜨므로 있는 상태로 시험한다.
   const MEETING = new Date(Date.parse(DATE+'T00:00:00Z')+86400000).toISOString().slice(0,10);
   const state = {templateFile:{arrayBuffer:async()=>new ArrayBuffer(0)},shiftPart:{reportDate:DATE},analysis:{team:{reportDate:DATE}},
-    morningWeatherDate:MEETING,morningWeather:{sourceDate:MEETING,condition:'맑음',temperature:20,minimumTemperature:15,maximumTemperature:27}};
+    morningWeatherDate:MEETING,morningWeather:{sourceDate:MEETING,condition:'맑음',temperature:20,minimumTemperature:15,maximumTemperature:27},
+    smpPriceByDate:{[MEETING]:{maximum:113.4,minimum:95.12,weightedAverage:104.49}}, ...stateChanges};
   Object.assign(f.ctx, {
     getMorningMeetingWorkbookElements: () => ({}), getMorningMeetingWorkbookState: () => state,
     hideMorningMeetingWorkbookError(){}, synchronizeMorningMeetingPreviewText(){},
@@ -90,7 +91,7 @@ function generationFixture(f, duringPermission = () => {}) {
     captureMorningMeetingWeekendReferenceLayout:()=>null,
     normalizeMorningMeetingTemplateToWeekdayLayout:()=>({normalized:false}),
     applyMorningMeetingIJKDashMerges:()=>({}),
-    showCompactConfirm:async value=>{confirms.push(value); return true;},
+    showCompactConfirm:async value=>{confirms.push(value); return answer;},
     applyMorningMeetingCoalNumericValues:()=>{throw Error('TEST_STOP_AFTER_REAL_DAILY_WRITER');},
     showMorningMeetingWorkbookError:message=>errors.push(message), updateMorningMeetingCreateButton(){}
   });
@@ -137,6 +138,16 @@ test('partial saved card stays intact and only genuinely absent fields are repor
   assert.equal(g.confirms.length,1); assert.match(g.confirms[0].message,/태양광 월간 누적/);
   assert.doesNotMatch(g.confirms[0].message,/전력 발전량|태양광 년간 누적|TO/);
   assert.equal(g.cells.get('M18'),null); assert.equal(g.cells.get('AK7'),4060.3224);
+});
+
+test('FINAL_SMP_MISSING_V1: 전력단가가 비면 만들기 전에 묻고, 아니오를 누르면 멈춘다', async () => {
+  const [y,m,d] = new Date(Date.parse(DATE+'T00:00:00Z')+86400000).toISOString().slice(0,10).split('-').map(Number);
+  const yes = generationFixture(fixture(), undefined, {smpPriceByDate:{}}); await yes.run();
+  assert.equal(yes.confirms.length,1); assert.equal(yes.confirms[0].title,'누락된 자동 수치');
+  assert.equal(yes.confirms[0].message, `- 전력단가 (${m}/${d})\n\n그래도 진행하시겠습니까?`);
+  assert.deepEqual(yes.errors,['TEST_STOP_AFTER_REAL_DAILY_WRITER'],'예를 누르면 이어서 만든다');
+  const no = generationFixture(fixture(), undefined, {smpPriceByDate:{}, answer:false}); await no.run();
+  assert.equal(no.confirms.length,1); assert.deepEqual(no.errors,[]); assert.equal(no.cells.size,0);
 });
 
 test('cached saved values fill missing fields without overwriting any displayed number', () => {

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 
-// POWER_INPUT_CHECK_V1 · POWER_UNIT_CHECK_V1 · FINAL_WEATHER_MISSING_V1 (2026-12-25)
+// POWER_INPUT_CHECK_V1 · POWER_UNIT_CHECK_V1 · FINAL_WEATHER_MISSING_V1 · FINAL_SMP_MISSING_V1 (2026-12-25)
 const root = new URL('../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');
 const { powerWarning } = createRequire(import.meta.url)('../maintenance/to-night-power.js');
@@ -42,20 +42,91 @@ test('전력 카드에 MWh로 적은 값은 물어본 뒤 1,000배로 저장한�
   assert.equal(normal.epowerTransmission, 1214360);
 });
 
-test('최종 엑셀: 날씨가 비면 누락 안내에 넣는다', () => {
-  const script = read('script.js');
-  const start = script.indexOf('const finalWorkbookMissingItemsV9 ='), end = script.indexOf('COFIRING_CLOSED_RECEIPT_CHECK_V1', start);
-  const block = script.slice(start, script.lastIndexOf('/* =====', end));
-  const run = state => vm.runInNewContext(`(() => { ${block}; return { items: finalWorkbookMissingItemsV9.map(item => item.label), warning: finalPowerWarningV1 }; })()`, {
+/* script.js에서 최종 엑셀의 누락 안내를 만드는 부분만 돌린다. */
+const script = read('script.js');
+const part = (from, to) => { const start = script.indexOf(from), end = script.indexOf(to, start); assert.ok(start >= 0 && end > start, from); return script.slice(start, end); };
+const DATES = `${part('function parseMorningMeetingReportDate(', 'function formatMorningMeetingShortDate(')}`;
+const prices = (...dates) => Object.fromEntries(dates.map(date => [date, { sourceDate: date, maximum: 113.4, minimum: 95.12, weightedAverage: 104.49 }]));
+function missingItems(state, extra = {}) {
+  const block = part('const finalWorkbookMissingItemsV9 =', 'COFIRING_CLOSED_RECEIPT_CHECK_V1');
+  return vm.runInNewContext(`(() => { ${DATES} ${block.slice(0, block.lastIndexOf('/* ====='))}; return { items: finalWorkbookMissingItemsV9.map(item => item.label), warning: finalPowerWarningV1 }; })()`, {
     state, dailyData: { generatorEcmsGen1: 1616482, epowerTransmission: 346697 }, suppressAutomaticWorkbookValues: false,
     scheduleDate: new Date('2026-12-25T00:00:00Z'), finalWorkbookCurrentValueCollectorV9: {},
     finalWorkbookCurrentValueBundleV9: { missing: Object.freeze([{ key: 'steamSales', label: '증기 판매량' }]) },
-    window: { toNightPower: { inputWarning: powerWarning } } });
-  const weather = { sourceDate: '2026-12-25', condition: '맑음', temperature: -5, minimumTemperature: -9, maximumTemperature: 0 };
+    isWeekendMode: false, weekendStartDateText: '', weekendEndDateText: '',
+    window: { toNightPower: { inputWarning: powerWarning } }, ...extra });
+}
+const weather = { morningWeatherDate: '2026-12-25', morningWeather: { sourceDate: '2026-12-25', condition: '맑음', temperature: -5, minimumTemperature: -9, maximumTemperature: 0 } };
+
+test('최종 엑셀: 날씨가 비면 누락 안내에 넣는다', () => {
+  const run = state => missingItems({ smpPriceByDate: prices('2026-12-25'), ...state });
   const missing = run({ morningWeather: null });
   assert.deepEqual([...missing.items], ['증기 판매량', '신북 날씨 (12/25)']);
   assert.match(missing.warning, /21\.4%/);
-  assert.deepEqual([...run({ morningWeather: weather, morningWeatherDate: '2026-12-25' }).items], ['증기 판매량'], '0℃도 있는 값이다');
-  assert.equal(run({ morningWeather: { ...weather, temperature: null }, morningWeatherDate: '2026-12-25' }).items.length, 2);
-  assert.equal(run({ morningWeather: weather, morningWeatherDate: '2026-12-24' }).items.length, 2);
+  assert.deepEqual([...run(weather).items], ['증기 판매량'], '0℃도 있는 값이다');
+  assert.equal(run({ ...weather, morningWeather: { ...weather.morningWeather, temperature: null } }).items.length, 2);
+  assert.equal(run({ ...weather, morningWeatherDate: '2026-12-24' }).items.length, 2);
+});
+
+test('최종 엑셀: 전력단가가 비면 어느 날짜인지 누락 안내에 넣는다', () => {
+  const run = (state, extra) => [...missingItems({ ...weather, ...state }, extra).items].slice(1);
+  assert.deepEqual(run({}), ['전력단가 (12/25)']);
+  assert.deepEqual(run({ smpPriceByDate: prices('2026-12-24') }), ['전력단가 (12/25)'], '전날 값은 회의일 값이 아니다');
+  assert.deepEqual(run({ smpPriceByDate: prices('2026-12-25') }), []);
+  assert.deepEqual(run({ smpPriceByDate: { '2026-12-25': { maximum: 113.4, minimum: 0, weightedAverage: 104.49 } } }), [], '0원도 있는 값이다. 저장해 둔 값은 날짜 없이 숫자만 온다');
+  assert.deepEqual(run({ smpPriceByDate: { '2026-12-25': { maximum: 113.4, minimum: null, weightedAverage: 104.49 } } }), ['전력단가 (12/25)']);
+  assert.deepEqual(run({ smpPriceByDate: prices('2026-12-25'), smpPriceStatusByDate: { '2026-12-25': 'loading' } }), ['전력단가 (12/25)'], '아직 받는 중');
+  assert.deepEqual(run({ smpPriceByDate: prices('2026-12-25'), smpPriceStatusByDate: { '2026-12-25': 'complete' } }), []);
+  // 12/24~12/27 연휴 뒤 월요일 회의
+  const holiday = { isWeekendMode: true, weekendStartDateText: '2026-12-24', weekendEndDateText: '2026-12-27', scheduleDate: new Date('2026-12-28T00:00:00Z') };
+  const sunny = { morningWeatherDate: '2026-12-28', morningWeather: { ...weather.morningWeather, sourceDate: '2026-12-28' } };
+  assert.deepEqual(run({ ...sunny, smpPriceByDate: prices('2026-12-26', '2026-12-28') }, holiday), ['전력단가 (12/25, 12/27)']);
+  assert.deepEqual(run({ ...sunny, smpPriceByDate: prices('2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28') }, holiday), []);
+});
+
+test('전력단가 누락 안내는 엑셀에 빈칸으로 나가는 때와 똑같다', () => {
+  // 엑셀에 쓰는 코드(getSmpItem)를 그대로 돌려 한 가지씩 비교한다.
+  const writer = part('function applyMorningMeetingPreviewAutoValues(', '  let smpAppliedCount =');
+  const written = state => vm.runInNewContext(`(() => { ${writer} return getSmpItem('2026-12-25'); } return applyMorningMeetingPreviewAutoValues({}, { state, scheduleDate: new Date('2026-12-25T00:00:00Z') }); })()`, { state, meetingDate: '' });
+  const good = prices('2026-12-25')['2026-12-25'];
+  const cases = [undefined, {}, good, { ...good, sourceDate: '2026-12-24' }, { ...good, sourceDate: '', targetDate: '2026-12-25' }, { ...good, sourceDate: '12월 25일' },
+    { ...good, maximum: '1,113.40' }, { ...good, maximum: '-' }, { ...good, minimum: 0 }, { ...good, weightedAverage: '' }];
+  let blank = 0;
+  for (const item of cases) for (const status of [undefined, '', 'complete', 'loading', 'error', 'unavailable']) {
+    const state = { ...weather, smpPriceByDate: { '2026-12-25': item }, smpPriceStatusByDate: { '2026-12-25': status } };
+    assert.equal(missingItems(state).items.includes('전력단가 (12/25)'), written(state) === null, JSON.stringify([item, status]));
+    blank += written(state) === null ? 1 : 0;
+  }
+  assert.equal(blank, 60 - 5 * 3, '쓸 수 있는 다섯 가지 × 상태 세 가지만 값이 나간다');
+});
+
+test('SMP_HOLIDAY_RESTORE_V1: 연휴를 고르면 저장된 전력단가를 시작일부터 읽어 날짜마다 채운다', async () => {
+  const from = script.indexOf('async function restoreMorningMeetingSavedCompletedHistoryForDate('), to = script.indexOf('.restoreMorningMeetingSavedCompletedHistoryForDate =', from);
+  const helper = name => { const at = script.lastIndexOf(`  function ${name}(`, from); return script.slice(at, script.indexOf('\n  }\n', at) + 5); };
+  const run = async weekendMode => {
+    const state = {}, asked = [];
+    const saved = { '2026-12-24': 1, '2026-12-25': 2, '2026-12-26': 3, '2026-12-27': 4 };
+    const restore = vm.runInNewContext(`(() => { ${helper('isValidDate')} ${helper('addDateDays')} ${script.slice(from, script.lastIndexOf('window', to))}; return restoreMorningMeetingSavedCompletedHistoryForDate; })()`, {
+      URL, console, getState: () => state, document: { getElementById: () => ({ dataset: { morningMeetingAutoBaseDate: '2026-12-27' } }) },
+      window: { location: { origin: 'https://example.test' }, getEfficiencyMorningMeetingWeekendMode: () => weekendMode },
+      fetch: async url => {
+        const query = new URL(url).searchParams, start = query.get('startDate'), end = query.get('endDate'); asked.push([start, end]);
+        const overrides = Object.entries(saved).filter(([date]) => date >= start && date <= end).map(([targetDate, n]) => ({ targetDate, values: { smpMinimum: 90 + n, smpMaximum: 120 + n, smpWeightedAverage: 100 + n } }));
+        return { ok: true, text: async () => JSON.stringify({ ok: true, items: [], overrides, resets: [] }) };
+      } });
+    await restore('2026-12-27');
+    return { asked, dates: Object.keys(state.smpPriceByDate).sort(), state };
+  };
+  const weekday = await run({ enabled: false, startDate: '2026-12-24', endDate: '2026-12-27' });
+  assert.deepEqual([weekday.asked, weekday.dates], [[['2026-12-26', '2026-12-27']], ['2026-12-27', '2026-12-28']], '평일은 전과 같다');
+  const holiday = await run({ enabled: true, startDate: '2026-12-24', endDate: '2026-12-27' });
+  assert.deepEqual([holiday.asked, holiday.dates], [[['2026-12-24', '2026-12-27']], ['2026-12-25', '2026-12-26', '2026-12-27', '2026-12-28']]);
+  assert.equal(holiday.state.smpPriceByDate['2026-12-25'].minimum, 91, '12/24 줄의 값은 12/25 단가다');
+  // 다시 채운 값이면 최종 엑셀도 비었다고 하지 않는다
+  const extra = { isWeekendMode: true, weekendStartDateText: '2026-12-24', weekendEndDateText: '2026-12-27', scheduleDate: new Date('2026-12-28T00:00:00Z') };
+  assert.ok(!missingItems(holiday.state, extra).items.some(label => label.includes('전력단가')));
+  assert.ok(missingItems(weekday.state, extra).items.includes('전력단가 (12/25, 12/26)'));
+  for (const mode of [undefined, { enabled: true, startDate: '', endDate: '2026-12-27' }, { enabled: true, startDate: '2026-12-27', endDate: '2026-12-27' }, { enabled: true, startDate: '2026-12-20', endDate: '2026-12-21' }]) {
+    assert.deepEqual((await run(mode)).asked, [['2026-12-26', '2026-12-27']]);
+  }
 });
