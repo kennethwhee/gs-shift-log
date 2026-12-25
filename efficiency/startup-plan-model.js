@@ -854,7 +854,7 @@
   const newEmergency = () => ({ cooling: clone(EMERGENCY_STANDARD.cooling), tasks: clone(EMERGENCY_STANDARD.tasks), loadCurve: clone(EMERGENCY_STANDARD.loadCurve), corrections: {}, split: false });
   const emergencyStopKey = unit => unit === 'unit2' ? 'load2' : 'load1';
   /* 엑셀 B2 제목: [2026년 12월 12일 긴급정비] #2호기 Boiler Shut-down Curve (정지 시간이 비면 날짜 없이).
-     비상 정지 계획(STOP_CURVES_V1)으로 만든 제목 '[… 비상 정지 · 수냉벽 튜브 누설] #2호기 …'이면 그 이름 그대로 날짜·호기만 바꾼다 */
+     비상 정지 계획(STOP_CURVES_V1)으로 만든 제목 '[… 비상 정지 · Water Wall Tube Leak] #2호기 …'이면 그 이름 그대로 날짜·호기만 바꾼다 */
   function emergencyTitle(plan) {
     const base = String(plan?.baseTime || '');
     const date = /^\d{4}-\d{2}-\d{2}/.test(base) ? `${Number(base.slice(0, 4))}년 ${Number(base.slice(5, 7))}월 ${Number(base.slice(8, 10))}일 ` : '';
@@ -1662,7 +1662,9 @@
                2h 뒤 누출이 멎어 강제 냉각 = 긴급정비 실적(1h부터)을 2시간 늦춰 이음
      12-25 15:26 사용자 결정: 냉각 속도 = 정식 절차서(6장) — 엑셀 냉각속도 표는 안 씀 / 한 호기 표준 정지 = 4.3 온도 조건·작업 그대로(시각은 예상) /
      Coal Feeder 정지 순서 = 지침서 문구 그대로(그래프 글자는 순서 없이)
-     제목: '[2026년 12월 25일 비상 정지 · 수냉벽 튜브 누설] #2호기 Boiler Shut-down Curve' — emergencyTitle이 이 모양을 알아보고 0시·호기를 따라간다 */
+     12-25 16:27 사용자: 상황 이름은 영어로(풀어 쓰기 — short = 단추, name = 제목에 들어가는 이름, ko = 16:20~ 운영에서 쓴 한글 이름: 그 제목도 알아봄),
+     튜브 누설 급수는 6장 그대로(수냉벽·FBHE 증발기 최대 급수) + FBHE 증발기는 경험상 최소 100 t/h 이상(참고 사항)
+     제목: '[2026년 12월 25일 비상 정지 · Water Wall Tube Leak] #2호기 Boiler Shut-down Curve' — emergencyTitle이 이 모양을 알아보고 0시·호기를 따라간다 */
   const STOP_FULL = { temp: 880, load: 95, output: 170 }; // 전 부하 운전(실적 Cyclone 출구 약 880℃, Load 약 95%)
   const STOP_LEAK_HOLD = 2; // 회 누출: Fan을 세우고 누출이 멎기를 기다리는 시간(예 — 늦게 멎으면 [일정 밀기])
   const STOP_CURVES = Object.freeze({
@@ -1716,78 +1718,79 @@
   const STOP_TRIP_NOTES = ['재기동 방식: 정지 8시간 이내·Bed 650℃ 넘음 = Hot Start(기동 지침서 Rev.3) — [기동 조건] 탭에서 확인, 기동 커브는 [새 계획] → 기동 → Hot Start 실적 표준(같은 2024-06-10 실적)',
     '전 부하에서 트립하면 처음 몇 시간 온도는 실적 곡선(Load 약 40%에서 트립)보다 높을 수 있음'];
   const STOP_STANDARDS = Object.freeze([
-    { id: 'tube-ww', group: 'tube', tone: 'now', short: '수냉벽', name: '수냉벽 튜브 누설', curve: 'cool',
+    { id: 'tube-ww', group: 'tube', tone: 'now', short: 'Water Wall', name: 'Water Wall Tube Leak', ko: '수냉벽 튜브 누설', curve: 'cool',
       detail: '즉시 정지 · 6장 6.2.1 · 긴급정비 실적 냉각 커브 · 500·300·150℃ 작업',
       events: { '-1': '누설 판단 · 보고 · 정지 결정', 0: 'Emergency 정지 · Tie-out', 1: 'Drum 최대 급수 · Fan·Blower 운전', 3: '연소로 500℃ 미만 확인',
         7: '300℃ 미만 → 증발기 배수', 16: '150℃ 미만 → Spiess Valve 닫음', 40: STOP_ENTRY },
       arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.2.1 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 '수냉벽'과 같은 상황", STOP_COOL_BASIS,
+      overview: ["기준: 운전 매뉴얼 6장 6.2.1 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'Water Wall'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(500·300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(연소로 온도는 Cyclone 출구와 다름)'],
-      notes: [STOP_COOLING, stopTab('수냉벽')] },
-    { id: 'tube-fbhe-evap', group: 'tube', tone: 'now', short: 'FBHE 증발기', name: 'FBHE 증발기 튜브 누설', curve: 'cool',
+      notes: [STOP_COOLING, stopTab('Water Wall')] },
+    { id: 'tube-fbhe-evap', group: 'tube', tone: 'now', short: 'FBHE Evaporator', name: 'FBHE Evaporator Tube Leak', ko: 'FBHE 증발기 튜브 누설', curve: 'cool',
       detail: '즉시 정지 · 6장 6.2.2 · 긴급정비 실적 냉각 커브 · Spiess Valve · FBHE 유동화',
       events: { '-1': '챔버 온도 급락 → 누설 판단', 0: 'Emergency 정지 · Spiess Valve 닫음', 1: 'FBHE Blower 운전 · 유동화',
         7: '300℃ 미만 → 증발기 배수', 16: '챔버 150℃ 미만 · Blower 트립 판단', 40: STOP_ENTRY },
       arrows: [{ from: 0, to: 16, text: 'FBHE 유동화 — 챔버 150℃↑ 동안 (6장)', color: 'orange' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.2.2 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 'FBHE 증발기'와 같은 상황", STOP_COOL_BASIS,
+      overview: ["기준: 운전 매뉴얼 6장 6.2.2 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'FBHE Evaporator'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(300·150℃)에 실적 커브가 닿는 칸 — 실제는 그 온도로 판단(FBHE 챔버 온도는 Cyclone 출구와 다름)'],
-      notes: ['누설이 심하고 챔버 150℃ 미만이면 FBHE Blower 트립 — 연소로로 들어간 물이 순간 증발하면 과압, 물은 회 배출구로 회와 함께 컨테이너에(6장)', stopTab('FBHE 증발기')] },
-    { id: 'tube-conv', group: 'tube', tone: 'std', short: '과열기3·재열기', name: '과열기3·재열기 튜브 누설', curve: 'guide',
+      notes: ['급수: 6장대로 MANUAL → 감압하며 Drum에 최대 급수 — 현장 경험상 FBHE 증발기는 최소 100 t/h 이상 공급',
+        '누설이 심하고 챔버 150℃ 미만이면 FBHE Blower 트립 — 연소로로 들어간 물이 순간 증발하면 과압, 물은 회 배출구로 회와 함께 컨테이너에(6장)', stopTab('FBHE Evaporator')] },
+    { id: 'tube-conv', group: 'tube', tone: 'std', short: 'SH3·Reheater', name: 'SH3·Reheater Tube Leak', ko: '과열기3·재열기 튜브 누설', curve: 'guide',
       detail: '감발 후 표준 정지 · 6장 6.2.3 · 정지 지침서 4.3 시각·온도(27시간)',
       events: { '-3': '누설 판단(소음·급수 과다) · 보고', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Coal Feeder 최소 · Tie-out',
         ...STOP_GUIDE_EVENTS },
       arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 3, to: 22, text: '통풍 최소 · Bed Ash 배출하며 냉각', color: 'blue' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.2.3 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 '과열기3·재열기'", ...STOP_GUIDE_BASIS],
-      notes: [...STOP_GUIDE_NOTES, stopTab('과열기3·재열기')] },
-    { id: 'tube-fbhe-sh', group: 'tube', tone: 'std', short: 'FBHE 과열기', name: 'FBHE 과열기 튜브 누설', curve: 'guide',
+      overview: ["기준: 운전 매뉴얼 6장 6.2.3 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'SH3·Reheater'", ...STOP_GUIDE_BASIS],
+      notes: [...STOP_GUIDE_NOTES, stopTab('SH3·Reheater')] },
+    { id: 'tube-fbhe-sh', group: 'tube', tone: 'std', short: 'FBHE Superheater', name: 'FBHE Superheater Tube Leak', ko: 'FBHE 과열기 튜브 누설', curve: 'guide',
       detail: '감발 후 표준 정지 · 6장 6.2.4 · 정지 지침서 4.3 · FBHE 유동화(Cementing 방지)',
       events: { '-3': 'FBHE 부근 소음 → 누설 판단', '-2': 'Lead 변경 · 감발 시작', '-1': '감발 끝 40% · Drum Level 1요소', 0: 'Spiess Valve 닫음 · Tie-out',
         ...STOP_GUIDE_EVENTS },
       arrows: [{ from: -2, to: -1, text: '감발 100 → 40%', color: 'orange' }, { from: 0, to: 23, text: 'FBHE 유동화 — Cementing 방지 (6장)', color: 'orange' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.2.4 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'FBHE 과열기'", ...STOP_GUIDE_BASIS],
-      notes: [...STOP_GUIDE_NOTES, stopTab('FBHE 과열기')] },
-    { id: 'tube-eco', group: 'tube', tone: 'now', short: '절탄기', name: '절탄기 튜브 누설', curve: 'cool',
+      overview: ["기준: 운전 매뉴얼 6장 6.2.4 · 정지 지침서 4.1 감발 · 4.3 Shut Down Procedure — 절차서 [비상 정지 계획] 탭 'FBHE Superheater'", ...STOP_GUIDE_BASIS],
+      notes: [...STOP_GUIDE_NOTES, stopTab('FBHE Superheater')] },
+    { id: 'tube-eco', group: 'tube', tone: 'now', short: 'Economizer', name: 'Economizer Tube Leak', ko: '절탄기 튜브 누설', curve: 'cool',
       detail: '정지 · 빠른 냉각 · 6장 6.2.5 · 긴급정비 실적 냉각 커브 · 2 bar/min 감압',
       events: { '-1': '급수 증가·SH3 온도↑ → 누설 판단', 0: '연료·석회석 차단 · Tie-out', 1: '2 bar/min 감압 · Fan·Blower 운전', 3: '연소로 500℃ 미만 확인', 40: STOP_ENTRY },
       arrows: [{ from: 0, to: 3, text: '가능한 빨리 500℃ 미만 (6장)', color: 'red' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.2.5 · 정지 지침서 5.2 — 절차서 [비상 정지 계획] 탭 '절탄기'와 같은 상황", STOP_COOL_BASIS,
+      overview: ["기준: 운전 매뉴얼 6장 6.2.5 · 정지 지침서 5.2 — 같은 상황: 절차서 [비상 정지 계획] 탭 'Economizer'", STOP_COOL_BASIS,
         '주요 작업 시각 = 6장 온도 조건(500℃)에 실적 커브가 닿는 칸 — 실제는 연소로 온도로 판단'],
-      notes: [STOP_COOLING, stopTab('절탄기')] },
-    { id: 'ash-leak', group: 'other', tone: 'now', short: '회 누출', name: '회 누출', curve: 'leak',
+      notes: [STOP_COOLING, stopTab('Economizer')] },
+    { id: 'ash-leak', group: 'other', tone: 'now', short: 'Ash Leak', name: 'Ash Leak', ko: '회 누출', curve: 'leak',
       detail: '상당하면 즉시 정지 · 6장 6.3 · Fan 정지·ID Fan 최소로 누출을 멈춘 뒤 강제 냉각',
       events: { '-1': '회 누출 확인 · 접근 통제 · 보고', 0: 'Emergency Stop · Tie-out', 1: 'Fan·Blower 정지 · ID Fan 최소(음압)',
         2: '누출 멎음 확인 → 강제 냉각 시작', 42: 'Combustor 50℃ 이하 → 누출 부위 정비' },
       arrows: [{ from: 0, to: 2, text: 'Fan 정지 · 누출 멈춤', color: 'purple' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.3 · 6.1 · 정지 지침서 5.1 · 4.2.6 — 절차서 [비상 정지 계획] 탭 '회 누출'과 같은 상황",
+      overview: ["기준: 운전 매뉴얼 6장 6.3 · 6.1 · 정지 지침서 5.1 · 4.2.6 — 같은 상황: 절차서 [비상 정지 계획] 탭 'Ash Leak'",
         '온도: 0~2h = Fan(P.A·S.A·FBHE·Seal Pot) 정지 · I.D Fan 최소로 둔 구간(2024-06-10 Bottle up 실적), 2h 뒤 = 누출이 멎어 강제 냉각(긴급정비 정지 실적 5건 중간값을 2시간 늦춰 이음) · 다른 호기·터빈은 운전 유지',
         '누출이 늦게 멎으면 [일정 밀기]로 2h 뒤 칸을 그만큼 뒤로 — 주요 작업 시각도 같이 옮겨짐'],
       notes: ["판단(6장에 정해진 절차 없음): 유동화 공기가 만드는 양압이 누출 부위로 고온 회를 밀어내므로, 정지 직후 Fan·Blower를 세우고 I.D Fan만 최소로 돌려 음압 유지 → 누출이 멎은 것을 확인한 뒤 강제 냉각(근거: 6장 6.1 양압 경고 · 정지 지침서 4.2.6 'ID Fan 최소 유량, 나머지 Fan·Blower 정지')",
-        'CFB 운전 중에는 점검하려고 Man Door·압력 탭·개구부를 열지 말 것 — 고온 가스·회 분출(6장 6.1)', stopTab('회 누출')] },
-    { id: 'bfp-trip', group: 'other', tone: 'trip', short: 'BFP 전부 트립', name: 'BFP 전부 트립', curve: 'trip',
+        'CFB 운전 중에는 점검하려고 Man Door·압력 탭·개구부를 열지 말 것 — 고온 가스·회 분출(6장 6.1)', stopTab('Ash Leak')] },
+    { id: 'bfp-trip', group: 'other', tone: 'trip', short: 'BFP All Trip', name: 'BFP All Trip', ko: 'BFP 전부 트립', curve: 'trip',
       detail: '보일러·터빈 정지 · 6장 6.4 · Bottle up(2024-06-10 실적) · Hot 재기동',
       events: { '-1': 'BFP 1대 트립 → 예비 60초 인수', 0: 'BFP 전부 트립 → TBN 정지·Bottle up', 1: '보조 보일러 → 공정 증기 재공급', 3: 'Drum 충수 → #1 재점화(1시간 뒤 #2)' },
       arrows: [{ from: 0, to: 3, text: 'Bottle up — Drum 수위·열 보존', color: 'purple' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.4 · 비상모의훈련 08-22 — 절차서 [비상 정지 계획] 탭 'BFP 전부 트립'",
+      overview: ["기준: 운전 매뉴얼 6장 6.4 · 비상모의훈련 08-22 — 절차서 [비상 정지 계획] 탭 'BFP All Trip'",
         '두 보일러·터빈 모두 정지 → Bottle up · 0시 = BFP 전부 트립 · 0시 뒤 온도 = 2024-06-10 Plant 트립 → Bottle up 실적(두 호기 Cyclone 출구 평균)',
         '재기동 칸(3h)은 같은 실적의 재점화 시각(3.3h) — 실제는 원인 제거·Drum 충수 뒤'],
-      notes: [...STOP_TRIP_NOTES, stopTab('BFP 전부 트립')] },
-    { id: 'blackout', group: 'other', tone: 'trip', short: '소내 정전', name: '소내 정전', curve: 'trip',
+      notes: [...STOP_TRIP_NOTES, stopTab('BFP All Trip')] },
+    { id: 'blackout', group: 'other', tone: 'trip', short: 'Black Out', name: 'Black Out', ko: '소내 정전', curve: 'trip',
       detail: '자동 트립 · 6장 6.5 · 07-21 훈련 시각 · Bottle up 실적 · 복전 뒤 재기동',
       events: { 0: 'Black Out 트립 · EDG·HSBT 확인', 1: '보조 보일러 → 공정 증기 재공급', 2: '154 kV 복전 → BOP 재기동', 3: 'Drum 충수 → #1 재점화(2시간 뒤 #2)' },
       arrows: [{ from: 0, to: 3, text: 'Bottle up — 연소용 공기·급수 즉시 중단', color: 'purple' }],
-      overview: ["기준: 운전 매뉴얼 6장 6.5 · 비상모의훈련 07-21·09-22·09-24·10-24 — 절차서 [비상 정지 계획] 탭 '소내 정전'",
+      overview: ["기준: 운전 매뉴얼 6장 6.5 · 비상모의훈련 07-21·09-22·09-24·10-24 — 절차서 [비상 정지 계획] 탭 'Black Out'",
         '두 보일러·터빈 트립 · 0시 = Black Out · 1시간 안 작업 = 07-21 훈련 진행 시각 · 0시 뒤 온도 = 2024-06-10 Plant 트립 → Bottle up 실적',
         '복전·재기동 칸(2·3h)은 같은 실적의 재점화 시각(3.3h)에 맞춘 예시 — 실제는 154 kV 복전 뒤'],
-      notes: [...STOP_TRIP_NOTES, 'UPS로 계속 동작: Drum 수위계 · PORV · ID Fan 모터 윤활유 펌프 · ICMS · BFP 윤활유 펌프 등 — 목록은 절차서 탭(6장 6.5)', stopTab('소내 정전')] },
-    { id: 'tbn-trip', group: 'other', tone: 'tbn', short: '터빈 트립', name: '터빈 트립', curve: 'tbn',
+      notes: [...STOP_TRIP_NOTES, 'UPS로 계속 동작: Drum 수위계 · PORV · ID Fan 모터 윤활유 펌프 · ICMS · BFP 윤활유 펌프 등 — 목록은 절차서 탭(6장 6.5)', stopTab('Black Out')] },
+    { id: 'tbn-trip', group: 'other', tone: 'tbn', short: 'TBN Trip', name: 'TBN Trip', ko: '터빈 트립', curve: 'tbn',
       detail: '터빈 트립 · 보일러는 Runback 운전 유지 · 실적 2건 병입 1.4~2.2시간',
       events: { 0: 'TBN 트립 · 전력거래소 보고', 1: 'HRH 전환 · Runback 30~35% 안정', 2: 'TBN Reset → FSNL → 병입 20 MW', 3: '2호기 Tie-in → Load Up', 4: '165~170 MW CC Mode' },
       arrows: [{ from: 0, to: 2, text: 'Runback · HP/LP Bypass 운전(발전 0)', color: 'blue' }],
-      overview: ["기준: TBN Generator Trip 비상대응운전지침서 Rev.1 · 비상모의훈련 07-28·07-30·08-31·10-29 — 절차서 [비상 정지 계획] 탭 '터빈 트립'",
+      overview: ["기준: TBN Generator Trip 비상대응운전지침서 Rev.1 · 비상모의훈련 07-28·07-30·08-31·10-29 — 절차서 [비상 정지 계획] 탭 'TBN Trip'",
         '보일러는 서지 않음 — 두 호기 Runback(훈련 47 → 35%, 실적 30%) · HP·LP Bypass 운전 · 0시 = 터빈 트립',
         '온도·Load·병입 시각 = TBN 트립 실적 2건(2025-10-23 · 2025-12-10, 보일러 1대 운전 중) — 병입 뒤 Load Up 속도는 예시'],
       notes: ['재기동 Tie-in 때 고압 공정 증기 약 2시간 중단 — 사업개발팀 사전 통보(훈련)',
-        'Run Back 뒤 Air Flow 급감으로 SOx 초과 사례(훈련 08-31) — Limestone·Ammonia 투입 증가', stopTab('터빈 트립')] }
+        'Run Back 뒤 Air Flow 급감으로 SOx 초과 사례(훈련 08-31) — Limestone·Ammonia 투입 증가', stopTab('TBN Trip')] }
   ].map(item => Object.freeze({ ...item, arrows: Object.freeze(item.arrows.map(row => Object.freeze({ ...row }))), events: Object.freeze({ ...item.events }),
     overview: Object.freeze(item.overview.slice()), notes: Object.freeze(item.notes.slice()) })));
   const STOP_GROUPS = Object.freeze([Object.freeze({ key: 'tube', name: '보일러 튜브 누설' }), Object.freeze({ key: 'other', name: '그 밖의 정지 상황' })]);
@@ -1795,7 +1798,7 @@
   /* 제목 '[…비상 정지 · 이름] #N호기 …'의 이름(아는 이름만) — 0시·호기를 바꿀 때 자동 제목이 따라가게 */
   function stopTitleItem(title) {
     const match = /^\[(?:\d{4}년 \d{1,2}월 \d{1,2}일 )?비상 정지 · ([^\]]+)\] #[12]호기 /.exec(String(title || '').trim());
-    return match ? STOP_STANDARDS.find(item => item.name === match[1]) || null : null;
+    return match ? STOP_STANDARDS.find(item => item.name === match[1] || item.ko === match[1]) || null : null; // ko = 16:20~ 한글 이름으로 저장한 제목
   }
   /* 비상 정지 계획으로 새 정지 계획: load = 고른 호기, other = 다른 호기 */
   function stopPlan(spec, target, today, base) {

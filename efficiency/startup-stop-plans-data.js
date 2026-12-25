@@ -12,7 +12,10 @@
    - blocks[].src: 그 줄의 근거(작은 회색 글)
    12-25 15:26 사용자 결정(STOP_PLANS_V2): 냉각 속도 = 정식 절차서(6장)대로 가능한 한 빨리 500℃ 미만(엑셀 냉각속도 표는 안 씀),
    회 누출 뒤 Fan = 맡김 → Fan·Blower 정지 + I.D Fan 최소(음압)로 누출부터 멈추고 강제 냉각, 한 호기 표준 정지 = 맡김 → 4.3 온도 조건·작업 그대로(시각은 예상),
-   Coal Feeder 정지 순서 = 지침서 문구 그대로(감발 4.1.6 · 650℃ 4.3) */
+   Coal Feeder 정지 순서 = 지침서 문구 그대로(감발 4.1.6 · 650℃ 4.3)
+   12-25 16:27 사용자(STOP_PLANS_V3): 상황 이름은 영어로(풀어 쓰기 — Water Wall · FBHE Evaporator · SH3·Reheater · FBHE Superheater · Economizer ·
+   Ash Leak · BFP All Trip · Black Out · TBN Trip, 묶음 이름·설명 글은 그대로), 튜브 누설 급수 = 정식 절차서(6장) 그대로(수냉벽·FBHE 증발기 최대 급수,
+   절탄기 MANUAL) + 'FBHE 증발기는 경험상 최소 100톤(t/h) 이상 공급'(현장 경험 메모) */
 (function (root) {
   'use strict';
   const freeze = value => {
@@ -153,7 +156,7 @@
     ],
     plans: [
       {
-        id: 'tube-ww', group: 'tube', name: '수냉벽', title: 'CFB 증발기 수냉벽 튜브 누설', ref: '6장 6.2.1',
+        id: 'tube-ww', group: 'tube', name: 'Water Wall', title: 'Water Wall Tube Leak (CFB Evaporator)', ref: '6장 6.2.1',
         mode: '즉시 정지', tone: 'now', baseLabel: '보일러 정지(연료 차단 · Tie-out)',
         when: '주증기보다 급수 유량이 10 t/h 넘게 많은 상태가 5분 넘게 이어지고, 최대 급수에도 Drum 수위가 떨어질 때',
         timeNote: '분은 긴급정비 정지 실적 5건의 Cyclone 출구 중간값으로 잡은 예상 — 실제는 각 조건의 온도로 판단',
@@ -201,7 +204,7 @@
         ]
       },
       {
-        id: 'tube-fbhe-evap', group: 'tube', name: 'FBHE 증발기', title: 'FBHE 증발기 튜브 누설', ref: '6장 6.2.2',
+        id: 'tube-fbhe-evap', group: 'tube', name: 'FBHE Evaporator', title: 'FBHE Evaporator Tube Leak', ref: '6장 6.2.2',
         mode: '즉시 정지', tone: 'now', baseLabel: '보일러 정지(연료 차단 · Tie-out)',
         when: '해당 FBHE 챔버 온도가 급히 떨어지고, 주증기보다 급수 유량이 10 t/h 넘게 많은 상태가 5분 넘게 이어질 때',
         timeNote: '분은 긴급정비 정지 실적 5건의 Cyclone 출구 중간값으로 잡은 예상 — 실제는 각 조건의 온도로 판단',
@@ -217,9 +220,10 @@
           decide('2'),
           {
             min: 0, no: '3', name: '보일러 정지 · Spiess Valve 닫기 · FBHE 유동화',
-            data: [['급수 제어', 'MANUAL 전환'], ['Spiess Valve', '즉시 닫음'], ['FBHE Blower', '수동 기동']],
+            data: [['급수 제어', 'MANUAL 전환'], ['급수 유량', '최대 · 최소 100 t/h↑'], ['Spiess Valve', '즉시 닫음'], ['FBHE Blower', '수동 기동']],
             blocks: [
               item('1) [BCO] 급수 제어 MANUAL → 보일러 감압, 급수 유량을 늘려 Drum에 최대 급수', '6장'),
+              note('※ 현장 경험: FBHE 증발기는 급수를 최소 100 t/h 이상 공급해야 함', '현장 경험'),
               item('2) [BCO] 석탄·Bio-SRF 공급 계통 정지', '6장'),
               item('3) [BCO] Spiess Valve 즉시 닫음', '6장'),
               item('4) [BCO] FBHE Blower 수동 기동 — 챔버 온도가 150℃보다 높은 동안 모든 수단으로 챔버 안 물질을 유동화 → 튜브 번들 부위 회 굳음(Cementing) 방지', '6장'),
@@ -247,7 +251,7 @@
         ]
       },
       {
-        id: 'tube-conv', group: 'tube', name: '과열기3·재열기', title: '과열기3 · 재열기(대류부) 튜브 누설', ref: '6장 6.2.3',
+        id: 'tube-conv', group: 'tube', name: 'SH3·Reheater', title: 'SH3·Reheater Tube Leak (Convective Pass)', ref: '6장 6.2.3',
         mode: '표준 정지', tone: 'std', baseLabel: 'Coal Feeder 최소(감발 끝) · Cyclone 출구 800℃',
         when: '튜브 파열 부위에서 뚜렷한 소음 — 심하면 부하 감소, 주증기보다 급수 과다(감온기 Spray 감안)',
         timeNote: STD_TIME,
@@ -277,7 +281,7 @@
         ]
       },
       {
-        id: 'tube-fbhe-sh', group: 'tube', name: 'FBHE 과열기', title: 'FBHE 과열기(1-2 · 2-1 · 2-2) 튜브 누설', ref: '6장 6.2.4',
+        id: 'tube-fbhe-sh', group: 'tube', name: 'FBHE Superheater', title: 'FBHE Superheater (1-2 · 2-1 · 2-2) Tube Leak', ref: '6장 6.2.4',
         mode: '표준 정지', tone: 'std', baseLabel: 'Coal Feeder 최소(감발 끝) · Cyclone 출구 800℃',
         when: 'FBHE 부근에서 뚜렷한 소음 — 부하 감소, 주증기보다 급수 소비량 과다(감온기 Spray 감안)',
         timeNote: STD_TIME,
@@ -309,7 +313,7 @@
         ]
       },
       {
-        id: 'tube-eco', group: 'tube', name: '절탄기', title: '절탄기(Economizer) 튜브 누설', ref: '6장 6.2.5',
+        id: 'tube-eco', group: 'tube', name: 'Economizer', title: 'Economizer Tube Leak', ref: '6장 6.2.5',
         mode: '정지 · 빠른 냉각', tone: 'now', baseLabel: '보일러 정지(연료 차단 · Tie-out)',
         when: '주증기보다 급수 유량이 늘고(감온기 Spray 감안) 증발기 후단 ~ SH3 출구 온도가 오르며 I.D Fan 전력이 늘 때',
         timeNote: '분은 긴급정비 정지 실적 5건의 Cyclone 출구 중간값으로 잡은 예상 — 실제는 각 조건의 온도로 판단',
@@ -343,10 +347,10 @@
         ]
       },
       {
-        id: 'ash-leak', group: 'other', name: '회 누출', title: 'CFB 연소로 · FBHE · Seal Pot 회 누출', ref: '6장 6.3',
+        id: 'ash-leak', group: 'other', name: 'Ash Leak', title: 'Ash Leak (Combustor · FBHE · Seal Pot)', ref: '6장 6.3',
         mode: '상당하면 즉시 정지', tone: 'now', baseLabel: '보일러 정지(Emergency Stop)',
         when: '연소로·FBHE·Seal Pot에서 회가 새어 나올 때 — 누출이 상당하면 즉시 정지',
-        timeNote: '0분 뒤 냉각·정비 시각은 CURVE 정지 [새 계획] → 비상 정지 계획 \'회 누출\' — 누출이 멎은 뒤 강제 냉각',
+        timeNote: '0분 뒤 냉각·정비 시각은 CURVE 정지 [새 계획] → 비상 정지 계획 \'Ash Leak\' — 누출이 멎은 뒤 강제 냉각',
         steps: [
           {
             pre: true, at: '판단', no: '1', name: '누출 확인 · 접근 통제',
@@ -384,14 +388,14 @@
               item('2) 장기 정지 절차에 따라 냉각 운전', '6장'),
               item('3) 누출 부위 정비는 내부 온도를 확인한 뒤', '6장 6.1'),
               item('4) Combustor 내부 약 50℃ 이하에서 진입 점검', '정지 지침서 4.2.6'),
-              note('※ 온도·작업 시각 계획은 CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획 \'회 누출\'')
+              note('※ 온도·작업 시각 계획은 CURVE 정지 [새 계획] → 긴급정비 정지 → 비상 정지 계획 \'Ash Leak\'')
             ]
           }
         ]
       },
       {
-        id: 'bfp-trip', group: 'other', name: 'BFP 전부 트립', title: 'BFP 전부 트립(급수 중단)', ref: '6장 6.4 · 훈련 08-22',
-        mode: '보일러·터빈 정지', tone: 'trip', baseLabel: 'BFP 전부 트립',
+        id: 'bfp-trip', group: 'other', name: 'BFP All Trip', title: 'BFP All Trip (Feedwater Loss)', ref: '6장 6.4 · 훈련 08-22',
+        mode: '보일러·터빈 정지', tone: 'trip', baseLabel: 'BFP All Trip',
         when: '트립된 BFP를 예비 펌프가 60초 안에 넘겨받지 못하고 BFP가 모두 트립(BFP Override Trip)됐을 때',
         timeNote: '1번 뒤는 분 대신 순서 — 훈련(08-22 4파트)의 진행 순서',
         steps: [
@@ -405,7 +409,7 @@
             ]
           },
           {
-            min: 0, no: '2', name: 'BFP 전부 트립 — 공정 증기 차단 · 보조 보일러 기동',
+            min: 0, no: '2', name: 'BFP All Trip — 공정 증기 차단 · 보조 보일러 기동',
             data: [['알람', 'BFP Override Trip'], ['보일러', 'Run Back']],
             blocks: [
               item('1) [TGO] BFP 3대 Trip 확인 → [TO] BFP 현장 확인', '훈련'),
@@ -458,7 +462,7 @@
         ]
       },
       {
-        id: 'blackout', group: 'other', name: '소내 정전', title: '소내 정전(Black Out)', ref: '6장 6.5 · 훈련 07-21·09-22·09-24·10-24',
+        id: 'blackout', group: 'other', name: 'Black Out', title: 'Station Black Out', ref: '6장 6.5 · 훈련 07-21·09-22·09-24·10-24',
         mode: '자동 트립', tone: 'trip', baseLabel: 'Black Out 발생',
         when: '전 출력 운전 중 소내 정전 — 보일러·터빈 트립, 연소용 공기·급수 즉시 중단(ICMS는 UPS로 계속 동작)',
         timeNote: '분 = 07-21 3파트 훈련 진행 시각(Black Out 20:02 = 0분) — 목표로 참고',
@@ -550,8 +554,8 @@
         ]
       },
       {
-        id: 'tbn-trip', group: 'other', name: '터빈 트립', title: '터빈 트립(TBN · Generator Trip)', ref: 'TBN Trip 지침서 · 훈련 07-28·07-30·08-31·10-29',
-        mode: '터빈 트립', tone: 'tbn', baseLabel: '터빈 트립',
+        id: 'tbn-trip', group: 'other', name: 'TBN Trip', title: 'TBN · Generator Trip', ref: 'TBN Trip 지침서 · 훈련 07-28·07-30·08-31·10-29',
+        mode: '터빈 트립', tone: 'tbn', baseLabel: 'TBN Trip',
         when: 'TCMS 통신 에러 · Control Oil Pressure LL · HPT Vibration HH 등으로 터빈 트립 — 보일러는 Runback, HP·LP Bypass로 운전 유지',
         timeNote: '1번 뒤는 분 대신 순서 — TBN Trip 지침서 3.1~3.6과 훈련 순서',
         steps: [
