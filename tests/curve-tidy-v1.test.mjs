@@ -14,8 +14,8 @@ const between = (start, end) => {
   return view.slice(from, to);
 };
 
-/* actualPillLayout만 꺼내 흉내 자료로 돌린다: 칸 index = 시각(분)/60, x = 64 + 50·(index + 0.5), 글자 7px → '실제 01:00' 폭 60.16 */
-function loadPills({ on = true, marks = [], avoid = [] } = {}) {
+/* actualPillLayout만 꺼내 흉내 자료로 돌린다: 칸 index = 시각(분)/60, x = 64 + 50·(index + 0.5), 상자 폭 = 글자 수 × 6 + 12(따로 주면 그것) */
+function loadPills({ on = true, marks = [], pillWidth = label => [...label].length * 6 + 12 } = {}) {
   const source = between('function actualPillLayout(', '    function actualOverlay(');
   const M = {
     wallMs: (date, time) => Date.parse(`${date}T${time}:00Z`),
@@ -25,41 +25,41 @@ function loadPills({ on = true, marks = [], avoid = [] } = {}) {
   const actualSummary = () => marks.map(([name, minutes]) => ({ name, wall: minutes * 60000, color: '#dc2626', html: `실제 ${name}` }));
   const layout = new Function('M', 'actualOn', 'actualSummary', 'ACTUAL_ROW', `${source}; return actualPillLayout;`)(M, () => on, actualSummary, 18);
   const x = index => 64 + 50 * (index + 0.5);
-  const textWidth = text => [...text].length * 7;
-  return layout({}, [], [{ date: '2026-12-22', time: '00:00' }], { x, X0: 64, X1: 1000, textWidth, avoid });
+  return layout({}, [], [{ date: '2026-12-22', time: '00:00' }], { x, X0: 64, X1: 1000, pillWidth });
 }
 const straight = item => Math.abs(item.cx - item.px) <= item.width / 2 - 3 + 1e-9;
 const apart = (a, b) => a.cx + a.width / 2 + 4 <= b.cx - b.width / 2 + 1e-9 || b.cx + b.width / 2 + 4 <= a.cx - a.width / 2 + 1e-9;
 
-test('실제 시점 글자: \'실제 18:10\'만(이름·계획 비교는 위 요약 줄) — 맨 위 주요 시점 글자 줄에 같이, 줄을 더 만들지 않는다', () => {
+test('실제 시점 글자: \'실제 보일러 점화 18:10\'처럼 이름 + 시각(사용자 12-25 08:42 그림) — 계획 글자 줄 바로 위 한 줄에 가지런히, 세로선 바로 위', () => {
   const pills = loadPills({ marks: [['보일러 점화', 60], ['Tie-in', 600]] });
-  assert.equal(pills.rows, 0, '더 쓴 줄 없음');
-  assert.deepEqual(pills.items.map(item => item.row), [0, 0]);
+  assert.deepEqual(pills.items.map(item => item.label), ['실제 보일러 점화 01:00', '실제 Tie-in 10:00']);
+  assert.deepEqual(pills.items.map(item => item.row), [1, 1], '실제 글자는 모두 계획 글자 줄(row 0) 위 한 줄');
+  assert.equal(pills.rows, 1, '그래프는 한 줄만큼 내린다');
   for (const item of pills.items) assert.equal(item.cx, item.px, '글자 가운데 = 세로선 자리');
-  assert.deepEqual(pills.items.map(item => item.label), ['실제 01:00', '실제 10:00']);
+  assert.deepEqual(pills.items.map(item => item.width), [102, 102], '상자 폭은 pillWidth(글자에 맞춰 잰 폭)');
 });
 
-test('계획 글자(보일러 점화 등)와 겹치면 가까운 쪽으로 비킨다 — 세로선이 글자 밑에서 곧게 내려가는 만큼만, 안 되면 위 한 줄', () => {
-  const near = loadPills({ marks: [['보일러 점화', 300]], avoid: [[355, 390]] }).items[0]; // px 339
-  assert.equal(near.row, 0);
-  assert.ok(near.cx < near.px && straight(near), '왼쪽으로 비킴, 세로선은 곧게');
-  assert.ok(near.cx + near.width / 2 + 4 <= 355 + 1e-9, '계획 글자와 안 겹침');
-  const wide = loadPills({ marks: [['보일러 점화', 300]], avoid: [[330, 380]] });
-  assert.equal(wide.rows, 1, '비키면 세로선이 꺾이므로 위 한 줄로');
-  assert.deepEqual([wide.items[0].row, wide.items[0].cx], [1, wide.items[0].px]);
+test('실제 글자끼리 겹치면: 세로선이 글자 밑에서 곧게 내려가는 만큼만 비키고, 안 되면 위 한 줄 더(곧게) — 꺾는 건 그다음', () => {
+  const near = loadPills({ marks: [['보일러 점화', 300], ['Tie-in', 380]] }); // px 339 · 405.67 — 66.67 떨어짐, 폭 102
+  assert.deepEqual(near.items.map(item => item.row), [1, 1]);
+  assert.ok(near.items[1].cx > near.items[1].px && straight(near.items[1]), '둘째는 오른쪽으로 비킴, 세로선은 곧게');
+  assert.ok(apart(...near.items));
+  assert.equal(near.rows, 1);
+  const close = loadPills({ marks: [['연료전환완료', 290], ['Tie-in', 300]] }); // px 330.67 · 339 — 곧게 둘 자리가 row 1에 없음
+  assert.deepEqual(close.items.map(item => [item.row, item.cx === item.px]), [[1, true], [2, true]], '둘째는 위 한 줄에 곧게');
+  assert.equal(close.rows, 2, '두 줄 쓰면 그래프를 두 줄만큼 내린다');
+  const three = loadPills({ marks: [['보일러 점화', 300], ['연료전환완료', 305], ['Tie-in', 330]] }); // 셋째는 두 줄 다 곧게 둘 자리가 없음
+  const third = three.items[2];
+  assert.deepEqual(three.items.map(item => item.row), [1, 2, 1]);
+  assert.ok(!straight(third) && Math.abs(third.cx - third.px) <= third.width / 2 - 3 + 44 + 1e-9, '셋째만 꺾임 — 상자 끝에서 44px 안');
+  assert.ok(apart(three.items[0], third));
 });
 
-test('두 줄 다 곧게 둘 자리가 없을 때만 44px까지 더 비키고 세로선을 꺾는다 · 글자끼리도 안 겹침', () => {
-  const pills = loadPills({ marks: [['연료전환완료', 290], ['Tie-in', 300]], avoid: [[330, 380]] });
-  const [first, second] = pills.items;
-  assert.equal(first.row, 1, '첫 글자는 위 줄에 곧게');
-  assert.ok(straight(first));
-  assert.equal(second.row, 0, '둘째는 맨 위 줄에서 비킴');
-  assert.ok(!straight(second) && Math.abs(second.cx - second.px) <= 44 + 1e-9, '세로선이 꺾임(44px 안)');
-  assert.ok(second.cx + second.width / 2 + 4 <= 330 + 1e-9);
-  assert.equal(pills.rows, 1);
-  const crowd = loadPills({ marks: [['A', 300], ['B', 305], ['C', 310], ['D', 315]] }).items;
+test('글자끼리 안 겹침: 폭이 제각각이고 몰려 있어도(바로 옆 자리 소수 오차 포함)', () => {
+  const crowd = loadPills({ marks: [['보일러 점화', 290], ['연료전환완료', 292], ['Tie-in', 297], ['Tie-out', 301], ['보일러 점화', 304]] }).items; // 넷째 글자가 바로 옆 자리 — 소수 오차로 겹쳤던 경우
+  assert.equal(crowd.length, 5);
   for (const a of crowd) for (const b of crowd) if (a !== b && a.row === b.row) assert.ok(apart(a, b), `${a.label} · ${b.label}`);
+  for (const item of crowd) assert.ok(item.cx - item.width / 2 >= 64 - 1e-9 && item.cx + item.width / 2 <= 1000 + 1e-9);
 });
 
 test('글자가 그래프 밖으로 나가지 않고(X0 ~ X1), 실제 값을 안 그리면 글자도 없다', () => {
@@ -71,19 +71,43 @@ test('글자가 그래프 밖으로 나가지 않고(X0 ~ X1), 실제 값을 안
   assert.equal(loadPills({ marks: [['보일러 점화', -5]] }).items.length, 0, '그래프 범위 밖 시점은 글자도 없음');
 });
 
-test('그래프: 실제 시점 글자는 맨 위 주요 시점 글자 줄(같은 높이), 더 쓴 줄만큼만 그래프(축)를 통째로 내린다 — 그래프 안 선·점과 겹치지 않음', () => {
-  assert.match(view, /mark\.top = !\(mark\.fx - last\.fx < 66 && last\.top\);/, '주요 시점 글자 줄은 Y0을 정하기 전에(예전 규칙 그대로)');
+test('실제 글자 상자 폭: 이 PC 글꼴로 잰다(canvas, 굵게 10.5px = CSS) — 못 재면 어림셈', () => {
+  const source = between('    const ACTUAL_PILL_FONT', '    /* 실제 시점 글자 자리(CURVE_TIDY_V1');
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
+  const fonts = [];
+  let made = 0;
+  const canvasDocument = { createElement: tag => (made += 1, { getContext: kind => kind === '2d' ? { set font(value) { fonts.push(value); }, measureText: text => ({ width: [...text].length * 10 }) } : null }) };
+  const measure = new Function('document', 'finite', `${source}; return actualPillWidth;`)(canvasDocument, finite);
+  assert.equal(measure('실제 Tie-in 00:07'), 15 * 10 * 1.05 + 12, '잰 폭 + 5% + 여백 12');
+  assert.equal(measure('실제 18:10'), 8 * 10 * 1.05 + 12);
+  assert.equal(made, 1, 'canvas는 한 번만 만든다');
+  assert.deepEqual([...new Set(fonts)], ["700 10.5px Pretendard, 'Noto Sans KR', sans-serif"]);
+  const css = read('efficiency/startup-shutdown.css');
+  assert.match(css, /\.ssp-chart svg \.ssp-actual-mark-text \{ font-size: 10\.5px; font-weight: 700; text-anchor: middle; \}/, '글꼴 크기·굵기 = CSS(화면·출력 같음)');
+  assert.match(css, /font-family: Pretendard, 'Noto Sans KR', sans-serif;/);
+  const guess = new Function('document', 'finite', `${source}; return actualPillWidth;`)({ createElement: () => ({}) }, finite);
+  assert.ok(Math.abs(guess('실제 보일러 점화 18:10') - (7 * 9.8 + 3 * 3.6 + 4 * 6.6 + 3.6 + 12)) < 1e-9, '어림셈: 한글 9.8 · 숫자·대문자 6.6 · 빈칸·:·- 3.6');
+  const broken = new Function('document', 'finite', `${source}; return actualPillWidth;`)({ createElement: () => { throw new Error('no canvas'); } }, finite);
+  assert.ok(broken('실제 Tie-out 23:56') > 12, '오류가 나도 어림셈으로');
+});
+
+test('그래프: 실제 시점 글자는 계획 글자 줄 바로 위 한 줄(겹치면 두 줄), 쓴 줄만큼 그래프(축)를 통째로 내린다 — 그래프 안 선·점과 겹치지 않음', () => {
+  assert.match(view, /mark\.top = !\(mark\.fx - last\.fx < 66 && last\.top\);/, '주요 시점 글자 줄은 예전 규칙 그대로');
   assert.match(view, /const fx = mark\.fx, ly = mark\.top \? Y0 - 8 : Y0 \+ 10;/);
-  assert.match(view, /const pills = actualPillLayout\(plan, list, clocks, \{ x, X0, X1, textWidth, avoid: milestones\.filter\(mark => mark\.top\)\.map\(mark => \(w => \[mark\.fx - w \/ 2, mark\.fx \+ w \/ 2\]\)\(textWidth\(mark\.label\) \+ 4\)\) \}\);\n\s*const actualLane = pills\.rows \* ACTUAL_ROW;\n\s*const Y0 = 26 \+ lane \+ actualLane;/);
+  assert.match(view, /const pills = actualPillLayout\(plan, list, clocks, \{ x, X0, X1, pillWidth: actualPillWidth \}\);\n\s*const actualLane = pills\.rows \* ACTUAL_ROW;\n\s*const Y0 = 26 \+ lane \+ actualLane;/);
   assert.match(view, /Math\.floor\(maxHeight - below - actualLane\)\)\) : plotBottom\) \+ lane \+ actualLane;/, '출력은 A4 한 장 높이를 그대로 지킨다');
   assert.match(view, /const ACTUAL_ROW = 18;/);
+  const layout = between('function actualPillLayout(', '    function actualOverlay(');
+  assert.match(layout, /\[\[1, straight\], \[2, straight\], \[1, straight \+ SHIFT\], \[2, straight \+ SHIFT\], \[2, Infinity\]\]/, '곧게(row 1 → row 2) → 꺾임 → row 2 어디든');
+  assert.doesNotMatch(layout, /avoid/, '계획 글자 줄(row 0)에는 두지 않으므로 피할 것 없음');
   const overlay = between('    function actualOverlay(', '    function chartMarkup(');
-  assert.match(overlay, /const top = Y0 - 19 - row \* ACTUAL_ROW, bottom = top \+ 15, left = cx - width \/ 2;/, 'row 0 = 계획 글자 흰 바탕(Y0 − 19 ~ Y0 − 4)과 같은 줄');
+  assert.match(overlay, /const top = Y0 - 19 - row \* ACTUAL_ROW, bottom = top \+ 15, left = cx - width \/ 2;/, 'row 0 = 계획 글자 흰 바탕(Y0 − 19 ~ Y0 − 4) 줄, row 1 = 그 위');
   assert.match(overlay, /`M\$\{px\.toFixed\(1\)\} \$\{bottom\}V\$\{Y1\}`/, '세로 실선은 글자 아래에서 그래프 바닥까지');
-  assert.match(overlay, /<title>\$\{escape\(mark\.text\)\}<\/title>/, '마우스를 올리면 이름·계획 비교 전체');
-  assert.match(view, /label = `실제 \$\{M\.wallText\(mark\.wall\)\.slice\(-5\)\}`/);
+  assert.match(overlay, /<title>\$\{escape\(mark\.text\)\}<\/title>/, '마우스를 올리면 날짜·계획 비교 전체');
+  assert.match(view, /label = `실제 \$\{mark\.name\} \$\{M\.wallText\(mark\.wall\)\.slice\(-5\)\}`, width = pillWidth\(label\);/);
   assert.doesNotMatch(view, /Y1 - 6 - lift \* 17/, '예전 그래프 아래쪽 글자(선 위에 겹침)는 없음');
   assert.doesNotMatch(view, /actualView\.boxes/, '그래프 안 글자 상자가 없어 계획 값 글자가 피할 것도 없음');
+  assert.match(view, /\$\{milestoneLines\}\$\{actualView\.under\}/, '실제 세로선은 계획 글자보다 먼저 — 계획 글자 흰 바탕 뒤로 지나감');
   assert.match(view, /\$\{markLabels\.join\(''\)\}\$\{actualView\.pills\}/, '글자는 계획 시점 글자 위에 그린다');
 });
 
@@ -100,19 +124,20 @@ test('계획 선은 실제 곡선 위에 또렷이, 실제와 비교할 때 계�
   assert.equal(marker('diamond', 100, 100, '#000', 0.72), '<path d="M100.0 96.7l3.31 3.31-3.31 3.31-3.31-3.31z" fill="#000"/>');
 });
 
-test('실제 곡선 색: 투명도 .42로 흰 바탕에 그린 것과 같은 연한 색(곡선끼리 겹쳐도 진해지지 않음)', () => {
+test('실제 곡선 색: 투명도 ACTUAL_LINE_OPACITY(.28)로 흰 바탕에 그린 것과 같은 연한 색(곡선끼리 겹쳐도 진해지지 않음)', () => {
   const tint = new Function(`${between('const tint = (color, amount) => {', '    const actualDigits')}; return tint;`)();
-  assert.equal(tint('#d97706', 0.42), '#efc696', '#2 Cyclone Outlet Temp');
-  assert.equal(tint('#1d4ed8', 0.42), '#a0b5ef', '#2 Load');
-  assert.equal(tint('#ffffff', 0.42), '#ffffff');
-  assert.equal(tint('rgb(1, 2, 3)', 0.42), null, '#rrggbb가 아니면 투명도로');
+  assert.equal(tint('#d97706', 0.28), '#f4d9b9', '#2 Cyclone Outlet Temp');
+  assert.equal(tint('#1d4ed8', 0.28), '#c0cdf4', '#2 Load');
+  assert.equal(tint('#d97706', 0.42), '#efc696', '예전(.42)');
+  assert.equal(tint('#ffffff', 0.28), '#ffffff');
+  assert.equal(tint('rgb(1, 2, 3)', 0.28), null, '#rrggbb가 아니면 투명도로');
 });
 
 test('예전 화면은 그대로: 실제 값을 안 그리면 글자 줄·작은 점·숫자 생략 없음', () => {
   assert.match(view, /if \(!actualOn\(\)\) return \{ items: \[\], rows: 0 \};/);
   assert.match(view, /const none = \{ planned: new Set\(\), outputPoints: null, under: '', paths: '', hits: '', pills: '' \};/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v63/);
+    assert.match(read(page), /\/efficiency\/startup-shutdown\.js\?v=20261225-v64/);
   }
 });
 
@@ -171,5 +196,5 @@ test('범례 줄: 상자 대신 구분선 — 계획/실제 열쇠·승온은 �
   assert.doesNotMatch(css, /\.ssp-actual-sum \{[^}]*border-left/, '예전 왼쪽 색 막대 상자 없음');
   assert.match(css, /\.ssp-legend :is\(\.ssp-legend-rate, \.ssp-legend-actual\) \{ padding: 0; border-left: 0; \}/, '휴대폰');
   assert.match(css, /\.ssp-actual-summary \{ position: sticky; left: 0; justify-content: flex-start; gap: 1px 10px; padding: 0 4px; \}/, '휴대폰');
-  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v63/);
+  for (const page of ['index.html', 'mobile-app/index.html']) assert.match(read(page), /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
 });

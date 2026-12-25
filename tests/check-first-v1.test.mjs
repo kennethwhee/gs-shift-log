@@ -53,8 +53,8 @@ test('CSS: the panel hides the rows and [다음 →], orange when asking, blue w
   assert.match(part, /@media \(prefers-reduced-motion: reduce\)/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v63/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v63/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v64/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

@@ -102,6 +102,6 @@ test('screen: ② = [날짜] [ ]시에 정지하면 → 시간표(Hot·Warm·Col
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v45/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4"/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v63/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
   }
 });

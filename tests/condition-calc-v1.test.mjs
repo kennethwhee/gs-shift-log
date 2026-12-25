@@ -185,6 +185,6 @@ test('screen: [기동 조건 계산] two boxes (start N hours later · stop then
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261224-v45/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4"/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v63/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v64/);
   }
 });

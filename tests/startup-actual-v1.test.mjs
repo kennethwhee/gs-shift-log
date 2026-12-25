@@ -276,13 +276,13 @@ test('그래프: 계획 = 진한 점선, 발전량은 계획 막대(왼쪽 절�
   assert.match(view, /const width = paired \? barWidth \/ 2 : barWidth, left = x\(index\) - barWidth \/ 2;/, '계획 막대는 칸 왼쪽 절반');
   assert.match(view, /actualBar = `<rect x="\$\{x\(index\)\.toFixed\(1\)\}"[^`]*fill="\$\{ACTUAL_OUTPUT_BAR\.color\}" opacity="\$\{ACTUAL_OUTPUT_BAR\.opacity\}" class="ssp-actual-bar">/, '실제 막대는 오른쪽 절반, 연하게');
   assert.match(view, /const ACTUAL_OUTPUT_BAR = Object\.freeze\(\{ color: '#0891b2', opacity: '\.42' \}\);/);
-  assert.match(view, /const ACTUAL_LINE_OPACITY = '\.42';/);
+  assert.match(view, /const ACTUAL_LINE_OPACITY = '\.28';/, '12-25: 실제 곡선을 더 연하게(.42 → .28)');
   // CURVE_TIDY_V1(12-25): 투명도 대신 흰 바탕에 그린 것과 같은 연한 색(실제 곡선끼리 겹쳐도 진해지지 않게), #rrggbb가 아니면 예전처럼 투명도
   assert.match(view, /const light = tint\(item\.color, Number\(ACTUAL_LINE_OPACITY\)\);/);
   assert.match(view, /const stroke = light \? `stroke="\$\{light\}"` : `stroke="\$\{item\.color\}" stroke-opacity="\$\{ACTUAL_LINE_OPACITY\}"`;/);
-  assert.match(view, /<path d="\$\{d\}" fill="none" \$\{stroke\} stroke-width="2\.6" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line">/);
+  assert.match(view, /<path d="\$\{d\}" fill="none" \$\{stroke\} stroke-width="2" stroke-linejoin="round" stroke-linecap="round" class="ssp-actual-line">/, '가늘게(2.6 → 2)');
   assert.match(css, /\.ssp-legend-actual i\.ssp-legend-plan-line \{ border-top: 2\.5px dashed #334155; \}/);
-  assert.match(css, /\.ssp-legend-actual i\.ssp-legend-actual-line \{ border-top: 3px solid #334155; opacity: \.38; \}/);
+  assert.match(css, /\.ssp-legend-actual i\.ssp-legend-actual-line \{ border-top: 2\.5px solid #334155; opacity: \.3; \}/, '범례도 연하고 가는 실선');
   assert.doesNotMatch(view, /key: 'coal'/, '실제 연료 전환은 안 그림(12-23 16:33 연료전환완료만)');
   assert.doesNotMatch(view, /data-ssp-actual-mark="coal"/, '항목 설정에 Coal Feeder 칸 없음');
   assert.doesNotMatch(css, /data-ssp-actual-mark="coal"/);
