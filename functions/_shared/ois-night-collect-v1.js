@@ -30,6 +30,7 @@ const PEOPLE_WINDOW = 30 * MINUTE;   // 이 안에 누른 사람 요청이 남�
 const PENDING_LIFE = 60 * MINUTE;    // 사람이 만든 요청과 같은 유효 시간
 const START_MINUTE = 20;             // 00:20. 전일 24시 값은 00:15쯤 다 들어온다
 const SETTLED_MINUTE = 15;           // 00:15 전에 받은 것은 24시 값이 빠졌을 수 있다
+const WATER_MINUTE = 45;             // 00:45. 전일 원수 유입·순수 사용은 00:20~00:40에 올라온다. 날마다 다르고, 그 전에는 0이다
 const SALES_MINUTE = 4 * 60 + 20;    // 04:20. 증기 판매량은 새벽 4시쯤 올라온다
 
 const OUTAGE_COUNT = 3;              // 성공 없이 이만큼 이어서 실패하면 OIS가 안 되는 것으로 본다
@@ -46,7 +47,7 @@ const GAPS = [5, 60, 180];           // 실패한 뒤 다시 할 때까지(분)
  * Bed Ash는 혼소율·Blower와 같은 숨김 Excel을 쓰므로 맨 뒤에 혼자 둔다.
  * until: 다음 날 이 시각이 지나면 받을 수 없다(기상청은 지난 시각의 예보를 보여 주지 않는다). */
 export const NIGHT_ITEMS = Object.freeze([
-  { key: 'water', type: 'water_environment', label: '수처리', from: START_MINUTE, group: 1, gaps: GAPS },
+  { key: 'water', type: 'water_environment', label: '수처리', from: WATER_MINUTE, group: 1, gaps: [15, 60, 180] },
   { key: 'limestone', type: 'limestone_stock', label: '석회석', from: START_MINUTE, group: 1, gaps: GAPS },
   { key: 'gear', type: 'turbine_gear_pinion', label: 'Gear / Pinion', from: START_MINUTE, group: 1, gaps: GAPS },
   { key: 'silo', type: 'silo_level', label: 'Silo Level', from: START_MINUTE, group: 1, gaps: GAPS },
@@ -83,6 +84,8 @@ const isStale = (row, now) => ACTIVE.has(row.status) && !(time(row.expires_at) >
 /* 그 날짜 값이 다 들어온 뒤에 받은 완료 결과인가 */
 function hasValue(item, row, settledAt) {
   if (row.status !== 'complete' || Number(row.has_result) !== 1 || !(time(row.completed_at) >= settledAt)) return false;
+  // 원수 유입이 0이면 아직 안 올라온 것이다. 하루 유입이 정말 0인 날은 없었다(2026-12-26 00:20에 0을 받아 둔 일).
+  if (item.key === 'water') return Number(row.has_inflow) === 1;
   if (item.key === 'steamProduction') return Number(row.has_production) === 1;
   if (item.key === 'steamSales') return Number(row.has_sales) === 1;
   return true;
@@ -175,12 +178,15 @@ const all = statement => orNothing(statement.all().then(result => Array.isArray(
 const marks = list => list.map(() => '?').join(',');
 const steamHas = keys => `CASE WHEN request_type = 'steam_status' AND status = 'complete' AND json_valid(result_json)
   THEN ${keys.map(key => `json_extract(result_json, '$.${key}') IS NOT NULL`).join(' AND ')} ELSE 0 END`;
+const hasInflow = `CASE WHEN request_type = 'water_environment' AND status = 'complete' AND json_valid(result_json)
+  THEN CAST(COALESCE(json_extract(result_json, '$.rawWaterInflow'), 0) AS REAL) <> 0 ELSE 0 END`;
 
 const readRows = (db, dates) => all(db.prepare(`
   SELECT id, request_type, target_date, status, requested_by_id, requested_at, completed_at, updated_at, expires_at,
     substr(error_message, 1, 200) AS error_message, result_json IS NOT NULL AS has_result,
     ${steamHas(['unitOneProduction', 'unitTwoProduction', 'totalProduction'])} AS has_production,
-    ${steamHas(['steamSalesLowPressure', 'steamSalesHighPressure', 'steamSales'])} AS has_sales
+    ${steamHas(['steamSalesLowPressure', 'steamSalesHighPressure', 'steamSales'])} AS has_sales,
+    ${hasInflow} AS has_inflow
   FROM ois_data_requests
   WHERE request_type IN (${marks(TYPES)}) AND target_date IN (${marks(dates)})
 `).bind(...TYPES, ...dates));
