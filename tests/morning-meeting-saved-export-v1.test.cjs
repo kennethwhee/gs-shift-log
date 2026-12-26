@@ -150,6 +150,23 @@ test('FINAL_SMP_MISSING_V1: 전력단가가 비면 만들기 전에 묻고, 아�
   assert.equal(no.confirms.length,1); assert.deepEqual(no.errors,[]); assert.equal(no.cells.size,0);
 });
 
+test('FINAL_WATER_EARLY_V1: 원수 유입이 0이면 만들기 전에 묻고, 값이 있거나 비어 있으면 묻지 않는다', async () => {
+  const [m,d] = DATE.slice(5).split('-').map(Number);
+  const water = (raw, more = {}) => ({waterTreatment:{sourceDate:DATE,targetDate:DATE,rawWaterInflow:raw,demiProduction:1446,pureWaterUsage:26,...more}});
+  for (const raw of [0,'0']) {
+    const early = generationFixture(fixture(), undefined, water(raw)); await early.run();
+    assert.equal(early.confirms.length,1); assert.equal(early.confirms[0].title,'누락된 자동 수치');
+    assert.equal(early.confirms[0].message, `- 원수 유입·순수 사용 (${m}/${d}) · OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요\n\n그래도 진행하시겠습니까?`);
+    assert.deepEqual(early.errors,['TEST_STOP_AFTER_REAL_DAILY_WRITER'],'예를 누르면 이어서 만든다');
+  }
+  const no = generationFixture(fixture(), undefined, {...water(0), answer:false}); await no.run();
+  assert.equal(no.confirms.length,1); assert.deepEqual(no.errors,[]); assert.equal(no.cells.size,0);
+  for (const raw of [5910,'5,910',null,undefined,'']) {
+    const fine = generationFixture(fixture(), undefined, water(raw)); await fine.run();
+    assert.equal(fine.confirms.length,0,`원수 유입 ${raw}`);
+  }
+});
+
 test('cached saved values fill missing fields without overwriting any displayed number', () => {
   const f = fixture(); f.elements[fields.solarMonthlyCumulative[0]].textContent='-';
   f.ctx.morningMeetingLegacySavedDailyData = {peek:date=>{assert.equal(date,DATE);return {solarCumulative:{month:{total:123.456}},powerGeneration:1};},load:()=>{throw Error('no load');}};

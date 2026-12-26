@@ -17,6 +17,7 @@ const view = load('../maintenance/ois-night-collect-v1.js');
 const at = text => Date.parse(text + '+09:00');
 const iso = text => new Date(at(text)).toISOString();
 const MORNING = ['water_environment', 'limestone_stock', 'turbine_gear_pinion', 'silo_level', 'steam_status'];
+const FIRST = MORNING.filter(type => type !== 'water_environment');   // 00:20에 만드는 네 가지. 수처리는 00:45
 const ALL = [...MORNING, 'auxiliary_materials', 'bed_ash_level'];
 const SMP = { smpMinimum: 95.12, smpMaximum: 113.4, smpWeightedAverage: 104.49 };
 const WEATHER_TABLE = `CREATE TABLE morning_meeting_weather_forecasts (forecast_date TEXT NOT NULL, forecast_hour TEXT NOT NULL, location_code TEXT NOT NULL,
@@ -26,11 +27,11 @@ const WEATHER_TABLE = `CREATE TABLE morning_meeting_weather_forecasts (forecast_
   raw_item_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (forecast_date, forecast_hour, location_code));`;
 
-/* 완료·실패 기록 한 줄. steam은 생산·판매가 있는지 따로 적는다. */
+/* 완료·실패 기록 한 줄. steam은 생산·판매가, 수처리는 원수 유입이 있는지 따로 적는다. */
 const row = (request_type, target_date, when, extra = {}) => ({
   id: `${request_type}-${target_date}-${when}`, request_type, target_date, status: 'complete', requested_by_id: '1001',
   requested_at: iso(when), completed_at: iso(when), updated_at: iso(when), expires_at: iso(when), error_message: '',
-  has_result: 1, has_production: 1, has_sales: 1, ...extra
+  has_result: 1, has_production: 1, has_sales: 1, has_inflow: 1, ...extra
 });
 const everything = (date, when, extra) => ALL.map(type => row(type, date, when, extra));
 const plan = (rows, now, extra = {}) => planNight({ rows, now: at(now), ...extra });
@@ -38,13 +39,44 @@ const wants = result => result.next && [result.next[0].date, ...result.next.map(
 const state = (result, key, index = 0) => result.days[index].items.find(entry => entry.item.key === key);
 const older = [...everything('2026-12-23', '2026-12-24T01:00:00'), ...everything('2026-12-22', '2026-12-23T01:00:00')];
 
-test('밤 12시 20분부터 어제 자료를 묶음 차례로 만든다', () => {
+test('밤 12시 20분부터 어제 자료를 묶음 차례로 만든다. 수처리는 12시 45분', () => {
   assert.equal(plan(older, '2026-12-25T00:19:59').next, null);
-  assert.equal(state(plan(older, '2026-12-25T00:19:59'), 'water').nextAt, iso('2026-12-25T00:20:00'));
-  assert.deepEqual(wants(plan(older, '2026-12-25T00:20:00')), ['2026-12-24', ...MORNING]);
-  const morning = MORNING.map(type => row(type, '2026-12-24', '2026-12-25T00:21:00', { has_sales: 0 }));
+  assert.equal(state(plan(older, '2026-12-25T00:19:59'), 'limestone').nextAt, iso('2026-12-25T00:20:00'));
+  assert.deepEqual(wants(plan(older, '2026-12-25T00:20:00')), ['2026-12-24', ...FIRST]);
+  const morning = FIRST.map(type => row(type, '2026-12-24', '2026-12-25T00:21:00', { has_sales: 0 }));
   assert.deepEqual(wants(plan([...older, ...morning], '2026-12-25T00:22:00')), ['2026-12-24', 'auxiliary_materials']);
-  assert.deepEqual(wants(plan([...older, ...morning, row('auxiliary_materials', '2026-12-24', '2026-12-25T00:22:30')], '2026-12-25T00:23:00')), ['2026-12-24', 'bed_ash_level']);
+  const two = [...older, ...morning, row('auxiliary_materials', '2026-12-24', '2026-12-25T00:22:30')];
+  assert.deepEqual(wants(plan(two, '2026-12-25T00:23:00')), ['2026-12-24', 'bed_ash_level']);
+  const rest = [...two, row('bed_ash_level', '2026-12-24', '2026-12-25T00:23:40')];
+  const before = plan(rest, '2026-12-25T00:44:59');
+  assert.deepEqual([before.next, state(before, 'water').state, state(before, 'water').nextAt], [null, 'waiting', iso('2026-12-25T00:45:00')]);
+  assert.deepEqual(wants(plan(rest, '2026-12-25T00:45:00')), ['2026-12-24', 'water_environment']);
+});
+
+// 2026-12-26 00:20 운영: 원수 유입이 아직 안 올라온 때 받아 0(순수 사용 26)이 그대로 남았다. 전에도 00:15~00:36에 받으면 0인 날이 많았고 00:42부터는 없었다.
+test('원수 유입이 0이면 아직 안 올라온 것으로 보고 다시 받는다', () => {
+  const others = [...everything('2026-12-24', '2026-12-25T01:00:00'), ...everything('2026-12-23', '2026-12-24T01:00:00'),
+    ...everything('2026-12-25', '2026-12-26T00:21:00', { requested_by_id: NIGHT_USER_ID }).filter(item => item.request_type !== 'water_environment')];
+  const zero = (when, who = NIGHT_USER_ID) => row('water_environment', '2026-12-25', when, { requested_by_id: who, has_inflow: 0 });
+  const run = (waters, now) => plan([...others, ...waters], now);
+
+  // 운영에서 있었던 그대로: 00:20에 0을 받은 뒤 규칙이 바뀌면 아침에라도 바로 다시 받는다
+  const morning = run([zero('2026-12-26T00:20:29')], '2026-12-26T07:30:00');
+  assert.deepEqual([...wants(morning), morning.next[0].id], ['2026-12-25', 'water_environment', nightId('2026-12-25', 'water_environment', 2)]);
+
+  // 직원이 00:30에 눌러 0을 받았어도 00:45에 다시 받고, 값이 들어온 것을 받았으면 그대로 둔다
+  assert.equal(state(run([zero('2026-12-26T00:30:00', '1001')], '2026-12-26T00:31:00'), 'water').nextAt, iso('2026-12-26T00:45:00'));
+  assert.deepEqual(wants(run([zero('2026-12-26T00:30:00', '1001')], '2026-12-26T00:45:00')), ['2026-12-25', 'water_environment']);
+  assert.deepEqual([state(run([row('water_environment', '2026-12-25', '2026-12-26T00:25:00')], '2026-12-26T00:46:00'), 'water').state, run([row('water_environment', '2026-12-25', '2026-12-26T00:25:00')], '2026-12-26T00:46:00').next], ['done', null]);
+
+  // 00:45에도 0이면 15분·1시간·3시간 뒤에 다시 보고 멈춘다
+  const tries = ['2026-12-26T00:45:20', '2026-12-26T01:00:30', '2026-12-26T02:00:40', '2026-12-26T05:00:50'].map(when => zero(when));
+  assert.deepEqual([run(tries.slice(0, 1), '2026-12-26T01:00:19').next, ...wants(run(tries.slice(0, 1), '2026-12-26T01:00:20'))], [null, '2026-12-25', 'water_environment']);
+  const waiting = state(run(tries.slice(0, 1), '2026-12-26T00:50:00'), 'water');
+  assert.deepEqual([waiting.message, view.cell('2026-12-25', waiting, true)], ['아직 OIS에 값이 없습니다.', { text: '01:00 다시', tone: 'wait' }]);
+  assert.deepEqual([run(tries.slice(0, 2), '2026-12-26T02:00:29').next, ...wants(run(tries.slice(0, 2), '2026-12-26T02:00:30'))], [null, '2026-12-25', 'water_environment']);
+  const last = run(tries, '2026-12-26T12:00:00');
+  assert.deepEqual([last.next, state(last, 'water').state, state(last, 'water').message], [null, 'failed', '아직 OIS에 값이 없습니다.']);
 });
 
 test('일곱 가지를 모두 조회할 줄 아는 회사 PC가 확인할 때만 움직인다', () => {
@@ -146,22 +178,22 @@ test('껐다 켜면 못 받은 것을 기다리지 않고 다시 해 본다', as
 test('OIS가 통째로 안 되면 한 시간에 한 번만 두드리고, 살아나면 곧 이어서 받는다', () => {
   const down = (types, when) => types.map(type => row(type, '2026-12-24', when, { status: 'failed', requested_by_id: NIGHT_USER_ID, has_result: 0, error_message: 'net::ERR_CONNECTION_REFUSED' }));
   const bed = row('bed_ash_level', '2026-12-24', '2026-12-25T00:21:30', { requested_by_id: NIGHT_USER_ID });
-  const first = [...older, ...down(MORNING, '2026-12-25T00:20:10')];
+  const first = [...older, ...down(FIRST, '2026-12-25T00:20:10')];
   // Bed Ash는 DataPARC에서 읽으니 그대로 받고, OIS 자료(부재료 포함)는 쉰다
   assert.deepEqual(wants(plan(first, '2026-12-25T00:21:00')), ['2026-12-24', 'bed_ash_level']);
   assert.equal(plan([...first, bed], '2026-12-25T01:20:00').next, null);
   assert.equal(state(plan([...first, bed], '2026-12-25T00:30:00'), 'auxiliary').nextAt, iso('2026-12-25T01:20:10'));
   assert.deepEqual(wants(plan([...first, bed], '2026-12-25T01:20:10')), ['2026-12-24', ...MORNING]);
   const third = [...first, bed, ...down(MORNING, '2026-12-25T01:20:20'), ...down(MORNING, '2026-12-25T02:20:30')];
-  assert.deepEqual(wants(plan(third, '2026-12-25T03:20:30')), ['2026-12-24', 'auxiliary_materials']);
-  // 부재료가 성공하면 살아난 것 — 세 시간을 기다리지 않는다
-  assert.deepEqual(wants(plan([...third, row('auxiliary_materials', '2026-12-24', '2026-12-25T03:20:40', { requested_by_id: NIGHT_USER_ID })], '2026-12-25T03:21:30')), ['2026-12-24', ...MORNING]);
+  assert.deepEqual(wants(plan(third, '2026-12-25T03:20:30')), ['2026-12-24', 'water_environment']);
+  // 하나가 성공하면 살아난 것 — 세 시간을 기다리지 않는다
+  assert.deepEqual(wants(plan([...third, row('water_environment', '2026-12-24', '2026-12-25T03:20:40', { requested_by_id: NIGHT_USER_ID })], '2026-12-25T03:21:30')), ['2026-12-24', ...FIRST]);
   // 같은 묶음에서 하나라도 성공했으면 통째로 안 되는 것이 아니다
-  const partly = [...older, ...down(MORNING.slice(0, 4), '2026-12-25T00:20:10'), row('steam_status', '2026-12-24', '2026-12-25T00:20:10', { requested_by_id: NIGHT_USER_ID, has_sales: 0 })];
+  const partly = [...older, ...down(FIRST.slice(0, 3), '2026-12-25T00:20:10'), row('steam_status', '2026-12-24', '2026-12-25T00:20:10', { requested_by_id: NIGHT_USER_ID, has_sales: 0 })];
   assert.deepEqual(wants(plan(partly, '2026-12-25T00:21:00')), ['2026-12-24', 'auxiliary_materials']);
   // 회사 PC가 꺼져 시간이 지난 것은 OIS 탓이 아니다
   const pcOff = first.map(item => item.status === 'failed' ? { ...item, error_message: 'OIS 연동 프로그램의 응답 시간이 초과되었습니다.' } : item);
-  assert.deepEqual(wants(plan(pcOff, '2026-12-25T00:25:10')), ['2026-12-24', ...MORNING]);
+  assert.deepEqual(wants(plan(pcOff, '2026-12-25T00:25:10')), ['2026-12-24', ...FIRST]);
 });
 
 test('회사 PC가 꺼져 있던 밤은 켜진 뒤 이어서 받는다', () => {
@@ -177,7 +209,7 @@ test('사람이 비워 둔 날과 직접 저장한 값은 건드리지 않는다
   const saved = [{ type: 'limestone_stock', date: '2026-12-24', at: iso('2026-12-25T00:10:00') }, { type: 'auxiliary_materials', date: '2026-12-24', at: iso('2026-12-25T00:10:00') }];
   const kept = plan(older, '2026-12-25T00:20:00', { saved });
   assert.deepEqual([state(kept, 'limestone').state, state(kept, 'auxiliary').state, state(kept, 'auxiliary').auto], ['done', 'done', false]);
-  assert.deepEqual(wants(kept), ['2026-12-24', ...MORNING.filter(type => type !== 'limestone_stock')]);
+  assert.deepEqual(wants(kept), ['2026-12-24', ...FIRST.filter(type => type !== 'limestone_stock')]);
 });
 
 function fixture() {
@@ -219,7 +251,7 @@ function fixture() {
   const done = (dates, when, except) => {
     for (const date of dates) for (const type of ALL) if (!except(type, date)) {
       sqlite.prepare(`INSERT INTO ois_data_requests VALUES (?,?,?,'complete','1001','시험',?,?,?,'pc',?,'',?,?)`).run(`${type}-${date}`, type, date, when, when, when,
-        JSON.stringify({ unitOneProduction: 1, unitTwoProduction: 1, totalProduction: 2, steamSalesLowPressure: 1, steamSalesHighPressure: 1, steamSales: 2 }), when, when);
+        JSON.stringify({ rawWaterInflow: 5910, unitOneProduction: 1, unitTwoProduction: 1, totalProduction: 2, steamSalesLowPressure: 1, steamSalesHighPressure: 1, steamSales: 2 }), when, when);
     }
   };
   /* 자동수치 기록 한 줄과 회의일 날씨 한 줄. 그 시험이 아니면 모두 받아 둔 것으로 하고 시작한다(시험이 바깥에 접속하지 않게). */
@@ -248,13 +280,25 @@ test('켜기 전에는 아무것도 하지 않고, 켜면 1분에 한 걸음씩�
   assert.equal(await runNightCollectStep(f.db, { now: now + 5000 }), 'asleep');
   assert.equal(await runNightCollectStep(f.db, { now: now + 60000 }), 'created');
   assert.deepEqual(f.rows().map(item => [item.request_type, item.target_date, item.status, item.requested_by_id, item.requested_by_name]).sort(),
-    MORNING.map(type => [type, '2026-12-24', 'pending', NIGHT_USER_ID, '자동 수집']).sort());
+    FIRST.map(type => [type, '2026-12-24', 'pending', NIGHT_USER_ID, '자동 수집']).sort());
   // 다른 곳에서 같은 때 살펴도 겹쳐 만들지 않는다
   assert.equal(await runNightCollectStep(f.connect(), { now: now + 60000 }), 'running');
   assert.equal(await runNightCollectStep(f.db, { now: now + 120000 }), 'running');
-  assert.equal(f.rows().length, 5);
+  assert.equal(f.rows().length, 4);
   await setNightEnabled(f.db, false, '1002', now);
   assert.equal(await runNightCollectStep(f.db, { now: now + 180000 }), 'off');
+});
+
+test('수처리 결과의 원수 유입이 0이거나 비어 있으면 다시 만들고, 값이 있으면 만들지 않는다', async t => {
+  for (const [inflow, made] of [[0, 'created'], [null, 'created'], ['0', 'created'], [5910, 'idle'], [2761.5, 'idle']]) {
+    const f = fixture(); t.after(f.close);
+    const now = at('2026-12-25T00:45:05');
+    await setNightEnabled(f.db, true, '1002', at('2026-12-24T20:00:00'));
+    f.done(nightDates(now), iso('2026-12-25T00:21:00'), () => false);
+    f.sqlite.prepare("UPDATE ois_data_requests SET result_json = json_set(result_json, '$.rawWaterInflow', ?, '$.pureWaterUsage', 26) WHERE request_type = 'water_environment' AND target_date = '2026-12-24'").run(inflow);
+    assert.equal(await runNightCollectStep(f.db, { now }), made, `원수 유입 ${inflow}`);
+    assert.deepEqual(f.rows().filter(item => item.status === 'pending').map(item => [item.request_type, item.target_date]), made === 'created' ? [['water_environment', '2026-12-24']] : []);
+  }
 });
 
 test('두 곳이 똑같은 순간에 만들려 해도 한 번만 들어간다', async t => {
@@ -263,7 +307,7 @@ test('두 곳이 똑같은 순간에 만들려 해도 한 번만 들어간다', 
   await setNightEnabled(f.db, true, '1002', now - 60000);
   const done = await Promise.all([f.connect(), f.connect(), f.connect()].map(db => runNightCollectStep(db, { now })));
   assert.ok(done.includes('created'), done.join());
-  assert.equal(f.rows().length, 5);
+  assert.equal(f.rows().length, 4);
 });
 
 test('사람이 조회하는 동안에는 기다리고, 오래 남은 요청은 기다리지 않는다', async t => {
@@ -383,7 +427,7 @@ test('전력단가는 회사 PC 일을 기다리지 않고, 못 받아도 회사
   const { asked, step } = await smpNight(f, now);
   f.sqlite.exec("DELETE FROM ois_data_requests WHERE target_date = '2026-12-24'");
   assert.equal(await step(0, () => { throw new Error('막힘'); }), 'created');
-  assert.deepEqual([asked.length, f.rows().filter(row => row.status === 'pending').length], [1, 5]);
+  assert.deepEqual([asked.length, f.rows().filter(row => row.status === 'pending').length], [1, 4]);
   assert.equal(await step(5), 'running');
   assert.equal(f.smpOf('2026-12-24').updated_by_id, NIGHT_USER_ID, '회사 PC가 조회하는 동안에도 받는다');
 
@@ -614,7 +658,8 @@ test('화면 글자: 한 줄 요약, 칸, 안내', async t => {
   const item = key => night.days[0].items.find(entry => entry.key === key);
   assert.deepEqual(night.days[0].items.map(entry => entry.label), ['수처리', '석회석', 'Gear / Pinion', 'Silo Level', '전력단가', '신북 날씨', '증기 생산', '증기 판매', '부재료', 'Bed Ash']);
   assert.deepEqual(view.summary(night), { text: '새벽 자동 수집 · 12/24 10개 중 0개 받음', tone: 'wait' });
-  assert.deepEqual(view.cell('2026-12-24', item('water'), true), { text: '00:20 예정', tone: 'wait' });
+  assert.deepEqual(view.cell('2026-12-24', item('water'), true), { text: '00:45 예정', tone: 'wait' });
+  assert.deepEqual(view.cell('2026-12-24', item('limestone'), true), { text: '00:20 예정', tone: 'wait' });
   assert.deepEqual(view.cell('2026-12-24', item('smp'), true), { text: '00:20 예정', tone: 'wait' });
   assert.deepEqual(view.cell('2026-12-24', item('weather'), true), { text: '00:20 예정', tone: 'wait' });
   // 지난 날씨는 받을 수 없다: 흐린 글씨로만 적고 안내 줄은 붙이지 않는다

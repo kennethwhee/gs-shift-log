@@ -53,7 +53,7 @@ function missingItems(state, extra = {}) {
     state, dailyData: { generatorEcmsGen1: 1616482, epowerTransmission: 346697 }, suppressAutomaticWorkbookValues: false,
     scheduleDate: new Date('2026-12-25T00:00:00Z'), finalWorkbookCurrentValueCollectorV9: {},
     finalWorkbookCurrentValueBundleV9: { missing: Object.freeze([{ key: 'steamSales', label: '증기 판매량' }]) },
-    isWeekendMode: false, weekendStartDateText: '', weekendEndDateText: '',
+    isWeekendMode: false, weekendStartDateText: '', weekendEndDateText: '', waterTreatmentForWorkbook: null,
     window: { toNightPower: { inputWarning: powerWarning } }, ...extra });
 }
 const weather = { morningWeatherDate: '2026-12-25', morningWeather: { sourceDate: '2026-12-25', condition: '맑음', temperature: -5, minimumTemperature: -9, maximumTemperature: 0 } };
@@ -66,6 +66,13 @@ test('최종 엑셀: 날씨가 비면 누락 안내에 넣는다', () => {
   assert.deepEqual([...run(weather).items], ['증기 판매량'], '0℃도 있는 값이다');
   assert.equal(run({ ...weather, morningWeather: { ...weather.morningWeather, temperature: null } }).items.length, 2);
   assert.equal(run({ ...weather, morningWeatherDate: '2026-12-24' }).items.length, 2);
+});
+
+test('최종 엑셀: 원수 유입이 0이면 날짜와 함께 누락 안내에 넣는다', () => {
+  const run = water => [...missingItems({ ...weather, smpPriceByDate: prices('2026-12-25') }, { waterTreatmentForWorkbook: water }).items].slice(1);
+  assert.deepEqual(run({ sourceDate: '2026-12-24', rawWaterInflow: 0 }), ['원수 유입·순수 사용 (12/24) · OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요']);
+  assert.deepEqual(run({ rawWaterInflow: '0' }), ['원수 유입·순수 사용 · OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요'], '날짜를 모르면 날짜만 뺀다');
+  for (const water of [null, undefined, {}, { rawWaterInflow: null }, { rawWaterInflow: '' }, { rawWaterInflow: '-' }, { rawWaterInflow: 5910 }, { rawWaterInflow: '5,910' }]) assert.deepEqual(run(water), [], JSON.stringify(water));
 });
 
 test('최종 엑셀: 전력단가가 비면 어느 날짜인지 누락 안내에 넣는다', () => {

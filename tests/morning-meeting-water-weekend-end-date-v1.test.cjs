@@ -24,7 +24,7 @@ const queryTail = script.slice(queryStart).match(/const targetDates\s*=\s*\[\s*c
 assert.ok(queryStart >= 0 && queryTail, 'single-date OIS query remains present');
 const query = script.slice(queryStart, queryStart + queryTail.index + queryTail[0].length) + '\nreturn { previousDate, currentDate, targetDates };\n}';
 const silent = { log() {}, warn() {}, error() {} };
-function harness({ workDate, startDate, endDate, enabled = true, cache = {}, source, apiWater } = {}) {
+function harness({ workDate, startDate, endDate, enabled = true, cache = {}, source, apiWater, apiStatus = 'complete' } = {}) {
   const state = { workDate, weekendMode: { enabled, startDate, endDate }, waterTreatment: source || null };
   const storage = { [KEY]: JSON.stringify({ water: cache, gear: { preserved: true } }) };
   const requests = [], errors = [];
@@ -37,7 +37,7 @@ function harness({ workDate, startDate, endDate, enabled = true, cache = {}, sou
     fetch: async (url, init) => {
       const body = JSON.parse(init.body); requests.push(body);
       if (!apiWater) throw Error('Unexpected network request in offline regression test');
-      return { ok: true, text: async () => JSON.stringify({ ok: true, item: { id: 'test-only-request', status: 'complete', targetDate: body.targetDate, result: apiWater } }) };
+      return { ok: true, text: async () => JSON.stringify({ ok: true, item: { id: 'test-only-request', status: apiStatus, targetDate: body.targetDate, result: apiStatus === 'complete' ? apiWater : null } }) };
     }
   });
   vm.runInContext(prefetch, context);
@@ -87,12 +87,32 @@ test('missing end-minus-one cache never copies start-day or template numbers', (
   assert.equal(sheet.AJ18, 400);
 });
 test('prefetch reuses the exact end-minus-one saved result including zero', async () => {
-  const cached = water('2026-10-04', 0);
+  const cached = { ...water('2026-10-04', 0), rawWaterInflow: 6700 };
   const h = harness({ workDate: '2026-10-05', startDate: '2026-10-01', endDate: '2026-10-05', cache: { '2026-10-04': cached } });
   const result = await h.api.ensurePreviousWater();
   assert.equal(result.dates.previousDate, '2026-10-04'); assert.equal(result.source, 'cache');
-  assert.equal(result.water.rawWaterInflow, 0); assert.equal(h.requests.length, 0);
-  assert.equal(h.write().AH18, 0);
+  assert.equal(result.water.rawWaterInflow, 6700); assert.equal(h.requests.length, 0);
+  assert.equal(h.write().AH18, 6700);
+  for (const key of waterKeys.slice(1)) {
+    const zero = harness({ workDate: '2026-10-05', endDate: '2026-10-05', enabled: false, cache: { '2026-10-04': { ...water('2026-10-04', 200), [key]: 0 } } });
+    assert.equal((await zero.api.ensurePreviousWater()).water[key], 0); assert.equal(zero.requests.length, 0, key + ' 0은 있는 값이다');
+  }
+});
+test('WATER_STALE_ZERO_V1: 원수 유입 0이 남아 있으면 서버에 저장된 값을 한 번 확인한다', async () => {
+  const make = more => harness({ workDate: '2026-12-26', enabled: false, source: water('2026-12-26', 400),
+    cache: { '2026-12-25': { ...water('2026-12-25', 200), rawWaterInflow: 0, pureWaterUsage: 26 }, '2026-12-24': water('2026-12-24', 100) }, ...more });
+  const filled = make({ apiWater: { ...water('2026-12-25', 200), rawWaterInflow: 5600, pureWaterUsage: 1430 } });
+  const result = await filled.api.ensurePreviousWater();
+  assert.equal(result.dates.previousDate, '2026-12-25'); assert.equal(result.water.rawWaterInflow, 5600); assert.equal(result.water.pureWaterUsage, 1430);
+  assert.deepEqual(filled.requests.map(r => [r.requestType, r.targetDate, r.forceRefresh]), [['water_environment', '2026-12-25', false]], '새 조회가 아니라 저장된 결과를 달라고 한다');
+  assert.equal(filled.write().AH18, 5600); assert.equal(filled.write().AJ18, 400);
+  const kept = JSON.parse(filled.storage[KEY]); assert.equal(kept.water['2026-12-25'].rawWaterInflow, 5600); assert.equal(kept.water['2026-12-24'].rawWaterInflow, 100); assert.equal(kept.gear.preserved, true);
+  await filled.api.ensurePreviousWater(); assert.equal(filled.requests.length, 1, '고쳐진 뒤에는 다시 묻지 않는다');
+  // 서버도 0이거나, 아직 조회 중이거나, 확인하지 못하면 기다리지 않고 남아 있던 값으로 만든다.
+  for (const more of [{ apiWater: { ...water('2026-12-25', 200), rawWaterInflow: 0, pureWaterUsage: 26 } }, { apiWater: water('2026-12-25', 200), apiStatus: 'pending' }, { apiWater: water('2026-12-25', 200), apiStatus: 'processing' }, { apiWater: water('2026-12-24', 100) }, {}]) {
+    const same = make(more), water25 = (await same.api.ensurePreviousWater()).water;
+    assert.equal(water25.rawWaterInflow, 0); assert.equal(water25.pureWaterUsage, 26); assert.equal(same.requests.length, 1); assert.equal(same.write().AH18, 0);
+  }
 });
 test('prefetch requests only end-minus-one when only start-day cache exists', async () => {
   const source = water('2026-10-05', 400);
@@ -124,5 +144,5 @@ test('reversed weekend range still stops the normal query', async () => {
 test('both deployed JavaScript URLs receive a cache version update', () => {
   const urls = [...html.matchAll(/<script\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)].map(m => m[1]);
   assert.ok(urls.some(x => /^(?:\.\/|\/)?script\.js\?/.test(x) && x.includes('waterEndDate=20261006-v1')));
-  assert.ok(urls.some(x => x.includes('maintenance/morning-meeting-final-water-prefetch-v1.js?') && x.includes('waterEndDate=20261006-v1')));
+  assert.ok(urls.some(x => x.includes('maintenance/morning-meeting-final-water-prefetch-v1.js?') && x.includes('waterEndDate=20261006-v1') && x.includes('waterZero=20261226-v1')));
 });
