@@ -1090,10 +1090,19 @@ function createContainerSnapshot(
       deleted:
         false,
 
+      /*
+        초기에 옮겨 온 일지는 수정 시각이
+        "2026-07-22 09:10:11"처럼 저장돼 있어
+        네비게이터가 받지 않는다.
+        보낼 때 ISO 형식으로 맞춘다.
+      */
       updatedAt:
-        normalizeText(
+        normalizeLegacyNavigatorTimestamp(
           log?.updatedAt ||
-          log?.createdAt
+          log?.createdAt,
+          normalizeText(
+            log?.date
+          )
         )
     },
 
