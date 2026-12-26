@@ -10319,9 +10319,14 @@ async function postNavigatorInspectionSyncPayload(
           /*
             다른 주소로 이동될 때
             Authorization 비밀키가 전달되지 않게 한다.
+
+            Cloudflare 실행 환경은 "error"를 지원하지 않아
+            요청을 보내기 전에 실패한다.
+            "manual"이면 따라가지 않고 3xx 응답을 그대로 받아
+            아래 response.ok 확인에서 실패로 처리된다.
           */
           redirect:
-            "error"
+            "manual"
         }
       );
 
