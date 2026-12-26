@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { onRequestPost } from '../functions/api/shift-logs.js';
+import { onRequestGet as exportLogs } from '../functions/api/navigator-inspection-export.js';
 
 const ENDPOINT = 'https://navigator.invalid/api/shift-log-inspection-sync';
 const SECRET = 'fixture-only-'.padEnd(40, 'x');
@@ -100,4 +101,30 @@ test('다른 주소로 넘기라는 응답은 따라가지 않고, 일지 저장
   const log = await approve(s);
   assert.equal(log.status, '결재완료');
   assert.ok(s.sent.length >= 3 && s.sent.every(request => request.redirect === 'manual'));
+});
+
+test('수정 시각이 다른 모양으로 저장된 옛 일지도 ISO 형식으로 내보낸다', async t => {
+  const raw = new DatabaseSync(':memory:');
+  t.after(() => raw.close());
+  raw.exec(`CREATE TABLE shift_logs(id TEXT PRIMARY KEY,work_date TEXT,shift TEXT,role TEXT,team TEXT,author TEXT,
+    author_id TEXT,status TEXT,log_json TEXT,revision INTEGER,created_at TEXT,updated_at TEXT);
+    CREATE TABLE ois_legacy_logs(id TEXT,work_date TEXT,content TEXT,has_content INTEGER)`);
+  const times = { a: '2026-07-22 09:10:11', b: '알 수 없음', c: '', d: '2026-12-01T01:02:03.004Z' };
+  for (const [id, time] of Object.entries(times)) {
+    const entries = [{ id: `${id}-1`, category: 'TM 작업', time: '', tag: '006LCB10AP001', content: '점검' }];
+    raw.prepare('INSERT INTO shift_logs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').run(id, '2026-07-22', 'DS', 'BO1', '1파트', '시험가', '9100001', '결재완료', JSON.stringify({ entries }), 1, time, time);
+  }
+  const DB = { prepare: sql => ({ bind(...args) { this.args = args; return this; }, async all() { return { results: raw.prepare(sql).all(...this.args) }; } }) };
+  const response = await exportLogs({
+    env: { DB, FACILITY_NAVIGATOR_SYNC_SECRET: SECRET },
+    request: new Request('https://fixture.invalid/api/navigator-inspection-export?limit=50&startDate=2026-07-22&endDate=2026-12-26', { headers: { Authorization: `Bearer ${SECRET}` } })
+  });
+  const { containers } = await response.json();
+  const sent = Object.fromEntries(containers.map(item => [item.container.logId, item.container.updatedAt]));
+  assert.deepEqual(Object.keys(sent).sort(), ['a', 'b', 'c', 'd']);
+  for (const time of Object.values(sent)) assert.equal(new Date(time).toISOString(), time);
+  assert.equal(sent.a, new Date(times.a).toISOString());
+  assert.equal(sent.b, '2026-07-22T00:00:00.000Z');
+  assert.equal(sent.d, times.d);
+  assert.ok(containers.every(item => item.disposition === 'publish' && item.items.length === 1));
 });
