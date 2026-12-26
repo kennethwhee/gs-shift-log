@@ -59,7 +59,7 @@
     return lines.slice(0, 4);
   }
 
-  const api = Object.freeze({ version: "20261225-v2", cell, summary, notes });
+  const api = Object.freeze({ version: "20261226-v3", cell, summary, notes });
   if (typeof module === "object" && module.exports) { module.exports = api; return; }
   const doc = global.document;
   if (!doc || global.GSOisNightCollect) return;
@@ -149,7 +149,7 @@
     const lines = notes(data);
     panel.replaceChildren(
       make("div", { className: "ois-night__head" }, make("strong", { textContent: NAME }), control),
-      make("p", { textContent: "매일 밤 12시 20분에 어제 자료와 오늘 전력단가·날씨를 알아서 받아 둡니다. 증기 판매는 새벽 4시 20분에 받습니다." }),
+      make("p", { textContent: "매일 밤 12시 20분에 어제 자료와 오늘 전력단가·날씨를 알아서 받아 둡니다. 수처리는 12시 45분, 증기 판매는 새벽 4시 20분에 받습니다." }),
       table,
       ...(lines.length ? [make("ul", {}, ...lines.map(line => make("li", { textContent: line.text })))] : []),
       make("div", { className: "ois-night__foot" },

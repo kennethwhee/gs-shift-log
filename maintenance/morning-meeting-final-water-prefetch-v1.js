@@ -851,6 +851,48 @@
     return "자료 확인 중";
   }
 
+  /*
+    WATER_STALE_ZERO_V1 (2026-12-26)
+
+    전일 원수 유입은 밤 12시 20분~40분 사이에 올라온다(날마다 다르다).
+    그 전에 조회한 PC에는 0이 남아, 다음 날 최종 엑셀의 전전일 칸에 그대로 들어갔다.
+    0이 남아 있으면 서버에 저장된 결과를 한 번 확인한다. OIS를 새로 조회하며 기다리지 않는다.
+    서버도 0이거나 확인하지 못하면 남아 있던 값을 그대로 쓴다.
+  */
+  async function recheckZeroWater(
+    targetDate,
+    cached
+  ) {
+    if (
+      toFiniteNumber(
+        cached.rawWaterInflow
+      ) !==
+        0
+    ) {
+      return cached;
+    }
+
+    try {
+      const item =
+        await createOrReuseRequest(
+          targetDate
+        );
+
+      return normalizeText(item.status).toLowerCase() === "complete"
+        ? saveCachedWater(targetDate, normalizeCompletedWater(item, targetDate))
+        : cached;
+    } catch (
+      error
+    ) {
+      console.warn(
+        `[Morning Meeting] ${targetDate} water recheck failed:`,
+        error
+      );
+
+      return cached;
+    }
+  }
+
   async function ensurePreviousWater(
     options =
       {}
@@ -880,7 +922,10 @@
           "cache",
         dates,
         water:
-          cached
+          await recheckZeroWater(
+            dates.previousDate,
+            cached
+          )
       };
     }
 
