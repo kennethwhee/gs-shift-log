@@ -166547,6 +166547,27 @@ if (finalSmpMissingV1.length > 0) {
   });
 }
 
+/*
+  FINAL_WATER_EARLY_V1 (2026-12-26)
+
+  OIS의 전일 원수 유입과 순수 사용은 밤 12시 20분~40분 사이에 올라온다(날마다 다르다).
+  그 전에 조회하면 원수 유입이 0으로 나와 최종 엑셀에 0이 그대로 들어갔다.
+  하루 유입이 정말 0인 날은 없었으므로 누락 안내에 함께 알린다.
+  (전전일 칸은 morning-meeting-final-water-prefetch-v1.js가 다시 확인한다.)
+*/
+const finalWaterInflowV1 =
+  String(waterTreatmentForWorkbook?.rawWaterInflow ?? "").replaceAll(",", "").trim();
+
+if (finalWaterInflowV1 !== "" && Number(finalWaterInflowV1) === 0) {
+  const waterDate = String(waterTreatmentForWorkbook.sourceDate || waterTreatmentForWorkbook.targetDate || "").trim();
+  const waterDay = /^\d{4}-\d{2}-\d{2}$/.test(waterDate) ? `(${Number(waterDate.slice(5, 7))}/${Number(waterDate.slice(8, 10))}) ` : "";
+
+  finalWorkbookMissingItemsV9.push({
+    key: "water",
+    label: `원수 유입·순수 사용 ${waterDay}· OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요`
+  });
+}
+
 // POWER_INPUT_CHECK_V1: 자릿수가 이상한 발전량·송전량도 만들기 전에 알린다.
 const finalPowerWarningV1 =
   suppressAutomaticWorkbookValues
