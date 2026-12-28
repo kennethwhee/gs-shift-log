@@ -27,6 +27,50 @@
   const API = "/api/limestone-receipts";
 
   let activeReceipt = null;
+
+  /* LIME_ENTRY_CHECK_V1 (2026-12-29): 저장 전 확인 · 닫기 전 확인을 PC와 같게 한다 */
+  let openedDraft = "";
+  let entryDay = null;
+
+  function readDraft() {
+    const { date, time, unit, quantity } = elements();
+    const tons = window.GSLimeEntryCheck?.readTons(quantity?.value);
+
+    return JSON.stringify([
+      normalizeDate(date?.value),
+      normalizeTime(time?.value),
+      String(unit?.value || ""),
+      tons ?? normalizeQuantity(quantity?.value)
+    ]);
+  }
+
+  /* 창 밖 누름 · ESC · × · 취소: 고치던 내용이 있으면 먼저 묻는다. */
+  function requestCloseModal() {
+    if (savePending) {
+      return;
+    }
+
+    if (window.GSLimeEntryCheck?.mayClose(readDraft() !== openedDraft) === false) {
+      return;
+    }
+
+    closeModal();
+  }
+
+  async function loadDayItems(day) {
+    const url = new URL(API, window.location.origin);
+    url.searchParams.set("startDate", day);
+    url.searchParams.set("endDate", day);
+
+    const response = await fetch(url.toString(), { method: "GET", headers: headers(), cache: "no-store" });
+    const result = await readJson(response);
+
+    if (!response.ok || result.ok === false) {
+      throw new Error(result.message || "입고기록 조회 실패");
+    }
+
+    return Array.isArray(result.items) ? result.items : [];
+  }
   let savePending = false;
 
 
@@ -378,10 +422,24 @@
 
     quantity.value =
       Number.isFinite(value.quantityTon)
-        ? String(value.quantityTon)
+        ? value.quantityTon.toFixed(2)
         : "";
 
     setStatus("");
+
+    openedDraft = readDraft();
+
+    if (!entryDay && window.GSLimeEntryCheck) {
+      entryDay = window.GSLimeEntryCheck.createDay({
+        kind: "limestone",
+        dateInput: date,
+        timeInput: time,
+        host: null,
+        load: loadDayItems
+      });
+    }
+
+    entryDay?.open({ id: value.id });
 
     modal.hidden = false;
     modal.removeAttribute("hidden");
@@ -426,10 +484,18 @@
         unit?.value
       );
 
-    const quantityText =
-      normalizeQuantity(
+    /* 3010 → 30.10. 등록 창과 같은 규칙이다. */
+    const readTons =
+      window.GSLimeEntryCheck?.readTons(
         quantity?.value
       );
+
+    const quantityText =
+      readTons
+        ? readTons.toFixed(2)
+        : normalizeQuantity(
+            quantity?.value
+          );
 
     const quantityTon =
       Number(quantityText);
@@ -496,10 +562,10 @@
     if (
       !Number.isFinite(quantityTon) ||
       quantityTon < 0.01 ||
-      quantityTon > 999.99
+      quantityTon > 99.99
     ) {
       setStatus(
-        "입고량은 0.01~999.99 ton 범위로 입력해 주세요."
+        "입고량은 0.01~99.99 ton 범위로 입력해 주세요. 예: 30.10 또는 3010"
       );
 
       quantity?.focus();
@@ -518,7 +584,20 @@
     }
 
 
+    const before = activeReceipt;
+
     try {
+
+      if (
+        entryDay &&
+        !(await entryDay.approve(
+          { id: before.id, receiptDate, receiptTime, unitNo, quantityTon },
+          before
+        ))
+      ) {
+        setStatus("내용을 확인한 뒤 다시 저장해 주세요.");
+        return;
+      }
 
       const response = await fetch(
         API,
@@ -534,10 +613,10 @@
           body:
             JSON.stringify({
               id:
-                activeReceipt.id,
+                before.id,
 
               revision:
-                activeReceipt.revision,
+                before.revision,
 
               receiptDate,
               receiptTime,
@@ -545,7 +624,7 @@
               quantityTon,
 
               note:
-                activeReceipt.note
+                before.note
             }),
 
           cache:
@@ -577,6 +656,12 @@
 
 
       closeModal();
+
+
+      window.refreshLimestoneUsageAfterReceiptChange?.([
+        receiptDate,
+        before.receiptDate
+      ]);
 
 
       if (
@@ -720,7 +805,7 @@
       "click",
       event => {
         event.preventDefault();
-        closeModal();
+        requestCloseModal();
       }
     );
 
@@ -729,7 +814,7 @@
       "click",
       event => {
         event.preventDefault();
-        closeModal();
+        requestCloseModal();
       }
     );
 
@@ -781,7 +866,7 @@
           event.target ===
           modal
         ) {
-          closeModal();
+          requestCloseModal();
         }
       }
     );
@@ -796,7 +881,7 @@
           !modal.hidden
         ) {
           event.preventDefault();
-          closeModal();
+          requestCloseModal();
         }
       }
     );

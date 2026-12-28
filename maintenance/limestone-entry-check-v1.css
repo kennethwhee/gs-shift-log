@@ -1,0 +1,33 @@
+/* LIME_ENTRY_CHECK_V1 (2026-12-29)
+   석회석·소석회 입고 입력 창(PC·휴대폰 공용): 날짜·시각 칸, 지난 날짜 안내, 그날 이미 등록된 입고 */
+.lime-entry-day { display: grid; gap: 6px; grid-column: 1 / -1; min-width: 0; }
+.lime-entry-day[hidden] { display: none !important; }
+.lime-entry-day p { margin: 0 !important; font-size: 12px !important; line-height: 1.45 !important; letter-spacing: 0; word-break: keep-all; }
+.lime-entry-day__note { color: #9a5a00 !important; font-weight: 800 !important; }
+.lime-entry-day__head { color: #52647a !important; font-weight: 700 !important; }
+.lime-entry-day ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.lime-entry-day li {
+  padding: 3px 10px; border: 1px solid #d5dfea; border-radius: 999px; background: #f7fafd;
+  color: #2b4059; font-size: 12px; font-weight: 700; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.lime-entry-day li.is-unit-1 { border-color: #a9cdf2; background: #eef6ff; color: #17599c; }
+.lime-entry-day li.is-unit-2 { border-color: #a6d8bd; background: #eefaf3; color: #1b6b44; }
+
+/* 빠른 등록 창의 날짜·시각 */
+.lime-entry-when { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 8px; margin: 2px 0 10px; }
+.lime-entry-when label { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.lime-entry-when label > span { color: #40566f; font-size: 12px; font-weight: 800; line-height: 1.2; }
+.lime-entry-when input {
+  box-sizing: border-box; width: 100%; min-width: 0; height: 44px; margin: 0; padding: 0 10px;
+  border: 1px solid #c3d2e2; border-radius: 10px; background: #fff; color: #1d3654;
+  font: inherit; font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; outline: 0;
+}
+.lime-entry-when input:focus { border-color: #5c94cf; box-shadow: 0 0 0 3px rgb(31 95 174 / 12%); }
+.lime-entry-when input::placeholder { color: #94a3b5; font-weight: 600; }
+.lime-entry-when + .lime-entry-day { margin-bottom: 12px; }
+
+/* 휴대폰: 날짜·시각 칸이 생겨 창이 길어졌다. 자판이 올라와도 [1호기 등록]까지 보이게 창을 위쪽에 붙인다. */
+@media (max-width: 768px) {
+  .limestone-manual-entry-modal:not([hidden]) { align-items: flex-start !important; padding-top: max(20px, env(safe-area-inset-top)) !important; overflow-y: auto !important; }
+  .limestone-manual-entry-modal .limestone-manual-entry-modal__dialog { margin-top: 0 !important; margin-bottom: 20px !important; }
+}

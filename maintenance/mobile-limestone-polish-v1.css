@@ -1,0 +1,29 @@
+/* LIMESTONE_POLISH_V1 (2026-12-29) 휴대폰 석회석·소석회 화면 바로잡기 */
+
+/* 1) 지난 날짜를 봐도 '오늘'이 붙어 있던 것. 오늘이 아니면 같은 자리에 '오늘로'를 보인다(누르면 오늘로 간다). */
+#efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard #limestoneTodayBadge[hidden],
+#efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard #limestoneGoTodayHint[hidden] { display: none !important; }
+#efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard #limestoneGoTodayHint {
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; min-height: 20px; margin: 0; padding: 0 7px;
+  border: 1px solid #a9c5e3; border-radius: 999px; background: #f0f6fd; color: #1f5fae; font-size: 10px; font-weight: 800; line-height: 1; white-space: nowrap;
+}
+
+/* 2) 사용량 표 위에 떠 있던 작은 마름모: 날짜 화살표가 버튼 밖에 한 번 더 그려졌다. 글자 화살표(‹ ›)만 쓴다. */
+#efficiencyTeamModal #limestoneUsagePreviousDateButton::before,
+#efficiencyTeamModal #limestoneUsageNextDateButton::before { content: none !important; }
+
+/* 3) 호기 색: 표와 같게 1호기 파랑, 2호기 초록 */
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-total::before { background: #4a6787 !important; }
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-one::before { background: #1f6fbf !important; }
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-two::before { background: #1f8a56 !important; }
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-total > strong { color: #2b4766 !important; }
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-one > strong { color: #17639f !important; }
+#efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-two > strong { color: #1b7a4b !important; }
+
+/* 4) 소석회 [수정]·[삭제] 글자를 석회석과 같게 */
+.mobile-hydrated-lime-view .mhlt-receipt-row .mhlt-receipt-cell.is-actions button { min-height: 30px !important; height: 30px !important; font-size: 13px !important; }
+.mobile-hydrated-lime-view .mhlt-summary-card > span > em { color: #75879b; font-size: 10px; font-style: normal; font-weight: 700; }
+
+/* 5) 빠진 입고 안내 */
+#efficiencyTeamModal .limestone-usage-stock-gap { margin: 0; padding: 9px 12px; border-top: 1px solid #f0d9ad; background: #fff8ea; color: #8a5200; font-size: 12px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
+#efficiencyTeamModal .limestone-usage-stock-gap[hidden] { display: none !important; }

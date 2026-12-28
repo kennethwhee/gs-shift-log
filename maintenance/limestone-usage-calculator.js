@@ -37,13 +37,26 @@ window.GSLimestoneUsageCalculator = Object.freeze({
     loadedDate:
       "",
 
+    /*
+      null: 아직 읽지 않았거나 못 읽은 입고량이다. 화면에는 '-'로 둔다(0과 다르다).
+    */
     receiptByUnit: {
       1:
-        0,
+        null,
 
       2:
-        0
+        null
     },
+
+    /*
+      사용량 계산 화면에서 보던 날짜와 그 날짜를 정한 날.
+      오전회의가 같은 날짜 칸을 기준일로 되돌려도 보던 날짜는 남는다.
+    */
+    viewDate:
+      "",
+
+    openedOn:
+      "",
 
     isLoading:
       false,
@@ -419,9 +432,16 @@ function formatLimestoneUsageNumber(
   }
 
 
+  /* 서버의 truncateLimestoneTons와 같은 보정이다. 없으면 10.12가 10.11로 보인다. */
   const truncatedValue =
     Math.trunc(
-      numericValue *
+      (
+        numericValue +
+        Math.sign(
+          numericValue
+        ) *
+        1e-9
+      ) *
       100
     ) /
     100;
@@ -535,20 +555,20 @@ function formatLimestoneUsageNumber(
 
 
     const receiptQuantity =
-      Number(
-        limestoneUsageState
-          .receiptByUnit[
-            unitNo
-          ] ||
-        0
-      );
+      limestoneUsageState
+        .receiptByUnit[
+          unitNo
+        ];
 
 
     if (
       startStock ===
         null ||
       endStock ===
-        null
+        null ||
+      !Number.isFinite(
+        receiptQuantity
+      )
     ) {
       return null;
     }
@@ -576,36 +596,34 @@ function renderLimestoneUsageCalculation() {
   } =
     getLimestoneUsageElements();
 
-  const unitOneReceiptValue =
-    Number(
-      limestoneUsageState
-        .receiptByUnit[1] ||
-      0
-    );
-
-  const unitTwoReceiptValue =
-    Number(
-      limestoneUsageState
-        .receiptByUnit[2] ||
-      0
-    );
+  const describeReceipt =
+    quantity =>
+      Number.isFinite(
+        quantity
+      )
+        ? `${formatLimestoneUsageNumber(
+            quantity
+          )} ton`
+        : "-";
 
   if (
     unitOneReceipt
   ) {
     unitOneReceipt.textContent =
-      `${formatLimestoneUsageNumber(
-        unitOneReceiptValue
-      )} ton`;
+      describeReceipt(
+        limestoneUsageState
+          .receiptByUnit[1]
+      );
   }
 
   if (
     unitTwoReceipt
   ) {
     unitTwoReceipt.textContent =
-      `${formatLimestoneUsageNumber(
-        unitTwoReceiptValue
-      )} ton`;
+      describeReceipt(
+        limestoneUsageState
+          .receiptByUnit[2]
+      );
   }
 
   const unitOneUsageValue =
@@ -684,6 +702,7 @@ function renderLimestoneUsageCalculation() {
         : "-";
   }
 
+  renderLimestoneStockGap();
 }
 
   /* =====================================================
@@ -1153,10 +1172,10 @@ function renderLimestoneUsageCalculation() {
       limestoneUsageState
         .receiptByUnit = {
           1:
-            0,
+            null,
 
           2:
-            0
+            null
         };
 
 
@@ -1194,6 +1213,466 @@ function renderLimestoneUsageCalculation() {
       }
     }
   }
+
+/* =====================================================
+  LIMESTONE_USAGE_RECEIPTS_V1 (2026-12-29)
+
+  저장된 사용량이 없는 날도 등록된 입고량은 그대로 보여 준다.
+  0시 20분 자동 계산 전이나 오늘 날짜를 열면 입고가 있어도 0.00으로 보였다.
+
+  읽기만 한다. 사용량을 저장하거나 회사 PC에 조회하지 않는다.
+===================================================== */
+
+async function readLimestoneUsageReceipts(
+  usageDate
+) {
+  const requestUrl =
+    new URL(
+      LIMESTONE_USAGE_RECEIPT_API_URL,
+      window.location.origin
+    );
+
+  requestUrl.searchParams.set(
+    "startDate",
+    usageDate
+  );
+
+  requestUrl.searchParams.set(
+    "endDate",
+    usageDate
+  );
+
+  requestUrl.searchParams.set(
+    "_",
+    String(Date.now())
+  );
+
+  const response =
+    await fetch(
+      requestUrl.toString(),
+      {
+        method:
+          "GET",
+
+        headers:
+          typeof getShiftLogAuthHeaders ===
+            "function"
+            ? getShiftLogAuthHeaders()
+            : {
+                Accept:
+                  "application/json"
+              },
+
+        cache:
+          "no-store"
+      }
+    );
+
+  /* HTML 오류 화면이 오면 JSON.parse가 실패한다. 부르는 쪽에서 '불러오지 못했습니다'로 보인다. */
+  const result =
+    JSON.parse(
+      await response.text()
+    );
+
+  if (
+    !response.ok ||
+    result?.ok === false ||
+    !Array.isArray(result?.items)
+  ) {
+    throw new Error(
+      result?.message ||
+      `석회석 입고량 조회 실패 (HTTP ${response.status})`
+    );
+  }
+
+  const receipts = {
+    1: 0,
+    2: 0,
+    count: 0
+  };
+
+  result.items.forEach(
+    item => {
+      const unitNo =
+        Number(
+          item?.unitNo ??
+          item?.unit_no
+        );
+
+      const tons =
+        Number(
+          item?.quantityTon ??
+          item?.quantity_ton
+        );
+
+      if (
+        String(
+          item?.receiptDate ??
+          item?.receipt_date ??
+          ""
+        ).trim() !== usageDate ||
+        ![1, 2].includes(unitNo) ||
+        !Number.isFinite(tons)
+      ) {
+        return;
+      }
+
+      receipts[unitNo] += tons;
+      receipts.count += 1;
+    }
+  );
+
+  receipts[1] =
+    Math.round(receipts[1] * 100) / 100;
+
+  receipts[2] =
+    Math.round(receipts[2] * 100) / 100;
+
+  return receipts;
+}
+
+
+/*
+  재고를 직접 고치면 화면의 계산만 바뀌고 저장되지 않는다.
+  저장된 값으로 보이지 않게 적어 둔다. 입고가 바뀌어도 적은 값은 지우지 않는다.
+*/
+function markLimestoneStockTyped() {
+  const {
+    usageView
+  } =
+    getLimestoneUsageElements();
+
+  if (
+    !usageView ||
+    usageView.dataset.typedStock === "1"
+  ) {
+    return;
+  }
+
+  usageView.dataset.typedStock =
+    "1";
+
+  setLimestoneUsageStatus(
+    "idle",
+    "직접 적은 재고로 계산한 값",
+    "저장되지 않습니다. [석회석 사용량 계산]을 누르면 OIS 재고로 다시 계산해 저장합니다."
+  );
+}
+
+
+/*
+  종료 재고가 시작 재고 + 입고량보다 뚜렷이 많으면 빠진 입고가 있을 수 있다.
+  재고 측정값의 흔들림(실제 기록 최대 4.5 t)은 알리지 않는다.
+*/
+const LIMESTONE_STOCK_GAP_TONS =
+  5;
+
+function renderLimestoneStockGap() {
+  const elements =
+    getLimestoneUsageElements();
+
+  const notice =
+    document.getElementById(
+      "limestoneUsageStockGap"
+    );
+
+  if (
+    !notice
+  ) {
+    return;
+  }
+
+  const lines =
+    [
+      [1, elements.unitOneStartStock, elements.unitOneEndStock],
+      [2, elements.unitTwoStartStock, elements.unitTwoEndStock]
+    ]
+      .map(
+        ([unitNo, startInput, endInput]) => {
+          const startStock =
+            parseLimestoneUsageNumber(
+              startInput?.value
+            );
+
+          const endStock =
+            parseLimestoneUsageNumber(
+              endInput?.value
+            );
+
+          const receipt =
+            limestoneUsageState
+              .receiptByUnit[unitNo];
+
+          if (
+            startStock === null ||
+            endStock === null ||
+            !Number.isFinite(receipt)
+          ) {
+            return "";
+          }
+
+          const gap =
+            endStock -
+            startStock -
+            receipt;
+
+          return gap > LIMESTONE_STOCK_GAP_TONS
+            ? `${unitNo}호기 종료 재고가 시작 재고 + 입고량보다 ${formatLimestoneUsageNumber(gap)} ton 많습니다.`
+            : "";
+        }
+      )
+      .filter(
+        Boolean
+      );
+
+  notice.textContent =
+    lines.length > 0
+      ? `${lines.join(" ")} 빠진 입고가 없는지 확인해 주세요.`
+      : "";
+
+  notice.hidden =
+    lines.length === 0;
+}
+
+
+/* 저장된 사용량이 왜 없는지, 언제 나오는지 적는다. */
+function describeMissingLimestoneUsage(
+  usageDate,
+  receipts,
+  now = new Date()
+) {
+  const today =
+    formatLimestoneUsageDate(
+      now
+    );
+
+  const tons =
+    receipts[1] +
+    receipts[2];
+
+  const receiptText =
+    receipts.count > 0
+      ? `등록된 입고 ${receipts.count}건 ${formatLimestoneUsageNumber(tons)} ton`
+      : "등록된 입고 없음";
+
+  if (
+    usageDate >= today
+  ) {
+    return {
+      title:
+        "아직 계산 전",
+
+      description:
+        `${receiptText} · 하루가 끝난 뒤 밤 12시 20분에 자동으로 계산합니다.`
+    };
+  }
+
+  if (
+    usageDate === addLimestoneUsageDays(today, -1) &&
+    now.getHours() === 0 &&
+    now.getMinutes() < 30
+  ) {
+    return {
+      title:
+        "아직 계산 전",
+
+      description:
+        `${receiptText} · 밤 12시 20분에 자동으로 계산합니다.`
+    };
+  }
+
+  return {
+    title:
+      "저장된 사용량 없음",
+
+    description:
+      `${receiptText} · ` +
+      (
+        isLimestoneUsageMobileMonitorMode()
+          ? "PC에서 [석회석 사용량 계산]을 누르면 계산합니다."
+          : "[석회석 사용량 계산]을 누르면 계산합니다."
+      )
+  };
+}
+
+
+async function showLimestoneReceiptsWithoutUsage(
+  usageDate,
+  isCurrent
+) {
+  try {
+    const receipts =
+      await readLimestoneUsageReceipts(
+        usageDate
+      );
+
+    if (!isCurrent()) {
+      return;
+    }
+
+    limestoneUsageState.receiptByUnit = {
+      1: receipts[1],
+      2: receipts[2]
+    };
+
+    renderLimestoneUsageCalculation();
+
+    const missing =
+      describeMissingLimestoneUsage(
+        usageDate,
+        receipts
+      );
+
+    setLimestoneUsageStatus(
+      "idle",
+      missing.title,
+      missing.description
+    );
+
+  } catch (error) {
+    if (!isCurrent()) {
+      return;
+    }
+
+    console.warn(
+      "석회석 입고량 확인 실패:",
+      error
+    );
+
+    limestoneUsageState.receiptByUnit = {
+      1: null,
+      2: null
+    };
+
+    renderLimestoneUsageCalculation();
+
+    setLimestoneUsageStatus(
+      "error",
+      "입고량을 불러오지 못했습니다.",
+      "인터넷 연결을 확인하고 [입고량 새로고침]을 눌러 주세요."
+    );
+  }
+}
+
+
+/*
+  입고를 등록·수정·삭제했거나 화면을 다시 열었을 때
+  보이는 날짜의 저장값과 입고량만 다시 읽는다.
+  값이 오기 전에 화면을 비우지 않는다.
+*/
+async function refreshLimestoneUsageAfterReceiptChange(
+  dates
+) {
+  const usageDate =
+    limestoneUsageState.selectedDate;
+
+  const {
+    usageView,
+    loadOisButton
+  } =
+    getLimestoneUsageElements();
+
+  if (
+    !usageDate ||
+    (
+      Array.isArray(dates) &&
+      !dates.includes(usageDate)
+    ) ||
+    /* 아직 열지 않았거나 읽는 중이다. */
+    limestoneUsageState.loadedDate !== usageDate ||
+    /* 계산이 끝나면 저장값을 다시 읽는다. */
+    loadOisButton?.getAttribute?.("aria-busy") === "true"
+  ) {
+    return false;
+  }
+
+  const dateRequestToken =
+    limestoneUsageState.dateRequestToken;
+
+  const isCurrent =
+    () =>
+      dateRequestToken ===
+        limestoneUsageState.dateRequestToken &&
+      usageDate ===
+        limestoneUsageState.selectedDate;
+
+  const renderAutoPreview =
+    () =>
+      window.renderEfficiencyMorningMeetingAutoPreview?.();
+
+  /* 재고를 직접 적어 계산하는 중이면 입고량만 바꾼다. */
+  if (
+    usageView?.dataset.typedStock === "1"
+  ) {
+    try {
+      const receipts =
+        await readLimestoneUsageReceipts(
+          usageDate
+        );
+
+      if (isCurrent()) {
+        limestoneUsageState.receiptByUnit = {
+          1: receipts[1],
+          2: receipts[2]
+        };
+
+        renderLimestoneUsageCalculation();
+        renderAutoPreview();
+      }
+
+    } catch (error) {
+      console.warn(
+        "석회석 입고량 확인 실패:",
+        error
+      );
+    }
+
+    return true;
+  }
+
+  try {
+    const restored =
+      await window.loadSavedLimestoneUsageRecords?.(
+        usageDate,
+        {
+          silentWhenMissing:
+            true,
+
+          requireActiveUsageDate:
+            true,
+
+          isCurrentUsageRequest:
+            isCurrent
+        }
+      );
+
+    if (!isCurrent()) {
+      return false;
+    }
+
+    if (!restored) {
+      await showLimestoneReceiptsWithoutUsage(
+        usageDate,
+        isCurrent
+      );
+    }
+
+    if (isCurrent()) {
+      renderAutoPreview();
+    }
+
+    return true;
+
+  } catch (error) {
+    console.warn(
+      "석회석 저장값 다시 읽기 실패:",
+      error
+    );
+
+    return false;
+  }
+}
+
 
 async function setLimestoneUsageDate(
   requestedDate,
@@ -1261,13 +1740,29 @@ async function setLimestoneUsageDate(
   limestoneUsageState.selectedDate =
     normalizedDate;
 
+  /* 이 화면을 보면서 고른 날짜만 기억한다(오전회의에서 바뀐 날짜는 아니다). */
+  if (
+    getLimestoneUsageElements()
+      .usageView
+      ?.getClientRects?.()
+      .length > 0
+  ) {
+    limestoneUsageState.viewDate =
+      normalizedDate;
+  }
+
   limestoneUsageState.loadedDate =
     "";
 
   limestoneUsageState.receiptByUnit = {
-    1: 0,
-    2: 0
+    1: null,
+    2: null
   };
+
+  delete getLimestoneUsageElements()
+    .usageView
+    ?.dataset
+    .typedStock;
 
   if (dateInput) {
     dateInput.value =
@@ -1292,10 +1787,10 @@ async function setLimestoneUsageDate(
 
   /*
     load=true인 기존 호출에서만
-    입고기록을 새로 조회한다.
+    입고기록을 새로 조회하고 사용량을 저장한다.
 
-    날짜 버튼 이동은 load=false이므로
-    이 조회를 실행하지 않는다.
+    날짜 버튼 이동은 load=false이므로 저장값만 읽는다.
+    저장값이 없을 때만 아래에서 입고량을 읽어 보여 준다.
   */
   if (load) {
     await loadLimestoneUsageReceiptQuantities();
@@ -1329,7 +1824,7 @@ async function setLimestoneUsageDate(
       setLimestoneUsageStatus(
         "restoring",
         "저장값 불러오는 중",
-        `${normalizedDate} D1 저장 기록을 확인하고 있습니다.`
+        `${normalizedDate} 저장된 사용량을 확인하고 있습니다.`
       );
 
       renderAutoPreview();
@@ -1392,13 +1887,14 @@ async function setLimestoneUsageDate(
   }
 
   if (!load) {
-    setLimestoneUsageStatus(
-      "idle",
-      "저장된 사용량 없음",
-      `${normalizedDate}은 아직 저장된 계산 결과가 없습니다.`
+    await showLimestoneReceiptsWithoutUsage(
+      normalizedDate,
+      isCurrentDateRequest
     );
 
-    renderAutoPreview();
+    if (isCurrentDateRequest()) {
+      renderAutoPreview();
+    }
   }
 }
 
@@ -1655,6 +2151,34 @@ function switchLimestoneSubview(
   if (
     isUsageView
   ) {
+    /*
+      하루 사용량은 그날이 끝나야 나온다.
+      그날 처음 열 때는 어제를, 그다음부터는 이 화면에서 보던 날짜를 보여 준다.
+    */
+    const openedToday =
+      getLimestoneUsageToday();
+
+    if (
+      limestoneUsageState.openedOn !==
+        openedToday
+    ) {
+      limestoneUsageState.openedOn =
+        openedToday;
+
+      limestoneUsageState.viewDate =
+        addLimestoneUsageDays(
+          openedToday,
+          -1
+        );
+    }
+
+    if (
+      limestoneUsageState.viewDate
+    ) {
+      limestoneUsageState.selectedDate =
+        limestoneUsageState.viewDate;
+    }
+
     const currentReceiptDate =
       String(
         document.getElementById(
@@ -1692,6 +2216,12 @@ function switchLimestoneSubview(
       setLimestoneUsageDate(
         targetDate
       );
+
+    } else {
+      /* 다시 열면 그 사이 바뀐 저장값과 입고량을 새로 읽는다. */
+      void refreshLimestoneUsageAfterReceiptChange([
+        targetDate
+      ]);
     }
   }
 }
@@ -2247,17 +2777,18 @@ function createLimestoneUsageFeatureHtml() {
             </div>
 
 
-            <p class="limestone-usage-formula-help">
-              사용량 = 시작 재고 + 당일 입고량 - 종료 재고 · 호기별 계산값이 음수이면 0톤으로 반영합니다.
-            </p>
+            <p
+          class="limestone-usage-stock-gap"
+          id="limestoneUsageStockGap"
+          role="status"
+          hidden
+        ></p>
+
+        <p class="limestone-usage-formula-help">
+          사용량 = 시작 재고 + 당일 입고량 - 종료 재고(호기별로 음수이면 0톤) · 매일 밤 12시 20분에 전날 사용량을 자동으로 계산·저장합니다.
+        </p>
 
           </section>
-
-
-          <p class="limestone-usage-ois-help">
-            ‘석회석 사용량 계산’을 누르면 OIS 재고와 당일 입고량으로 사용량을 계산·저장합니다.
-          </p>
-
         </section>
       `
     );
@@ -2414,7 +2945,15 @@ function bindLimestoneUsageEvents() {
       input => {
         input.addEventListener(
           "input",
-          renderLimestoneUsageCalculation
+          event => {
+            if (
+              event?.isTrusted === true
+            ) {
+              markLimestoneStockTyped();
+            }
+
+            renderLimestoneUsageCalculation();
+          }
         );
 
 
@@ -2508,6 +3047,11 @@ window
 window
   .loadLimestoneUsageReceiptQuantities =
   loadLimestoneUsageReceiptQuantities;
+
+
+window
+  .refreshLimestoneUsageAfterReceiptChange =
+  refreshLimestoneUsageAfterReceiptChange;
 
 window.setLimestoneUsageSavedReceiptQuantities = (targetDate, receipts) => {
   if (String(getLimestoneUsageElements().dateInput?.value || "").trim() !== targetDate) return false;

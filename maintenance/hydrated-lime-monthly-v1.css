@@ -462,3 +462,9 @@
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
+
+/* LIMESTONE_REVIEW_V1 (2026-12-29): 석회석 입력 창과 글자 크기를 맞춘다. 못 불러온 달은 붉은 글씨로 알린다 */
+.hlr-editor-body label { font-size: 12px; }
+.hlr-editor-body :is(input, textarea) { font-size: 13px; }
+.hlr-editor-status { font-size: 12px; }
+.hlr-empty.is-failed { color: #a33a3a; font-weight: 800; }

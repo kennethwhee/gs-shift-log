@@ -22,8 +22,18 @@
     loading: false,
     error: "",
     mounted: false,
-    quickSaving: false
+    quickSaving: false,
+
+    /* LIMESTONE_REVIEW_V1 (2026-12-29) */
+    turn: 0,           // 마지막으로 부른 조회의 차례. 먼저 부른 달의 늦은 응답은 버린다
+    loadingMonth: "",
+    chosenOn: "",      // 지금 보는 달을 정한 날. 날이 바뀐 뒤 다시 열면 이번 달로 돌아간다
+    saving: false
   };
+
+  let quickEntry = null;   // 빠른 등록 창의 날짜·시각과 그날 이미 등록된 입고
+  let editDay = null;      // 수정 창
+  let editorDraft = "";    // 수정 창을 열 때의 값
 
   function text(value) {
     return String(value ?? "").trim();
@@ -146,26 +156,15 @@
     });
   }
 
+  /* 3010 → 30.10. 석회석과 같은 규칙이다. */
   function parseQuickQuantity(value) {
-    const raw = text(value)
-      .replaceAll(",", "")
-      .replace(/\s+/g, "");
+    if (window.GSLimeEntryCheck) return window.GSLimeEntryCheck.readTons(value);
 
-    if (!raw) return null;
+    const number = Number(text(value).replaceAll(",", ""));
 
-    let number = null;
-
-    if (/^\d{3,5}$/.test(raw)) {
-      number = Number(raw) / 100;
-    } else if (/^(?:\d{1,3})(?:\.\d{1,2})?$/.test(raw)) {
-      number = Number(raw);
-    }
-
-    if (!Number.isFinite(number) || number < 0.01 || number > 999.99) {
-      return null;
-    }
-
-    return Math.round(number * 100) / 100;
+    return Number.isFinite(number) && number >= 0.01 && number <= 99.99
+      ? Math.round(number * 100) / 100
+      : null;
   }
 
   function receiptUnitNo(item) {
@@ -229,10 +228,12 @@
     }
 
     if (!response.ok || payload?.ok === false) {
-      throw new Error(
+      const error = new Error(
         payload?.message ||
           `소석회 입고 기록 요청에 실패했습니다. (${response.status})`
       );
+      error.status = response.status;
+      throw error;
     }
 
     return payload || {};
@@ -295,7 +296,7 @@
             <strong data-mhlt-year-total>0.00 <small>ton</small></strong>
           </article>
           <article class="mhlt-summary-card is-average">
-            <span>월평균</span>
+            <span>월평균<em data-mhlt-average-months></em></span>
             <strong data-mhlt-year-average>0.00 <small>ton</small></strong>
           </article>
           <article class="mhlt-summary-card is-count">
@@ -377,7 +378,7 @@
               </div>
 
               <p class="limestone-manual-entry-modal__helper">
-                0.01 ~ 999.99 ton · 3010 → 30.10
+                0.01 ~ 99.99 ton · 3010 → 30.10
               </p>
 
               <p
@@ -450,12 +451,11 @@
                 <label class="is-wide">
                   <span>입고량 (ton)</span>
                   <input
-                    type="number"
-                    min="0"
-                    max="1000000"
-                    step="0.001"
+                    type="text"
                     inputmode="decimal"
-                    placeholder="0.000"
+                    maxlength="5"
+                    autocomplete="off"
+                    placeholder="예: 28.78 또는 2878"
                     required
                     data-mhlt-quantity
                   />
@@ -514,7 +514,16 @@
       if (!state.month) state.month = currentMonthKst();
       syncMonthControls();
       render();
-      if (options.load !== false) loadMonth(false);
+      if (options.load !== false) {
+        // 열 때마다 새로 읽는다. 날이 바뀌었으면 이번 달로 돌아간다.
+        if (state.chosenOn && state.chosenOn !== currentDateKst()) {
+          state.month = currentMonthKst();
+        }
+
+        state.chosenOn = currentDateKst();
+        syncMonthControls();
+        loadMonth(true);
+      }
     } else {
       closeQuickEditor();
       closeEditor();
@@ -610,11 +619,11 @@
     });
 
     view.querySelectorAll("[data-mhlt-quick-cancel]").forEach((button) => {
-      button.addEventListener("click", closeQuickEditor);
+      button.addEventListener("click", requestCloseQuickEditor);
     });
 
     view.querySelector("[data-mhlt-quick-entry]")?.addEventListener("click", (event) => {
-      if (event.target === event.currentTarget) closeQuickEditor();
+      if (event.target === event.currentTarget) requestCloseQuickEditor();
     });
 
     view.querySelectorAll("[data-mhlt-quick-unit]").forEach((button) => {
@@ -629,11 +638,11 @@
     });
 
     view.querySelectorAll("[data-mhlt-cancel]").forEach((button) => {
-      button.addEventListener("click", closeEditor);
+      button.addEventListener("click", requestCloseEditor);
     });
 
     view.querySelector("[data-mhlt-editor]")?.addEventListener("click", (event) => {
-      if (event.target === event.currentTarget) closeEditor();
+      if (event.target === event.currentTarget) requestCloseEditor();
     });
 
     view.querySelector("[data-mhlt-form]")?.addEventListener("submit", saveReceipt);
@@ -645,8 +654,8 @@
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
-        closeQuickEditor();
-        closeEditor();
+        requestCloseQuickEditor();
+        requestCloseEditor();
       }
     });
   }
@@ -654,10 +663,9 @@
   function setMonth(month) {
     if (!validMonth(month)) return;
     state.month = month;
-    state.loadedMonth = "";
+    state.chosenOn = currentDateKst();
     state.error = "";
     syncMonthControls();
-    render();
     loadMonth(false);
   }
 
@@ -716,19 +724,27 @@
       if (node) node.innerHTML = html;
     };
 
-    setHtml("[data-mhlt-total]", `${formatNumber(total)} <small>ton</small>`);
+    // 다른 달을 불러오는 중이거나 못 불러왔으면 0으로 보이지 않게 '-'로 둔다.
+    const known = state.loadedMonth === state.month;
+    const tons = (value) => known ? formatNumber(value) : "-";
+
+    setHtml("[data-mhlt-total]", `${tons(total)} <small>ton</small>`);
     setHtml(
       "[data-mhlt-year-total]",
-      `${formatNumber(state.yearTotal)} <small>ton</small>`
+      `${tons(state.yearTotal)} <small>ton</small>`
     );
     setHtml(
       "[data-mhlt-year-average]",
-      `${formatNumber(state.yearAverage)} <small>ton</small>`
+      `${tons(state.yearAverage)} <small>ton</small>`
     );
-    setHtml("[data-mhlt-count]", `${count} <small>회</small>`);
+    setHtml(
+      "[data-mhlt-average-months]",
+      known && state.recordedMonths > 0 ? ` 기록 ${state.recordedMonths}개월` : ""
+    );
+    setHtml("[data-mhlt-count]", `${known ? count : "-"} <small>회</small>`);
 
     const badge = view.querySelector("[data-mhlt-count-badge]");
-    if (badge) badge.textContent = `${count}건`;
+    if (badge) badge.textContent = known ? `${count}건` : "-";
 
     const status = view.querySelector("[data-mhlt-status]");
     if (status) {
@@ -748,6 +764,11 @@
 
     if (state.loading) {
       list.innerHTML = '<div class="mhlt-empty">소석회 입고 기록을 불러오는 중입니다.</div>';
+      return;
+    }
+
+    if (!known) {
+      list.innerHTML = "";
       return;
     }
 
@@ -807,33 +828,87 @@
   }
 
   async function loadMonth(force) {
-    if (state.loading) return;
     if (!state.month) state.month = currentMonthKst();
 
-    if (!force && state.loadedMonth === state.month) {
+    const month = state.month;
+
+    if (!force && (state.loadedMonth === month || state.loadingMonth === month)) {
       render();
       return;
     }
 
-    state.loading = true;
+    const turn = ++state.turn;
+
+    // 다른 달의 기록을 새 달 아래에 두지 않는다. 같은 달을 새로 읽을 때는 보던 기록을 그대로 둔다.
+    if (state.loadedMonth !== month) {
+      state.items = [];
+      state.loadedMonth = "";
+    }
+
     state.error = "";
+    state.loadingMonth = month;
+    state.loading = !state.loadedMonth;
     render();
 
     try {
-      const payload = await api(`${API}?month=${encodeURIComponent(state.month)}`);
+      const payload = await api(`${API}?month=${encodeURIComponent(month)}`);
+
+      if (turn !== state.turn) return;
+
       state.items = Array.isArray(payload.items) ? payload.items : [];
       state.yearTotal = Number(payload.summary?.yearTotal || 0);
       state.yearAverage = Number(payload.summary?.yearAverage || 0);
       state.recordedMonths = Number(payload.summary?.recordedMonths || 0);
-      state.loadedMonth = state.month;
+      state.loadedMonth = month;
     } catch (error) {
-      state.items = [];
-      state.loadedMonth = "";
-      state.error = error?.message || "소석회 입고 기록을 불러오지 못했습니다.";
+      if (turn !== state.turn) return;
+
+      console.error("소석회 입고 기록 조회 실패:", error);
+      state.error = state.loadedMonth === month
+        ? "새로 불러오지 못해 앞서 본 기록을 보여 주고 있습니다."
+        : "소석회 입고 기록을 불러오지 못했습니다. 연결을 확인하고 [새로고침]을 눌러 주세요.";
     } finally {
-      state.loading = false;
-      render();
+      if (turn === state.turn) {
+        state.loading = false;
+        state.loadingMonth = "";
+        render();
+      }
     }
+  }
+
+  async function loadDayItems(date) {
+    return (await api(`${API}?month=${encodeURIComponent(date.slice(0, 7))}`)).items || [];
+  }
+
+  /* 빠른 등록 창에 날짜·시각과 그날 이미 등록된 입고를 넣는다. */
+  function getQuickEntry() {
+    const check = window.GSLimeEntryCheck;
+
+    if (!quickEntry && check) {
+      const fields = check.quickFields(quickElements().modal, "mhltQuick");
+
+      if (fields) {
+        quickEntry = {
+          ...fields,
+          day: check.createDay({
+            kind: "hydrated",
+            dateInput: fields.date,
+            timeInput: fields.time,
+            host: fields.host,
+            load: loadDayItems
+          })
+        };
+      }
+    }
+
+    return quickEntry;
+  }
+
+  /* 적던 톤수가 있으면 닫기 전에 묻는다. */
+  function requestCloseQuickEditor() {
+    if (state.quickSaving) return;
+    if (window.GSLimeEntryCheck?.mayClose(Boolean(text(quickElements().quantity?.value))) === false) return;
+    closeQuickEditor();
   }
 
   function quickElements() {
@@ -862,6 +937,15 @@
     closeEditor();
     state.quickSaving = false;
     if (e.quantity) e.quantity.value = "";
+
+    const entry = getQuickEntry();
+
+    if (entry) {
+      entry.date.value = currentDateKst();
+      entry.time.value = currentTimeKst();
+      entry.day.open();
+    }
+
     if (e.unitOneButton) {
       e.unitOneButton.disabled = false;
       e.unitOneButton.textContent = "1호기 등록";
@@ -889,6 +973,7 @@
     e.modal.setAttribute("hidden", "");
     e.modal.setAttribute("aria-hidden", "true");
     document.body.classList.remove("is-hydrated-lime-manual-entry-open");
+    quickEntry?.day.close();
     if (e.quantity) e.quantity.value = "";
     setQuickStatus("");
   }
@@ -899,14 +984,28 @@
     const e = quickElements();
     const quantityTon = parseQuickQuantity(e.quantity?.value);
     if (quantityTon === null) {
-      setQuickStatus("입고량을 0.01 ~ 999.99 ton 범위로 입력해 주세요.");
+      setQuickStatus("입고량을 0.01 ~ 99.99 ton 범위로 입력해 주세요.");
       e.quantity?.focus();
       e.quantity?.select?.();
       return;
     }
 
-    const receiptDate = currentDateKst();
-    const receiptTime = currentTimeKst();
+    const entry = getQuickEntry();
+    const receiptDate = entry ? entry.date.value : currentDateKst();
+    const receiptTime = entry ? entry.day.time() : currentTimeKst();
+
+    if (!validDate(receiptDate)) {
+      setQuickStatus("입고일자를 확인해 주세요.");
+      entry?.date.focus();
+      return;
+    }
+
+    if (!receiptTime) {
+      setQuickStatus("입고시간을 적어 주세요. 예: 1740");
+      entry?.time.focus();
+      return;
+    }
+
     const targetButton = Number(unitNo) === 1 ? e.unitOneButton : e.unitTwoButton;
 
     state.quickSaving = true;
@@ -916,7 +1015,30 @@
     if (e.quantity) e.quantity.value = quantityTon.toFixed(2);
     setQuickStatus(`${unitNo}호기 소석회 입고기록을 등록하고 있습니다.`, false);
 
+    const release = () => {
+      state.quickSaving = false;
+
+      if (e.unitOneButton) {
+        e.unitOneButton.disabled = false;
+        e.unitOneButton.textContent = "1호기 등록";
+      }
+
+      if (e.unitTwoButton) {
+        e.unitTwoButton.disabled = false;
+        e.unitTwoButton.textContent = "2호기 등록";
+      }
+    };
+
     try {
+      if (
+        entry &&
+        !(await entry.day.approve({ receiptDate, receiptTime, unitNo: Number(unitNo), quantityTon }))
+      ) {
+        release();
+        setQuickStatus("내용을 확인한 뒤 다시 등록해 주세요.");
+        return;
+      }
+
       await api(API, {
         method: "POST",
         headers: {
@@ -933,22 +1055,14 @@
       });
 
       state.month = receiptDate.slice(0, 7);
-      state.loadedMonth = "";
+      state.chosenOn = currentDateKst();
       state.error = "";
       state.quickSaving = false;
       closeQuickEditor();
       syncMonthControls();
       await loadMonth(true);
     } catch (error) {
-      state.quickSaving = false;
-      if (e.unitOneButton) {
-        e.unitOneButton.disabled = false;
-        e.unitOneButton.textContent = "1호기 등록";
-      }
-      if (e.unitTwoButton) {
-        e.unitTwoButton.disabled = false;
-        e.unitTwoButton.textContent = "2호기 등록";
-      }
+      release();
       setQuickStatus(error?.message || "소석회 입고 기록을 저장하지 못했습니다.");
     }
   }
@@ -982,12 +1096,26 @@
     e.time.value = record?.receiptTime || currentTimeKst();
     e.quantity.value =
       record && Number.isFinite(Number(record.quantityTon))
-        ? String(record.quantityTon)
+        ? Number(record.quantityTon).toFixed(2)
         : "";
     e.note.value = record?.note || "";
     e.status.hidden = true;
     e.status.textContent = "";
     e.save.disabled = false;
+
+    if (!editDay && window.GSLimeEntryCheck) {
+      editDay = window.GSLimeEntryCheck.createDay({
+        kind: "hydrated",
+        dateInput: e.date,
+        timeInput: e.time,
+        host: null,
+        load: loadDayItems
+      });
+    }
+
+    editDay?.open({ id: record?.id });
+    editorDraft = readDraft();
+
     e.backdrop.hidden = false;
     document.documentElement.classList.add("mhlt-editor-open");
 
@@ -1000,6 +1128,26 @@
     document.documentElement.classList.remove("mhlt-editor-open");
   }
 
+  function readDraft() {
+    const e = editorElements();
+
+    return JSON.stringify([
+      text(e.date?.value),
+      normalizeTimeInput(e.time?.value) || text(e.time?.value),
+      parseQuickQuantity(e.quantity?.value) ?? text(e.quantity?.value),
+      text(e.note?.value)
+    ]);
+  }
+
+  /* 창 밖 누름 · ESC · × · 취소: 고치던 내용이 있으면 먼저 묻는다. */
+  function requestCloseEditor() {
+    const { backdrop } = editorElements();
+
+    if (!backdrop || backdrop.hidden || state.saving) return;
+    if (window.GSLimeEntryCheck?.mayClose(readDraft() !== editorDraft) === false) return;
+    closeEditor();
+  }
+
   function setEditorStatus(message, isError = true) {
     const e = editorElements();
     if (!e.status) return;
@@ -1010,12 +1158,14 @@
 
   async function saveReceipt(event) {
     event.preventDefault();
+    if (state.saving) return;
 
     const e = editorElements();
     const id = Number(e.id?.value) || 0;
+    const record = id > 0 ? state.items.find((item) => Number(item.id) === id) || null : null;
     const receiptDate = text(e.date?.value);
     const receiptTime = normalizeTimeInput(e.time?.value);
-    const quantityTon = Number(e.quantity?.value);
+    const quantityTon = parseQuickQuantity(e.quantity?.value);
     const note = text(e.note?.value);
 
     if (!validDate(receiptDate)) {
@@ -1029,17 +1179,27 @@
       return;
     }
 
-    if (!Number.isFinite(quantityTon) || quantityTon < 0 || quantityTon > 1000000) {
-      setEditorStatus("입고량을 0 이상 1,000,000 이하의 숫자로 입력해 주세요.");
+    if (quantityTon === null) {
+      setEditorStatus("입고량을 0.01 ~ 99.99 ton 범위로 입력해 주세요. 예: 28.78 또는 2878");
       e.quantity?.focus();
       return;
     }
 
     e.time.value = receiptTime;
+    e.quantity.value = quantityTon.toFixed(2);
     e.save.disabled = true;
+    state.saving = true;
     setEditorStatus("저장 중입니다.", false);
 
     try {
+      if (
+        editDay &&
+        !(await editDay.approve({ id, receiptDate, receiptTime, quantityTon }, record))
+      ) {
+        setEditorStatus("내용을 확인한 뒤 다시 저장해 주세요.");
+        return;
+      }
+
       await api(API, {
         method: "POST",
         headers: {
@@ -1048,6 +1208,7 @@
         },
         body: JSON.stringify({
           id: id || undefined,
+          revision: record?.revision,
           receiptDate,
           receiptTime,
           quantityTon,
@@ -1056,14 +1217,16 @@
       });
 
       state.month = receiptDate.slice(0, 7);
-      state.loadedMonth = "";
+      state.chosenOn = currentDateKst();
       state.error = "";
       closeEditor();
       syncMonthControls();
       await loadMonth(true);
     } catch (error) {
       setEditorStatus(error?.message || "소석회 입고 기록을 저장하지 못했습니다.");
+      if (error?.status === 409) loadMonth(true);
     } finally {
+      state.saving = false;
       e.save.disabled = false;
     }
   }
@@ -1077,14 +1240,14 @@
     if (!window.confirm(`${label}\n소석회 입고 기록을 삭제할까요?`)) return;
 
     try {
-      await api(`${API}?id=${encodeURIComponent(numericId)}`, {
+      await api(`${API}?id=${encodeURIComponent(numericId)}&revision=${Number(record.revision) || 1}`, {
         method: "DELETE",
         headers: { "X-ShiftLog-Client": "mobile" }
       });
-      state.loadedMonth = "";
       state.error = "";
       await loadMonth(true);
     } catch (error) {
+      if (error?.status === 409) await loadMonth(true);
       state.error = error?.message || "소석회 입고 기록을 삭제하지 못했습니다.";
       render();
     }
