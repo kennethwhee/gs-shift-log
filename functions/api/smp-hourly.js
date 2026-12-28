@@ -9,12 +9,18 @@ const TIMEOUT_MS = 25000;
  * 그래서 홈페이지에는 일반 조회를 보내지 않고 Cloudflare 브라우저(BROWSER)로만 연다.
  * 자주 열지 않는다: 누가 화면에서 그 날짜를 볼 때만 열고, 받은 단가는 D1에 남겨 다시 열지 않는다(보통 하루 한 번).
  * 아직 안 올라왔을 때만 1시간이 지난 뒤 다시 연다([다시 조회]를 누르면 10분). 내일 단가는 낮 12시 전에는 보지 않는다.
- * 열었는데 읽지 못했으면 10분([다시 조회]는 1분) 뒤에 다시 열 수 있다. */
+ * 열었는데 읽지 못했으면 10분([다시 조회]는 1분) 뒤에 다시 열 수 있다.
+ * SMP_AHEAD_DAYS_V1 (2026-12-29): 홈페이지 한 장에 7일이 나온다. 오늘부터 6일 뒤까지를 한 번에 보고 단가가 올라와 있는 날은 모두 남긴다
+ *   (연휴 앞에는 며칠치가 함께 올라올 수 있다). 모레부터는 내일 것과 같은 차례로 보므로 여는 횟수는 늘지 않는다.
+ * SMP_TWO_SOURCES_V1 (2026-12-29): EPSIS가 한 칸을 틀리게 올린 날이 있었다(12/29 17~18시 EPSIS 121.06, 홈페이지 177.86.
+ *   공개된 가중평균 130.58은 177.86일 때만 맞는다). 그래서 홈페이지 값을 쓰고, 그날 00:20 뒤에 EPSIS와 한 번 견준다.
+ *   같으면 확인 끝(both), 다르면 홈페이지를 한 번 더 열어 그 값으로 끝낸다. EPSIS 값은 홈페이지를 못 읽었을 때와 지난 날짜에 쓴다. */
 const STORE = 'smp_hourly_days_v1';
 const MINUTE = 60000;
 const FIRST_HOUR = 12;
-const PAGE_AHEAD = 2;    // 홈페이지 한 장에 모레까지 7일이 나온다
-const CHECKING = '확인 중';
+const PAGE_AHEAD = 6;    // 홈페이지 한 장에 7일이 나온다: 오늘부터 6일 뒤까지
+const CROSS_MINUTES = 180;   // 단가가 이미 있는데 견주려고 여는 것은 급하지 않다: 못 열었으면 3시간 뒤에
+const CHECKING = '확인 중', DIFFERENT = 'EPSIS와 다름';
 // Match the existing working /api/smp-price request contract. No existing summary API changes.
 const BROWSER_HEADERS = {
   'Accept-Language': 'ko-KR,ko;q=0.9,en;q=0.8',
@@ -141,8 +147,10 @@ async function browserPage(browser, date, signal) {
   return body.result;
 }
 const iso = ms => new Date(ms).toISOString();
+const koreaDay = ms => iso(ms + 9 * 60 * MINUTE).slice(0, 10), koreaHour = ms => Number(iso(ms + 9 * 60 * MINUTE).slice(11, 13));
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-/* 날짜마다 한 줄: 받은 24시간 단가(아직 없으면 빈칸)와 홈페이지를 마지막으로 연 시각 */
+/* 날짜마다 한 줄: 받은 24시간 단가(아직 없으면 빈칸)와 홈페이지를 마지막으로 연 시각.
+ * source_kind — kpx: 홈페이지에서 받음, epsis: EPSIS에서만 받음, both: 두 곳을 견주어 확인이 끝남(값은 홈페이지 것) */
 const prepared = new WeakSet();
 async function readRow(db, date) {
   if (!prepared.has(db)) {
@@ -156,63 +164,76 @@ async function readRow(db, date) {
 function storedDay(row, date) {
   if (!row?.hourly_json) return null;
   const item = dayRecord(date, JSON.parse(row.hourly_json), row.maximum, row.minimum, row.weighted_average, date);
-  return item.state === 'available' ? { ...origin(row.source_kind, date), item, collectedAt: row.collected_at } : null;
+  return item.state === 'available' ? { ...origin(row.source_kind, date), kind: row.source_kind, item, collectedAt: row.collected_at } : null;
 }
-async function saveDays(db, items, sourceKind, at) {
+/* 홈페이지 값은 EPSIS 값을 바꿀 수 있고 그 반대는 아니다. 확인이 끝난 날(both)은 다시 견준 것만 바꾼다. */
+const rank = column => `CASE ${column} WHEN 'both' THEN 3 WHEN 'kpx' THEN 2 WHEN 'epsis' THEN 1 ELSE 0 END`;
+async function saveDays(db, items, sourceKind, at, note = '') {
   const ready = items.filter(item => item.state === 'available');
   if (ready.length) await db.batch(ready.map(item => db.prepare(`INSERT INTO ${STORE}
-    (target_date, hourly_json, maximum, minimum, weighted_average, source_kind, collected_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    (target_date, hourly_json, maximum, minimum, weighted_average, source_kind, collected_at, check_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(target_date) DO UPDATE SET hourly_json = excluded.hourly_json, maximum = excluded.maximum, minimum = excluded.minimum,
-      weighted_average = excluded.weighted_average, source_kind = excluded.source_kind, collected_at = excluded.collected_at, check_note = ''
-    WHERE excluded.source_kind = 'epsis' OR ${STORE}.source_kind <> 'epsis'`)   // EPSIS로 확인한 날은 홈페이지 값으로 되돌리지 않는다
-    .bind(item.targetDate, JSON.stringify(item.hourly), item.maximum, item.minimum, item.weightedAverage, sourceKind, at)));
+      weighted_average = excluded.weighted_average, source_kind = excluded.source_kind, collected_at = excluded.collected_at, check_note = excluded.check_note
+    WHERE ${rank('excluded.source_kind')} >= ${rank(STORE + '.source_kind')}`)
+    .bind(item.targetDate, JSON.stringify(item.hourly), item.maximum, item.minimum, item.weightedAverage, sourceKind, at, note)));
 }
-/* 여러 사람이 함께 열어도 홈페이지는 한 번만 연다: 마지막으로 본 뒤 시간이 지났을 때 한 요청만 차례를 얻는다. */
-async function takeTurn(db, date, now, fresh) {
-  const seen = iso(now - (fresh ? 10 : 60) * MINUTE), failed = iso(now - (fresh ? 1 : 10) * MINUTE);
+/* 두 곳의 단가가 다른 칸을 EPSIS 값과 함께 적는다('17~18시 121.06'). 모두 같으면 빈 글. */
+function difference(epsis, page) {
+  const hours = page.hourly.flatMap((value, hour) => Math.abs(value - epsis.hourly[hour]) > 0.001 ? [`${hour}~${hour + 1}시 ${epsis.hourly[hour]}`] : []);
+  return hours.slice(0, 6).join(', ') + (hours.length > 6 ? ` 등 ${hours.length}칸` : '');
+}
+/* 여러 사람이 함께 열어도 홈페이지는 한 번만 연다: 마지막으로 본 뒤 시간이 지났을 때 한 요청만 차례를 얻는다.
+ * 단가가 이미 있는 날은 다시 견줄 때(again)만 연다. */
+async function takeTurn(db, date, now, fresh, again) {
+  const ago = minutes => iso(now - minutes * MINUTE);
   const result = await db.prepare(`INSERT INTO ${STORE} (target_date, checked_at, check_note) VALUES (?, ?, ?)
     ON CONFLICT(target_date) DO UPDATE SET checked_at = excluded.checked_at, check_note = excluded.check_note
-    WHERE hourly_json IS NULL AND checked_at <= CASE check_note WHEN '' THEN ? ELSE ? END`).bind(date, iso(now), CHECKING, seen, failed).run();
+    WHERE (hourly_json IS NULL OR ? = 1) AND checked_at <= CASE WHEN hourly_json IS NOT NULL THEN ? WHEN check_note = '' THEN ? ELSE ? END`)
+    .bind(date, iso(now), CHECKING, again ? 1 : 0, ago(fresh ? 10 : CROSS_MINUTES), ago(fresh ? 10 : 60), ago(fresh ? 1 : 10)).run();
   return Number(result?.meta?.changes) > 0;
 }
-/* 오늘·내일 단가를 홈페이지에서 찾는다. 돌려주는 것: 찾은 단가(selected)와 언제 보았는지(homepage) */
-async function lookAtHomepage({ db, browser, date, today, now, fresh, signal }) {
+/* 단가를 홈페이지에서 찾는다. 돌려주는 것: 찾은 단가(selected), 언제 보았는지(homepage), 이번에 직접 열었는지(opened) */
+async function lookAtHomepage({ db, browser, date, today, now, fresh, again, signal }) {
   if (!db || typeof browser?.quickAction !== 'function') return { homepage: { state: 'failed', checkedAt: '' }, note: '저장소나 브라우저가 연결되지 않음' };
-  if (date > today && !fresh && Number(iso(now + 9 * 60 * MINUTE).slice(11, 13)) < FIRST_HOUR) return { homepage: { state: 'later', checkedAt: '' } };
-  if (!(await takeTurn(db, date, now, fresh))) {
-    let row = await readRow(db, date);
+  if (date > today && !fresh && koreaHour(now) < FIRST_HOUR) return { homepage: { state: 'later', checkedAt: '' } };
+  // 모레부터는 내일 것과 함께 본다: 내일 단가를 이미 받았으면 그때 모두 본 것이라 따로 열지 않는다([다시 조회]는 연다).
+  const turn = date > shift(today, 1) && !fresh ? shift(today, 1) : date;
+  if (!(await takeTurn(db, turn, now, fresh, again))) {
+    let row = await readRow(db, turn);
     // 다른 사람이 막 열어 보는 중이면 그 결과를 잠깐 기다린다.
-    for (let n = 0; n < 12 && row?.check_note === CHECKING && now - Date.parse(row.checked_at) < 20000; n++) { await wait(700); row = await readRow(db, date); }
-    return { selected: storedDay(row, date), homepage: { state: row?.check_note ? 'failed' : 'checked', checkedAt: row?.checked_at || '' } };
+    for (let n = 0; n < 12 && row?.check_note === CHECKING && now - Date.parse(row.checked_at) < 20000; n++) { await wait(700); row = await readRow(db, turn); }
+    const own = storedDay(turn === date ? row : await readRow(db, date), date);
+    return { selected: own?.kind === 'epsis' ? null : own,
+      homepage: { state: row?.check_note && !row.check_note.startsWith(DIFFERENT) ? 'failed' : 'checked', checkedAt: row?.checked_at || '' } };
   }
   let note = '';
   try {
-    const page = shift(today, PAGE_AHEAD), days = parseKpxPage(await browserPage(browser, page, signal), page, today);
+    const page = date < today ? date : shift(today, PAGE_AHEAD), days = parseKpxPage(await browserPage(browser, page, signal), page, today);
     const item = days.find(day => day.targetDate === date);
     if (!item) throw new Error('KPX requested day missing');
     await saveDays(db, days.filter(day => day.targetDate >= today), 'kpx', iso(now));
-    return { selected: { ...origin('kpx', date), item, days }, homepage: { state: 'checked', checkedAt: iso(now) } };
+    return { selected: { ...origin('kpx', date), kind: 'kpx', item, days }, homepage: { state: 'checked', checkedAt: iso(now) }, opened: item.state === 'available' };
   } catch (error) {
     note = String(error?.message || error).slice(0, 200) || '실패';
     return { homepage: { state: 'failed', checkedAt: iso(now) }, note };
   } finally {
-    await quietly(() => db.prepare(`UPDATE ${STORE} SET check_note = ? WHERE target_date = ? AND hourly_json IS NULL`).bind(note, date).run());
+    await quietly(() => db.prepare(`UPDATE ${STORE} SET check_note = ? WHERE target_date = ? AND check_note = ?`).bind(note, turn, CHECKING).run());
   }
 }
 /* 저장소가 잠깐 안 되어도 단가 조회는 그대로 한다. */
 async function quietly(work, fallback = null) {
   try { return await work(); } catch (error) { console.error('SMP store:', String(error?.message || error)); return fallback; }
 }
-function origin(sourceKind, date) {
-  return sourceKind === 'epsis' ? { source: '전력거래소 EPSIS', sourceKind, sourceUrl: EPSIS_CHART_URL } :
-    { source: '전력거래소 계통한계가격(SMP)', sourceKind, sourceUrl: KPX_URL + '&issue_date=' + date };
+function origin(kind, date) {
+  return kind === 'epsis' ? { source: '전력거래소 EPSIS', sourceKind: 'epsis', sourceUrl: EPSIS_CHART_URL } :
+    { source: '전력거래소 계통한계가격(SMP)', sourceKind: 'kpx', sourceUrl: KPX_URL + '&issue_date=' + date };
 }
 function json(value, status = 200, cache = noStore) {
   return Response.json(value, { status, headers: { 'Cache-Control': cache, 'X-Content-Type-Options': 'nosniff' } });
 }
 export async function onRequestGet(context) {
   const query = new URL(context.request.url).searchParams, date = query.get('date'), fresh = query.get('fresh') === '1';
-  const now = Date.now(), today = iso(now + 9 * 60 * MINUTE).slice(0, 10);
+  const now = Date.now(), today = koreaDay(now);
   if (!validDate(date) || date > shift(today, 31)) {
     return json({ ok: false, message: '조회 날짜는 YYYY-MM-DD 형식으로, 오늘부터 31일 이내까지 선택해 주세요.' }, 400);
   }
@@ -222,33 +243,54 @@ export async function onRequestGet(context) {
   try {
     let selected = null, homepage = null;
     const failures = [], stored = db ? await quietly(async () => storedDay(await readRow(db, date), date)) : null;
-    // 미리 받아 둔 내일 단가와 EPSIS로 확인이 끝난 날은 다시 묻지 않는다. 홈페이지에서 받은 단가는 그날이 되면 EPSIS로 한 번 더 확인한다.
-    if (stored && (date > today || (stored.sourceKind === 'epsis' && !fresh))) selected = stored;
-    if (!selected) {
+    const keep = (item, kind, at, note) => db ? quietly(() => saveDays(db, [item], kind, at, note)) : null;
+    const look = async again => {
       try {
-        selected = await epsisDay(date,today,controller.signal);
-        if (db) await quietly(() => saveDays(db, [selected.item], 'epsis', iso(now)));
-      } catch (error) { failures.push('EPSIS: '+String(error?.message||error)); }
+        const found = await lookAtHomepage({ db, browser: context.env?.BROWSER, date, today, now, fresh, again, signal: controller.signal });
+        homepage = found.homepage; if (found.note) failures.push('KPX: '+found.note);
+        return found;
+      } catch (error) { failures.push('KPX: '+String(error?.message||error)); homepage = { state: 'failed', checkedAt: iso(now) }; return {}; }
+    };
+    // 며칠 앞서 받아 둔 단가는 전날 낮 12시 뒤에 한 번 더 본다. 그 밖에 미리 받아 둔 단가와 확인이 끝난 날은 다시 묻지 않는다.
+    const early = stored && date === shift(today, 1) && koreaDay(Date.parse(stored.collectedAt) || 0) < today && koreaHour(now) >= FIRST_HOUR;
+    const settled = stored && (date > today ? !early : !fresh && (stored.kind === 'both' || (stored.kind === 'epsis' && date < today)));
+    if (settled) selected = stored;
+    else {
+      let epsis = null, page = stored && stored.kind !== 'epsis' ? stored : null, opened = false;
+      try { epsis = await epsisDay(date,today,controller.signal); } catch (error) { failures.push('EPSIS: '+String(error?.message||error)); }
+      // 오늘부터 6일 뒤까지의 단가는 홈페이지에서 찾는다. 이미 받아 둔 것이 있으면 다시 열지 않는다.
+      if (date >= today && date <= shift(today, PAGE_AHEAD) && (!page || early || fresh)) {
+        const found = await look(Boolean(stored));
+        if (found.selected?.item.state === 'available') { page = found.selected; opened = Boolean(found.opened); }
+        else if (found.selected) selected = found.selected;
+      }
+      if (epsis?.item.state === 'available' && page) {
+        let gap = difference(epsis.item, page.item);
+        // 두 곳이 다르면 받아 둔 뒤에 홈페이지가 고쳐졌을 수도 있으니 한 번 더 열어 본다(막 받은 것이면 그대로).
+        if (gap && !opened && now - Date.parse(page.collectedAt) >= 60 * MINUTE) {
+          const found = await look(true);
+          if (found.opened) { page = found.selected; opened = true; gap = difference(epsis.item, page.item); }
+        } else opened = true;
+        if (opened) await keep(page.item, 'both', gap && page.collectedAt || iso(now), gap ? `${DIFFERENT}: ${gap}` : '');
+        if (gap) console.warn('SMP two sources differ:', date, gap);
+        selected = page;
+      } else if (epsis?.item.state === 'available') { await keep(epsis.item, 'epsis', iso(now)); selected = epsis; }
+      else selected = page || selected || epsis;
     }
     if (selected?.item.state !== 'available' && stored) selected = stored;
-    // EPSIS에 아직 없는 오늘·내일 단가만 홈페이지에서 찾는다.
-    if (selected?.item.state !== 'available' && date >= today && date <= shift(today, 1)) {
-      try {
-        const found = await lookAtHomepage({ db, browser: context.env?.BROWSER, date, today, now, fresh, signal: controller.signal });
-        homepage = found.homepage; if (found.note) failures.push('KPX: '+found.note);
-        if (found.selected && (!selected || found.selected.item.state === 'available' || selected.item.state === 'unpublished')) selected = found.selected;
-      } catch (error) { failures.push('KPX: '+String(error?.message||error)); homepage = { state: 'failed', checkedAt: iso(now) }; }
-    }
     // 아직 공개 전인 날은 EPSIS가 안 되어도 오류가 아니다.
     if (!selected && (date > shift(today, 1) || (homepage && homepage.state !== 'failed'))) selected = { ...origin('kpx', date), item: dayRecord(date, Array(24).fill(null), null, null, null, today) };
     if (!selected) throw new Error(failures.join('; ') || 'No verified SMP source');
     const {item,source,sourceKind,sourceUrl} = selected;
+    // 단가가 올라와 있는 앞날(내일부터): 화면이 모레 뒤의 날짜 단추를 더 보여 줄 때 쓴다.
+    const ahead = db ? await quietly(async () => (await db.prepare(`SELECT target_date FROM ${STORE} WHERE target_date > ? AND hourly_json IS NOT NULL ORDER BY target_date LIMIT 10`)
+      .bind(today).all()).results.map(row => row.target_date), []) : [];
     if (item.state === 'unpublished' && failures.length) console.warn('SMP unpublished:', date, failures.join('; '));
     const message = item.state === 'unpublished' ?
       (sourceKind === 'epsis' ? 'EPSIS에 선택일 자료가 없습니다. KPX 원문에서 공개 여부를 확인해 주세요.' : 'KPX 미공개 또는 전 시간대 0값입니다. 공개 여부 확인 전 계산을 보류합니다.') :
       item.state === 'partial' ? '일부 시간대 자료가 없어 감발 계산을 보류합니다.' : '';
     return json({ ok: true, date, region: 'land', regionLabel: '육지', unit: '원/kWh',
-      source,sourceKind,sourceUrl,collectedAt:selected.collectedAt||iso(now),item,days:selected.days||[item],message,homepage
+      source,sourceKind,sourceUrl,collectedAt:selected.collectedAt||iso(now),item,days:selected.days||[item],message,homepage,ahead
     }, 200, item.state === 'available' ? 'public, max-age=120, s-maxage=120' : noStore);
   } catch (error) {
     console.error('KPX hourly SMP:', String(error?.message || error));
