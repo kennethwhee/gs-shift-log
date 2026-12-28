@@ -318,6 +318,11 @@
    * 판매량(8Bar·34Bar)은 다음 날 새벽 4시쯤에야 OIS에 올라온다(02:40까지 없음, 04:06부터 있음).
    * 새벽 1시 조회에서는 늘 빈칸이라, 언제 다시 누르면 되는지 카드에 알려 준다. 스스로 다시 조회하지는 않는다. */
   function salesChipState(result, now = Date.now()) {
+    // MORNING_CHECKS_V1: OIS 값이 튄 날(12/26 고압 31,730 t)은 그대로 쓰지 말고 확인하게 한다.
+    // 카드에서 직접 고친 뒤에는 고친 값으로 본다.
+    const edited = document.getElementById(VALUE_IDS.steamSales)?.dataset?.morningCardOverride === "true";
+    const odd = result?.salesComplete === true && !edited ? window.morningMeetingChecks?.steamWarning?.(result) : "";
+    if (odd) return { kind: "check", text: "값 확인", title: `${odd} 이 카드의 [수정]에서 맞는 값으로 고쳐 주세요.` };
     if (result?.productionComplete !== true || result?.salesComplete === true) return null;
     const date = text(result.sourceDate || result.targetDate);
     const readyAt = Date.parse(date + "T04:00:00+09:00") + 86400000;
@@ -1076,6 +1081,9 @@ async function run(button, options = {}) {
   }
   /* GS_SELECTED_DATE_DELETE_V8_RESET_REPAINT */
   document.addEventListener("morningMeetingResetStateChanged", applySourceOwnership);
+  // 카드에서 고치거나 되돌리면 '값 확인' 표시도 맞춘다.
+  document.addEventListener("morningMeetingCardOverrideChanged", applySourceOwnership);
+  document.addEventListener("morningMeetingCardOverridesLoaded", applySourceOwnership);
   // 혼소율 modules send these on window (cofiring:*) or on document; listen on both.
   const onCofiringChanged = event => {
     const eventDate = text(event?.detail?.targetDate);

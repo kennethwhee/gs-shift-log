@@ -360,6 +360,18 @@ const BUTTON_LABELS = { all: "전체조회", operations: "운영정보조회", r
 
   function isBusy() { return Boolean(activeRequest || activeResetRequest); }
 
+  /* SAVED_STATE_V1 (2026-12-29)
+   * 새벽에 저절로 받아 둔 날도 이 화면에서 누른 적이 없으면 '조회 전'으로 보였고, 이미 다 받은 날에
+   * [전체조회]를 누르면 아무 말이 없었다. 받아 둔 값을 지우고 다시 받은 날도 있었다(12/28 02:21).
+   * 카드에 값이 다 있으면 '모두 받음'이라고 알려 준다. */
+  const SAVED_BADGES = ["Water", "Limestone", "GearPinion", "Silo", "Steam"].map(name => `efficiencyMorningMeetingAuto${name}Status`);
+  const savedCount = () => SAVED_BADGES.filter(id => byId(id)?.classList?.contains("is-complete")).length;
+
+  function todayText() {
+    const now = new Date();
+    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, "0")).join("-");
+  }
+
   function externalQueryBusy() {
     return Boolean(window.__efficiencyMorningMeetingBulkLookupPromise) ||
       window.isEfficiencyMorningMeetingSteamOisBusy?.() === true ||
@@ -569,17 +581,22 @@ const BUTTON_LABELS = { all: "전체조회", operations: "운영정보조회", r
 
     const badge = byId("morningMeetingQuerySourceStatus-operations");
     if (badge) {
+      const saved = operations.status === "idle" && !resetActive ? savedCount() : 0;
+      const allSaved = saved === SAVED_BADGES.length;
       setText(badge, operations.status === "loading" ? "조회 중" : operations.status === "error" ? "조회 실패" :
         operations.status === "partial" ? "일부 실패" : operations.status === "complete" ? "조회 완료" :
-        operations.status === "ended" ? "조회 종료" : "조회 전");
+        operations.status === "ended" ? "조회 종료" : allSaved ? "모두 받음" : saved ? `일부 받음 ${saved}/${SAVED_BADGES.length}` : "조회 전");
       for (const status of ["loading", "error", "partial", "complete"]) {
-        badge.classList.toggle(`is-${status}`, operations.status === status);
+        badge.classList.toggle(`is-${status}`, operations.status === status || (status === "complete" && allSaved));
       }
-      badge.title = operations.error || `${date} 운영정보 조회 상태`;
+      badge.title = allSaved ? "수처리·석회석·터빈·Silo·증기를 모두 받아 두었습니다. 다시 누르지 않아도 됩니다."
+        : operations.error || `${date} 운영정보 조회 상태`;
     }
 
     const caption = byId("morningMeetingWorkbookSource");
-    setText(caption, "운영정보 · TO 전력 · 혼소/유기성 마감자료");
+    const isToday = date === todayText();
+    setText(caption, isToday ? "오늘 값은 밤 12시 45분부터 나옵니다. 그 뒤에 [전체조회]를 누르세요." : "운영정보 · TO 전력 · 혼소/유기성 마감자료");
+    caption?.classList?.toggle("is-notice", isToday);
     if (caption) caption.title = "오전회의 카드는 일일 DATA Excel을 조회하지 않습니다.";
 
     for (const id of BUTTON_IDS) {
@@ -830,6 +847,9 @@ const BUTTON_LABELS = { all: "전체조회", operations: "운영정보조회", r
 
     const releaseAfterSuccess = source === "all" && reset.active;
     const forceFresh = releaseAfterSuccess || options.forceRefresh === true;
+    if (source === "all" && !forceFresh && savedCount() === SAVED_BADGES.length) {
+      showResetMessage(`${Number(date.slice(5, 7))}/${Number(date.slice(8))} 자료는 이미 모두 받아 두었습니다. OIS에서 다시 받으려면 [새로 조회]를 누르세요.`);
+    }
     const resetRevision = reset.revision;
     const current = { date, source, stage: "operations", startedAt: Date.now(), timings: {} };
     activeRequest = current;
@@ -1077,6 +1097,8 @@ const BUTTON_LABELS = { all: "전체조회", operations: "운영정보조회", r
       observer.observe(panel, { childList: true, subtree: true, attributes: true,
         attributeFilter: ["data-morning-meeting-auto-base-date", "data-steam-status-status", "data-steam-status-target-date"] });
     }
+    const badgeObserver = new MutationObserver(scheduleRender);
+    for (const id of SAVED_BADGES) if (byId(id)) badgeObserver.observe(byId(id), { attributes: true, attributeFilter: ["class"] });
     document.addEventListener("efficiencyMorningMeetingSteamStatusLoaded", scheduleRender);
     byId("resetEfficiencyMorningMeetingButton")?.addEventListener("click", () => {
       localStates.clear();

@@ -228,6 +228,16 @@
         font-weight: 700;
         line-height: 1.45;
       }
+      #${MODAL_ID} .mm-final-folder-file[hidden] { display: none; }
+      #${MODAL_ID} .mm-final-folder-file {
+        margin-top: 7px;
+        color: #33506d;
+        font-size: 12px;
+        font-weight: 800;
+        line-height: 1.5;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
       #${MODAL_ID} .mm-final-folder-notice[hidden] { display: none; }
       #${MODAL_ID} .mm-final-folder-notice {
         margin-top: 11px;
@@ -314,7 +324,8 @@
       <section class="mm-final-folder-dialog" role="dialog" aria-modal="true" aria-labelledby="mmFinalFolderTitle">
         <div class="mm-final-folder-icon" aria-hidden="true">✓</div>
         <h4 id="mmFinalFolderTitle">최종 엑셀 생성 완료</h4>
-        <p>저장된 폴더를 탐색기로 여시겠습니까?</p>
+        <div class="mm-final-folder-file" hidden></div>
+        <p class="mm-final-folder-question">저장된 폴더를 탐색기로 여시겠습니까?</p>
         <div class="mm-final-folder-notice" hidden></div>
         <div class="mm-final-folder-status" aria-live="polite"></div>
         <div class="mm-final-folder-actions">
@@ -371,6 +382,23 @@
     armed = false;
     const modal = ensureModal();
     setModalBusy(modal, false, "");
+    // COMPLETED_POPUP_OVERLAP_V1 (2026-12-29): 1.8초 동안 뜨는 완료 창이 이 창의 단추를 가렸다.
+    // 파일 이름과 저장된 곳만 옮겨 적고 그 창은 치운다.
+    const popup = document.getElementById("morningMeetingWorkbookCompletedPopup");
+    const file = modal.querySelector(".mm-final-folder-file");
+    if (file) {
+      file.textContent = [popup?.querySelector("span"), popup?.querySelector("small")]
+        .map(element => String(element?.textContent || "").trim()).filter(Boolean).join("\n");
+      file.hidden = !file.textContent;
+    }
+    const question = modal.querySelector(".mm-final-folder-question");
+    if (question) {
+      // 저장 위치를 지정하지 않아 내려받은 파일은 '저장된 폴더'에 없다.
+      question.textContent = /다운로드/.test(file?.textContent || "")
+        ? "최종 엑셀 폴더를 탐색기로 여시겠습니까?"
+        : "저장된 폴더를 탐색기로 여시겠습니까?";
+    }
+    popup?.remove();
     const notice = modal.querySelector(".mm-final-folder-notice");
     if (notice) {
       notice.textContent = completionNotice;

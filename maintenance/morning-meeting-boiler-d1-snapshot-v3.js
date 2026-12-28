@@ -238,6 +238,10 @@
       if (!item?.values || typeof item.values !== "object") return false;
       const values = item.values;
       if (!temperatureArray(values).every(value => typeof value === "number" && Number.isFinite(value))) return false;
+      // BOILER_LATEST_LOG_V1 (2026-12-29): 응답을 기다리는 사이 업무일지에서 새 온도를 읽었으면 저장해 둔 값으로 덮지 않는다.
+      // 직접 고쳐 저장한 값은 전처럼 되살린다.
+      if (options.force !== true && values.userEdited !== true && state().boilerTemperatures?.extractedAt &&
+          snapshotFromState(requestedDate)) return true;
 
       const restored = JSON.parse(JSON.stringify(values));
       restored.snapshotTargetDate = requestedDate;

@@ -1,7 +1,7 @@
 /* Date-matched, saved-only co-firing values for every holiday workbook layout. */
 (function (root) {
   "use strict";
-  const VERSION = "20261019-report-date-v3";
+  const VERSION = "20261229-operation-date-v4";
   const TITLE = /Bio\s*\/\s*유기성\s*고형연료\s*혼소율/i;
   const FIELDS = ["bioRatio", "organicRatio", "totalRatio"];
   const LABELS = ["#1 BLR", "#2 BLR", "Average", "Total"];
@@ -104,7 +104,7 @@
       Date.parse(referenceDate) - Date.parse(date) <= 31 * 86400000) || "";
   }
 
-  function locate(doc, sharedStrings, referenceDate) {
+  function locate(doc, sharedStrings, referenceDate, startDate) {
     const cells = elements(doc, "c").map(cell => ({cell, ...address(cell.getAttribute("r")), text: cellText(cell, sharedStrings)}));
     const titles = cells.filter(item => TITLE.test(item.text));
     if (titles.length !== 1) throw new Error("주말 혼소율 표의 제목을 확인하지 못했습니다.");
@@ -122,9 +122,12 @@
     if (!headers.length || headers.length > 24) throw new Error("주말 혼소율 표의 날짜 칸을 확인하지 못했습니다.");
     const dates = headers.map(item => headerDate(item.text, referenceDate));
     if (dates.some(date => !date) || new Set(dates).size !== dates.length) throw new Error("주말 혼소율 표의 날짜가 올바르지 않습니다.");
-    // Headers are report dates: the Oct 17 report contains Oct 16 operation.
-    // Keep every layout/header unchanged and shift only the saved-record key.
-    return headers.map((item, i) => ({reportDate: dates[i], date: addDays(dates[i], -1), cells: labels.map(label => {
+    // HOLIDAY_COFIRING_DATE_V1 (2026-12-29): 이 표에는 시작일부터 종료일 전날까지의 혼소율이 들어간다(종료일은 위쪽 큰 표).
+    // 머리글은 배치마다 달라서(1~3일·5일은 하루 뒤 날짜, 4일·6일 이상은 그날 날짜) 머리글로 날짜를 정하면
+    // 4일·6일 이상 연휴에는 하루 앞의 값이 들어갔다. 고른 기간으로 날짜를 정하고 머리글도 그 날짜로 고쳐 적는다.
+    const days = validDate(startDate) && validDate(referenceDate) ? (Date.parse(referenceDate) - Date.parse(startDate)) / 86400000 : 0;
+    const operationDate = i => days === headers.length ? addDays(startDate, i) : addDays(dates[i], -1);
+    return headers.map((item, i) => ({reportDate: addDays(operationDate(i), 1), date: operationDate(i), header: item.cell, cells: labels.map(label => {
       const target = cells.find(cell => cell.col === item.col && cell.row === label.row);
       if (!target) throw new Error(`주말 혼소율 입력셀 ${item.column}${label.row}을 찾지 못했습니다.`);
       return target.cell;
@@ -173,7 +176,7 @@
 
   async function apply(doc, sharedStrings = [], options = {}) {
     if (options.enabled !== true) return {enabled: false, appliedDates: [], missingDates: []};
-    const targets = locate(doc, sharedStrings, options.referenceDate);
+    const targets = locate(doc, sharedStrings, options.referenceDate, options.startDate);
     const results = new Array(targets.length);
     let cursor = 0;
     // Bound saved-record reads for long holidays; never start calculation/Agent work.
@@ -194,7 +197,10 @@
       }
     }));
     const appliedDates = [], missingDates = [], errors = [];
+    // 표의 날짜는 그 아래 혼소율을 낸 운전일이다. 실제 회의자료(12.25~12.28)도 12/24·25·26으로 고쳐져 있었다.
+    const writeHeader = typeof options.writeHeader === "function" ? options.writeHeader : (cell, value) => writeCell(doc, cell, value);
     results.forEach((result, index) => {
+      writeHeader(targets[index].header, `${result.date.slice(5, 7)}월 ${result.date.slice(8)}일`);
       const values = rowValues(blocked(result.date) ? null : result.item);
       targets[index].cells.forEach((cell, row) => writeCell(doc, cell, values[row]));
       (values.every(Boolean) ? appliedDates : missingDates).push(result.date);

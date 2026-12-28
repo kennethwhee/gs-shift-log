@@ -57,6 +57,8 @@
     const id = text(button.id);
     const label = text(button.textContent);
     if (id === RESET_BUTTON_ID) return true;
+    // 맨 아래 [초기화]는 붙인 파일을 비우던 단추다. 글자가 같다고 가로채 저장된 수치를 지우지 않는다(ATTACHMENT_CLEAR_V1).
+    if (id === "resetEfficiencyMorningMeetingButton") return false;
     if (!RESET_LABELS.has(label)) return false;
 
     const view = button.closest?.(
@@ -236,8 +238,8 @@
     button.dataset.morningMeetingResetDeleteV2 = "true";
     const nextText = busy ? "삭제 중…" : "자료삭제";
     const nextTitle = busy
-      ? "선택일 오전회의자료 및 자동적산 저장자료를 삭제하고 있습니다."
-      : "선택일 오전회의자료 및 자동적산 저장자료만 삭제합니다. TO 전력 입력과 혼소율 원본은 유지됩니다.";
+      ? "이 날짜의 자동 수치를 지우고 있습니다."
+      : "이 날짜에 받아 둔 자동 수치만 지웁니다. 붙인 파일, TO 전력 입력, 혼소율은 그대로 있습니다.";
     if (text(button.textContent) !== nextText) button.textContent = nextText;
     if (button.title !== nextTitle) button.title = nextTitle;
     if (button.dataset.morningMeetingResetAction !== "delete") {
@@ -286,20 +288,18 @@
 
   async function confirmDelete(date) {
     const message = [
-      `${date} 오전회의자료 및 자동적산자료를 삭제합니다.`,
+      `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 자동 수치와 직접 고친 값을 지웁니다.`,
+      "붙인 파일, TO 전력 입력, 혼소율은 그대로입니다.",
       "",
-      "TO 전력 입력 및 혼소율 계산 원본은 삭제되지 않습니다.",
-      "유기성 입고/하역기록, 혼소율 설정값, 다른 날짜 데이터도 그대로 유지됩니다.",
-      "",
-      "삭제 직후 선택일 오전회의 카드와 자동적산자료는 빈 상태로 유지됩니다.",
-      "[전체조회] 또는 [재조회]를 실행했을 때만 원본 소스로부터 다시 구성됩니다."
+      "다시 받기만 하려면 [새로 조회]를 누르세요."
     ].join("\n");
     if (typeof showCompactConfirm === "function") {
       return Boolean(await showCompactConfirm({
-        title: "선택일 자료삭제",
+        title: "자동 수치 삭제",
         message,
         confirmText: "삭제",
-        cancelText: "취소"
+        cancelText: "취소",
+        multiline: true
       }));
     }
     return typeof window.confirm === "function" && window.confirm(message) === true;
@@ -357,7 +357,7 @@
     try {
       const expectedRevision = await getResetRevision(date);
       applyTemporaryBlankMask(date, expectedRevision);
-      notify(`${date} 오전회의자료 및 자동적산 저장자료 삭제 중…`);
+      notify("자동 수치를 지우는 중입니다…");
 
       const response = await fetch(API_URL, {
         method: "POST",
@@ -386,7 +386,7 @@
       }));
 
       notify(
-        `${date} 오전회의자료 및 자동적산 저장자료 ${Number(data.deletedRows || 0)}건을 삭제했습니다. [전체조회] 또는 [재조회]를 실행하면 원본 소스로 다시 구성됩니다.`
+        `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 자동 수치를 지웠습니다(${Number(data.deletedRows || 0)}건). [전체조회]를 누르면 OIS에서 다시 받습니다.`
       );
     } catch (error) {
       await refreshResetState(date);

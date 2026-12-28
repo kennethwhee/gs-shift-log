@@ -284,7 +284,7 @@
     try {
       if (cardKey === "power") root.toNightPower?.renderMeeting?.();
       else if (cardKey === "organic") root.morningMeetingClosedCofiring?.renderOrganic?.();
-      else if (cardKey === "steam") {
+      else if (cardKey === "steam" && !deleted(date)) {   // 자료삭제한 날짜에 지우기 전 값을 다시 그리지 않는다
         const raw = rawProviderValues("steam", date);
         for (const [key, id, , unit, digits] of CARDS.steam.fields) {
           const value = finite(raw?.[key]);
@@ -440,6 +440,7 @@
         void load(date).then(() => {
           for (const key of Object.keys(CARDS)) paintSource(key, date);
           applyAll(date);
+          doc.dispatchEvent(new CustomEvent("morningMeetingCardOverridesLoaded", {detail: {targetDate: date}}));
         }).catch(error => console.warn("오전회의 카드 수정값 조회 실패:", error));
       } else {
         applyAll(date);
