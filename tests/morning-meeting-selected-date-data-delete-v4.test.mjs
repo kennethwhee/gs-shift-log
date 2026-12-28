@@ -20,10 +20,12 @@ assert.ok(purgeTypeBlock, "purge request type contract missing");
 assert.doesNotMatch(purgeTypeBlock[1], /cofiring_daily|cofiring_period|to_night|power_input|solid_fuel|unloading/i);
 
 assert.match(client, /자료삭제/);
-assert.match(client, /TO 전력 입력 및 혼소율 계산 원본은 삭제되지 않습니다/);
+assert.match(client, /붙인 파일, TO 전력 입력, 혼소율은 그대로입니다/);
 assert.match(client, /confirmText: "삭제"/);
 assert.match(client, /cancelText: "취소"/);
-assert.match(client, /\[전체조회\].*\[재조회\]/s);
+assert.match(client, /다시 받기만 하려면 \[새로 조회\]를 누르세요[\s\S]*\[전체조회\]를 누르면 OIS에서 다시 받습니다/);
+// 맨 아래 [초기화]는 붙인 파일을 비우던 단추다. 글자가 같다고 가로채면 안 된다(ATTACHMENT_CLEAR_V1).
+assert.match(client, /if \(id === "resetEfficiencyMorningMeetingButton"\) return false;/);
 assert.match(client, /mode: "selected_date_data_delete_v4"/);
 
 const requeryStart = query.indexOf("async function requeryAll");

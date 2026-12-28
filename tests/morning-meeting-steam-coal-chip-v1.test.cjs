@@ -47,5 +47,5 @@ test('a saved result still waiting for coal is checked against history before re
 });
 
 test('index.html loads the new card script version', () => {
-  assert.match(index, /morning-meeting-steam-ois-probe-v1\.js\?[^"]*&amp;coalZero=20261218-v1"/);
+  assert.match(index, /morning-meeting-steam-ois-probe-v1\.js\?[^"]*&amp;coalZero=20261218-v1[&"]/);
 });

@@ -142,7 +142,7 @@ function installFolderLoader(fixture, latestFile) {
   const coalConfig = {key: 'coal', label: '운탄일지', inputId: 'efficiencyMorningMeetingCoalLogFile'};
   const reads = [], readStarted = deferred();
   Object.assign(fixture.context, {
-    loading: false, FILE_TYPES: [coalConfig], handles: new Map([['coal', {}]]), permissions: new Map(),
+    loading: false, FILE_TYPES: [coalConfig], handles: new Map([['coal', {async *values() {}}]]), permissions: new Map(),
     hideError: () => {}, showError: message => fixture.errors.push(message), render: () => {},
     requestPermission: async () => true, queryPermission: async () => 'granted',
     latestXlsx: handle => { reads.push(handle); readStarted.resolve(); return latestFile(); },
@@ -462,11 +462,12 @@ test('folder loader still imports a non-excluded file through the real input cha
 for (const mutation of ['remove', 'undo', 'reset', 'state replacement']) {
   test(`a pending folder read cannot overwrite a later ${mutation}`, async () => {
     const fixture = setup(), first = file('first.xlsx'), folderFile = file('from-folder.xlsx'), pending = deferred();
-    fixture.pick([first]);
-    if (mutation === 'undo') fixture.remove(first);
+    // FOLDER_FILL_MISSING_V1: 이미 붙은 자료는 폴더에서 다시 읽지 않는다. 읽는 사이에 직접 붙인 경우를 본다.
+    if (mutation === 'undo') { fixture.pick([first]); fixture.remove(first); }
     const folder = installFolderLoader(fixture, () => pending.promise), run = folder.run();
     await folder.readStarted;
     assert.equal(folder.reads.length, 1);
+    if (mutation !== 'undo') fixture.pick([first]);
     if (mutation === 'remove') fixture.remove(first);
     else if (mutation === 'undo') fixture.undo();
     else if (mutation === 'reset') fixture.reset();

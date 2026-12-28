@@ -50,11 +50,11 @@ test('창 틀은 기동/정지 창과 같은 값이다', () => {
   assert.match(of('.efficiency-team-modal__body'), /grid-template-columns: 210px minmax\(0, 1fr\) !important; gap: 16px !important; padding: 16px !important/);
 });
 
-test('아래 단추 줄은 붙박이고 [자료삭제]는 [최종 엑셀 만들기]의 반대쪽 끝이다', () => {
+test('아래 단추 줄은 붙박이고 [첨부 비우기]는 [최종 엑셀 만들기]의 반대쪽 끝이다', () => {
   const at = text => rules.find(r => r.media.endsWith('(min-width: 1024px)') && r.selector.endsWith(text)).body;
   assert.match(at('.efficiency-morning-meeting-actions'), /position: sticky/);
   const order = id => Number(at(id).match(/order: (\d)/)[1]);
-  const remove = order('#resetEfficiencyMorningMeetingButton'), analyze = order('#analyzeEfficiencyMorningMeetingButton'), make = order('#createEfficiencyMorningMeetingWorkbookButton');
+  const remove = order('#clearEfficiencyMorningMeetingAttachmentsButton'), analyze = order('#analyzeEfficiencyMorningMeetingButton'), make = order('#createEfficiencyMorningMeetingWorkbookButton');
   assert.ok(remove < analyze && analyze < make);
   assert.equal(remove, 0);
 });
