@@ -222,7 +222,21 @@
           ...(validCumulative(result.solarCumulative?.yearly) ? {solarYearlyCumulative: result.solarCumulative.yearly} : {})
         })};
   }
-  if (typeof module === 'object' && module.exports) module.exports = {FIELDS, dateValid, parseInput, powerWarning, normalizePayload, acceptRefresh, mergeValues};
+  /* SOLAR_MISSING_DAYS_V1 (2026-12-29)
+   * 태양광 누적은 앞의 확정 누적에 하루하루를 더해 만든다. 중간에 비어 있는 날이 있으면 '-'가 되는데,
+   * 까닭이 보이지 않아 오늘 값을 넣고도 왜 없는지 알 수 없었다. 비어 있는 날짜를 카드에 적어 준다.
+   * 기준이 되는 누적이 아예 없는 옛 날짜(한 달 넘게 빠짐)는 알려 줘도 채울 수 없어 표시하지 않는다. */
+  function solarMissingNote(payload, kind) {
+    const list = payload?.solarMissing?.[kind];
+    const days = validNumber(payload?.item?.values?.solarDailyGeneration) && !validCumulative(payload.solarCumulative?.[kind]) && Array.isArray(list)
+      ? list.filter(dateValid) : [];
+    if (!days.length || days.length > 31) return null;
+    const short = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+    return {text: days.length === 1 ? `${short(days[0])} 미입력` : `${short(days[0])} 등 ${days.length}일 미입력`,
+      title: `${days.slice(0, 10).map(short).join(', ')} 태양광 발전량이 비어 있어 누적을 이어 세지 못했습니다. ` +
+        `업무일지에서 그 날짜의 야간(N/S)을 열고 TO 전력 입력에 넣으면 바로 나옵니다.`};
+  }
+  if (typeof module === 'object' && module.exports) module.exports = {FIELDS, dateValid, parseInput, powerWarning, normalizePayload, acceptRefresh, mergeValues, solarMissingNote};
   if (!root?.document || root.toNightPower) return;
   const doc = root.document, cache = new Map(), pending = new Map();
   let session = '', generation = 0, selectionStamp = '', uiQueued = false, meetingQueued = false;
@@ -595,6 +609,34 @@
       }
     }
   }
+  const SOLAR_CHIP = 'to-solar-missing-chip';
+  function renderSolarMissing() {
+    const date = targetDate(), payload = session && dateValid(date) && !blocked(date) ? cache.get(date)?.payload : null;
+    for (const [kind, suffix] of [['monthly', 'Monthly'], ['yearly', 'Yearly']]) {
+      const value = byId('efficiencyMorningMeetingAutoSolar' + suffix + 'Cumulative'), row = value?.parentElement;
+      if (!row) continue;
+      const note = solarMissingNote(payload, kind);
+      let chip = Array.from(row.children).find(child => child.classList.contains(SOLAR_CHIP));
+      if (!note) { if (chip && !chip.hidden) chip.hidden = true; continue; }
+      if (!byId(SOLAR_CHIP + '-style')) {
+        const style = doc.createElement('style');
+        style.id = SOLAR_CHIP + '-style';
+        // 증기 카드의 '새벽 4시쯤 올라옴'과 같은 모양. 누적을 카드에서 직접 고쳐 넣은 날은 숨긴다.
+        style.textContent = `.${SOLAR_CHIP}{flex:0 0 auto;margin-left:auto;margin-right:6px;padding:1px 6px;border-radius:9px;background:#fef3c7;color:#a16207;` +
+          `font-size:9px;font-style:normal;font-weight:800;line-height:1.5;white-space:nowrap;}` +
+          `.${SOLAR_CHIP}[hidden],.${SOLAR_CHIP}:has(+ [data-morning-card-override="true"]){display:none;}`;
+        doc.head.appendChild(style);
+      }
+      if (!chip) {
+        chip = doc.createElement('em');
+        chip.className = SOLAR_CHIP;
+        row.insertBefore(chip, value);
+      }
+      if (chip.hidden) chip.hidden = false;
+      if (chip.title !== note.title) chip.title = note.title;
+      setText(chip, note.text);
+    }
+  }
   function renderDailyValues(payload) {
     for (const [key, , suffix] of FIELDS) {
       const value = payload.item.values[key], element = byId(PREFIX + suffix);
@@ -606,6 +648,10 @@
     }
   }
   function renderMeeting() {
+    drawMeeting();
+    renderSolarMissing();
+  }
+  function drawMeeting() {
     checkSession();
     const card = byId(PREFIX + 'PowerCard'), date = targetDate();
     if (!card || !dateValid(date)) return;
@@ -766,6 +812,8 @@
     return mergeValues(dailyData, entry.payload, date);
   }
   root.toNightPower = {version: '20261019-partial-input-v2', inputWarning: powerWarning, targetDate, renderMeeting, refreshMeeting, ensureForWorkbook, valuesForWorkbook,
+    // 최종 엑셀 누락 안내에 덧붙일 글(예: '12/27 미입력')
+    solarMissingText: (key, date) => solarMissingNote(cache.get(date)?.payload, {solarMonthlyCumulative: 'monthly', solarYearlyCumulative: 'yearly'}[key])?.text || '',
     refreshDuty: () => { selectionStamp = ''; queueUI(); }};
   function init() {
     // GS_SELECTED_DATE_DELETE_V8_TO_RESET_REPAINT
