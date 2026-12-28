@@ -50,7 +50,9 @@ test('per-unit minute statistics preserve partial availability, explicit zero, u
   const before=structuredClone(source),coverage=api.buildUnitCoverage(source,startAt,endAt);
   assert.deepEqual(coverage[1],{hasMinuteSource:true,minuteSampleCount:3,validMinuteSampleCount:2,
     missingMinuteSampleCount:1,hasGaps:true,latestMinuteBucketAt:DAY+'T00:02:00+09:00',
-    latestMinuteMissing:true,latestValidAt:DAY+'T01:00:17+09:00',hourlySampleCount:1});
+    latestMinuteMissing:true,latestValidAt:DAY+'T01:00:17+09:00',hourlySampleCount:1,
+    hasLongGaps:false,longGapCount:0,latestStale:false}); // BED_ASH_REVIEW_V1: 1분 빈칸은 10분 넘어야 끊김
+  assert.equal(coverage[2].hasLongGaps,true);assert.equal(coverage[2].latestStale,true);
   assert.equal(coverage[2].hasMinuteSource,true);assert.equal(coverage[2].minuteSampleCount,3);
   assert.equal(coverage[2].validMinuteSampleCount,0);assert.equal(coverage[2].missingMinuteSampleCount,3);
   assert.equal(coverage[2].latestMinuteMissing,true);assert.equal(coverage[2].latestValidAt,null);

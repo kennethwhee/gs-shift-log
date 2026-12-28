@@ -226,20 +226,20 @@ test('three minute candidates with two incomplete endings do not become confirme
   assert.equal(h.api.state.summary.pendingCount, 1);
   assert.equal(h.api.state.summary.incompleteCount, 2);
   assert.equal(card(h, 'bedAshDischargeTotalAmount').textContent, '22.03t');
-  assert.match(detail(h, 'bedAshDischargeTotalAmount'), /감지 3구간 · 계근 확정 0건 · 0.0t/);
+  assert.match(detail(h, 'bedAshDischargeTotalAmount'), /^3회 반출/); // BED_ASH_REVIEW_V1: 계근 확정 0건은 보이지 않음
   assert.equal(card(h, 'bedAshDischargeUnitOneAmount').textContent, '22.03t');
   assert.equal(card(h, 'bedAshDischargeUnitTwoAmount').textContent, '자료 없음');
-  assert.match(detail(h, 'bedAshDischargeUnitTwoAmount'), /반출 여부 확인 불가/);
+  assert.match(detail(h, 'bedAshDischargeUnitTwoAmount'), /반출 여부를 알 수 없음/);
   assert.equal(card(h, 'bedAshDischargeUnitTwoLatestLevel').textContent, '--.-t');
   assert.match(card(h, 'bedAshDischargeUnitTwoLatestAt').textContent, /23:59 자료 미수신/);
   assert.equal(card(h, 'bedAshDischargeUnitOneLatestLevel').textContent, '17.5t');
-  assert.equal(card(h, 'bedAshDischargeUnitOneLatestAt').textContent, '18:01 기준 · 이후 미수신');
+  assert.equal(card(h, 'bedAshDischargeUnitOneLatestAt').textContent, '18:01 기준 · 이후 자료 없음');
   assert.match(card(h, 'bedAshDischargeUnitOneLatestAt').title, /18:01 마지막 유효값 · .*23:59 자료 미수신/);
   assert.equal(h.status.dataset.state, 'warning');
-  assert.match(h.status.title, /1호기 자료 누락 있음/);
-  assert.match(h.status.textContent, /2호기 미수신/);
-  assert.match(h.status.title, /2호기 1분 자료 미수신/);
-  assert.match(h.status.title, /자료 확인 2구간/);
+  assert.match(h.status.title, /1호기 자료 끊긴 때 있음/);
+  assert.match(h.status.textContent, /2호기 자료 없음/);
+  assert.match(h.status.title, /2호기 1분 자료 없음/);
+  assert.doesNotMatch(h.status.title, /자료 확인 2구간/); // BED_ASH_REVIEW_V1: 계근 확인 안내 뺌
   assert.doesNotMatch(h.status.textContent, /첫날 자정|후속 자료|조회 중/);
   assert.equal(h.calls.posts.length, 0); assert.equal(h.calls.statuses.length, 0);
   assert.equal(JSON.stringify(raw), before, 'readonly presentation must retain source records and quantities');
@@ -305,7 +305,7 @@ test('received partial minute data is reused on navigation and retried only by a
   assert.equal(h.calls.posts.length, 0); assert.equal(h.calls.statuses.length, 0);
   assert.equal(h.api.state.activeRangeLoad, null); assert.equal(h.status.dataset.state, 'warning');
   assert.match(h.status.title, /1\/1일 자료 수신/);
-  assert.match(h.status.title, /1분 자료 일부 미수신 1일/);
+  assert.match(h.status.title, /하루를 다 받지 못한 날 1일/);
   assert.doesNotMatch(h.status.textContent, /자료 없음 1일/);
   await h.api.loadSelectedRange();
   assert.equal(h.calls.posts.length, 0, 'intrinsic NoData must not start collection every time the view opens');
@@ -334,7 +334,7 @@ test('ordinary partial-minute reuse still observes an already active selected-da
   complete = true; await h.poll();
   assert.equal(h.api.state.activeRangeLoad, null); assert.equal(h.calls.posts.length, 0);
   assert.deepEqual(h.calls.statuses, [[JOB(SELECTED)], [JOB(SELECTED)]]);
-  assert.equal(h.status.dataset.state, 'warning'); assert.match(h.status.title, /1분 자료 일부 미수신 1일/);
+  assert.equal(h.status.dataset.state, 'warning'); assert.match(h.status.title, /하루를 다 받지 못한 날 1일/);
 });
 
 test('ordinary hourly navigation still collects missing midnight and next-day support', async () => {
@@ -358,7 +358,7 @@ test('manual confirmed amounts stay separate from ready estimates, incomplete dr
   assert.equal(h.api.state.summary.pendingEstimatedTon, 7); assert.equal(h.api.state.summary.incompleteCount, 2);
   assert.equal(card(h, 'bedAshDischargeTotalAmount').textContent, '32.03t');
   assert.equal(card(h, 'bedAshDischargeUnitOneAmount').textContent, '32.03t');
-  assert.match(detail(h, 'bedAshDischargeUnitOneAmount'), /감지 4구간 · 계근 확정 1건 · 10.7t/);
+  assert.match(detail(h, 'bedAshDischargeUnitOneAmount'), /4회 반출 · 계근 확정 1건 · 10.7t/);
   assert.equal(h.api.state.events.find(e => e.eventKey === 'confirmed-original').confirmedTon, 10.7);
   assert.equal(JSON.stringify(raw), before);
 });

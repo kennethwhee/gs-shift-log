@@ -212,7 +212,7 @@ test('saved-data query ticks from wall time and freezes its measured duration af
   assert.equal(h.elapsed.hidden, true);
   const query = h.api.loadSelectedRange(); await h.flush();
   assert.equal(h.progress.hidden, true, 'ordinary saved-data reads do not show the forced-query overlay');
-  assert.equal(h.elapsed.hidden, false); assert.equal(h.elapsed.dataset.state, 'running');
+  assert.equal(h.elapsed.hidden, true, 'saved-data reads keep the timer hidden'); assert.equal(h.elapsed.dataset.state, 'running'); // BED_ASH_REVIEW_V1: 저장 자료만 읽을 때 '조회 경과'는 숨김(시간은 그대로 잼)
   assert.equal(h.elapsed.textContent, '조회 경과 00:00 · 저장 자료');
   assert.equal(h.elapsedIntervals().length, 1);
   const staleTick = h.elapsedIntervals()[0].fn;

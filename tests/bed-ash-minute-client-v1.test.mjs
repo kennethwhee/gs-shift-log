@@ -42,12 +42,12 @@ const sample={eventKey:'minute-1',algorithmVersion:'bed-ash-drop-minute-v1',sour
 
 test('daily minute interval displays concise minutes while retaining actual source seconds',()=>{
   const api=client(),event=api.normalizeEvent(sample),row=api.createEventRow(event),text=textTree(row);
-  assert.equal(row.children[0].children[0].textContent,'관측 구간 07:03 ~ 07:08');
+  assert.equal(row.children[0].children[0].textContent,'07:03 ~ 07:08'); // BED_ASH_REVIEW_V1: '관측 구간' 머리말 뺌
   assert.match(text,/DataPARC · 1분 자료/);
   assert.equal(row.children[0].children[1].className,'bed-ash-discharge-repeated-source');
   assert.match(row.children[0].title,/DataPARC · 1분 자료 · 전후 관측 시각/);
   assert.match(row.children[0].title,/07:03:21 ~ 07:08:42/);
-  assert.match(text,/관측 감소량 · 계근 확인/);
+  assert.match(text,/중량 변화로 계산/); // BED_ASH_REVIEW_V1: 계근 글 뺌
   assert.doesNotMatch(text,/시간별 OIS|기존 방식/);
   assert.equal(event.estimatedTon,10.3);
   assert.equal(event.startAt,sample.startAt);assert.equal(event.endAt,sample.endAt);
@@ -58,7 +58,7 @@ test('compact overlap notice keeps both unit amounts separate without repeating 
   const rows=[1,2].map(unitNo=>api.createEventRow(api.normalizeEvent({...sample,unitNo,eventKey:'u'+unitNo,
     estimatedTon:unitNo===1?10.3:8.4,overlapOtherUnit:true,overlapStartAt:'2026-10-13T07:05:12+09:00',overlapEndAt:'2026-10-13T07:08:42+09:00',overlapEventKeys:['other-unit']})));
   for(const [i,row] of rows.entries()){
-    const text=textTree(row);assert.match(text,/시간 겹침 · 차량 확인/);
+    const text=textTree(row);assert.match(text,/1·2호기 같은 시간대/); // BED_ASH_REVIEW_V1: 계근 글 뺌
     assert.doesNotMatch(text,/2026\.10\.13|07:05:12/);assert.match(row.className,/is-unit-overlap/);
     assert.match(text,new RegExp((i+1)+'호기'));
     assert.ok(!text.includes('18.7t'));
@@ -86,13 +86,13 @@ test('coverage states distinguish minute data and an honest hourly fallback',()=
     minuteDates:['2026-10-13'],hourlyDates:['2026-10-12'],precisionFailures:[{date:'2026-10-12',message:'자료 미수신'}]},[]);
   assert.equal(coverage.minuteDates.length,1);assert.equal(coverage.hourlyDates.length,1);
   const text=api.coverageStatusMessage(coverage,3);
-  assert.match(text,/1분 자료 1일 \/ 시간 자료 1일/);assert.match(text,/정밀 조회 미수신/);
+  assert.match(text,/1분 자료 1일 \/ 시간 자료 1일/);assert.match(text,/시간별 자료로 표시/);
 });
 
 test('existing Bed Ash CSS and JS loaders each request the minute revision exactly once',()=>{
   const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  assert.ok(/호기별 30분 이내 3t 이상 급감하면 Silo 반출로 감지/.test(html));
-  assert.ok(/계근 기록과 대조한 확정량은 별도로 표시/.test(html));
+  assert.ok(/30분 안에 3t 넘게 줄면 반출로/.test(html)); // BED_ASH_REVIEW_V1: 쉬운 설명
+  assert.ok(/10분 넘게 빈 경우만 '자료 끊김'/.test(html));
   assert.match(html,/반출 내역 조회/);
   for(const asset of ['bed-ash-discharge.js','bed-ash-discharge.css']){
     const hits=[...html.matchAll(/(?:src|href)="([^"]+)"/g)].filter(m=>m[1].startsWith('/efficiency/'+asset+'?'));
@@ -103,7 +103,7 @@ test('existing Bed Ash CSS and JS loaders each request the minute revision exact
 
 test('an incomplete minute run is visibly distinguished even when review columns are hidden',()=>{
   const api=client(),text=textTree(api.createEventRow(api.normalizeEvent({...sample,reviewReady:false,closeReason:'data_gap'})));
-  assert.match(text,/관측 구간 확인 중 · 종료 자료 확인 필요/);
+  assert.match(text,/자료 끊김 · 양이 더 많을 수 있음/); // BED_ASH_REVIEW_V1: 10분 넘게 끊겨 닫힌 구간만 표시
   assert.match(text,/DataPARC · 1분 자료/);
 });
 
@@ -185,7 +185,7 @@ test('a completed request with a precision failure keeps prior data and finishes
     missingDates:[],pendingDates:[],failedDates:[],requests:[],precisionFailures:[{date,message:'BED_ASH_MINUTE_QUERY_FAILED'}]});
   await h.elements.refreshButton.listeners.click();
   assert.equal(h.posts.length,1);assert.equal(h.statuses.at(-1).tone,'warning');
-  assert.match(h.statuses.at(-1).message,/정밀 조회 미수신 · 기존 자료 표시/);
+  assert.match(h.statuses.at(-1).message,/1분 자료를 못 받아 시간별 자료로 표시/);
 });
 
 test('ordinary date navigation retains saved hourly reuse without a forced DataPARC request',async()=>{
@@ -199,7 +199,7 @@ test('minute provenance and fallback remain visible in pending or partial covera
     minuteDates:[],precisionFailures:[{date:'2026-10-12',message:'missing'}]};
   for(const extra of [{pendingDates:['2026-10-12']},{missingDates:['2026-10-12']},{lookahead:{available:false}}]){
     const message=api.coverageStatusMessage(api.normalizeCoverage({...base,...extra},[]),2);
-    assert.match(message,/DataPARC 1분 자료 0일 \/ 시간 자료 1일/);assert.match(message,/정밀 조회 미수신/);
+    assert.match(message,/DataPARC 1분 자료 0일 \/ 시간 자료 1일/);assert.match(message,/시간별 자료로 표시/);
   }
   const ready=api.coverageStatusMessage(api.normalizeCoverage({...base,hourlyDates:[],minuteDates:['2026-10-12'],precisionFailures:[],lookahead:{available:false}},[]),2);
   assert.doesNotMatch(ready,/다음 날 08시/);

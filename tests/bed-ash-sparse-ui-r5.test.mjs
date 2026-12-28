@@ -147,7 +147,7 @@ test('gap metadata overrides an incorrectly enabled review flag, keeps source se
   assert.equal(event.hasSourceGaps, true); assert.equal(event.reviewReady, false); assert.equal(event.confidence, 'low');
   assert.equal(row.querySelectorAll('button').length, 0);
   assert.match(row.children[0].title, /07:10:17 ~ 07:28:42/);
-  assert.match(row.textContent, /자료 공백 포함 · 계근 확인/);
+  assert.doesNotMatch(row.textContent, /자료 끊김/); // BED_ASH_REVIEW_V1: 값 그대로인 빈칸은 화면에 끊김으로 안 보임(저장은 여전히 막힘)
   assert.equal(summary.incompleteCount, 1); assert.equal(summary.pendingCount, 0);
   assert.equal(summary.pendingEstimatedTon, 0); assert.equal(summary.confirmedTon, 0);
   await h.api.submitReview({ ...event, reviewReady: true }, row.children.at(-1), 'confirmed');
@@ -189,7 +189,7 @@ test('new empty range and explicit detail reset both remove stale minor evidence
     clear();
     assert.equal(h.minorList.children.length, 0); assert.equal(h.minor.hidden, true);
     assert.equal(h.table.children.length, 0); assert.equal(h.api.state.minorObservationsOmitted, 0);
-    assert.equal(h.api.state.summary.confirmedTon, 0); assert.equal(h.elements.get('bedAshDischargeTotalAmount').textContent, '감지 내역 없음');
+    assert.equal(h.api.state.summary.confirmedTon, 0); assert.equal(h.elements.get('bedAshDischargeTotalAmount').textContent, '자료 없음'); // BED_ASH_REVIEW_V1: 자료를 비운 상태는 '반출 없음'이라고 단정하지 않음
   }
 });
 

@@ -119,11 +119,11 @@ test('five sparse observed intervals display their measured decreases without re
   assert.equal(s.units[2].observedCount, 3); assert.equal(s.units[2].observedTon, 28.954);
   assert.equal(h.value(amountIds[0]), '59.45t');
   assert.equal(h.value(amountIds[1]), '30.5t'); assert.equal(h.value(amountIds[2]), '28.95t');
-  assert.match(h.detail(amountIds[1]), /감지 2구간/); assert.match(h.detail(amountIds[2]), /감지 3구간/);
+  assert.match(h.detail(amountIds[1]), /2회 반출/); assert.match(h.detail(amountIds[2]), /3회 반출/); // BED_ASH_REVIEW_V1: 횟수 표시
   for (const id of amountIds) {
     assert.doesNotMatch(h.value(id), /미확정|0\.0t/);
     assert.doesNotMatch(h.detail(id), /1440|1,440|494|697/);
-    assert.match(h.detail(id), /계근 확정/);
+    assert.doesNotMatch(h.detail(id), /계근 확정/); // BED_ASH_REVIEW_V1: 확정 0건이면 계근 글을 보이지 않음
   }
   assert.equal(s.confirmedTon, 0); assert.equal(s.confirmedCount, 0);
   assert.equal(s.pendingEstimatedTon, 0); assert.equal(s.incompleteCount, 5);
@@ -152,7 +152,7 @@ test('an entirely missing source never renders zero tons or a no-discharge concl
 
 test('received source without a detected interval is distinct from missing source and does not invent an observed amount', () => {
   const h = client(); h.api.renderData(payload(), [DAY]);
-  assert.equal(h.value(amountIds[1]), '감지 내역 없음'); assert.equal(h.value(amountIds[2]), '감지 내역 없음');
+  assert.equal(h.value(amountIds[1]), '반출 없음'); assert.equal(h.value(amountIds[2]), '반출 없음');
   assert.equal(h.api.state.summary.observedCount, 0); assert.equal(h.api.state.summary.observedTon, 0);
 });
 
@@ -248,7 +248,7 @@ test('date reset clears observed totals and source-detail text so prior sparse r
 });
 
 test('page titles identify observed amounts and each existing loader requests the current presentation once', () => {
-  for (const label of ['반출 감지량 합계', '1호기 반출 감지량', '2호기 반출 감지량']) assert.ok(html.includes(label), label);
+  for (const label of ['반출량 합계', '1호기 반출량', '2호기 반출량']) assert.ok(html.includes(label), label);
   for (const extension of ['js', 'css']) {
     const matches = [...html.matchAll(new RegExp(`/efficiency/bed-ash-discharge\\.${extension}\\?[^"\\s]+`, 'g'))];
     assert.equal(matches.length, 1, extension); assert.match(matches[0][0], /minuteDetection=20261014-v1-r21/);
@@ -268,12 +268,12 @@ test('R18 rapid 3.83t decline and one merged 14.54t run render as two discharge 
   assert.equal(rows.length, 2);
   for (const row of rows) {
     assert.equal(row.querySelector('.bed-ash-discharge-status-badge').textContent, 'Silo 반출 감지');
-    assert.match(row.querySelector('.bed-ash-discharge-estimated-cell').textContent, /반출 감지량 · 추정/);
-    assert.match(row.textContent, /자료 공백 포함 · 계근 확인/);
+    assert.match(row.querySelector('.bed-ash-discharge-estimated-cell').textContent, /중량 변화로 계산/);
+    assert.doesNotMatch(row.textContent, /자료 공백 포함 · 계근 확인/); // BED_ASH_REVIEW_V1: 값 그대로인 빈칸은 끊김이 아님
     assert.equal(row.querySelectorAll('button').length, 0, 'sparse source does not unlock confirmation');
   }
-  assert.equal(h.value('bedAshDischargeEventCount'), '감지 2구간 · 계근 확정 0건');
-  assert.match(h.detail(amountIds[0]), /감지 2구간 · 계근 확정 0건 · 0.0t/);
+  assert.equal(h.value('bedAshDischargeEventCount'), '2회'); // BED_ASH_REVIEW_V1: 계근 확정 0건 뺌
+  assert.match(h.detail(amountIds[0]), /^2회 반출$/);
   assert.equal(h.api.state.summary.confirmedCount, 0); assert.equal(h.api.state.summary.confirmedTon, 0);
   assert.equal(h.api.state.summary.pendingCount, 0); assert.equal(h.requests(), 0);
 });
@@ -349,7 +349,7 @@ test('R18 real saved-data GET preserves rapid metadata through database rows to 
     assert.equal(h.value(amountIds[0]), '3.83t');
     const row = h.elements.get('bedAshDischargeEventTableBody').children[0];
     assert.equal(row.querySelector('.bed-ash-discharge-status-badge').textContent, 'Silo 반출 감지');
-    assert.match(row.querySelector('.bed-ash-discharge-estimated-cell').textContent, /반출 감지량 · 추정/);
+    assert.match(row.querySelector('.bed-ash-discharge-estimated-cell').textContent, /중량 변화로 계산/);
     assert.equal(h.api.state.summary.confirmedTon, 0);
   }
   assert.equal(rawDb.prepare('SELECT COUNT(*) n FROM bed_ash_discharge_events').get().n, 1);

@@ -252,7 +252,7 @@ test('bound minute refresh promotes an hourly load, leaves its adjacent job inde
   assert.match(h.table.textContent, /07:03 ~ 07:08/);
   assert.match(h.table.textContent, /DataPARC · 1분 감지 근거/);
   assert.equal(h.status.dataset.state, 'success');
-  assert.match(h.status.textContent, /조회 완료 · 반출 감지/);
+  assert.match(h.status.textContent, /조회 완료 · 반출 \d+회/); // BED_ASH_REVIEW_V1: 횟수 표시
   assert.match(h.status.title, /DataPARC 1분 자료 1일/);
   assert.equal(h.progress.hidden, true);
   assert.equal(h.refresh.disabled, false);

@@ -34,9 +34,9 @@ test('routine sparse completion fits one short line while full source quality re
   const full = api.coverageStatusMessage(coverage, 5);
   const compact = api.compactCoverageStatusMessage(coverage);
   api.setStatus(full, 'warning', compact);
-  assert.equal(status.textContent, '조회 완료 · 반출 감지 5구간 · 자료 공백 있음');
+  assert.equal(status.textContent, '조회 완료 · 반출 5회 · 자료 끊긴 때 있음'); // BED_ASH_REVIEW_V1: 계근 없이 반출 횟수, '공백'은 10분 넘게 끊긴 것만
   assert.equal(status.dataset.state, 'warning'); assert.equal(status.title, full);
-  assert.match(full, /DataPARC 1분 자료 1일/); assert.match(full, /자료 확인 5구간/);
+  assert.match(full, /DataPARC 1분 자료 1일/); assert.doesNotMatch(full, /자료 확인 5구간/); // BED_ASH_REVIEW_V1: 계근 확인을 쓰지 않으므로 '자료 확인 N구간'은 없음
   assert.equal(elements.get('bedAshDischargeSourceStatusText').textContent, full);
   assert.equal(elements.get('bedAshDischargeSourceStatusText').hidden, false);
   assert.equal(elements.get('bedAshDischargeSourceDetails').hidden, false);
@@ -64,7 +64,7 @@ test('latest stock uses a short timestamp but preserves full dates, cross-midnig
   const latest = { levelTon: 18.4, sampledAt: `${DAY}T23:52:17+09:00`, sourceDate: DAY };
   const quality = { latestMinuteMissing: true, latestMinuteBucketAt: '2026-08-08T00:01:00+09:00', hasGaps: true };
   api.renderLatestLevel(latest, amount, timestamp, quality);
-  assert.equal(amount.textContent, '18.4t'); assert.equal(timestamp.textContent, '23:52 기준 · 이후 미수신');
+  assert.equal(amount.textContent, '18.4t'); assert.equal(timestamp.textContent, '23:52 기준 · 이후 자료 없음');
   assert.match(timestamp.title, /2026\.08\.07 23:52 마지막 유효값/);
   assert.match(timestamp.title, /원자료 2026-08-07/);
   assert.match(timestamp.title, /2026\.08\.08 00:01 자료 미수신/);
@@ -78,10 +78,10 @@ test('latest stock uses a short timestamp but preserves full dates, cross-midnig
   assert.match(detail, /2026\.08\.08 00:01 자료 미수신/);
   assert.equal(elements.get('bedAshDischargeSourceDetails').hidden, false);
   api.state.period = 'weekly'; api.renderLatestLevel(latest, amount, timestamp, quality);
-  assert.equal(timestamp.textContent, '08.07 23:52 기준 · 이후 미수신');
+  assert.equal(timestamp.textContent, '08.07 23:52 기준 · 이후 자료 없음');
   api.state.period = 'daily'; api.state.anchorDate = '2026-08-08';
   api.renderLatestLevel(latest, amount, timestamp, quality);
-  assert.equal(timestamp.textContent, '08.07 23:52 기준 · 이후 미수신');
+  assert.equal(timestamp.textContent, '08.07 23:52 기준 · 이후 자료 없음');
 });
 
 test('missing stock remains absent, measured zero stays zero and a new status clears old collapsed evidence', () => {
