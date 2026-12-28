@@ -356,7 +356,7 @@
 ></script>
 
 <script
-  src="/efficiency/bed-ash-discharge.js?v=20260912-bed-ash-fast-query-v1&amp;minuteDetection=20261014-v1-r21"
+  src="/efficiency/bed-ash-discharge.js?v=20260912-bed-ash-fast-query-v1&amp;minuteDetection=20261014-v1-r21&amp;review=20261229-v1"
   defer
 ></script>
 
@@ -10948,7 +10948,7 @@
   <header class="efficiency-team-view__heading bed-ash-discharge-heading">
     <div>
       <h3>Bed Ash 반출</h3>
-      <p>3t 이상 급감 감지 · 10분 내 재개 합산</p>
+      <p>Silo 중량이 30분 안에 3t 넘게 줄면 반출로 봅니다</p>
     </div>
 
     <button
@@ -11208,19 +11208,19 @@
       aria-label="Bed Ash 반출 요약"
     >
       <article class="bed-ash-discharge-summary-card is-total">
-        <span>반출 감지량 합계</span>
+        <span>반출량 합계</span>
         <strong id="bedAshDischargeTotalAmount">--.-t</strong>
-        <small>감지 구간 추정량 · 계근 확정량 별도</small>
+        <small>선택 기간 합계</small>
       </article>
 
       <article class="bed-ash-discharge-summary-card is-unit-one">
-        <span>1호기 반출 감지량</span>
+        <span>1호기 반출량</span>
         <strong id="bedAshDischargeUnitOneAmount">조회 전</strong>
         <small>선택 기간 합계</small>
       </article>
 
       <article class="bed-ash-discharge-summary-card is-unit-two">
-        <span>2호기 반출 감지량</span>
+        <span>2호기 반출량</span>
         <strong id="bedAshDischargeUnitTwoAmount">조회 전</strong>
         <small>선택 기간 합계</small>
       </article>
@@ -11240,7 +11240,7 @@
       <summary>자료 수신 상세</summary>
       <p id="bedAshDischargeSourceStatusText"></p>
       <p id="bedAshDischargeSourceDetailText"></p>
-      <p>1분 자료에서 호기별 30분 이내 3t 이상 급감하면 Silo 반출로 감지하고, 큰 반등·불량값 없이 10분 이내 재개한 감소는 한 구간으로 합산합니다. 반출 감지량은 중량 변화에 따른 추정량이며 차량 대수가 아닙니다. 하루 수신 개수는 자료 현황입니다. 계근 기록과 대조한 확정량은 별도로 표시합니다.</p>
+      <p>1분 자료에서 30분 안에 3t 넘게 줄면 반출로 보고, 10분 안에 다시 줄면 한 번으로 합칩니다. 반출량은 Silo 중량이 줄어든 양이며 차량 대수가 아닙니다. 값이 그대로인 분은 자료가 비어 있는데, 10분 넘게 빈 경우만 '자료 끊김'으로 표시합니다.</p>
     </details>
 
     <section
@@ -11273,7 +11273,7 @@
     <section class="bed-ash-discharge-events-card">
       <header class="bed-ash-discharge-events-heading">
         <div>
-          <h4>Silo 반출 감지 · 계근 확인</h4>
+          <h4>반출 내역</h4>
         </div>
 
         <div class="bed-ash-discharge-events-toolbar">
@@ -11287,7 +11287,7 @@
             </select>
           </label>
 
-          <strong id="bedAshDischargeEventCount">감지 0구간 · 계근 확정 0건</strong>
+          <strong id="bedAshDischargeEventCount">0회</strong>
         </div>
       </header>
 
@@ -11295,10 +11295,10 @@
         <table aria-label="Bed Ash 반출량 내역">
           <thead>
             <tr>
-              <th>감지·확정 시간</th>
+              <th>반출 시간</th>
               <th>호기</th>
               <th>중량 변화</th>
-              <th>감지·확정 중량</th>
+              <th>반출량</th>
               <th>확인 상태</th>
               <th>처리</th>
             </tr>
