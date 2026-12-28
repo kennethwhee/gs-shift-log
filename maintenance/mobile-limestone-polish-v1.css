@@ -27,3 +27,9 @@
 /* 5) 빠진 입고 안내 */
 #efficiencyTeamModal .limestone-usage-stock-gap { margin: 0; padding: 9px 12px; border-top: 1px solid #f0d9ad; background: #fff8ea; color: #8a5200; font-size: 12px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
 #efficiencyTeamModal .limestone-usage-stock-gap[hidden] { display: none !important; }
+
+/* 6) 좁은 휴대폰(360~390px)에서 날짜 옆 표시가 요일을 가렸다. 모든 휴대폰에서 날짜 아래로 내린다. */
+@media (max-width: 768px) {
+  #efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard #limestoneMoveToTodayButton { flex-direction: column !important; gap: 2px !important; padding: 0 4px !important; }
+  #efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard #limestoneMoveToTodayButton > :is(#limestoneTodayBadge, #limestoneGoTodayHint) { box-sizing: border-box; min-height: 15px !important; height: 15px !important; margin: 0 !important; padding: 0 7px !important; font-size: 9.5px !important; line-height: 1 !important; }
+}
