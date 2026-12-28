@@ -141345,6 +141345,27 @@ function cleanMorningMeetingSectionRows(
       );
 
 
+    /*
+      TEAM_TODAY_HEADING_V1 (2026-12-29)
+
+      안전팀은 '전일 특이사항' 자리에 '◇ 금일사항 (26.12.28)'이라고 적는다.
+      최종 엑셀은 '◇ 전일 특이사항(날짜)' 제목을 스스로 넣으므로
+      맨 앞에 남은 제목 줄은 다른 팀처럼 뺀다.
+
+      그 앞에 다른 내용이 있으면(전일·금일을 나눠 적은 자료) 그대로 둔다.
+    */
+
+    if (
+      /^(?:◇|◆|▣)?\s*금일\s*(?:특이\s*)?사항\s*(?:[(:（].*)?$/.test(
+        normalizeMorningMeetingSearchText(
+          previousRows[0]
+        )
+      )
+    ) {
+      previousRows.shift();
+    }
+
+
     const scheduleRows =
       scheduleHeadingIndex >=
       0
@@ -147375,6 +147396,92 @@ async function countMorningMeetingSharedStringReferences(
 
 
 /* =====================================================
+  FINAL_XLSX_SAFE_TEXT_V1 (2026-12-29)
+
+  Word·PPT에서 붙여 넣은 글에는 눈에 보이지 않는
+  제어 글자(세로 탭 등)가 섞여 있을 수 있다.
+
+  XML에 쓸 수 없는 글자라 그대로 저장하면 엑셀이
+  "내용에 문제가 있습니다. 복구하시겠습니까?"를 띄운다.
+  저장하기 직전에 줄 나눔은 빈칸으로 바꾸고 나머지는 뺀다.
+===================================================== */
+
+function cleanMorningMeetingWorkbookText(
+  documentObject
+) {
+  const unsafeText =
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/;
+
+
+  // 이모지처럼 두 개가 한 짝인 글자는 length가 2라서 지우지 않는다.
+  const unsafeCharacter =
+    /^[\u0000-\u0008\u000e-\u001f\ud800-\udfff\ufffe\uffff]$/;
+
+
+  let cleanedCount =
+    0;
+
+
+  Array.from(
+    documentObject.getElementsByTagNameNS(
+      MAIN_XML_NAMESPACE,
+      "t"
+    )
+  ).forEach(
+    textElement => {
+      const text =
+        String(
+          textElement.textContent ??
+          ""
+        );
+
+
+      if (
+        !unsafeText.test(
+          text
+        )
+      ) {
+        return;
+      }
+
+
+      const cleanedText =
+        Array.from(
+          text.replace(
+            /[\u000b\u000c]/g,
+            " "
+          )
+        )
+          .filter(
+            character =>
+              !unsafeCharacter.test(
+                character
+              )
+          )
+          .join(
+            ""
+          );
+
+
+      if (
+        cleanedText !==
+          text
+      ) {
+        textElement.textContent =
+          cleanedText;
+
+        cleanedCount +=
+          1;
+      }
+    }
+  );
+
+
+  return cleanedCount;
+}
+
+
+/* =====================================================
   수정된 sharedStrings.xml을 XLSX에 다시 저장
 ===================================================== */
 
@@ -147413,6 +147520,11 @@ async function flushMorningMeetingSharedStrings(
     await countMorningMeetingSharedStringReferences(
       zip
     );
+
+
+  cleanMorningMeetingWorkbookText(
+    context.document
+  );
 
 
   context.root.setAttribute(
@@ -149131,7 +149243,8 @@ async function applyMorningMeetingOutsourcedWorkTable(zip, worksheetDocument, sh
         sum + Math.max(1, Math.ceil(calculateMorningMeetingDynamicTextUnits(line) / Math.max(1, groups[index].width - 1))), 0)));
       height = Math.max(height, lines * 20.1);
     }
-    uniformRowHeight = Math.max(uniformRowHeight, height);
+    // FINAL_XLSX_SAFE_HEIGHT_V1 (2026-12-29): 엑셀의 행 높이는 409.5까지다. 넘는 값을 저장하면 파일이 깨진 것으로 본다.
+    uniformRowHeight = Math.min(409, Math.max(uniformRowHeight, height));
     record.element.setAttribute("customHeight", "1");
     record.element.removeAttribute("hidden");
   });
@@ -167841,7 +167954,9 @@ if (
           const label = finalSolarMissingV1 && item?.key === finalSolarKeysV1[0]
             ? "태양광 발전량 (일일·월간·년간)"
             : item?.label || item?.key || "알 수 없는 항목";
-          return `- ${label}`;
+          // SOLAR_MISSING_DAYS_V1: 태양광 누적이 없으면 비어 있는 날짜를 덧붙인다.
+          const solarReasonV1 = window.toNightPower?.solarMissingText?.(item?.key, closedValuesTargetDate) || "";
+          return `- ${label}${solarReasonV1 ? ` (${solarReasonV1})` : ""}`;
         }),
       ...finalCheckItemsV1.map(item => `- 확인: ${item.label}`),
       ...(finalPowerWarningV1 ? [`- 확인: ${finalPowerWarningV1}`] : []),
@@ -168462,6 +168577,11 @@ console.log(
     } catch (error) {
       console.warn("오전회의 바깥 선 마무리 실패:", error);
     }
+
+
+    cleanMorningMeetingWorkbookText(
+      worksheetDocument
+    );
 
 
     zip.file(
@@ -174406,6 +174526,53 @@ if (
       }
     }
   }
+
+/* =====================================================
+  MORNING_BOILER_AUTO_LOAD_V1 (2026-12-29)
+
+  화면과 저장값은 바꾸지 않고
+  그날 일지(기본 N/S)의 BO1·BO2 온도만 읽어 돌려준다.
+
+  maintenance/morning-meeting-boiler-auto-load-v1.js가
+  날짜를 열 때 사용한다.
+===================================================== */
+
+window
+  .readEfficiencyMorningMeetingBoilerTemperatures =
+  async function (
+    requestedDate,
+    requestedShift = "NS"
+  ) {
+    const normalizedDate =
+      normalizeReportDate(
+        requestedDate
+      );
+
+
+    if (
+      !normalizedDate
+    ) {
+      return null;
+    }
+
+
+    const logs =
+      await requestShiftLogs(
+        normalizedDate,
+        requestedShift
+      );
+
+
+    return extractMorningMeetingBoilerTemperatures(
+      Array.isArray(
+        logs
+      )
+        ? logs
+        : [],
+      normalizedDate
+    );
+  };
+
 
 /* =====================================================
   오전회의 BO1 · BO2 N/S 업무일지 전용 재조회
