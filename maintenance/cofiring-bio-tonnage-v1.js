@@ -76,7 +76,7 @@
     if(context.valid&&goalsValid&&combinedValid&&plannedValid&&typeof core?.calculate==='function')calculation=core.calculate({targets,current:context.current,remainingHours:context.remainingHours,mode,plannedRate1,plannedRate2,...(hasCombinedTarget?{combinedTarget}:{})});
     let status=context.message;
     if(context.valid){
-      if(context.status==='closed')status='조회일 종료 · 추가 투입 계획을 표시하지 않습니다.';
+      if(context.status==='closed')status=context.endMs<context.deadlineMs?'조회일 종료 · 하루 전체 결과가 아닙니다. [계산하기]를 누르면 하루 전체로 계산합니다.':'조회일 종료 · 추가 투입 계획은 오늘 날짜에서만 표시합니다.';
       else if(!goalsValid)status='목표량을 0 이상의 숫자로 입력해 주세요.';
       else if(!combinedValid)status='합계 목표량을 0 이상의 숫자로 입력해 주세요.';
       else if(!plannedValid)status=(plannedIndex+1)+'호기 예정 투입속도를 직접 입력해 주세요.';
@@ -128,12 +128,12 @@
   function createShared(state){
     const wrapper=attribute(node('div','cfbt-shared'),'data-bio-tonnage-shared','');
     const details=attribute(node('details','cfbt-settings'),'data-bio-tonnage-settings',''),summary=node('summary'),totals=node('span','cfbt-totals');
-    const total=attribute(node('span','cfbt-unit-total','호기 목표 합계 '),'data-bio-tonnage-unit-total',''),editor=attribute(node('label','cfbt-total-edit'),'data-bio-tonnage-total-editor',''),inputTotal=attribute(node('input'),'data-bio-tonnage-combined-target',''),final=node('span','','마감 예상 ');
+    const total=attribute(node('span','cfbt-unit-total','호기 목표 합계 '),'data-bio-tonnage-unit-total',''),editor=attribute(node('label','cfbt-total-edit'),'data-bio-tonnage-total-editor',''),inputTotal=attribute(node('input'),'data-bio-tonnage-combined-target',''),final=node('span','');
     inputTotal.type='text';inputTotal.inputMode='decimal';inputTotal.autocomplete='off';inputTotal.spellcheck=false;inputTotal.value=state.preferences.combinedTarget;inputTotal.setAttribute('aria-label','오늘 합계 Bio 목표량, 톤');
     editor.append(node('span','','합계 목표량'),inputTotal,node('span','','t'));
     // Editing a field inside native summary must not activate the disclosure.
     editor.addEventListener('click',event=>event.stopPropagation?.());editor.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' ')event.stopPropagation?.();});
-    total.append(field('strong','target-total','','—'));final.append(field('strong','final-total','','—'));totals.append(editor,total,final);
+    total.append(field('strong','target-total','','—'));final.append(field('span','final-label','','마감 예상 '),field('strong','final-total','','—'));totals.append(editor,total,final);
     summary.append(totals,node('span','cfbt-settings-label','목표·지원 설정 ⌄'));
     const body=node('div','cfbt-settings-body'),controls=node('div','cfbt-controls'),modes=attribute(node('div','cfbt-modes'),'role','group');modes.setAttribute('aria-label','목표량 계산 방식');
     for(const [mode,label]of[['individual','호기별 목표'],['combined','합계 목표 조정'],['support','1호기 지원'],['support2','2호기 지원']]){const button=attribute(node('button','',label),'data-bio-tonnage-mode',mode);button.type='button';modes.append(button);}
@@ -174,17 +174,22 @@
     const reason=state.suspended?'화면을 다시 열면 목표량 안내를 갱신합니다.':query.reason|| (query.failed?'최근 조회가 실패해 목표량 안내를 보류합니다.':query.authenticated===false?'로그인 후 조회 결과를 확인해 주세요.':state.invalidSelection?'선택한 기간의 조회 결과를 기다리고 있습니다.':'조회가 완료된 뒤 목표량 안내를 표시합니다.');
     const model=viewModel(state.result,state.preferences,{...state.options,now:nowFor(state),blocked,reason});
     const all=[...state.units,state.shared],put=(name,text)=>{for(const host of all){const el=host.querySelector('[data-bio-tonnage-field="'+name+'"]');if(el)el.textContent=text;}};
+    // 하루가 끝난 날짜는 앞으로 넣을 양 대신 그날 쓴 양과 목표의 차이를 보여 준다.
+    const finished=model.context.valid&&model.context.status==='closed',fullDay=finished&&model.context.endMs===model.context.deadlineMs;
+    const usedLabel=!finished?'':fullDay?'하루 사용 ':model.context.dataAsOfLocal.slice(11)+'까지 ';
     const calculation=model.calculation,active=!!(model.context.valid&&calculation?.valid&&calculation.projectionAvailable&&model.context.status==='active');
     for(let index=0;index<2;index++){
       const input=state.units[index].querySelector('[data-bio-tonnage-target]'),individual=model.mode==='individual';
       const goal=individual?state.preferences.targets[index]:nonnegative(model.effectiveTargets[index])?String(Number(model.effectiveTargets[index].toFixed(3))):'';
       if(input.value!==goal){const focused=root.document.activeElement===input,start=input.selectionStart,end=input.selectionEnd;input.value=goal;if(focused&&Number.isInteger(start)&&Number.isInteger(end))try{input.setSelectionRange(Math.min(start,goal.length),Math.min(end,goal.length));}catch(_){}}
       input.readOnly=!individual;input.disabled=!model.context.valid;input.placeholder=individual?'':'—';input.title=individual?'호기별 목표 직접 입력':'합계 목표의 절반 자동';input.setAttribute('aria-readonly',String(!individual));input.setAttribute('aria-label',(index+1)+'호기 Bio 목표량, '+(individual?'직접 입력':'합계 목표의 절반 자동')+', 톤');input.setAttribute('aria-invalid',String(individual?parseQuantity(state.preferences.targets[index])===null:!model.combinedValid));
-      const planned=index===model.plannedIndex;put('rate-label'+index,planned?'예정':'필요');put('need-label'+index,planned?'예정 추가 ':'추가 ');
-      put('rate'+index,active?number(calculation.rates[index]):'—');put('need'+index,active?number(calculation.need[index],model.precision):'—');
-      put('tail'+index,active?(index===model.helperIndex&&calculation.support>1e-8?'그중 지원 '+number(calculation.support,model.precision)+' t':'마감 예상 '+number(calculation.final[index],model.precision)+' t'):'마감 예상 —');
+      const planned=index===model.plannedIndex;put('rate-label'+index,planned?'예정':'필요');put('need-label'+index,fullDay?'목표 대비 ':planned?'예정 추가 ':'추가 ');
+      const goalTons=model.effectiveTargets[index],used=finished?model.context.current[index]:null,gap=fullDay&&nonnegative(goalTons)?used-goalTons:null;
+      const rateBox=state.units[index].querySelector('.cfbt-rate');if(rateBox)rateBox.hidden=finished;
+      put('rate'+index,active?number(calculation.rates[index]):'—');put('need'+index,active?number(calculation.need[index],model.precision):gap===null?'—':(gap>0?'+':'')+number(gap,model.precision));
+      put('tail'+index,active?(index===model.helperIndex&&calculation.support>1e-8?'그중 지원 '+number(calculation.support,model.precision)+' t':'마감 예상 '+number(calculation.final[index],model.precision)+' t'):finished?usedLabel+number(used)+' t':'마감 예상 —');
     }
-    put('target-total',finite(model.unitTargetTotal)?number(model.unitTargetTotal)+' t':'—');put('final-total',active?number(calculation.finalTotal,model.precision)+' t':'—');
+    put('target-total',finite(model.unitTargetTotal)?number(model.unitTargetTotal)+' t':'—');put('final-label',finished?usedLabel:'마감 예상 ');put('final-total',active?number(calculation.finalTotal,model.precision)+' t':finished?number(model.context.current[0]+model.context.current[1])+' t':'—');
     const totalEditor=state.shared.querySelector('[data-bio-tonnage-total-editor]'),unitTotal=state.shared.querySelector('[data-bio-tonnage-unit-total]'),totalInput=state.shared.querySelector('[data-bio-tonnage-combined-target]');
     totalEditor.hidden=model.mode==='individual';unitTotal.hidden=model.mode!=='individual';totalInput.disabled=!model.context.valid||model.mode==='individual';totalInput.setAttribute('aria-invalid',String(model.mode!=='individual'&&!model.combinedValid));
     for(const button of state.shared.querySelectorAll('[data-bio-tonnage-mode]')){button.disabled=!model.context.valid;button.setAttribute('aria-pressed',String(button.getAttribute('data-bio-tonnage-mode')===model.mode));}
@@ -204,7 +209,7 @@
     put('proof',active?(isSupport?'현재 합계 '+number(calculation.current,model.precision)+' t + 1호기 '+(model.plannedIndex===0?'예정 ':'추가 ')+number(calculation.need[0],model.precision)+' t + 2호기 '+(model.plannedIndex===1?'예정 ':'추가 ')+number(calculation.need[1],model.precision)+' t → 마감 예상 '+number(calculation.finalTotal,model.precision)+' t':'예상 마감량 · 1호기 '+number(calculation.final[0],model.precision)+' t / 2호기 '+number(calculation.final[1],model.precision)+' t'):'');
     const context=model.context;
     let basis=context.message;
-    if(context.valid){const minutes=Math.max(0,Math.round(context.remainingHours*60)),remaining=minutes>=60?Math.floor(minutes/60)+'시간'+(minutes%60?' '+minutes%60+'분':''):minutes+'분';basis=context.status==='closed'?'조회일 종료 · 자료 '+context.dataAsOfLocal.replace('T',' ')+' 기준':'자료 '+context.dataAsOfLocal.slice(11)+' 기준 → 마감 24:00 · '+remaining+' 기준 · 자료 지연 '+number(context.lagMinutes,1)+'분';}
+    if(context.valid){const minutes=Math.max(0,Math.round(context.remainingHours*60)),remaining=minutes>=60?Math.floor(minutes/60)+'시간'+(minutes%60?' '+minutes%60+'분':''):minutes+'분';basis=context.status==='closed'?'자료 '+context.dataAsOfLocal.replace('T',' ')+' 기준':'자료 '+context.dataAsOfLocal.slice(11)+' 기준 → 마감 24:00 · '+remaining+' 기준 · 자료 지연 '+number(context.lagMinutes,1)+'분';}
     put('basis',basis);put('status',model.status);const status=state.shared.querySelector('[data-bio-tonnage-field="status"]');status.classList.toggle('is-warning',!model.context.valid||(model.context.status==='active'&&(!model.goalsValid||!model.combinedValid||!model.plannedValid||!!(active&&calculation.excess>1e-8))));
     if(context.valid&&context.status==='active'&&root.setTimeout){state.timer=root.setTimeout(()=>{state.timer=null;paint(state);},Math.min(60000,Math.max(20,context.deadlineMs-nowFor(state)+10)));state.timer?.unref?.();}
     return model;

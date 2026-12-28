@@ -92,6 +92,10 @@
     const readyAt=Date.parse(p.queryEnd),ready=now>=readyAt;
     return {ready,readyAt,period:p,message:ready?'':daily&&p.durationHours<24?`${p.targetDate} 00:02 이후 해당일 00시부터 현재까지 누적 혼소율을 계산할 수 있습니다.`:`${p.queryEnd.slice(0,16).replace('T',' ')} 이후 조회할 수 있습니다. 완료된 시간까지 선택해 주세요.`};
   }
+  // COFIRING_PAST_DAY_STATE_V1: 자정 전에 계산해 둔 화면이 날짜를 넘긴 경우. 하루 전체 결과가 아니므로 '계산 완료'로 보이지 않게 한다.
+  function partialPastDay(container,period,now=Date.now()){
+    return queryMode(container)==='daily'&&!!period&&period.durationHours<24&&String(period.startLocal||'').slice(0,10)<defaultCalculationDate(now);
+  }
   function dayAvailability(targetDate,now=Date.now()){try{return availabilityFor(dailySelectionSpec(targetDate,now),now,true);}catch(e){return {ready:false,readyAt:null,period:null,message:e.message};}}
   function selectedAvailability(container,now=Date.now()){
     try{return availabilityFor(periodSpec(container),now,queryMode(container)==='daily');}catch(e){return {ready:false,readyAt:null,period:null,message:e.message};}
@@ -138,7 +142,7 @@
             <button type="button" class="cfv5-requery" data-cfv5-requery>재조회</button>
           </div>
         </div>
-        <div class="cfv11-status-row"><p data-cfv11-status-line role="status" aria-live="polite">저장 결과 확인 중</p><details class="cfv-toolbar-guide" data-cfv-toolbar-guide><summary>계산 기준</summary><div class="cfv-toolbar-guide-body"><p><strong>오늘:</strong> 00:00부터 현재까지 누적 계산합니다.</p><p><strong>지난 날짜:</strong> 선택일 00:00부터 다음 날 00:01까지 조회합니다.</p><p><strong>시간 · 기간 지정:</strong> 선택한 시작·종료 시각으로 계산하며, 종료 누적값 확인을 위해 다음 1분까지 조회합니다.</p><p>자동 조회 범위는 한국 시간 기준입니다.</p></div></details><details class="cfv11-status-details" data-cfv11-status-details><summary>상세</summary><div class="cfv11-status-body">
+        <div class="cfv11-status-row"><p data-cfv11-status-line role="status" aria-live="polite">저장 결과 확인 중</p><details class="cfv-toolbar-guide" data-cfv-toolbar-guide><summary>계산 기준</summary><div class="cfv-toolbar-guide-body"><p><strong>오늘:</strong> 00:00부터 현재까지 누적 계산합니다.</p><p><strong>지난 날짜:</strong> 선택일 00:00부터 다음 날 00:01까지 조회합니다.</p><p><strong>시간 · 기간 지정:</strong> 선택한 시작·종료 시각으로 계산하며, 종료 누적값 확인을 위해 다음 1분까지 조회합니다.</p><p>자동 조회 범위는 한국 시간 기준입니다.</p></div></details><span class="cfv-close-state" data-cfv-close-state role="status" aria-live="polite" hidden></span><details class="cfv11-status-details" data-cfv11-status-details><summary>상세</summary><div class="cfv11-status-body">
         <div class="cfv5-query-meta"><span data-cfv5-range>—</span><span class="cfv56-query-state"><em data-cfv56-prep>조회 준비 대기</em><strong data-cfv5-live-state>조회 전</strong></span></div>
         <span class="cfv6-data-source" data-cfv6-data-source>저장된 조회 결과가 있으면 바로 계산합니다.</span>
         <span class="cfv6-data-source" data-cfv7-click-timing hidden aria-live="off"></span>
@@ -240,12 +244,14 @@
     const basis=reference?.dataAsOfLocal?.replace('T',' '),deadline=reference?.deadlineLocal?.replace('T',' ');
     const deadlineShort=deadline?deadline.slice(5):'다음 날 00:01';
     const message=reference?.message||'오늘 누적 조회 후 표시';
-    const state=closed?'마감 완료':reference?.status==='invalid_input'?'입력 기준 확인 필요':ready?'':'당일 누적 조회 필요';
+    // '마감'은 마감 저장에만 쓴다. 하루가 끝난 날짜는 '조회일 종료', 자정 전 자료만 있으면 하루 전체가 아니라고 알린다.
+    const partial=closed&&reference.remainingHours*60>1.5;
+    const state=closed?'조회일 종료':reference?.status==='invalid_input'?'입력 기준 확인 필요':ready?'':'당일 누적 조회 필요';
     const warning=reference?.status==='above_target'?`추가 Bio 없이 마감 예상 ${pct(reference.projectedRatioPercent)}`:'';
     return `<section class="cfv6-target cfv8-deadline-target cfv10-target${ready?'':' is-unavailable'}" data-cfv6-target>
-      <div class="cfv10-target-head"><div class="cfv-target-inline" data-cfv-target-slot="${unit}"><button type="button" class="cfv-dark-target-edit" data-cfv-target-edit="${unit}" aria-expanded="false" aria-controls="cfv-dark-target-editor" aria-label="Bio ${goal}% 목표 수정, 1·2호기 공통" title="1·2호기 공통 · 이 브라우저에 저장"><span class="cfv6-target-label">Bio 목표 <b>${goal}%</b></span><span class="cfv-dark-edit-icon" aria-hidden="true">✎</span></button></div><span class="cfv10-target-deadline">마감까지 필요 투입량</span></div>
-      <div class="cfv10-target-main"><strong class="cfv10-target-value" data-cfv6-target-bio>${ready?num(reference.targetBioTonPerHour):closed?'마감 완료':'—'}${ready?' <small>t/h</small>':''}</strong></div>
-      <p class="cfv10-target-warning" role="status">${warning?escapeHtml(warning):ready?escapeHtml(deadlineShort)+' 마감 기준':escapeHtml(closed?'추가 투입 목표 없음':message||state)}</p>
+      <div class="cfv10-target-head"><div class="cfv-target-inline" data-cfv-target-slot="${unit}"><button type="button" class="cfv-dark-target-edit" data-cfv-target-edit="${unit}" aria-expanded="false" aria-controls="cfv-dark-target-editor" aria-label="Bio ${goal}% 목표 수정, 1·2호기 공통" title="1·2호기 공통 · 이 브라우저에 저장"><span class="cfv6-target-label">Bio 목표 <b>${goal}%</b></span><span class="cfv-dark-edit-icon" aria-hidden="true">✎</span></button></div><span class="cfv10-target-deadline"${closed?' hidden':''}>마감까지 필요 투입량</span></div>
+      <div class="cfv10-target-main"><strong class="cfv10-target-value" data-cfv6-target-bio>${ready?num(reference.targetBioTonPerHour):closed?'조회일 종료':'—'}${ready?' <small>t/h</small>':''}</strong></div>
+      <p class="cfv10-target-warning" role="status">${warning?escapeHtml(warning):ready?escapeHtml(deadlineShort)+' 마감 기준':escapeHtml(partial?reference.dataAsOfLocal.slice(11)+'까지 자료 · 하루 전체 아님':closed?'추가 투입 목표 없음':message||state)}</p>
       ${ready?`<details class="cfv10-target-details" data-cfv10-target-details${open?' open':''}><summary>계산 근거</summary><div class="cfv10-target-detail-body"><p data-cfv8-target-basis>자료 ${escapeHtml(basis)} → 마감 ${escapeHtml(deadline)} · ${num(reference.remainingHours,2)}시간 기준</p><dl><div><dt>조회 Bio 평균</dt><dd><b data-cfv6-current-bio>${num(reference.currentBioTonPerHour)} t/h</b></dd></div><div><dt>추가 Bio 필요량</dt><dd data-cfv6-target-delta>${num(reference.additionalBioTon)} t</dd></div><div><dt>Coal 유지 추정</dt><dd><b data-cfv6-target-coal>${num(reference.coalTonPerHour)} t/h</b></dd></div><div><dt>유기성 유지 추정</dt><dd><b>${num(reference.organicTonPerHour)} t/h</b></dd></div><div><dt>축분 유지 추정</dt><dd><b>${num(reference.manureTonPerHour)} t/h</b></dd></div><div><dt>Bio 계측 투입 환산</dt><dd><b data-cfv8-target-measured>${num(reference.targetMeasuredBioTonPerHour)} t/h</b></dd></div></dl><p class="cfv8-target-note" data-cfv8-target-note>자료 이후 ${num(reference.lagHours*60,1)}분 경과 · 현재 구간을 다시 [계산하기]로 조회하면 최신 자료로 갱신합니다.</p></div></details>`:''}
     </section>`;
   }
@@ -340,11 +346,11 @@
     const time=container.querySelector('[data-cfv-results-time]');
     if(time)time.textContent=result?.period?.endLocal?result.period.endLocal.replaceAll('-','.').replace('T',' · ')+' 기준':'';
     if(!result){host.innerHTML=summaryPlaceholder(targetPercent);restoreEditor();if(note)note.textContent='DataPARC 조회 전';return;}
-    const cards=[],calculationBasis=calculationBasisFor(result,container);
+    const cards=[],calculationBasis=calculationBasisFor(result,container),partial=partialPastDay(container,result.period);
     for(const [i,unit] of UNITS.entries()){
       const u=result?.units?.[unit],manualComplete=!!(u?.organic?.complete&&u?.manure?.complete),bioReady=coalBioRatio(u)!==null,provisional=result.organicUsage?.provisionalZero===true||result.organicUsage?.provisional===true;
       const unitGap=!isHypothesis&&calculationBasis?.affected?.some(row=>row.unit===unit);
-      cards.push(`<article class="cfv52-card${isHypothesis?' cfv17-hypothesis-card':''}${unitGap?' cfv-quality-gap-card':''}" data-cfv52-unit="${unit}"><header><div class="cfv52-unit-title"><span class="cfv52-unit-number" aria-hidden="true">0${i+1}</span><div><strong>${i+1}호기</strong></div></div><span class="cfv52-card-status${manualComplete&&bioReady&&!provisional?'':' is-waiting'}${unitGap?' cfv-quality-gap-status':''}"${unitGap?' title="'+escapeHtml(calculationBasis.calculationLabel)+'"':''}>${isHypothesis?(pendingHypothesis?'추정 계산 보류':'추정 계산 · 미확정'):result.organicUsage?.provisional?'추정 재고 · 임시 계산':provisional?'유기성 0t 임시 표시':manualComplete&&bioReady?(unitGap?'<span class="cfv-basis-chip">누적계 계산</span><span class="cfv-quality-chip">품질 공백</span>':calculationBasis?.calculationLabel||'계산 완료'):bioReady&&result?.organicUsage?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED'?'Coal·Bio 완료 · 유기성 미확인':bioReady?'종합 계산 대기':u?.coal?.complete&&u?.bio?.complete?'사용량 확인 · 재고 보완 필요':'조회값 확인'}</span></header><div class="cfv52-metrics">
+      cards.push(`<article class="cfv52-card${isHypothesis?' cfv17-hypothesis-card':''}${unitGap?' cfv-quality-gap-card':''}" data-cfv52-unit="${unit}"><header><div class="cfv52-unit-title"><span class="cfv52-unit-number" aria-hidden="true">0${i+1}</span><div><strong>${i+1}호기</strong></div></div><span class="cfv52-card-status${manualComplete&&bioReady&&!provisional&&!partial?'':' is-waiting'}${unitGap?' cfv-quality-gap-status':''}"${unitGap?' title="'+escapeHtml(calculationBasis.calculationLabel)+'"':''}>${isHypothesis?(pendingHypothesis?'추정 계산 보류':'추정 계산 · 미확정'):result.organicUsage?.provisional?'추정 재고 · 임시 계산':provisional?'유기성 0t 임시 표시':manualComplete&&bioReady&&partial?escapeHtml(result.period.endLocal.slice(11)+'까지 · 하루 전체 아님'):manualComplete&&bioReady?(unitGap?'<span class="cfv-basis-chip">누적계 계산</span><span class="cfv-quality-chip">품질 공백</span>':calculationBasis?.calculationLabel||'계산 완료'):bioReady&&result?.organicUsage?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED'?'Coal·Bio 완료 · 유기성 미확인':bioReady?'종합 계산 대기':u?.coal?.complete&&u?.bio?.complete?'사용량 확인 · 재고 보완 필요':'조회값 확인'}</span></header><div class="cfv52-metrics">
         ${summaryMetric('바이오 혼소율',coalBioRatio(u),{ratio:true})}
         ${summaryMetric('유기성 · 축분<br>미이용산림',u?.fuelRatios?.organicGroup,{ratio:true})}
         ${summaryMetric('종합 혼소율',u?.fuelRatios?.total,{ratio:true,emphasis:true})}
@@ -357,7 +363,7 @@
     </div></article>`);
     host.innerHTML=cards.join('');
     restoreEditor();
-    if(note)note.textContent=isHypothesis?(pendingHypothesis?'추정 계산 보류':'추정 계산 · 미확정'):result?.organicUsage?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED'&&result?.organicUsage?.ok!==true?'Coal·Bio 완료 · 유기성 재고 미확인':calculationBasis?.displayLabel||(result?.warnings?.length?'자료 확인 필요':'계산 완료');
+    if(note)note.textContent=isHypothesis?(pendingHypothesis?'추정 계산 보류':'추정 계산 · 미확정'):result?.organicUsage?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED'&&result?.organicUsage?.ok!==true?'Coal·Bio 완료 · 유기성 재고 미확인':partial?'하루 전체 결과가 아닙니다':calculationBasis?.displayLabel||(result?.warnings?.length?'자료 확인 필요':'계산 완료');
   }
 
   // COFIRING_ADJUSTED_COMPARISON_CARDS_V4
@@ -410,25 +416,29 @@
       const applied=root.document.createElement('span');applied.className='cfv-adjustment-applied';applied.textContent='혼소조정 적용';
       if(status){status.replaceWith(wrap);wrap.append(applied,status);}else{wrap.append(applied);header.appendChild(wrap);}
     }
-    const beforeRatios={
-      '바이오 혼소율':coalBioRatio(beforeUnit),
-      '유기성 및 축분 혼소율':beforeUnit?.fuelRatios?.organicGroup,
-      '종합혼소율':beforeUnit?.fuelRatios?.total
-    };
-    const afterRatios={
-      '바이오 혼소율':coalBioRatio(afterUnit),
-      '유기성 및 축분 혼소율':afterUnit?.fuelRatios?.organicGroup,
-      '종합혼소율':afterUnit?.fuelRatios?.total
-    };
-    card.querySelectorAll('.cfv52-metric').forEach(metric=>{
-      const label=String(metric.querySelector('span')?.textContent||'').trim();
-      const strong=metric.querySelector('strong');
-      if(Object.prototype.hasOwnProperty.call(afterRatios,label))cfvAppendAdjustmentDelta(strong,beforeRatios[label],afterRatios[label],{ratio:true});
-    });
+    // 카드의 혼소율 순서(바이오 · 유기성 묶음 · 종합)로 짝을 맞춘다. 표시 이름이 바뀌어도 변화량이 빠지지 않는다.
+    const ratiosOf=unit=>[coalBioRatio(unit),unit?.fuelRatios?.organicGroup,unit?.fuelRatios?.total];
+    const beforeRatios=ratiosOf(beforeUnit),afterRatios=ratiosOf(afterUnit);
+    card.querySelectorAll('.cfv52-metric').forEach((metric,index)=>cfvAppendAdjustmentDelta(metric.querySelector('strong'),beforeRatios[index],afterRatios[index],{ratio:true}));
     FUEL_KEYS.forEach(fuel=>{
       const fuelBox=card.querySelector('[data-cfv10-fuel="'+fuel+'"]');
       const value=fuelBox?.querySelector('.cfv10-fuel-value')||fuelBox?.querySelector('strong');
       cfvAppendAdjustmentDelta(value,beforeUnit?.[fuel]?.quantity,afterUnit?.[fuel]?.quantity,{unit:'t'});
+    });
+    return card;
+  }
+  // COFIRING_ADJUSTED_TOTAL_CARD_V1: 혼소조정 중에는 종합도 조정값(마감·오전회의와 같은 값)을 크게, 원본은 옆에 작게 보여 준다.
+  function cfvDecorateAdjustedTotal(card,base,adjusted){
+    if(!card)return card;
+    card.classList.add('cfv-adjustment-total');card.dataset.adjustmentKind='adjusted-total';
+    const basis=card.querySelector('header > span');if(basis)basis.textContent='혼소조정 적용 · 열량 가중 기준';
+    const ratiosOf=result=>[combinedCoalBio(result).ratio,result?.combined?.fuelRatios?.organicGroup,result?.combined?.fuelRatios?.total];
+    const before=ratiosOf(base),after=ratiosOf(adjusted);
+    card.querySelectorAll('.cfv52-metric').forEach((metric,index)=>{
+      const change=cfvAdjustmentDelta(before[index],after[index],{ratio:true});
+      const note=root.document.createElement('small');note.className='cfv-adjustment-total-original'+(change?'':' is-same');
+      note.textContent=change?'원본 '+pct(before[index])+' '+(change.up?'▲ ':'▼ ')+change.text:'원본과 같음';
+      metric.appendChild(note);
     });
     return card;
   }
@@ -452,16 +462,16 @@
     renderSummaryOriginal(container,state.base,manualValues,targetError);
     const originalChildren=[...host.children];
     const originalCards=originalChildren.filter(node=>node.matches?.('[data-cfv52-unit]')).slice(0,UNITS.length).map((node,index)=>cfvDecorateOriginalCard(node.cloneNode(true),index));
-    const trailingOriginal=originalChildren.filter(node=>!node.matches?.('[data-cfv52-unit]')).map(node=>node.cloneNode(true));
 
     renderSummaryOriginal(container,state.adjusted,manualValues,targetError);
     const adjustedChildren=[...host.children].filter(node=>node.matches?.('[data-cfv52-unit]')).slice(0,UNITS.length);
+    const trailingCards=[...host.children].filter(node=>!node.matches?.('[data-cfv52-unit]')).map(node=>cfvDecorateAdjustedTotal(node.cloneNode(true),state.base,state.adjusted));
     const adjustedCards=adjustedChildren.map((node,index)=>{
       const unit=UNITS[index];
       return cfvDecorateAdjustedCard(node.cloneNode(true),index,state.base?.units?.[unit],state.adjusted?.units?.[unit]);
     });
 
-    host.replaceChildren(...originalCards,...adjustedCards,...trailingOriginal);
+    host.replaceChildren(...originalCards,...adjustedCards,...trailingCards);
     const note=container.querySelector('[data-cfv52-summary-note]');if(note)note.textContent=calculationBasisFor(state.adjusted,container)?'혼소 조정 적용 · 누적계 기준 · 품질 공백 포함':'혼소 조정 적용';
     paintTonnage();
   }
@@ -520,7 +530,7 @@
     if(targetInput)targetInput.value=String(targetPercentFor(container));
     paintBioTarget(container);
     const mobile=isMobile();if(!mobile){try{cfvSummaryLayoutPending(queryMode(container)==='daily');}catch(_){cfvSummaryLayoutPending(false);}}let reference=null,lastResult=null,displayResult=null,periodGeneration=0,settingsDirty=false,manualDirty=false,manualTouched=false,disposed=false,fastPrepTimer=null,fastPrepGeneration=0,inputRecalcTimer=null,adjustmentActive=false,conflictRetrying=false,selectedStoreKey='';
-    let clickTiming=null,clickToken=null,clickContext=null,clickBusy=false,renderedRequestId=null,estimatedSnapshot=null,dayBoundaryTimer=null,deadlineRefreshTimer=null,selectionEpoch=0,deadlineInputError='',pendingDailyDraft=null,restoringSaved=false;
+    let clickTiming=null,clickToken=null,clickContext=null,clickBusy=false,renderedRequestId=null,estimatedSnapshot=null,dayBoundaryTimer=null,deadlineRefreshTimer=null,selectionEpoch=0,deadlineInputError='',pendingDailyDraft=null,restoringSaved=false,refreshingInputs=false;
     // COFIRING_QUERY_OVERLAY_V2: reuse the guarded click lifecycle and its clock.
     const queryOverlay=container.querySelector('[data-cfv-query-overlay]');
     const queryOverlayPhase=container.querySelector('[data-cfv-query-overlay-phase]');
@@ -543,6 +553,9 @@
     }
     // The editing transaction is separate from the persisted manual/automatic mode.
     let usageEditSnapshot=null;
+    // 저장된 사용량은 날짜를 고를 때와 저장 버전이 바뀔 때만 칸에 쓴다. 같은 버전을 다시 읽었다고
+    // 마감에서 복원한 축분·미이용산림 값을 빈칸으로 되돌리면 다시 마감할 때 그 값이 빠진다.
+    let manualPaintedRevision=null;
     const ratioPercent=fuel=>{
       const input=container.querySelector('[data-cfv-ratio="'+fuel+'"]');
       const value=Number(input?.value);
@@ -995,7 +1008,7 @@
       }
       if(autoChanged)manualDirty=true;
       const label=container.querySelector('[data-cfv5-manual-state]');
-      if((autoChanged||total.provisionalZero||total.provisional)&&label&&!manual?.state()?.saving)label.textContent=total.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':total.provisionalZero?'유기성 0t 임시 표시 · 저장 불가':'유기성 '+ratioLabel('organic')+' 자동배분 · 미저장';
+      if((autoChanged||total.provisionalZero||total.provisional)&&label&&!manual?.state()?.saving)label.textContent=total.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':total.provisionalZero?'유기성 0t 임시 표시 · 저장 불가':'유기성 '+ratioLabel('organic')+' 자동배분';
       const save=container.querySelector('[data-cfv5-manual-save]');
       if(save)save.disabled=blocked||total.provisionalZero===true||total.provisional===true;
       const {startTotal,endTotal,usage}=total;
@@ -1104,29 +1117,31 @@
     function paintClickTiming(s){paintQueryOverlay(s);const stageEl=container.querySelector('[data-cfv7-stage-timing]');if(stageEl){stageEl.hidden=!clickIsCurrent()||s.status!=='complete'||!s.details?.length;stageEl.textContent=stageEl.hidden?'':s.details.map(row=>`${row.label}: ${row.seconds.toFixed(2)}초`).join('\n')+'\n※ 포함·잔여 구간이 있어 항목을 모두 더하면 전체 시간과 다릅니다.';}const el=container.querySelector('[data-cfv7-click-timing]');if(!el)return;if(!clickIsCurrent()){el.hidden=true;el.textContent='';return;}el.hidden=s.status==='idle';const seconds=(s.elapsedMs/1000).toFixed(1);const label=s.mode==='resume_existing'?'상태 확인부터':'계산 시간';if(s.status==='complete'){const source=s.source==='saved_recalculate'?'저장값 재계산':s.source==='resume_existing'?'진행 중 조회 결과':'새 DataPARC 결과';const pcSeconds=Number.isFinite(s.agentSeconds)?s.agentSeconds:s.controllerSeconds;const pcLabel=Number.isFinite(s.agentSeconds)?'회사 PC':'조회·정리';const backend=s.source==='new_query'&&Number.isFinite(pcSeconds)?` · ${pcLabel} ${pcSeconds.toFixed(1)}초${Number.isFinite(s.querySeconds)?` (DataPARC ${s.querySeconds.toFixed(1)}초 포함)`:''}`:'';el.textContent=`${label} ${seconds}초 · ${source}${backend}`;}else if(s.status==='failed')el.textContent=`${label} ${seconds}초 · 완료되지 않음`;else if(s.status==='cancelled')el.textContent=`${label} ${seconds}초 · 측정 중단`;else el.textContent=`${label} ${seconds}초 · ${s.phase||'결과 확인 중'}`;refreshStatusLine();}
     function refreshStatusLine(){
       const line=container.querySelector('[data-cfv11-status-line]');if(!line||disposed)return;
+      paintCloseState();
       const state=live?.state(),item=state?.item,active=item?.active,availability=selectedDayAvailability();
       const failure=!!(!active&&item?.lastAttempt?.status==='failed'),hasResult=!!displayResult;
       const timing=clickTiming?.state(),timingCurrent=clickIsCurrent(),parts=[];let tone='';
       if(!state?.authenticated){parts.push('로그인 필요');tone='error';}
-      else if(!availability.ready)parts.push(availability.message);
+      else if(!availability.ready){parts.push(availability.message);tone='idle';}
       else if(deadlineInputError){parts.push('입력값 확인 필요');tone='error';}
       else if([settings,manual].some(store=>store?.state()?.error)){parts.push('계산 기준 확인 실패 · 상세 확인');tone='error';}
-      else if(restoringSaved)parts.push('저장 결과 확인 중');
+      else if(restoringSaved){parts.push('저장 결과 확인 중');tone='idle';}
       else if(item?.submitting||active){parts.push(item?.submitting?'조회 요청 중':active.status==='pending'?'회사 PC 대기 중':liveRequestPresentation(state).progressLabel||'조회 중');tone='working';}
       else if(item?.error||failure){parts.push(hasResult?'조회 실패 · 이전 결과 표시':'조회 실패 · 상세 확인');tone='error';}
       else if(hasResult&&organicUsageState?.ok!==true){const missingBoundary=organicUsageState?.code==='ORGANIC_BOUNDARY_CORRECTION_REQUIRED';parts.push(missingBoundary?'Coal·Bio 계산 완료 · 유기성 재고 미확인':'유기성 자료 확인 필요');tone=missingBoundary?'working':'error';}
       else if(hasResult&&organicUsageState?.provisional){parts.push('추정 재고 · 임시 계산');tone='working';}
       else if(hasResult&&organicUsageState?.provisionalZero){parts.push('계산 완료 · 유기성 0t 임시 표시');tone='working';}
       else if(container.querySelector('[data-cfv5-status]')?.dataset.tone==='error'){parts.push('확인 필요 · 상세 확인');tone='error';}
+      else if(hasResult&&partialPastDay(container,displayResult.period)){parts.push('하루 전체 결과가 아닙니다');tone='notice';}
       else if(hasResult){parts.push(calculationBasisFor(displayResult,container)?.displayLabel||(displayResult.warnings?.length?'계산 완료 · 자료 확인 필요':'계산 완료'));tone='success';}
-      else if(item?.loading)parts.push('저장 결과 확인 중');
-      else parts.push('저장 결과 없음 · 계산하기를 누르세요');
+      else if(item?.loading){parts.push('저장 결과 확인 중');tone='idle';}
+      else{parts.push('저장 결과 없음 · 계산하기를 누르세요');tone='idle';}
       if(hasResult&&state?.authenticated){const p=displayResult.period;parts.push(queryMode(container)==='daily'&&p.durationHours===24?'하루 전체':p.endLocal.slice(0,10)===defaultCalculationDate()?`${p.endLocal.slice(11)} 기준`:`${p.endLocal.replace('T',' ')} 기준`);}
       if(timingCurrent&&timing&&['running','finishing','complete','failed'].includes(timing.status))parts.push(`${(timing.elapsedMs/1000).toFixed(1)}초`);
       line.textContent=parts.join(' · ');line.dataset.tone=tone;
     }
     function startClickTiming(mode){if(!clickTiming)return null;const old=clickTiming.state(),s=live.state();if(mode==='resume_existing'&&['running','finishing'].includes(old.status)&&clickIsCurrent()&&s.item?.active?.id===old.expectedRequestId)return clickToken;clickContext={epoch:selectionEpoch,spec:JSON.stringify(currentSpec()),auth:String(authHeaders().Authorization||authHeaders().authorization||'')};clickToken=clickTiming.start({mode,period:currentSpec(),previousRequestId:s.item?.saved?.id||null,activeRequestId:s.item?.active?.id||null});return clickToken;}
-    function finishClickTiming(){if(!clickTiming||!clickToken||!clickIsCurrent())return;const s=live.state(),item=s.item,id=item?.saved?.id;if(!id||id!==renderedRequestId||!displayResult||!cachedReference(s,currentSpec())||!storesReady())return;const state=clickTiming.state(),r=item.result.report;clickTiming.finish(clickToken,{requestId:id,source:state.mode==='resume_existing'?'resume_existing':state.expectedRequestId?'new_query':'saved_recalculate',querySeconds:r.queryElapsedSeconds,workerSeconds:r.workerElapsedSeconds,controllerSeconds:r.timing?.controllerElapsedSeconds,reportTiming:r.timing,saved:item.saved},()=>clickIsCurrent()&&renderedRequestId===id&&live.state().item?.saved?.id===id&&!!cachedReference(live.state(),currentSpec())&&storesReady());}
+    function finishClickTiming(){if(refreshingInputs||!clickTiming||!clickToken||!clickIsCurrent())return;const s=live.state(),item=s.item,id=item?.saved?.id;if(!id||id!==renderedRequestId||!displayResult||!cachedReference(s,currentSpec())||!storesReady())return;const state=clickTiming.state(),r=item.result.report;clickTiming.finish(clickToken,{requestId:id,source:state.mode==='resume_existing'?'resume_existing':state.expectedRequestId?'new_query':'saved_recalculate',querySeconds:r.queryElapsedSeconds,workerSeconds:r.workerElapsedSeconds,controllerSeconds:r.timing?.controllerElapsedSeconds,reportTiming:r.timing,saved:item.saved},()=>clickIsCurrent()&&renderedRequestId===id&&live.state().item?.saved?.id===id&&!!cachedReference(live.state(),currentSpec())&&storesReady());}
     function acceptClickRequest(token){const item=live.state().item,request=item?.active||item?.lastAttempt;if(request?.status==='failed'||(item?.error&&!item.active)){clickTiming?.fail(token,'조회 실패');return;}if(request?.id&&['pending','processing','complete'].includes(request.status))clickTiming?.acceptRequest(token,request.id);else clickTiming?.fail(token,'요청 상태 확인 실패');finishClickTiming();}
     function visible(){return !container.closest?.('[hidden], [aria-hidden="true"]');}
     function currentSpec(){const p=periodSpec(container);return {startLocal:p.startLocal,endLocal:p.endLocal,stepUnit:p.stepUnit,stepValue:p.stepValue};}
@@ -1149,7 +1164,7 @@
       clearDeadlineRefresh();if(disposed||!visible()||!displayResult||!deadlineTargetApi||deadlineInputError)return;
       const targets=UNITS.map(unit=>deadlineTargetApi.forUnit(displayResult.units[unit],displayResult.period,{targetPercent:targetPercentFor(container)})).filter(t=>t.ready),deadline=Math.min(...targets.map(t=>t.deadlineMs));
       if(!Number.isFinite(deadline)||deadline<=Date.now())return;
-      deadlineRefreshTimer=root.setTimeout?.(()=>{deadlineRefreshTimer=null;if(disposed||!visible()||!displayResult)return;renderSummary(container,displayResult,currentManualFromFields(),deadlineInputError);scheduleDeadlineRefresh();},Math.min(60000,Math.max(20,deadline-Date.now()+10)));
+      deadlineRefreshTimer=root.setTimeout?.(()=>{deadlineRefreshTimer=null;if(disposed||!visible()||!displayResult)return;renderSummary(container,displayResult,currentManualFromFields(),deadlineInputError);refreshStatusLine();scheduleDeadlineRefresh();},Math.min(60000,Math.max(20,deadline-Date.now()+10)));
     }
     function setBioTargetEditor(unit,open){
       if(disposed||!targetEditor)return;
@@ -1314,8 +1329,57 @@
     }
     function storeKey(){const p=periodSpec(container),h=authHeaders();return JSON.stringify([p.startLocal,p.endLocal,h.Authorization||h.authorization||'']);}
     function storesReady(){return [settings,manual].every(store=>{const s=store?.state();return !!s?.loaded&&!s.loading&&!s.saving&&!s.error;})&&(!ratios||(s=>!!s.loaded&&!s.loading&&!s.error)(ratios.state()));}
+    // COFIRING_CLOSE_STATE_V1: 지난 날짜를 열면 그날 마감이 저장돼 있는지, 지금 계산값과 같은지 상태 줄에 알린다(읽기 전용).
+    let closeState={date:'',ready:false,item:null},closeStateGeneration=0;
+    function closeDate(){
+      const date=String(container.querySelector('[data-cfv7-date]')?.value||'');
+      return queryMode(container)==='daily'&&/^20\d{2}-\d{2}-\d{2}$/.test(date)&&date<defaultCalculationDate()?date:'';
+    }
+    async function loadCloseState(){
+      const date=closeDate(),generation=++closeStateGeneration;
+      if(!date||!String(authHeaders().Authorization||authHeaders().authorization||'')){closeState={date:'',ready:false,item:null};paintCloseState();return null;}
+      if(closeState.date!==date)closeState={date,ready:false,item:null};
+      let item=null,ready=false;
+      try{
+        const response=await root.fetch('/api/cofiring-closed-history?targetDate='+encodeURIComponent(date),{method:'GET',credentials:'same-origin',cache:'no-store',headers:{...authHeaders(),Accept:'application/json'}});
+        const payload=await response.json();
+        if(response.ok&&payload?.ok===true){item=payload.item||null;ready=true;}
+      }catch(_){}
+      if(disposed||generation!==closeStateGeneration)return null;
+      closeState={date,ready,item};paintCloseState();
+      return item;
+    }
+    // 조정 전 값끼리 비교한다. 혼소조정은 마감과 화면이 같은 저장값을 쓰므로 비교에서 뺀다.
+    function closeDifference(item){
+      const snapshot=item?.snapshot,base=item?.effectiveOriginalResult||snapshot?.originalResult||(snapshot?.result?.adjustment?.applied===true?null:snapshot?.result);
+      if(!base||!lastResult||lastResult.period?.durationHours!==24||organicUsageState?.ok!==true)return null;
+      const total=value=>value?.fuelRatios?.total;
+      for(const [label,before,after] of [['종합',total(base.combined),total(lastResult.combined)],['1호기',total(base.units?.unit1),total(lastResult.units?.unit1)],['2호기',total(base.units?.unit2),total(lastResult.units?.unit2)]])
+        if(typeof before==='number'&&typeof after==='number'&&Math.abs(before-after)>=0.005)return {label,before,after};
+      return null;
+    }
+    function paintCloseState(){
+      const el=container.querySelector('[data-cfv-close-state]');if(!el)return;
+      const date=closeDate();let text='',tone='';
+      // 화면을 켜 둔 채 자정을 넘기면 '오늘'이던 날짜가 지난 날짜가 된다. 그때 한 번 마감 여부를 확인한다.
+      if(date&&closeState.date!==date&&displayResult&&partialPastDay(container,displayResult.period))void loadCloseState();
+      if(date&&closeState.date===date&&closeState.ready&&!refreshingInputs&&!live?.state()?.item?.active){
+        const item=closeState.item,difference=item?closeDifference(item):null;
+        if(!item){text='마감 전'+(mobile?'':' · 계산하기를 누르면 마감도 저장됩니다');tone='open';}
+        else if(difference){text='마감 저장 뒤 값이 바뀜 · '+difference.label+(adjustmentActive?'(조정 전) ':' ')+pct(difference.before)+' → '+pct(difference.after)+(mobile?'':' · 계산하기를 누르면 다시 마감됩니다');tone='changed';}
+        else{
+          const saved=new Date(item.updatedAt||''),when=Number.isFinite(saved.getTime())?new Date(saved.getTime()+9*3600000).toISOString().slice(5,16).replace('-','.').replace('T',' '):'';
+          text='마감 저장됨 · 종합 '+pct((item.effectiveResult||item.snapshot?.result)?.combined?.fuelRatios?.total)+(when?' · '+when:'')+(item.savedByName?' '+item.savedByName:'');tone='done';
+        }
+      }
+      if(el.textContent!==text)el.textContent=text;
+      el.hidden=!text;el.dataset.tone=tone;
+    }
+    const closeStateHandler=event=>{const date=event?.detail?.targetDate;if(!disposed&&(!date||date===closeDate()))void loadCloseState();};
+    root.addEventListener?.('cofiring:closed-history-changed',closeStateHandler);
+    root.addEventListener?.('cofiring:period-adjustment-changed',closeStateHandler);
     // COFIRING_CLOSED_MANUAL_RESTORE_V1
-    async function restoreClosedManualSnapshot(){
+    async function restoreClosedManualSnapshot(closedItem=null){
       /*
         Explicit manual-usage storage remains authoritative.
         Closed snapshot is used only when that period has
@@ -1363,53 +1427,13 @@
       }
 
       const selectedSpec=currentSpec();
-      const selectedEpoch=periodGeneration;
-      const selectedStore=storeKey();
 
-      let response;
-      let payload;
-
-      try{
-        response=await root.fetch(
-          '/api/cofiring-closed-history?targetDate='+
-            encodeURIComponent(date),
-          {
-            method:'GET',
-            credentials:'same-origin',
-            cache:'no-store',
-            headers:{
-              ...authHeaders(),
-              Accept:'application/json'
-            }
-          }
-        );
-
-        payload=await response.json();
-      }catch(_){
+      // selectStores()가 같은 날짜로 읽어 온 마감 응답을 쓴다(COFIRING_CLOSE_STATE_V1).
+      if(!closedItem?.snapshot||closedItem.targetDate!==date){
         return false;
       }
 
-      /*
-        Ignore a late response if the operator changed date
-        while the request was in flight.
-      */
-      if(
-        disposed ||
-        selectedEpoch!==periodGeneration ||
-        selectedStore!==storeKey()
-      ){
-        return false;
-      }
-
-      if(
-        !response.ok ||
-        payload?.ok!==true ||
-        !payload?.item?.snapshot
-      ){
-        return false;
-      }
-
-      const snapshot=payload.item.snapshot;
+      const snapshot=closedItem.snapshot;
 
       /*
         Never apply a snapshot from another date/period.
@@ -1547,19 +1571,21 @@
       if(next!==selectedStoreKey){
         const draft=pendingDailyDraft?.signature===JSON.stringify(currentSpec())&&pendingDailyDraft.auth===String(authHeaders().Authorization||authHeaders().authorization||'')?pendingDailyDraft:null;pendingDailyDraft=null;
         usageEditSnapshot=draft?.usageEditSnapshot||null;
-        selectedStoreKey=next;periodGeneration++;reference=null;lastResult=null;displayResult=null;adjustmentActive=false;settingsDirty=!!draft?.settings;manualDirty=!!draft?.manual;manualTouched=!!draft?.manualTouched;
+        selectedStoreKey=next;manualPaintedRevision=null;periodGeneration++;reference=null;lastResult=null;displayResult=null;adjustmentActive=false;settingsDirty=!!draft?.settings;manualDirty=!!draft?.manual;manualTouched=!!draft?.manualTouched;
         settings?.select(p.targetDate);manual?.select(p.startLocal,p.endLocal);clearRatioSave();ratioDirty=false;organicSplitPending=!!draft?.organicSplit;ratios?.select(p.targetDate);resetReceiptAuto();writeManual(container,manualApi.blank());
         if(draft?.manual)container.dataset.cfvUsageInputMode=draft.inputMode==='manual'?'manual':'auto';
         for(const [selector,value] of [...(draft?.manual||[]),...(draft?.settings||[])]){const input=container.querySelector(selector);if(input)input.value=value;}
       }
-      const epoch=periodGeneration;live?.select(currentSpec());
-      await Promise.all([settings?.load({force})||true,manual?.load({force})||true,ratios?.load({force})||true]);
+      const epoch=periodGeneration,manualRevision=manual?.state().loaded?manual.state().revision:null;live?.select(currentSpec());
+      const [,,,closedItem]=await Promise.all([settings?.load({force})||true,manual?.load({force})||true,ratios?.load({force})||true,loadCloseState()]);
       if(disposed||epoch!==periodGeneration||next!==storeKey())return false;
-      paintSettings();paintManual();paintRatio();const closedManualRestored=await restoreClosedManualSnapshot();if(!closedManualRestored)applyMorningMeetingOrganicDraft({recalculate:false});await syncReceiptTotals();if(!storesReady()){prepLabel('입력 기준 확인 필요','error');setStatus(container,settings?.state()?.error||manual?.state()?.error||ratios?.state()?.error||'발열량과 사용량 저장 상태를 확인하고 있습니다.','error');return false;}if(reference)calculate();return true;
+      // 다른 PC에서 저장한 사용량은 이 화면의 자동 계산값보다 우선한다(직접 고치는 중이면 그대로 둔다).
+      if(manualRevision!==null&&!manualTouched&&!usageEditSnapshot&&manual.state().revision!==manualRevision)manualDirty=false;
+      paintSettings();paintManual();paintRatio();const closedManualRestored=await restoreClosedManualSnapshot(closedItem);if(!closedManualRestored)applyMorningMeetingOrganicDraft({recalculate:false});await syncReceiptTotals();if(disposed||epoch!==periodGeneration||next!==storeKey())return false;if(!storesReady()){prepLabel('입력 기준 확인 필요','error');setStatus(container,settings?.state()?.error||manual?.state()?.error||ratios?.state()?.error||'발열량과 사용량 저장 상태를 확인하고 있습니다.','error');return false;}if(reference)calculate();return true;
     }
     function paintSettings(force=false){if(!settings||showDayUnavailable())return;const s=settings.state(),state=container.querySelector('[data-cfv5-settings-state]');if((force||!settingsDirty)&&s.loaded)writeSettings(container,s.settings);if(state)state.textContent=s.error?s.error:s.saving?'저장 중...':s.loading?'불러오는 중...':settingsDirty?'수정됨 · 미저장':s.source==='saved'?`${s.effectiveDate} 적용값${s.updatedByName?' · '+s.updatedByName:''}`:'기본값';for(const el of container.querySelectorAll('[data-cfv5-calorific],[data-cfv5-coefficient]'))el.disabled=mobile||s.saving;container.querySelector('[data-cfv5-settings-save]').disabled=mobile||!s.canEdit||s.saving;}
     function currentManualFromFields(){try{return readManual(container);}catch(_){return manual?.state().values||manualApi.blank();}}
-    function paintManual(force=false){if(!manual||showDayUnavailable())return;const s=manual.state(),label=container.querySelector('[data-cfv5-manual-state]');if((force||(!manualDirty&&!usageEditSnapshot))&&s.loaded)writeManual(container,s.values);if(label)label.textContent=s.error?s.error:s.saving?'저장 중...':s.loading?'불러오는 중...':usageEditSnapshot?'수정 중 · 저장 전':manualDirty?'수정됨 · 미저장':s.revision?`저장 v${s.revision}${s.updatedByName?' · '+s.updatedByName:''}`:'저장값 없음';container.querySelector('[data-cfv5-manual-save]').disabled=mobile||!s.canEdit||s.saving;for(const el of container.querySelectorAll('[data-cfv5-manual],[data-cfv5-receipt]'))el.disabled=mobile||!s.canEdit||!s.loaded||s.loading||s.saving;updateOrganicInventoryUsage();const values=currentManualFromFields();renderOrganic(container,displayResult||lastResult,values);renderSummary(container,displayResult||lastResult,values,deadlineInputError);bindManualInputs();}
+    function paintManual(force=false){if(!manual||showDayUnavailable())return;const s=manual.state(),label=container.querySelector('[data-cfv5-manual-state]');if((force||(!manualDirty&&!usageEditSnapshot&&manualPaintedRevision!==s.revision))&&s.loaded){writeManual(container,s.values);manualPaintedRevision=s.revision;}if(label)label.textContent=s.error?s.error:s.saving?'저장 중...':s.loading?'불러오는 중...':usageEditSnapshot?'수정 중 · 저장 전':manualDirty?'수정됨 · 미저장':s.revision?`저장 v${s.revision}${s.updatedByName?' · '+s.updatedByName:''}`:'저장값 없음';container.querySelector('[data-cfv5-manual-save]').disabled=mobile||!s.canEdit||s.saving;for(const el of container.querySelectorAll('[data-cfv5-manual],[data-cfv5-receipt]'))el.disabled=mobile||!s.canEdit||!s.loaded||s.loading||s.saving;updateOrganicInventoryUsage();const values=currentManualFromFields();renderOrganic(container,displayResult||lastResult,values);renderSummary(container,displayResult||lastResult,values,deadlineInputError);bindManualInputs();}
     function morningOrganicSelectionKey(){
       return queryMode(container)==='daily'?(container.querySelector('[data-cfv7-date]')?.value||''):'';
     }
@@ -1693,7 +1719,8 @@
       else if(item?.saved&&reference)setStatus(container,qualityGapSaved?'DataPARC 중간 품질 공백이 있어도 시작·종료 누적 경계가 정상인 사용량은 표시합니다. [자료 확인 내용]에서 품질 공백 시간을 확인해 주세요.':lastResult?.warnings?.length?'저장값으로 혼소율을 계산했습니다. 빈칸 축분은 0t로 계산하며 자료 품질 경고는 [자료 확인 내용]에서 확인해 주세요.':'저장된 DataPARC 결과를 불러와 혼소율 계산까지 완료했습니다. 빈칸 축분은 0t로 계산됩니다.','success');
       else if(!item?.saved)setStatus(container,'저장된 결과가 없습니다. [계산하기]를 누르면 현재 표시 기간으로 조회합니다.','');
     }
-    function analyze(){if(!reference)return null;const p=periodSpec(container),setting=readSettings(container),mv=manualForCalculation(readManual(container)),calorifics={unit1:{},unit2:{}},coefficients={unit1:{},unit2:{}};for(const u of UNITS){mv[u].organic=organicUsageState?.ok?organicUsageState.allocation[u]:null;if(organicUsageState?.scenario||organicUsageState?.sharedScenarioPending)mv[u].organic=null;for(const fuel of FUEL_KEYS){if(!setting[u][fuel])continue;calorifics[u][fuel]=setting[u][fuel].calorific;coefficients[u][fuel]=setting[u][fuel].coefficient;}}const result=core.analyzePeriodSummary(reference,{startLocal:p.startLocal,endLocal:p.endLocal,calorifics,coefficients,organic:{start:p.start,end:p.end,unit1:mv.unit1.organic,unit2:mv.unit2.organic},forest:{start:p.start,end:p.end,unit1:mv.unit1.forest,unit2:mv.unit2.forest},manure:{start:p.start,end:p.end,unit1:mv.unit1.manure,unit2:mv.unit2.manure}});result.organicUsage=organicUsageState;if(!organicUsageState?.ok||organicUsageState.provisionalZero||organicUsageState.provisional)result.warnings.push(organicUsageState?.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':organicUsageState?.message||'유기성 재고 확인 필요');return result;}
+    function analyze(){if(!reference)return null;const p=periodSpec(container),setting=readSettings(container),mv=manualForCalculation(readManual(container)),calorifics={unit1:{},unit2:{}},coefficients={unit1:{},unit2:{}};for(const u of UNITS){mv[u].organic=organicUsageState?.ok?organicUsageState.allocation[u]:null;if(organicUsageState?.scenario||organicUsageState?.sharedScenarioPending)mv[u].organic=null;for(const fuel of FUEL_KEYS){if(!setting[u][fuel])continue;calorifics[u][fuel]=setting[u][fuel].calorific;coefficients[u][fuel]=setting[u][fuel].coefficient;}
+      if(mv[u].forest>0&&!setting[u].forest)throw new Error('미이용산림 발열량이 없습니다. [발열량/보정계수] 탭의 [발열량 조정]에서 미이용산림 값을 먼저 저장해 주세요.');}const result=core.analyzePeriodSummary(reference,{startLocal:p.startLocal,endLocal:p.endLocal,calorifics,coefficients,organic:{start:p.start,end:p.end,unit1:mv.unit1.organic,unit2:mv.unit2.organic},forest:{start:p.start,end:p.end,unit1:mv.unit1.forest,unit2:mv.unit2.forest},manure:{start:p.start,end:p.end,unit1:mv.unit1.manure,unit2:mv.unit2.manure}});result.organicUsage=organicUsageState;if(!organicUsageState?.ok||organicUsageState.provisionalZero||organicUsageState.provisional)result.warnings.push(organicUsageState?.provisional?'추정 계산 · 미확정 · 저장 상태 확인 필요':organicUsageState?.message||'유기성 재고 확인 필요');return result;}
     function calculate(){
       try{
         estimatedSnapshot=null;updateOrganicInventoryUsage();lastResult=analyze();if(!lastResult)return null;deadlineInputError='';
@@ -1712,6 +1739,39 @@
         finishClickTiming();return shown;
       }catch(e){estimatedSnapshot=null;deadlineInputError=e.message||'계산 입력값을 확인해 주세요.';clearDeadlineRefresh();renderSummary(container,displayResult||lastResult,currentManualFromFields(),deadlineInputError);clickTiming?.fail(clickToken,'계산 오류');setStatus(container,deadlineInputError,'error');return null;}
     }
+    // COFIRING_FRESH_INPUTS_V1: 하역기록·발열량·사용량·배분비·재고 보완을 서버에서 다시 읽는다.
+    // 화면을 열어 둔 사이 다른 PC에서 등록하거나 고친 값이 빠진 채 계산되거나 마감되지 않게 한다.
+    async function refreshStoredInputs(){
+      if(refreshingInputs)return false;
+      const epoch=selectionEpoch;refreshingInputs=true;
+      try{
+        inventoryCorrections?.setContext(currentSpec(),reference);
+        const [ready]=await Promise.all([selectStores({force:true}),inventoryCorrections?.refresh({force:true})]);
+        return ready===true&&!disposed&&epoch===selectionEpoch;
+      }finally{refreshingInputs=false;}
+    }
+    // [마감 저장]처럼 계산하기를 거치지 않는 동작도 저장 직전에 같은 값을 쓰게 한다.
+    async function refreshInputs(){
+      if(disposed||clickBusy||!reference||selectedStoreKey!==storeKey())return false;
+      if(!await refreshStoredInputs())return false;
+      calculate();return true;
+    }
+    // COFIRING_SETTINGS_RELOAD_V1: 발열량을 저장·수정·삭제하면 지금 보는 날짜에 적용되는 값만 다시 읽어 계산한다.
+    // 저장한 값을 칸에 바로 써 넣으면 적용 시작일과 상관없는 날짜까지 그 값으로 계산되고 마감된다.
+    async function reloadSettings(){
+      if(disposed||!settings)return false;
+      const key=selectedStoreKey;
+      if(settings.state().loading)await settings.load();
+      const ok=await settings.load({force:true});
+      if(disposed||key!==selectedStoreKey)return false;
+      if(ok){settingsDirty=false;paintSettings(true);if(reference&&storesReady())calculate();}
+      else setStatus(container,settings.state().error||'발열량을 다시 불러오지 못했습니다.','error');
+      return ok;
+    }
+    const settingsSavedHandler=()=>{
+      void reloadSettings().then(ok=>{if(!ok||disposed)return;try{if(root.CustomEvent)root.dispatchEvent?.(new root.CustomEvent('cofiring:calculation-settings-refreshed'));}catch(_){}});
+    };
+    root.addEventListener?.('cofiring:calorific-settings-saved',settingsSavedHandler);
     async function periodChanged({deferReads=false,draft=null,capturedAt=Date.now()}={}){
       flushRatioSave();
       if(!mobile){try{cfvSummaryLayoutPending(queryMode(container)==='daily');}catch(_){cfvSummaryLayoutPending(false);}}
@@ -1796,9 +1856,10 @@
         const ok=await manual.save(values);
         if(ok){
           // 다시 나눈 사용량은 여기서 확정되므로, 미뤄 둔 지난 날짜 마감을 이어서 갱신한다.
-          const split=organicSplitPending;organicSplitPending=false;
+          organicSplitPending=false;
           usageEditSnapshot=null;manualDirty=false;manualTouched=false;paintManual(true);if(reference)calculate();
-          if(split&&!ratioDirty&&queryMode(container)==='daily')notifyAllocationSaved(ratios?.state().targetDate);
+          // 배분비가 저장 대기 중이면 그 저장이 끝날 때 한 번만 알린다.
+          if(!ratioDirty&&queryMode(container)==='daily')notifyAllocationSaved(ratios?.state().targetDate);
         }
       }catch(e){setStatus(container,e.message,'error');}
     });
@@ -1806,19 +1867,17 @@
       refreshDailyForClick();if(showDayUnavailable()){cfvSummaryLayoutPending(false);return;}
       const epoch=selectionEpoch,spec=currentSpec(),authKey=String(authHeaders().Authorization||authHeaders().authorization||''),signature=JSON.stringify(spec),stillSelected=()=>!disposed&&epoch===selectionEpoch&&visible()&&JSON.stringify(currentSpec())===signature&&String(authHeaders().Authorization||authHeaders().authorization||'')===authKey;
       token=startClickTiming(live.state().item?.active?'resume_existing':'calculate');live.select(spec);const cached=cachedReference(live.state(),spec);
-      if(cached&&!live.state().item?.active&&selectedStoreKey===storeKey()&&storesReady()){
+      if(cached&&!live.state().item?.active&&selectedStoreKey===storeKey()){
         reference=cached;
-        inventoryCorrections?.setContext(spec,reference);await inventoryCorrections?.refresh({force:true});if(!stillSelected())return;
-        const receiptSignature=JSON.stringify({startLocal:spec.startLocal,endLocal:spec.endLocal});
-        if(queryMode(container)==='daily'&&container.dataset.cfvUsageInputMode!=='manual'&&receiptSyncState.status!=='loading'&&(receiptSyncState.status!=='ready'||receiptSyncState.signature!==receiptSignature)){
-          await syncReceiptTotals();if(!stillSelected())return;
-        }
+        const ready=await refreshStoredInputs();if(!stillSelected())return;
+        if(!ready){clickTiming?.fail(token,'계산 기준 확인 실패');return;}
         updateOrganicInventoryUsage();const result=calculate();
         if(result&&organicUsageState?.ok&&!organicUsageState.provisionalZero&&!organicUsageState.provisional)setStatus(container,'저장된 DataPARC 결과와 현재 입력값으로 즉시 재계산했습니다. 최신 데이터 조회는 [재조회]를 사용하세요.','success');
         return;
       }
       setStatus(container,'저장된 기간 결과를 먼저 확인하고 있습니다.','working');
-      const storesTask=selectStores(),resultTask=live.load({force:true});
+      // 새로 조회할 때도 화면을 연 뒤에 바뀐 하역기록·발열량을 함께 다시 읽는다(COFIRING_FRESH_INPUTS_V1).
+      const storesTask=selectStores({force:true}),resultTask=live.load({force:true});
       const [storesLoaded,loaded]=await Promise.all([storesTask,resultTask]);
       if(!stillSelected())return;
       if(!storesLoaded){clickTiming?.fail(token,'계산 기준 확인 실패');return;}
@@ -1837,7 +1896,7 @@
       refreshDailyForClick();if(showDayUnavailable()){cfvSummaryLayoutPending(false);return;}
       const epoch=selectionEpoch,spec=currentSpec(),authKey=String(authHeaders().Authorization||authHeaders().authorization||''),signature=JSON.stringify(spec),stillSelected=()=>!disposed&&epoch===selectionEpoch&&visible()&&JSON.stringify(currentSpec())===signature&&String(authHeaders().Authorization||authHeaders().authorization||'')===authKey;
       token=startClickTiming('forced_requery');clickTiming?.requireRequest(token);setStatus(container,'같은 기간을 다시 조회하도록 요청하고 있습니다.','working');
-      if(!await selectStores()){clickTiming?.fail(token,'계산 기준 확인 실패');return;}if(!stillSelected())return;live.select(spec);const ok=await queryWithBusyRetry({force:true});if(!stillSelected())return;const liveState=live.state();
+      if(!await selectStores({force:true})){clickTiming?.fail(token,'계산 기준 확인 실패');return;}if(!stillSelected())return;live.select(spec);const ok=await queryWithBusyRetry({force:true});if(!stillSelected())return;const liveState=live.state();
       if(ok||liveState.item?.active)acceptClickRequest(token);else{clickTiming?.fail(token,'재조회 요청 확인 실패');setStatus(container,liveState.item?.error||'재조회 요청을 시작하지 못했습니다.','error');}
     }}catch(e){clickTiming?.fail(token,'재조회 오류');setStatus(container,e.message,'error');}finally{clickBusy=false;}});
     adjuster=adjustmentApi?.create({container,getHeaders:authHeaders,getContext:adjustmentContext,onMessage:m=>setStatus(container,m,'error'),onApply:(result)=>{renderDisplay(result,{adjusted:true});notifyPeriodAdjustmentChanged();if(paintOrganicCalculationState())return;setStatus(container,'혼소 조정값을 선택기간 계산 화면에 적용했습니다. 원본 DataPARC 저장값은 변경하지 않습니다.','success');},onReset:()=>{if(lastResult){renderDisplay(lastResult,{adjusted:false});notifyPeriodAdjustmentChanged();if(paintOrganicCalculationState())return;setStatus(container,'혼소 조정을 원복했습니다. DataPARC 원본 계산값을 표시합니다.','success');}}})||null;
@@ -1899,7 +1958,7 @@
         if(JSON.stringify(actual.estimation)!==JSON.stringify(incoming.estimation))return false;
         renderDisplay(candidate,{adjusted:false});
         return true;
-      },getSnapshotInputs:()=>{const values=readManual(container);if(ratios&&values?.inputMode!=='manual'&&queryMode(container)==='daily'){const r=ratios.state();if(ratioDirty||!r.loaded||r.loading||r.saving||r.error||r.saveError)throw new Error('유기성 배분비 저장을 확인한 뒤 마감합니다.');}if(organicSplitPending)throw new Error('다시 나눈 유기성 사용량을 저장한 뒤 마감합니다.');validateOrganicAllocationBeforeSave(values);return {settings:readSettings(container),manual:values,sourceRequestId:renderedRequestId,organicCorrections:organicUsageState?.corrections||[],organicUnit1Percent:values?.inputMode==='manual'?null:ratioPercent('organic')};},getSpec:currentSpec,dispose(){clearRatioSave();ratios?.dispose();bioTonnageApi?.dispose?.(container);inventoryCorrections?.dispose();adjustmentSync?.dispose?.();statusRefreshers.delete(container);root.removeEventListener?.('message',receiptMessageHandler);receiptSyncGeneration++;clearInputRecalc();clearDayBoundary();clearDeadlineRefresh();clickTiming?.dispose();paintQueryOverlay({status:"idle"});queryOverlay?.remove?.();disposed=true;fastPrepGeneration++;if(fastPrepTimer)root.clearTimeout?.(fastPrepTimer);observer?.disconnect();morningCardObserver?.disconnect();if(morningCardBindTimer!==null)root.clearTimeout?.(morningCardBindTimer);adjuster?.dispose?.();settings?.dispose();manual?.dispose();live?.dispose();}};
+      },getSnapshotInputs:()=>{if(clickBusy||refreshingInputs)throw new Error('계산이 끝난 뒤 마감 저장해 주세요.');if(deadlineInputError)throw new Error(deadlineInputError);const values=readManual(container);if(ratios&&values?.inputMode!=='manual'&&queryMode(container)==='daily'){const r=ratios.state();if(ratioDirty||!r.loaded||r.loading||r.saving||r.error||r.saveError)throw new Error('유기성 배분비 저장을 확인한 뒤 마감합니다.');}if(organicSplitPending)throw new Error('다시 나눈 유기성 사용량을 저장한 뒤 마감합니다.');validateOrganicAllocationBeforeSave(values);return {settings:readSettings(container),manual:values,sourceRequestId:renderedRequestId,organicCorrections:organicUsageState?.corrections||[],organicUnit1Percent:values?.inputMode==='manual'?null:ratioPercent('organic')};},getSpec:currentSpec,refreshInputs,dispose(){root.removeEventListener?.('cofiring:closed-history-changed',closeStateHandler);root.removeEventListener?.('cofiring:period-adjustment-changed',closeStateHandler);root.removeEventListener?.('cofiring:calorific-settings-saved',settingsSavedHandler);clearRatioSave();ratios?.dispose();bioTonnageApi?.dispose?.(container);inventoryCorrections?.dispose();adjustmentSync?.dispose?.();statusRefreshers.delete(container);root.removeEventListener?.('message',receiptMessageHandler);receiptSyncGeneration++;clearInputRecalc();clearDayBoundary();clearDeadlineRefresh();clickTiming?.dispose();paintQueryOverlay({status:"idle"});queryOverlay?.remove?.();disposed=true;fastPrepGeneration++;if(fastPrepTimer)root.clearTimeout?.(fastPrepTimer);observer?.disconnect();morningCardObserver?.disconnect();if(morningCardBindTimer!==null)root.clearTimeout?.(morningCardBindTimer);adjuster?.dispose?.();settings?.dispose();manual?.dispose();live?.dispose();}};
   }
   root.CofiringPeriodV5={mount,periodSpec,dailySpec,dailySelectionSpec,dayAvailability,defaultCalculationDate,queryMode,customSpec,currentDaySpec,selectedAvailability,targetReferenceMarkup,fuelUsageMarkup,markup,readSettings,readManual,manualForCalculation,coalBioHeat,coalBioRatio,idleUnit,combinedCoalBio,cachedReference,liveRequestPresentation};if(typeof module==='object'&&module.exports)module.exports=root.CofiringPeriodV5;
   if(root.document){const init=()=>{const container=root.document.querySelector('[data-cofiring-draft-root]');if(container)root.__cofiringPeriodV5Controller=mount(container);};if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',init,{once:true});else init();}

@@ -9,8 +9,8 @@
   const TABLE_CLASS = "cfv-cal-history-fullwidth-v1";
   const FUELS = [
     { key: "coal", label: "Coal" },
-    { key: "organic", label: "유기성" },
     { key: "bio", label: "Bio" },
+    { key: "organic", label: "유기성" },
     { key: "manure", label: "축분" },
     { key: "forest", label: "미이용산림" }
   ];
@@ -19,6 +19,10 @@
   let loadedEffectiveDate = "";
   let previousBodyOverflow = "";
   let lockEffectiveDate = false;
+  // 적용 시작일을 바꿔도 직접 입력한 값은 지우지 않는다.
+  let editedByOperator = false;
+  // 저장된 발열량은 적용일마다 10% 안에서 움직였다. 그보다 크게 바뀌면 자릿수·칸 실수인지 한 번 묻는다.
+  const LARGE_CHANGE = 0.1;
   // COFIRING_CALORIFIC_HISTORY_MANAGE_V2
 
   function textOf(node) {
@@ -230,7 +234,7 @@
           <div>
             <span class="cfv-cal-adjust-eyebrow-v1">CALORIFIC VALUE</span>
             <h3 id="cfvCalAdjustTitle">발열량 설정</h3>
-            <p>적용 시작일부터 이후 날짜의 혼소율 계산에 사용합니다.</p>
+            <p>적용 시작일부터 이후 날짜의 혼소율 계산에 사용합니다.<br>이미 마감한 날은 다시 마감해야 바뀝니다.</p>
           </div>
           <button type="button" class="cfv-cal-adjust-close-v1" data-cfv-cal-close aria-label="닫기">×</button>
         </header>
@@ -285,7 +289,11 @@
 
     modal.querySelector("[data-cfv-cal-date]")?.addEventListener("change", (event) => {
       const date = event.currentTarget.value;
-      if (validDate(date)) void loadSettings(date);
+      if (validDate(date)) void loadSettings(date, { keepEdited: true });
+    });
+
+    modal.querySelector(".cfv-cal-adjust-grid-v1")?.addEventListener("input", () => {
+      editedByOperator = true;
     });
 
     modal.querySelector("[data-cfv-cal-form]")?.addEventListener("submit", (event) => {
@@ -378,8 +386,9 @@
     return payload;
   }
 
-  async function loadSettings(date) {
+  async function loadSettings(date, { keepEdited = false } = {}) {
     const { current } = modalNodes();
+    if (!keepEdited) editedByOperator = false;
     showError("");
     setModalBusy(true);
 
@@ -408,7 +417,11 @@
 
       loadedSettings = payload.settings;
       loadedEffectiveDate = String(payload.effectiveDate || "");
-      writeModalSettings(date, loadedSettings);
+      if (editedByOperator) {
+        if (current) current.textContent = `${formatCurrentLine(date, loadedSettings)} · 입력한 값은 그대로 두었습니다.`;
+      } else {
+        writeModalSettings(date, loadedSettings);
+      }
     } catch (error) {
       loadedSettings = null;
       loadedEffectiveDate = "";
@@ -434,14 +447,15 @@
     return output;
   }
 
-  function hiddenCoefficient(root, unit, fuel) {
-    const value = Number(
-      root?.querySelector(`[data-cfv5-coefficient="${unit}:${fuel}"]`)?.value
-    );
-    return Number.isFinite(value) && value > 0 && value <= 100 ? value : 1;
+  function largeChanges(calorifics) {
+    const base = loadedSettings?.unit1 || loadedSettings?.unit2 || {};
+    return FUELS.filter(({ key }) => {
+      const before = Number(base?.[key]?.calorific), after = calorifics[key];
+      return before > 0 && after > 0 && Math.abs(after - before) / before > LARGE_CHANGE;
+    }).map(({ key, label }) => `${label} ${Number(base[key].calorific).toLocaleString("ko-KR")} → ${calorifics[key].toLocaleString("ko-KR")}`);
   }
 
-  function buildSettings(root, calorifics) {
+  function buildSettings(calorifics) {
     const source = loadedSettings || {};
     const settings = { unit1: {}, unit2: {} };
 
@@ -454,7 +468,7 @@
           sourceCoefficient > 0 &&
           sourceCoefficient <= 100
             ? sourceCoefficient
-            : hiddenCoefficient(root, unit, key);
+            : 1;
 
         settings[unit][key] = {
           calorific: calorifics[key],
@@ -466,27 +480,8 @@
     return settings;
   }
 
-  function syncHiddenInputs(root, settings) {
-    if (!root || !settings) return;
-
-    for (const unit of ["unit1", "unit2"]) {
-      for (const { key } of FUELS) {
-        const item = settings?.[unit]?.[key];
-        if (!item) continue;
-
-        const calorific = root.querySelector(
-          `[data-cfv5-calorific="${unit}:${key}"]`
-        );
-        const coefficient = root.querySelector(
-          `[data-cfv5-coefficient="${unit}:${key}"]`
-        );
-
-        if (calorific) calorific.value = String(item.calorific);
-        if (coefficient) coefficient.value = Number(item.coefficient).toFixed(2);
-      }
-    }
-  }
-
+  // COFIRING_SETTINGS_RELOAD_V1: 저장한 값을 계산 화면의 칸에 직접 써 넣지 않는다. 계산 화면은 아래 알림을 받아
+  // 지금 보고 있는 날짜에 적용되는 값을 서버에서 다시 읽는다(적용 시작일이 다른 날짜까지 바뀌지 않게).
   // COFIRING_ADJUSTMENT_CALORIFIC_LINK_V1
   function notifySettingsSaved(effectiveDate, settings) {
     try {
@@ -514,8 +509,7 @@
   }
 
   async function saveSettings() {
-    const root = document.querySelector(ROOT_SELECTOR);
-    if (!root) return;
+    if (!document.querySelector(ROOT_SELECTOR)) return;
 
     const { date, save } = modalNodes();
     const effectiveDate = String(date?.value || "");
@@ -526,12 +520,26 @@
     }
 
     showError("");
+    if (!loadedSettings) {
+      showError("현재 적용값을 불러오지 못해 저장할 수 없습니다. 창을 닫고 다시 열어 주세요.");
+      return;
+    }
+    let settings;
+    try {
+      const calorifics = readFuelValues();
+      const changes = largeChanges(calorifics);
+      if (changes.length && typeof window.confirm === "function" &&
+          !window.confirm(`지금 적용값과 10% 넘게 다릅니다.\n${changes.join("\n")}\n이대로 저장할까요?`)) return;
+      settings = buildSettings(calorifics);
+    } catch (error) {
+      showError(error?.message || "발열량을 확인해 주세요.");
+      return;
+    }
+
     setModalBusy(true);
     if (save) save.textContent = "저장 중...";
 
     try {
-      const calorifics = readFuelValues();
-      const settings = buildSettings(root, calorifics);
 
       const response = await fetch(API, {
         method: "POST",
@@ -559,7 +567,6 @@
       loadedSettings = savedSettings;
       loadedEffectiveDate = payload?.entry?.effectiveDate || effectiveDate;
 
-      syncHiddenInputs(root, savedSettings);
       closeModal();
       refreshHistory();
       notifySettingsSaved(loadedEffectiveDate, savedSettings);

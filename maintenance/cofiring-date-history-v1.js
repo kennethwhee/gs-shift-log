@@ -128,7 +128,7 @@
       spec.stepUnit!=='minute'||
       Number(spec.stepValue)!==1
     ){
-      throw new Error('하루 전체 조회 결과만 마감 저장할 수 있습니다.');
+      throw new Error('하루 전체 결과가 아닙니다. [계산하기]를 누르면 하루 전체로 계산하고 마감까지 저장합니다.');
     }
 
     const saved=liveState?.item?.saved;
@@ -468,6 +468,16 @@
       generation+=1;
     }
 
+    // COFIRING_AUTO_CLOSE_REASON_V1: 계산은 끝났는데 마감할 수 없는 상태가 이어지면(유기성 재고·입고량 확인 필요 등)
+    // 조용히 포기하지 않고 까닭을 알린다. 조회·계산이 진행 중일 때는 기다린다.
+    let blocked={token:0,since:0};
+    function explainBlocked(token,error){
+      const c=controller(),item=c?.live?.state?.()?.item;
+      if(!c?.getResult?.()||item?.active||item?.loading||item?.submitting){blocked={token:0,since:0};return;}
+      if(blocked.token!==token){blocked={token,since:Date.now()};return;}
+      if(Date.now()-blocked.since>=3000)closeNotice(container,'마감하지 못했습니다 · '+error.message,true);
+    }
+
     function schedule(
       token,
       targetDate,
@@ -518,7 +528,9 @@
 
       try{
         packed=buildSnapshot(container);
-      }catch(_){
+        blocked={token:0,since:0};
+      }catch(error){
+        explainBlocked(token,error);
         if(Date.now()<deadline){
           schedule(
             token,
@@ -758,6 +770,8 @@
 
     let listedItems=[];
     async function loadList(){
+      // 월별 표(cofiring-closed-history-cards-v2.js)가 이 목록을 대신 보여 줄 때는 숨은 목록을 조회하지 않는다.
+      if(panel.dataset.cfv15Mounted==='1')return;
       body.innerHTML='<div class="cfv12-loading">마감 데이터 확인 중...</div>';
       detail.innerHTML='';
 
@@ -802,6 +816,10 @@
           root.alert?.('추정 계산값으로 마감 데이터를 저장했습니다.\n실측값이 아닐 수 있어 재확인이 필요합니다.');
           return;
         }
+        // COFIRING_FRESH_INPUTS_V1: 화면을 열어 둔 사이 바뀐 하역기록·발열량을 반영한 뒤 저장한다.
+        const targetDate=container.querySelector('[data-cfv7-date]')?.value;
+        await controller()?.refreshInputs?.();
+        if(credential()!==authKey||container.querySelector('[data-cfv7-date]')?.value!==targetDate)return;
         const packed=buildSnapshot(container);
         const save=expected=>api('',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({...packed,...expected,overwrite:expected.expectedRevision>0})});

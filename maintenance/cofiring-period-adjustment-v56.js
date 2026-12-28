@@ -314,6 +314,9 @@
     const container=options.container;if(!container)return null;
     const wrap=root.document.createElement('div');wrap.innerHTML=modalHtml();const modal=wrap.firstElementChild;root.document.body.appendChild(modal);
     let serverRevision=0,direction=1,preview=null,manualPreviewActive=false,base=null,settings=null,spec=null,epoch=0,ready=false,busy=false,disposed=false,returnFocus=null,contextSignature='';
+    // COFIRING_APPLIED_PREVIEW_V1: 저장되어 지금 적용 중인 조정(appliedPreview)과 새로 만든 미리보기를 구분한다.
+    let appliedPreview=null;
+    const showingApplied=()=>Boolean(preview?.ok)&&preview===appliedPreview;
     const q=s=>modal.querySelector(s),msg=(text,bad=false)=>{const e=q('[data-cfv56-msg]');e.textContent=text||'';e.dataset.bad=bad?'1':'0';e.hidden=!text;};
     // COFIRING_ZERO_BIO_CONFIRM_V1: one explicit Yes/No gate for zero-source-Bio actions.
     const zeroConfirm=q('[data-cfv56-zero-confirm]'),mainDialog=q('.cfv56-adjust-dialog');
@@ -487,8 +490,9 @@
       if(disposed||modal.hidden)return;
       try{
         const ctx=options.getContext?.();
-        if(!ctx?.settings)return;
-        settings=ctx.settings;
+        if(!ctx?.settings||!ctx.result)return;
+        // 계산 화면이 새 발열량으로 다시 계산한 원본을 기준으로 바꾼다(혼소율까지 새 값으로 비교).
+        base=ctx.result;settings=ctx.settings;spec=ctx.spec;
         contextSignature=signature(ctx);
         preview=null;
         manualPreviewActive=false;
@@ -500,10 +504,11 @@
         msg(e?.message||'발열량 저장값을 혼소 조정창에 반영하지 못했습니다.',true);
       }
     };
-    root.addEventListener?.('cofiring:calorific-settings-saved',calorificSavedHandler);
+    root.addEventListener?.('cofiring:calculation-settings-refreshed',calorificSavedHandler);
     function controls(){
       const hasPreview=Boolean(preview?.ok);
-      q('[data-cfv56-preview-badge]').hidden=!hasPreview||tableEditing;
+      const badge=q('[data-cfv56-preview-badge]');
+      badge.hidden=!hasPreview||tableEditing;badge.textContent=showingApplied()?'적용 중':'미리보기';badge.classList?.toggle?.('is-applied',showingApplied());
       q('[data-cfv56-readonly]').hidden=tableEditing;
       q('[data-cfv56-final-edit]').hidden=!tableEditing;
       q('[data-cfv56-coal-review-notice]').hidden=tableEditing||!(hasPreview&&preview.adjustment?.mode==='max_auto');
@@ -527,7 +532,7 @@
       q('[data-cfv56-edit]').setAttribute('aria-pressed',String(tableEditing));
       const zeroNotices=q('[data-cfv56-zero-notices]'),zeroHtml=ready?zeroUsageHtml(base):'';
       zeroNotices.innerHTML=zeroHtml;zeroNotices.hidden=!zeroHtml;
-      q('[data-cfv56-footer-hint]').textContent=tableEditing?'바로 적용하거나 미리보기로 확인하세요.':hasPreview?'아직 적용되지 않았습니다.':'조정 전 원본 수치입니다.';
+      q('[data-cfv56-footer-hint]').textContent=tableEditing?'바로 적용하거나 미리보기로 확인하세요.':showingApplied()?'저장되어 적용 중인 조정값입니다.':hasPreview?'아직 적용되지 않았습니다.':'조정 전 원본 수치입니다.';
       if(tableEditing){q('[data-cfv56-result-title]').textContent='수치 수정';q('[data-cfv56-result-note]').hidden=true;}
       for(const sel of ['[data-cfv56-close]','[data-cfv56-cancel]'])q(sel).disabled=busy;
       const calorificButton=q('[data-cfv56-calorific]');
@@ -555,7 +560,7 @@
         resultNote.hidden=!hasPreview;
         if(hasPreview){
           const excluded=r.adjustment?.excludedBioTons||0,added=r.adjustment?.addedBioTons||0;
-          resultNote.textContent='원본 대비 변경량을 확인한 뒤 적용해 주세요.'+(excluded>0?` Bio ${fmt(excluded)} t를 혼소 계산에서 제외합니다.`:'')+(added>0?` 실제 Bio 사용량보다 ${fmt(added)} t 많게 조정한 값입니다.`:'');
+          resultNote.textContent=(showingApplied()?'지금 적용 중인 조정값입니다. 바꾸려면 값을 고쳐 다시 적용해 주세요.':'원본 대비 변경량을 확인한 뒤 적용해 주세요.')+(excluded>0?` Bio ${fmt(excluded)} t를 혼소 계산에서 제외합니다.`:'')+(added>0?` 실제 Bio 사용량보다 ${fmt(added)} t 많게 조정한 값입니다.`:'');
         }
       }
       if(!tableEditing)fillTable(result);controls();
@@ -569,7 +574,7 @@
     async function open(){
       if(busy||disposed)return;const ctx=options.getContext?.();base=ctx?.result;settings=ctx?.settings;spec=ctx?.spec;
       if(!base||!settings||!spec){options.onMessage?.('먼저 기간 계산을 완료해 주세요.');return;}
-      const token=++epoch;contextSignature=signature(ctx);preview=resolveStored(base,settings,spec);manualPreviewActive=false;ready=false;direction=1;
+      const token=++epoch;contextSignature=signature(ctx);preview=resolveStored(base,settings,spec);appliedPreview=preview;manualPreviewActive=false;ready=false;direction=1;
       q('[data-cfv56-transfer]').value='';stopTableEdit();selectAdjustmentTab('auto');
       for(const b of modal.querySelectorAll('[data-cfv56-dir]')){const selected=b.dataset.cfv56Dir==='1';b.classList.toggle('is-selected',selected);b.setAttribute('aria-pressed',String(selected));}
       q('[data-cfv56-period]').textContent=compactPeriod(spec);
@@ -582,6 +587,7 @@
       if(bundle.loaded===false){msg(bundle.error||'저장 상태를 확인하지 못했습니다. 창을 닫고 다시 시도해 주세요.',true);return;}
       serverRevision=bundle.revision||0;preview=null;
       if(bundle.adjustment){const saved=bundle.adjustment,r=resolveAdjustment(base,settings,saved);if(r.ok)preview=r;}
+      appliedPreview=preview;
       // A successful server read is authoritative, including a cleared adjustment.
       if(!bundle.adjustment)clearStored(spec);
       ready=true;q('[data-cfv56-max]').value=maxInputText(Number(bundle.setting?.maxBioTpd)||storedMax());cap();render(preview);
@@ -704,7 +710,7 @@
         else if(!e.shiftKey&&root.document.activeElement===last){e.preventDefault();first.focus();}
       }
     });
-    return {open,close,isOpen:()=>!modal.hidden,isBusy:()=>busy,resetApplied,resolve:(result,currentSettings,currentSpec)=>resolveStored(result,currentSettings,currentSpec),clear:()=>spec&&clearStored(spec),dispose(){root.removeEventListener?.('cofiring:calorific-settings-saved',calorificSavedHandler);dismissZeroConfirm(false);dismissOverConfirm(false,true);disposed=true;++epoch;modal.remove();}};
+    return {open,close,isOpen:()=>!modal.hidden,isBusy:()=>busy,resetApplied,resolve:(result,currentSettings,currentSpec)=>resolveStored(result,currentSettings,currentSpec),clear:()=>spec&&clearStored(spec),dispose(){root.removeEventListener?.('cofiring:calculation-settings-refreshed',calorificSavedHandler);dismissZeroConfirm(false);dismissOverConfirm(false,true);disposed=true;++epoch;modal.remove();}};
   }
   root.CofiringPeriodAdjustmentV56={periodCap,adjustFinal,adjustTable,editTableValue,resolveAdjustment,manualTransfer,autoMax,replayAutoMax,resolveStored,resolveServer,create,modalHtml,DEFAULT_MAX_TPD,API};
   if(typeof module==='object'&&module.exports)module.exports=root.CofiringPeriodAdjustmentV56;

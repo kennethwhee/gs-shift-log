@@ -1,0 +1,116 @@
+/* COFIRING_REVIEW_V1 · 혼소율 네 탭 점검(2026-12-29)에서 고친 화면 배치.
+   새로 넣은 표시(마감 상태·마감 없는 날·월합계)와, 서로 겹치거나 어긋나던 자리만 다룬다. 계산·저장 동작은 없다. */
+
+/* 1. 혼소율 계산 — 상태 줄 */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 [data-cfv11-status-line][data-tone="idle"] { color: #586e85; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 [data-cfv11-status-line][data-tone="notice"] { color: #9a5b00; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 .cfv-close-state {
+  order: 9;
+  margin-left: auto;
+  padding: 2px 10px;
+  border: 1px solid #cfdbe4;
+  border-radius: 999px;
+  background: #f5f8fa;
+  color: #41566a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+}
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 .cfv-close-state[data-tone="done"] { border-color: #b6dccf; background: #eef8f4; color: #17634f; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 .cfv-close-state:is([data-tone="open"], [data-tone="changed"]) { border-color: #efd9a3; background: #fff9e5; color: #7a4e06; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 .cfv11-status-details { order: 1; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet .cfv-toolbar-v1 :is(.cfv-toolbar-guide, .cfv11-status-details)[open] { order: 10; }
+
+/* 목표를 계산하지 않는 날의 '조회일 종료'는 숫자처럼 크게 보이지 않게 한다 */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv52-card[data-cfv52-unit]:not(.cfv-adjustment-card) > .cfv6-target.cfv10-target.is-unavailable > .cfv10-target-main > .cfv10-target-value { font-size: 13px; font-weight: 600; }
+
+/* 2. 시간·기간 지정 — 조회 범위 글자가 단추와 겹치지 않게 아래 줄로 내린다 */
+@media screen and (min-width: 1100px) {
+  #efficiencyCofiringDraftView .cofiring-period-v5.cfv7-daily-date .cfv5-sheet .cfv-toolbar-v1:has(.cfv8-period-fields:not([hidden])) .cfv7-daily-range {
+    position: static !important;
+    height: auto !important;
+    margin: 6px 0 0 !important;
+    justify-content: flex-end !important;
+  }
+  #efficiencyCofiringDraftView .cofiring-period-v5.cfv7-daily-date .cfv5-sheet .cfv-toolbar-v1:has(.cfv8-period-fields:not([hidden])) .cfv7-daily-range > :is(span, output) {
+    width: auto !important;
+    line-height: 1.5 !important;
+  }
+}
+
+/* 3. 혼소조정 카드 — 연료 칸을 원본 카드와 같은 자리에 둔다(Coal·Bio / 유기성·축분·미이용산림) */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid > [data-cfv10-fuel="coal"] { grid-column: 1 / 4; grid-row: 1; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid > [data-cfv10-fuel="bio"] { grid-column: 4 / 7; grid-row: 1; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid > [data-cfv10-fuel="organic"] { grid-column: 1 / 3; grid-row: 2; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid > [data-cfv10-fuel="manure"] { grid-column: 3 / 5; grid-row: 2; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card > .cfv10-fuels > .cfv10-fuel-grid > [data-cfv10-fuel="forest"] { grid-column: 5 / 7; grid-row: 2; }
+
+/* 4. 종합 칸 — 혼소조정 중에는 조정값 아래에 원본과 변화량을 적는다 */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > .cfv52-card-total .cfv-adjustment-total-original {
+  display: block;
+  margin-top: 3px;
+  color: #ffd08a;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > .cfv52-card-total .cfv-adjustment-total-original.is-same { color: #9fb5ad; font-weight: 500; }
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv-results-dark > [data-cfv52-summary-grid] > .cfv-adjustment-card .cfv52-metric-emphasis .cfv-adjustment-delta { margin-left: 8px !important; font-size: 12px !important; letter-spacing: 0 !important; }
+
+/* 5. [마감 저장]은 혼소율 계산 탭에서만 쓴다 */
+#efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet.cfv-solid-fuel-management-mode > .cfv12-toolbar > .cfv12-close-save { display: none !important; }
+
+/* 6. 마감 데이터 — 마감 없는 날, 월합계, 미이용산림 */
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-missing-bar { border-color: #c9d8e6; background: #f3f8fd; color: #274d70; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-missing-bar > button { border-color: #b9cfe2 !important; color: #23527c !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-missing-bar > button:hover { background: #e6f0fa !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-readable-table > tfoot > tr.cfh-month-total > :is(th, td) { background: #e4ecf4 !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-readable-table > tfoot > tr.cfh-month-total > td.cfh-combined { background: #dcefe6 !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-readable-table > tfoot > tr:not(.cfh-month-total):nth-child(3) > :is(th, td) { border-top: 1px solid #c9d8e3 !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-readable-table > tfoot > tr:nth-child(4) > :is(th, td) { border-top: 1px solid #dce5ec !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-readable-table .cfh-forest { display: block; margin-top: 2px; color: #526477 !important; font-size: 11px !important; font-weight: 500 !important; }
+#efficiencyCofiringDraftView .cfh-readable-panel .cfh-date .cfh-unverified-chip { display: block; width: max-content; margin: 2px auto 0; padding: 1px 7px; border: 1px solid #e3bcbc; border-radius: 999px; background: #fff5f5; color: #983737; font-size: 10.5px !important; font-weight: 700; }
+
+/* 7. 마감 상세 창 — 창이 열리면 왼쪽 목록이 그만큼 줄어든다(12-25 배치 정리에서 이 여백이 지워져 목록 절반이 가려졌다) */
+@media screen and (min-width: 1181px) {
+  html body:not(.is-auxiliary-material-expanded) #efficiencyTeamModal#efficiencyTeamModal > .efficiency-team-panel.cfh-final-drawer-open .efficiency-team-modal__body {
+    padding-right: calc(var(--cfh-final-drawer-width) + 16px) !important;
+  }
+}
+
+@media screen and (min-width: 1181px) {
+  .efficiency-team-panel.cfh-final-drawer-open #efficiencyCofiringDraftView .cfh-readable-panel .cfh-date .cfh-reclose-chip { padding: 1px 3px !important; font-size: 9.5px !important; letter-spacing: -.4px !important; }
+  .cfh-final-drawer .cfh-final-combined { grid-template-columns: minmax(82px, .62fr) repeat(3, minmax(0, 1fr)); }
+  .cfh-final-drawer .cfh-final-combined > strong { padding: 8px 6px 8px 10px; font-size: 12px; }
+  .cfh-final-drawer .cfh-final-combined > div { gap: 3px 4px; padding: 8px 7px; }
+}
+.cfh-final-drawer .cfh-final-nav { flex: 0 0 auto; }
+.cfh-final-drawer .cfh-final-nav button { white-space: nowrap; }
+.cfh-final-drawer .cfh-final-ratio-card dt { flex: 0 0 auto; white-space: nowrap; }
+.cfh-final-drawer .cfh-final-ratio-card dd { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 4px; }
+
+/* 노트북처럼 좁은 화면에서는 상세 창이 480px까지 줄어 숫자가 칸 밖으로 나갔다 */
+@media screen and (min-width: 1181px) and (max-width: 1535px) {
+  .cfh-final-drawer .cfh-final-combined > div > :is(small, .cfh-final-delta) { grid-column: 1 / -1; justify-self: end; }
+  .cfh-final-drawer .cfh-final-ratio-main { column-gap: 4px; }
+  .cfh-final-drawer .cfh-final-ratio-main strong { font-size: 24px; }
+}
+/* 더 좁으면 상세 창을 여는 동안 왼쪽 메뉴를 접어 목록 자리를 지킨다(닫으면 다시 나온다) */
+@media screen and (min-width: 1181px) and (max-width: 1439px) {
+  html body:not(.is-auxiliary-material-expanded) #efficiencyTeamModal#efficiencyTeamModal > .efficiency-team-panel.cfh-final-drawer-open .efficiency-team-modal__body { grid-template-columns: minmax(0, 1fr) !important; }
+  html body:not(.is-auxiliary-material-expanded) #efficiencyTeamModal#efficiencyTeamModal#efficiencyTeamModal > .efficiency-team-panel.cfh-final-drawer-open .efficiency-team-tabs { display: none !important; }
+  .efficiency-team-panel.cfh-final-drawer-open #efficiencyCofiringDraftView .cfh-readable-table .cfh-list-adjust-dot { width: 6px !important; height: 6px !important; margin-left: 2px !important; }
+}
+/* 탭 네 개가 두 줄이 되는 너비에서 둘째 줄이 아래 제목을 덮지 않게 한다 */
+@container cf-calculator (max-width: 580px) {
+  #efficiencyCofiringDraftView .cofiring-period-v5 .cfv5-sheet #cofiringTopTabsSkyV3#cofiringTopTabsSkyV3 { height: auto !important; }
+}
+
+/* 8. 조정 창 — 이미 적용 중인 조정 */
+.cfv56-adjust-modal.cfv56-design-v15.cfv56-preview-design-v1 .cfv56-preview-badge.is-applied { border-color: #b6dccf; background: #eef8f4; color: #17634f; }

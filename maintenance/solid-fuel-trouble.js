@@ -340,7 +340,9 @@
       `;
     }
 
-    setText(e.analyticsStatus,`${state.unloads.length}건 하역 기준`)
+    // 하역 시간이 없는 기록은 위 표에서 빠지므로 건수도 나눠 적는다(표의 합과 맞게).
+    const timed=state.unloads.filter(x=>Number.isFinite(durationValue(x))).length,untimed=state.unloads.length-timed;
+    setText(e.analyticsStatus,`${timed}건 하역 기준${untimed?` · 시각 미입력 ${untimed}건 제외`:""}`)
   }
 
   function photoHtml(x){const p=Array.isArray(x.photos)?x.photos:[];if(!p.length)return `<span class="photo-empty">-</span>`;let h=p.slice(0,2).map(v=>`<button class="thumb" type="button" data-action="photo" data-url="${esc(v.url)}"><img src="${esc(v.url)}" alt="샘플 사진" loading="lazy"></button>`);if(p.length>2)h.push(`<span class="more">+${p.length-2}</span>`);return `<div class="photo-list">${h.join("")}</div>`}

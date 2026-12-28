@@ -115,12 +115,23 @@
       return `${parts.year}.${parts.month}.${parts.day} ${parts.hour}:${parts.minute}`;
     }
 
-    return `<div class="cfv-cal-history-meta"><span class="cfv-cal-common">1·2호기 공통</span><span>발열량 단위 <b>kcal/kg</b></span><span class="cfv-cal-history-count">${items.length}개 적용일</span></div>
+    // 탭 이름대로 보정계수도 알린다. 모두 1.00이면 위에 한 번만, 다른 값은 그 칸의 발열량 옆에 적는다.
+    const coefficients=items.flatMap(item=>['unit1','unit2'].flatMap(unit=>FUELS.map(([fuel])=>item?.settings?.[unit]?.[fuel]?.coefficient))).filter(value=>value!==undefined&&value!==null).map(Number);
+    const allOne=coefficients.length>0&&coefficients.every(value=>Math.abs(value-1)<0.000001);
+    function coefficientText(item,fuel){
+      if(allOne)return '';
+      const values=['unit1','unit2'].map(unit=>Number(item?.settings?.[unit]?.[fuel]?.coefficient)).filter(Number.isFinite);
+      if(!values.length||values.every(value=>Math.abs(value-1)<0.000001))return '';
+      const shown=[...new Set(values.map(value=>value.toLocaleString('ko-KR',{minimumFractionDigits:2,maximumFractionDigits:4})))];
+      return `<small class="cfv-cal-coefficient" title="보정계수">× ${escapeHtml(shown.join(' / '))}</small>`;
+    }
+
+    return `<div class="cfv-cal-history-meta"><span class="cfv-cal-common">1·2호기 공통</span><span>발열량 단위 <b>kcal/kg</b></span><span class="cfv-cal-coefficient-note">${allOne?'보정계수 <b>모두 1.00</b>':'보정계수는 1.00이 아닐 때 발열량 옆에 표시'}</span><span class="cfv-cal-history-count">${items.length}개 적용일</span></div>
       <div class="cfv-cal-table-scroll" tabindex="0" role="region" aria-label="적용일별 발열량 이력">
         <table class="cfv-cal-native-history">
           <caption>적용일별 연료 발열량과 저장 시각. 발열량 단위 kcal/kg, 저장 시각 한국 시간.</caption>
           <thead><tr><th scope="col">적용 시작일</th>${FUELS.map(([,label])=>`<th scope="col">${label}</th>`).join('')}<th scope="col">저장 시각 <span>· 한국 시간</span></th><th scope="col" class="cfv-cal-manage-head">관리</th></tr></thead>
-          <tbody>${items.map(item=>`<tr data-cfv-cal-history-date="${escapeHtml(item.effectiveDate)}"><th scope="row">${dateLabel(item.effectiveDate)}</th>${FUELS.map(([fuel])=>`<td class="cfv-cal-value">${escapeHtml(valueText(item,fuel))}</td>`).join('')}<td class="cfv-cal-saved-time">${escapeHtml(savedTime(item.updatedAt))}</td><td class="cfv-cal-manage"><button type="button" class="cfv-cal-row-edit" data-cfv-cal-edit="${escapeHtml(item.effectiveDate)}">수정</button><button type="button" class="cfv-cal-row-delete" data-cfv-cal-delete="${escapeHtml(item.effectiveDate)}">삭제</button></td></tr>`).join('')}</tbody>
+          <tbody>${items.map(item=>`<tr data-cfv-cal-history-date="${escapeHtml(item.effectiveDate)}"><th scope="row">${dateLabel(item.effectiveDate)}</th>${FUELS.map(([fuel])=>`<td class="cfv-cal-value">${escapeHtml(valueText(item,fuel))}${coefficientText(item,fuel)}</td>`).join('')}<td class="cfv-cal-saved-time">${escapeHtml(savedTime(item.updatedAt))}</td><td class="cfv-cal-manage"><button type="button" class="cfv-cal-row-edit" data-cfv-cal-edit="${escapeHtml(item.effectiveDate)}">수정</button><button type="button" class="cfv-cal-row-delete" data-cfv-cal-delete="${escapeHtml(item.effectiveDate)}">삭제</button></td></tr>`).join('')}</tbody>
         </table>
       </div>`;
   }
@@ -156,7 +167,7 @@
       <div class="cfv12-history-head">
         <div>
           <strong>발열량 저장 이력</strong>
-          <span>1·2호기에 동일 적용되는 연료별 발열량만 표시합니다. 같은 적용일은 가장 최근 저장값을 표시합니다.</span>
+          <span>1·2호기에 동일 적용됩니다. 같은 적용일은 가장 최근 저장값을 표시합니다.</span>
         </div>
         <button type="button" data-cfv14-refresh>새로고침</button>
       </div>
@@ -189,12 +200,14 @@
       await modal.open(effectiveDate,{lockDate:true});
     }
     async function deleteHistoryDate(effectiveDate,button){
-      const ok=root.confirm?.(`${effectiveDate} 적용 발열량 이력을 삭제할까요?\n삭제하면 해당 적용일의 저장 revision 전체가 제거되며 이후 계산은 직전 적용값을 사용합니다.`);
+      const ok=root.confirm?.(`${effectiveDate} 적용 발열량 이력을 삭제할까요?\n삭제하면 이 적용일에 저장한 값이 모두 지워지고, 이후 계산은 그 앞 적용값을 씁니다.\n이미 마감한 날의 값은 바뀌지 않습니다.`);
       if(ok===false)return;
       const previous=button?.textContent||'삭제';
       if(button){button.disabled=true;button.textContent='삭제 중';}
       try{
         await deleteHistory(effectiveDate);
+        // 계산 화면이 지금 보는 날짜의 적용값을 다시 읽게 한다(COFIRING_SETTINGS_RELOAD_V1).
+        if(root.CustomEvent)root.dispatchEvent?.(new root.CustomEvent('cofiring:calorific-settings-saved',{detail:{effectiveDate,deleted:true}}));
         await loadList();
       }catch(error){
         root.alert?.(error?.message||'발열량 저장 이력을 삭제하지 못했습니다.');

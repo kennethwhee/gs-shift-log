@@ -321,8 +321,19 @@
 }
 
 .cfh-final-combined .cfh-final-delta{
-  grid-column:2;
   font-size:9px;
+}
+
+.cfh-final-combined small{
+  color:#657b8e;
+  font-size:9px;
+  font-weight:600;
+  white-space:nowrap;
+}
+
+.cfh-final-combined>div>b,
+.cfh-final-combined>div>.cfh-final-delta{
+  justify-self:end;
 }
 
 .cfh-final-unit-block{
@@ -525,10 +536,17 @@
   text-align:right;
 }
 
-.cfh-final-fuel-row>span:nth-child(4),
+/* 숫자 칸은 제목과 값 모두 오른쪽에 맞추고, 증감 칸은 앞 숫자와 붙지 않게 띄운다. */
+.cfh-final-fuel-head>span:nth-child(2),
 .cfh-final-fuel-head>span:nth-child(4),
-.cfh-final-fuel-head>span:nth-child(5){
+.cfh-final-fuel-head>span:nth-child(5),
+.cfh-final-fuel-row>span:nth-child(5){
   text-align:right;
+}
+
+.cfh-final-fuel-head>span:nth-child(5),
+.cfh-final-fuel-row>span:nth-child(5){
+  padding-left:10px;
 }
 
 .cfh-final-fuel-arrow{

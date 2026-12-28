@@ -8,7 +8,9 @@
   const PANEL_SELECTOR='#efficiencyCofiringDraftView .cfv12-history-panel';
   const VERSION='COFIRING_CLOSED_HISTORY_FINAL_DETAIL_V1';
   const FUELS=['coal','bio','organic','manure'];
-  const FUEL_LABEL={coal:'Coal',bio:'Bio',organic:'유기성',manure:'축분'};
+  const FUEL_LABEL={coal:'Coal',bio:'Bio',organic:'유기성',manure:'축분',forest:'미이용산림'};
+  // 미이용산림은 쓴 날만 줄을 보여 준다.
+  const fuelsOf=(...views)=>views.some(view=>number(view?.forest)>0)?[...FUELS,'forest']:FUELS;
   const markerCache=new Map();
 
   let drawer=null;
@@ -67,11 +69,13 @@
     return payload;
   }
 
-  function bioRatio(unit){
-    const coal=number(unit?.heats?.coal);
-    const bio=number(unit?.heats?.bio);
-    if(coal===null||bio===null||coal+bio<=0)return null;
-    return bio/(coal+bio)*100;
+  // COFIRING_TOTAL_HEAT_BASIS_V2_R3: 목록·계산 화면과 같이 전체 연료 열량 기준의 바이오 혼소율을 쓴다.
+  // (예전 식 Bio÷(Coal+Bio)를 쓰면 바이오 + 유기성·축분이 종합과 맞지 않는다.)
+  function bioRatio(value){
+    const direct=number(value?.fuelRatios?.bio)??number(value?.ratios?.bio);
+    if(direct!==null)return direct;
+    const bio=number(value?.heats?.bio),total=number(value?.heats?.total);
+    return bio===null||total===null||total<=0?null:bio/total*100;
   }
 
   function unitView(result,key){
@@ -81,6 +85,7 @@
       bio:number(unit?.bio?.quantity),
       organic:number(unit?.organic?.quantity),
       manure:number(unit?.manure?.quantity),
+      ...(number(unit?.forest?.quantity)>0?{forest:number(unit.forest.quantity)}:{}),
       bioRatio:bioRatio(unit),
       organicGroupRatio:number(unit?.fuelRatios?.organicGroup)??number(unit?.ratios?.organic),
       totalRatio:number(unit?.fuelRatios?.total)??number(unit?.ratios?.total)
@@ -88,21 +93,9 @@
   }
 
   function combinedView(result){
-    let coal=number(result?.combined?.heats?.coal);
-    let bio=number(result?.combined?.heats?.bio);
-    if(coal===null){
-      const a=number(result?.units?.unit1?.heats?.coal);
-      const b=number(result?.units?.unit2?.heats?.coal);
-      if(a!==null&&b!==null)coal=a+b;
-    }
-    if(bio===null){
-      const a=number(result?.units?.unit1?.heats?.bio);
-      const b=number(result?.units?.unit2?.heats?.bio);
-      if(a!==null&&b!==null)bio=a+b;
-    }
-    const bioValue=coal!==null&&bio!==null&&coal+bio>0?bio/(coal+bio)*100:null;
+    const sum=fuel=>{const a=number(result?.units?.unit1?.heats?.[fuel]),b=number(result?.units?.unit2?.heats?.[fuel]);return a===null||b===null?null:a+b;};
     return {
-      bioRatio:bioValue,
+      bioRatio:bioRatio(result?.combined)??bioRatio({heats:{bio:sum('bio'),total:sum('total')}}),
       organicGroupRatio:number(result?.combined?.fuelRatios?.organicGroup)??number(result?.combined?.ratios?.organic),
       totalRatio:number(result?.combined?.fuelRatios?.total)??number(result?.combined?.ratios?.total)
     };
@@ -177,9 +170,9 @@
           <span role="columnheader">혼소조정 후</span>
           <span role="columnheader">증감</span>
         </div>
-        ${FUELS.map(fuel=>{
-          const before=number(original?.[fuel]);
-          const after=number(final?.[fuel]);
+        ${fuelsOf(original,final).map(fuel=>{
+          const before=number(original?.[fuel])??(fuel==='forest'?0:null);
+          const after=number(final?.[fuel])??(fuel==='forest'?0:null);
           const diff=before===null||after===null?null:after-before;
           return `<div class="cfh-final-fuel-row" role="row">
             <span role="cell">${FUEL_LABEL[fuel]}</span>
@@ -198,7 +191,7 @@
         <div class="cfh-final-fuel-single-head" role="row">
           <strong role="columnheader">연료 실사용량 (t)</strong><span role="columnheader">최종값</span>
         </div>
-        ${FUELS.map(fuel=>`<div class="cfh-final-fuel-single-row" role="row">
+        ${fuelsOf(final).map(fuel=>`<div class="cfh-final-fuel-single-row" role="row">
           <span role="cell">${FUEL_LABEL[fuel]}</span><b role="cell">${fmtTon(final?.[fuel])}</b>
         </div>`).join('')}
       </div>`;
@@ -259,7 +252,7 @@
       ];
       return `<section class="cfh-final-combined">
         <strong>1·2호기 종합</strong>
-        ${entries.map(([label,a,b])=>`<div><span>${label}</span><b>${fmtPct(a)} <i>→</i> ${fmtPct(b)}</b>${delta(number(a)===null||number(b)===null?null:number(b)-number(a),'%p')}</div>`).join('')}
+        ${entries.map(([label,a,b])=>`<div><span>${label}</span><b>${fmtPct(b)}</b><small>원본 ${fmtPct(a)}</small>${delta(number(a)===null||number(b)===null?null:number(b)-number(a),'%p')}</div>`).join('')}
       </section>`;
     }
     return `<section class="cfh-final-combined">
@@ -277,7 +270,7 @@
         <div class="cfh-final-settings-wrap">
           <table>
             <thead><tr><th>연료</th><th>1호기 발열량</th><th>1호기 보정</th><th>2호기 발열량</th><th>2호기 보정</th></tr></thead>
-            <tbody>${FUELS.map(fuel=>`<tr>
+            <tbody>${(settings?.unit1?.forest||settings?.unit2?.forest?[...FUELS,'forest']:FUELS).map(fuel=>`<tr>
               <th>${FUEL_LABEL[fuel]}</th>
               <td>${fmtScalar(settings?.unit1?.[fuel]?.calorific)}</td>
               <td>${fmtScalar(settings?.unit1?.[fuel]?.coefficient)}</td>
@@ -518,6 +511,8 @@
     if(!panel)return;
     const groups=[...panel.querySelectorAll('.cfh-day-group[data-cfh-date]')];
     if(!groups.length)return;
+    // 월 목록이 조정 표시를 직접 그린 줄은 다시 조회할 필요가 없다(같은 월 조회를 한 번 더 보내지 않게).
+    if(groups.every(group=>group.getAttribute('data-cfh-list-adjustment')==='1'))return;
     const month=String(panel.querySelector('[data-cfv15-month]')?.value||groups[0].getAttribute('data-cfh-date')?.slice(0,7)||'');
     if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month))return;
 
@@ -604,9 +599,10 @@
     observer.observe(root.document.body,{childList:true,subtree:true});
   }
 
-  root.addEventListener?.('cofiring:closed-history-changed',()=>{
+  root.addEventListener?.('cofiring:closed-history-changed',event=>{
     markerCache.clear();
     scheduleMarkers();
+    if(event?.detail?.deleted===true&&event.detail.targetDate===currentDate){closeDrawer();return;}
     if(currentDate)void openDate(currentDate,opener);
   });
   root.addEventListener?.('cofiring:period-adjustment-changed',()=>{
