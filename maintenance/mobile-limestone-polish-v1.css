@@ -22,7 +22,7 @@
 
 /* 4) 소석회 [수정]·[삭제] 글자를 석회석과 같게 */
 .mobile-hydrated-lime-view .mhlt-receipt-row .mhlt-receipt-cell.is-actions button { min-height: 30px !important; height: 30px !important; font-size: 13px !important; }
-.mobile-hydrated-lime-view .mhlt-summary-card > span > em { color: #75879b; font-size: 10px; font-style: normal; font-weight: 700; }
+.mobile-hydrated-lime-view .mhlt-summary-card > span > em { color: #75879b; font-size: .92em; font-style: normal; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; }
 
 /* 5) 빠진 입고 안내 */
 #efficiencyTeamModal .limestone-usage-stock-gap { margin: 0; padding: 9px 12px; border-top: 1px solid #f0d9ad; background: #fff8ea; color: #8a5200; font-size: 12px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
