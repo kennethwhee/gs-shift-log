@@ -117,7 +117,17 @@ test('existing summary hook passes the actual unprojected base object to the gui
 });
 
 test('closed support day never asks for an empty disabled planned-rate input',()=>{
-  const h=harness();h.render();h.find('[data-bio-tonnage-mode="support"]').fire('click');assert.equal(h.find('[data-bio-tonnage-plan]').value,'');h.options.now=Date.parse('2026-11-03T00:00:00+09:00');h.render();assert.equal(h.field('status'),'조회일 종료 · 추가 투입 계획을 표시하지 않습니다.');assert.match(h.field('basis'),/^조회일 종료 · 자료 2026-11-02 20:00 기준$/);assert.equal(h.field('rate0'),'—');assert.equal(h.field('rate1'),'—');assert.equal(h.find('[data-bio-tonnage-plan]').disabled,true);assert.equal(h.find('[data-bio-tonnage-plan]').getAttribute('aria-invalid'),'false');
+  const h=harness();h.render();h.find('[data-bio-tonnage-mode="support"]').fire('click');assert.equal(h.find('[data-bio-tonnage-plan]').value,'');h.options.now=Date.parse('2026-11-03T00:00:00+09:00');h.render();assert.equal(h.field('status'),'조회일 종료 · 하루 전체 결과가 아닙니다. [계산하기]를 누르면 하루 전체로 계산합니다.');assert.match(h.field('basis'),/^자료 2026-11-02 20:00 기준$/);assert.match(h.field('tail0'),/^20:00까지 .* t$/);assert.equal(h.field('rate0'),'—');assert.equal(h.field('rate1'),'—');assert.equal(h.find('[data-bio-tonnage-plan]').disabled,true);assert.equal(h.find('[data-bio-tonnage-plan]').getAttribute('aria-invalid'),'false');
+});
+
+// COFIRING_REVIEW_V1: a finished day has nothing left to feed, so the strip compares the day's use with the goal.
+test('a finished full day shows the used Bio and its gap to the goal; an active day keeps the plan',()=>{
+  const h=harness();h.render();h.find('[data-bio-tonnage-combined-target]').value='700';h.find('[data-bio-tonnage-combined-target]').fire('input');
+  assert.match(h.field('tail0'),/^마감 예상 /);assert.equal(h.field('need-label0'),'추가 ');assert.equal(h.find('.cfbt-rate').hidden,false);assert.equal(h.field('final-label'),'마감 예상 ');
+  h.r.period=period('2026-11-03T00:00');h.options.selectedPeriod=h.r.period;h.options.now=Date.parse('2026-11-03T09:00:00+09:00');h.render();
+  assert.deepEqual(['need-label0','need0','tail0','need-label1','need1','tail1'].map(h.field),['목표 대비 ','+50.00','하루 사용 400.00 t','목표 대비 ','-150.00','하루 사용 200.00 t']);
+  assert.equal(h.field('final-label'),'하루 사용 ');assert.equal(h.field('final-total'),'600.00 t');assert.equal(h.find('.cfbt-rate').hidden,true);
+  assert.equal(h.field('status'),'조회일 종료 · 추가 투입 계획은 오늘 날짜에서만 표시합니다.');
 });
 
 test('compact card fields share one main row and shared non-support proof shares the mode row',()=>{

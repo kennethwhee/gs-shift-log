@@ -29,7 +29,7 @@ function ratioFetch(server){
     return respond({ok:true,entry:{...body,updatedByName:'검토 사용자',updatedAt:'2026-10-13T00:00:00Z'}});
   };
 }
-function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopped=null,ratioServer=null,manualValues=null}={}){
+function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopped=null,ratioServer=null,manualValues=null,closedItem}={}){
   const h={receipt,inventory,receiptError,receiptCalls:[],receiptGate:null,saves:[],syncGate:null,syncCalls:0,auth:'Bearer test-user-a',settingsGate:null,manualGate:null,loadGate:null,queryGate:null,savedId,loads:[],posts:[],events:[],clock:100,wallTime:Date.parse('2026-10-13T07:19:00+09:00'),timers:new Map(),frames:new Map(),timing:null};
   let serial=0,liveOptions,liveState={authenticated:true,canQuery:true,period:null,item:{saved:null,result:null,active:null,lastAttempt:null,loading:false,submitting:false,error:''}};
   const container=new Element();
@@ -40,8 +40,10 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopp
     contains:name=>classes.has(name),
     toggle(name,force){const active=force===undefined?!classes.has(name):!!force;if(active)classes.add(name);else classes.delete(name);return active;}
   };
-  h.container=container;
+  h.container=container;h.closedItem=closedItem;h.listeners={};
+  h.fire=async(type,detail)=>{for(const listener of h.listeners[type]||[])listener({type,detail});await flush();};
   const settings={};for(const unit of ['unit1','unit2']){settings[unit]={};for(const fuel of ['coal','bio','organic','manure'])settings[unit][fuel]={calorific:fuel==='coal'?5800:fuel==='bio'?3200:3400,coefficient:1};}
+  h.settings=settings;
   function store(kind,options){
     let selected=null;
     const state={loaded:false,loading:false,saving:false,error:'',canEdit:true,settings,values:kind==='manual'&&manualValues?JSON.parse(JSON.stringify(manualValues)):blank(),revision:0};
@@ -77,12 +79,13 @@ function mounted({savedId=null,receipt=0,inventory=true,receiptError=false,stopp
   const shareFetch=ratioServer?ratioFetch(h.ratioServer):null;
   const context=vm.createContext({Date:FixedDate,URLSearchParams,...(ratioServer?{crypto:globalThis.crypto,URL}:{}),...(manualValues?{CustomEvent:class{constructor(type,init){this.type=type;this.detail=init?.detail;}}}:{}),fetch:async(url,init)=>{
     if(shareFetch&&url.startsWith('/api/cofiring-allocation-ratios'))return shareFetch(url,init);
+    if(url.startsWith('/api/cofiring-closed-history')&&h.closedItem!==undefined)return {ok:true,json:async()=>({ok:true,item:h.closedItem})};
     if(!url.startsWith('/api/solid-fuel-trouble'))return receiptFetch(url);
     h.receiptCalls.push(url);const gate=h.receiptGate;if(gate)await gate.promise;if(h.receiptError)throw Error('Synthetic receipt outage');
     const response=await receiptFetch(url),payload=await response.json();payload.receipts.organic=h.receipt;
     return {ok:true,json:async()=>payload};
   },console,performance:{now:()=>h.clock},CofiringCore:core,CofiringLive:{createPeriod:options=>{liveOptions=options;return live;}},CofiringCalculationSettingsStorage:{create:options=>store('settings',options)},CofiringPeriodManualStorage:{blank,parseValue:v=>v===''?null:Number(v),create:options=>store('manual',options)},CofiringPeriodAdjustmentV56:{create:options=>{h.adjustmentOptions=options;return {resolve:()=>({ok:false}),dispose(){}};},
-    resolveServer:async(result)=>{h.syncCalls++;if(h.syncGate)await h.syncGate.promise;return {loaded:true,adjusted:false,result};}},CofiringTargetReferenceV6:{forUnit:()=>null},getShiftLogAuthHeaders:()=>({Authorization:h.auth}),document:{readyState:'loading',addEventListener(){},getElementById:()=>null,createElement:()=>new Element(),head:{appendChild(){}}},navigator:{userAgent:'desktop'},location:{pathname:'/maintenance/'},setTimeout:setTimer,clearTimeout:clearTimer,requestAnimationFrame:f=>{const id=++serial;h.frames.set(id,f);return id;},cancelAnimationFrame:id=>h.frames.delete(id),confirm:()=>true});
+    resolveServer:async(result)=>{h.syncCalls++;if(h.syncGate)await h.syncGate.promise;return {loaded:true,adjusted:false,result};}},CofiringTargetReferenceV6:{forUnit:()=>null},getShiftLogAuthHeaders:()=>({Authorization:h.auth}),document:{readyState:'loading',addEventListener(){},getElementById:()=>null,createElement:()=>new Element(),head:{appendChild(){}}},addEventListener:(type,listener)=>(h.listeners[type]||=[]).push(listener),removeEventListener:(type,listener)=>{h.listeners[type]=(h.listeners[type]||[]).filter(entry=>entry!==listener);},navigator:{userAgent:'desktop'},location:{pathname:'/maintenance/'},setTimeout:setTimer,clearTimeout:clearTimer,requestAnimationFrame:f=>{const id=++serial;h.frames.set(id,f);return id;},cancelAnimationFrame:id=>h.frames.delete(id),confirm:()=>true});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../maintenance/cofiring-click-timing-v1.js'),'utf8'),context);
   const createTiming=context.CofiringClickTimingV1.create;
   context.CofiringClickTimingV1={create:options=>(h.timing=createTiming(options))};
@@ -181,13 +184,15 @@ test('same-minute cached Calculate retries a failed receipt without another Data
   const result=h.controller.getResult();assert.equal(result.organicUsage.ok,true);assert.equal(result.organicUsage.provisionalZero,false);
   assert.ok(result.units.unit1.organic.quantity>0);assert.equal(h.find('cfv5-manual-save').disabled,false);
   assert.equal(h.find('cfv5-status').dataset.tone,'success');
-  h.receiptCalls=[];await h.find('cfv5-query').fire('click');await flush();assert.equal(h.receiptCalls.length,0);
+  // COFIRING_FRESH_INPUTS_V1: 누를 때마다 하역기록을 다시 읽는다. DataPARC 조회는 새로 보내지 않는다.
+  h.receipt=60;h.receiptCalls=[];await h.find('cfv5-query').fire('click');await flush();assert.equal(h.receiptCalls.length,1);assert.equal(h.posts.length,0);assert.equal(h.loads.length,0);
+  assert.equal(Math.round((h.controller.getResult().organicUsage.usage-result.organicUsage.usage)*1000)/1000,30);
 });
 
 test('cached Calculate retains the provisional warning and valid balances keep their calculated precision',async t=>{
   const h=mounted();t.after(()=>h.controller.dispose());await h.ready();h.seed('saved-provisional');await flush();h.receiptCalls=[];
   await h.find('cfv5-query').fire('click');await flush();
-  assert.equal(h.receiptCalls.length,0);assert.match(h.find('cfv5-status').textContent,/0\.00 t 임시 표시/);assert.equal(h.find('cfv5-status').dataset.tone,'working');
+  assert.equal(h.receiptCalls.length,1);assert.equal(h.posts.length,0);assert.match(h.find('cfv5-status').textContent,/0\.00 t 임시 표시/);assert.equal(h.find('cfv5-status').dataset.tone,'working');
   const valid=mounted({receipt:30.12345});t.after(()=>valid.controller.dispose());await valid.ready();valid.seed('saved-valid');await flush();
   const result=valid.controller.getResult();assert.equal(result.organicUsage.provisionalZero,false);
   assert.equal(result.units.unit1.organic.quantity,3.6043);assert.equal(result.units.unit2.organic.quantity,3.6043);
@@ -380,4 +385,62 @@ test('a typed period is split on screen only and an automatic day keeps its own 
   const share=auto.container.querySelector('[data-cfv-ratio="organic"]');share.value='100';await share.fire('input');await flush();auto.tick(700);await flush();
   assert.equal(auto.find('cfv-ratio-organic-apply').hidden,true);assert.deepEqual(auto.saves,[]);assert.equal(auto.controller.getSnapshotInputs().organicUnit1Percent,100);
   assert.deepEqual([auto.find('cfv15-organic-usage').dataset.total,auto.find('cfv15-organic-usage').dataset.note],['7.21','']);
+});
+
+// COFIRING_REVIEW_V1 (2026-12-29): what the screen says about a finished day, and which inputs a closing uses.
+const status=h=>[h.find('cfv11-status-line').textContent,h.find('cfv11-status-line').dataset.tone],chip=h=>[h.find('cfv-close-state').hidden,h.find('cfv-close-state').textContent,h.find('cfv-close-state').dataset.tone];
+async function pastDay(t,options={}){
+  const h=mounted({receipt:30.12345,...options});t.after(()=>h.controller.dispose());await h.ready();
+  await useScope(h,{date:'2026-10-12',mode:'daily'});h.seed('saved-past');await flush();return h;
+}
+
+test('a result taken before midnight is not called complete after the day is over',async t=>{
+  const h=mounted({receipt:30.12345});t.after(()=>h.controller.dispose());await h.ready();
+  assert.deepEqual(status(h),['저장 결과 없음 · 계산하기를 누르세요','idle']);
+  h.seed('saved-today');await flush();assert.deepEqual(status(h),['계산 완료 · 07:18 기준','success']);assert.equal(chip(h)[0],true,'오늘은 마감 상태를 표시하지 않는다');
+  h.wallTime+=17*3600000;h.emitOld();await flush();
+  assert.deepEqual(status(h),['하루 전체 결과가 아닙니다 · 2026-10-13 07:18 기준','notice']);
+  assert.match(h.find('cfv52-summary-grid').innerHTML,/07:18까지 · 하루 전체 아님/);assert.doesNotMatch(h.find('cfv52-summary-grid').innerHTML,/마감 완료/);
+  assert.deepEqual(chip(h),[false,'마감 전 · 계산하기를 누르면 마감도 저장됩니다','open']);
+});
+
+test('a past day says 조회일 종료, never 마감 완료, whether or not it has been closed',async t=>{
+  const h=await pastDay(t);assert.deepEqual(status(h),['계산 완료 · 하루 전체','success']);
+  const cards=h.find('cfv52-summary-grid').innerHTML;assert.match(cards,/조회일 종료/);assert.doesNotMatch(cards,/마감 완료/);
+  assert.deepEqual(chip(h),[false,'마감 전 · 계산하기를 누르면 마감도 저장됩니다','open']);
+  await useScope(h,{mode:'period',start:'2026-10-11T00:00',end:'2026-10-12T00:00'});assert.equal(chip(h)[0],true,'기간 계산에는 표시하지 않는다');
+});
+
+test('the day shows its saved closing, and says so when the numbers have moved since',async t=>{
+  const result=plain((await pastDay(t)).controller.getResult()),total=value=>(Math.floor(value*100+.5)/100).toFixed(2)+'%';
+  const h=await pastDay(t,{closedItem:{targetDate:'2026-10-12',updatedAt:'2026-10-13T00:05:00Z',savedByName:'검토 사용자',snapshot:{result}}});
+  const before=result.combined.fuelRatios.total;assert.deepEqual(chip(h),[false,`마감 저장됨 · 종합 ${total(before)} · 10.13 09:05 검토 사용자`,'done']);
+  h.receipt=60.12345;await h.find('cfv5-query').fire('click');await flush();
+  const after=h.controller.getResult().combined.fuelRatios.total;assert.ok(after-before>1);
+  assert.deepEqual(chip(h),[false,`마감 저장 뒤 값이 바뀜 · 종합 ${total(before)} → ${total(after)} · 계산하기를 누르면 다시 마감됩니다`,'changed']);
+});
+
+test('Calculate and 재조회 read the heat values again before using them',async t=>{
+  const h=await pastDay(t),before=h.controller.getResult().units.unit1;h.events=[];
+  for(const unit of ['unit1','unit2'])h.settings[unit].coal={calorific:6380,coefficient:1};
+  await h.find('cfv5-query').fire('click');await flush();
+  const after=h.controller.getResult().units.unit1;assert.equal(after.coal.quantity,before.coal.quantity);assert.ok(Math.abs(after.heats.coal/before.heats.coal-1.1)<1e-9);
+  assert.equal(h.controller.getSnapshotInputs().settings.unit1.coal.calorific,6380);assert.ok(h.events.includes('settings.load'));assert.equal(h.posts.length,0);
+  h.events=[];await h.find('cfv5-requery').fire('click');await flush();
+  assert.equal(h.posts.length,1);assert.ok(h.events.indexOf('settings.load')>=0&&h.events.indexOf('settings.load')<h.events.indexOf('live.query'),h.events.join());
+});
+
+test('a heat value saved for another date reloads this date and never copies the typed value',async t=>{
+  const h=await pastDay(t),before=h.controller.getResult().combined.fuelRatios.total;h.events=[];
+  const typed=plain(h.settings);typed.unit1.coal.calorific=4000;
+  await h.fire('cofiring:calorific-settings-saved',{effectiveDate:'2026-10-13',settings:typed});
+  assert.deepEqual(h.events.filter(name=>name==='settings.load'),['settings.load']);
+  assert.equal(h.controller.getResult().combined.fuelRatios.total,before);assert.equal(h.controller.getSnapshotInputs().settings.unit1.coal.calorific,5800);
+  h.controller.dispose();assert.deepEqual(h.listeners['cofiring:calorific-settings-saved'],[]);
+});
+
+test('미이용산림 without a heat value names what to register and blocks the closing',async t=>{
+  const h=await pastDay(t),input=h.container.querySelector('[data-cfv5-manual="unit1:forest"]');assert.ok(h.controller.getSnapshotInputs());
+  input.value='20';h.container.dataset.cfvUsageInputMode='auto';await h.find('cfv5-query').fire('click');await flush();
+  assert.match(status(h)[0],/입력값 확인 필요/);assert.throws(()=>h.controller.getSnapshotInputs(),/미이용산림 발열량이 없습니다\. \[발열량\/보정계수\] 탭의 \[발열량 조정\]/);
 });

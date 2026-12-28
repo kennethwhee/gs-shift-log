@@ -170,6 +170,17 @@ test('saving and reopening manual_table preserves exact Coal and ratios without 
   assert.deepEqual(normal(resultFor(b,second).units),normal(before.units));
 });
 
+// COFIRING_APPLIED_PREVIEW_V1: a saved adjustment that is already in force is not a preview.
+test('reopening shows the saved adjustment as applied, and only a new change as a preview',async()=>{
+  const b=await opened();select(b,'edit').click();change(type(b,'unit1','coal',700));select(b,'preview-final').click();
+  assert.equal(select(b,'preview-badge').textContent,'미리보기');assert.match(select(b,'footer-hint').textContent,/아직 적용되지 않았습니다/);
+  select(b,'apply').click();await tick();await b.shared.morning.open();
+  assert.equal(select(b,'preview-badge').hidden,false);assert.equal(select(b,'preview-badge').textContent,'적용 중');
+  assert.equal(select(b,'footer-hint').textContent,'저장되어 적용 중인 조정값입니다.');assert.match(select(b,'result-note').textContent,/^지금 적용 중인 조정값입니다/);
+  select(b,'edit').click();change(type(b,'unit1','coal',710));select(b,'preview-final').click();
+  assert.equal(select(b,'preview-badge').textContent,'미리보기');assert.match(select(b,'footer-hint').textContent,/아직 적용되지 않았습니다/);
+});
+
 test('Bio editing after reopening manual_table compensates from its saved Coal instead of the raw Coal',async()=>{
   const b=await opened();select(b,'edit').click();change(type(b,'unit1','coal',700.123456));
   const before=normal(await apply(b));

@@ -25,7 +25,8 @@ test('original cards are rendered first and retain their original deadline block
 test('adjusted cards are rendered second, orange, delta annotated, and deadline-free', () => {
   assert.match(ui, /cfvDecorateAdjustedCard/);
   assert.match(ui, /querySelectorAll\('\[data-cfv6-target\], \.cfv8-deadline-target, \.cfv10-target'\)/);
-  assert.match(ui, /host\.replaceChildren\(\.\.\.originalCards,\.\.\.adjustedCards,\.\.\.trailingOriginal\)/);
+  // COFIRING_ADJUSTED_TOTAL_CARD_V1: 종합 칸은 조정값으로 그리고 원본을 함께 적는다.
+  assert.match(ui, /host\.replaceChildren\(\.\.\.originalCards,\.\.\.adjustedCards,\.\.\.trailingCards\)/);
   assert.match(ui, /cfvAppendAdjustmentDelta/);
   assert.match(css, /\.cfv52-summary-grid > \.cfv-adjustment-card/);
   assert.match(css, /content:\s*"↓  " attr\(data-adjustment-label\)/);
