@@ -107688,6 +107688,23 @@ function getLimestoneReceiptElements() {
         "limestoneTodayBadge"
       ),
 
+    /* PC에만 있다: 달력으로 고르기, [오늘] */
+    dayPicker:
+      document.getElementById(
+        "limestoneDayPicker"
+      ),
+
+    goTodayButton:
+      document.getElementById(
+        "limestoneGoTodayButton"
+      ),
+
+    /* 휴대폰에만 있다: 날짜 옆 '오늘로' */
+    goTodayHint:
+      document.getElementById(
+        "limestoneGoTodayHint"
+      ),
+
 
     /* ===================================================
       기간 조회 열기·닫기
@@ -108467,6 +108484,8 @@ function updateLimestonePeriodDisplay() {
     view,
     dayLabel,
     todayBadge,
+    dayPicker,
+    goTodayHint,
     activeRangeInformation,
     startDateInput,
     endDateInput,
@@ -108530,6 +108549,25 @@ function updateLimestonePeriodDisplay() {
 
 
   if (
+    dayPicker &&
+    dayPicker.value !==
+      selectedDay
+  ) {
+    dayPicker.value =
+      selectedDay;
+  }
+
+
+  if (
+    goTodayHint
+  ) {
+    goTodayHint.hidden =
+      selectedDay ===
+      today;
+  }
+
+
+  if (
     activeRangeInformation
   ) {
     activeRangeInformation.hidden =
@@ -108580,6 +108618,245 @@ function updateLimestonePeriodDisplay() {
 
 
 /* =====================================================
+  LIMESTONE_REVIEW_V1 (2026-12-29)
+
+  limestoneShownRange:
+  화면에 그려진 조회 조건. 못 불러왔을 때
+  앞에서 보던 날짜의 기록이 새 날짜 아래에 남지 않게 한다.
+
+  limestoneChosenOn:
+  지금 보는 날짜를 정한 날. 직접 고른 날짜는 그날 안에는 그대로 두고,
+  날이 바뀐 뒤 메뉴를 다시 열 때만 오늘로 돌아간다.
+
+  입력 창에서 묻는 규칙은 maintenance/limestone-entry-check-v1.js에 있다.
+===================================================== */
+
+let limestoneShownRange =
+  "";
+
+let limestoneChosenOn =
+  "";
+
+let limestoneEditorDay =
+  null;
+
+let limestoneEditorDraft =
+  "";
+
+let limestoneQuickEntry =
+  null;
+
+
+function showLimestoneLoadFailure() {
+  const elements =
+    getLimestoneReceiptElements();
+
+  const message =
+    "입고기록을 불러오지 못했습니다. 인터넷 연결을 확인하고 [새로고침]을 눌러 주세요.";
+
+
+  limestoneShownRange =
+    "";
+
+  limestoneReceiptState.items =
+    [];
+
+  limestoneReceiptState.hasLoaded =
+    false;
+
+
+  /* 못 읽은 값은 0으로 채우지 않는다. */
+  [
+    elements.totalQuantity,
+    elements.unitOneQuantity,
+    elements.unitTwoQuantity,
+    elements.receiptCount,
+    elements.dailySummaryCount,
+    elements.detailCount
+  ].forEach(
+    element => {
+      if (element) {
+        element.textContent =
+          "-";
+      }
+    }
+  );
+
+
+  if (elements.receiptTableBody) {
+    elements.receiptTableBody.innerHTML =
+      `<tr class="limestone-empty-table-row"><td colspan="8">${message}</td></tr>`;
+  }
+
+
+  if (elements.dailySummaryBody) {
+    elements.dailySummaryBody.innerHTML =
+      `<tr class="limestone-empty-table-row"><td colspan="5">${message}</td></tr>`;
+  }
+}
+
+
+async function loadLimestoneDayItems(
+  date
+) {
+  const requestUrl =
+    new URL(
+      LIMESTONE_RECEIPTS_API_URL,
+      window.location.origin
+    );
+
+
+  requestUrl.searchParams.set(
+    "startDate",
+    date
+  );
+
+  requestUrl.searchParams.set(
+    "endDate",
+    date
+  );
+
+
+  const result =
+    await requestLimestoneApi(
+      requestUrl.toString(),
+      {
+        method:
+          "GET",
+
+        headers:
+          getLimestoneApiHeaders()
+      }
+    );
+
+
+  return Array.isArray(result?.items)
+    ? result.items
+    : [];
+}
+
+
+/* 하루만 보고 있으면 그 목록을 입력 창에 바로 보여 준다. */
+function getKnownLimestoneDay() {
+  const {
+    startDate,
+    endDate,
+    unitNo
+  } =
+    limestoneReceiptState.range;
+
+
+  return (
+    limestoneShownRange &&
+    startDate === endDate &&
+    !unitNo
+  )
+    ? {
+        date:
+          startDate,
+
+        items:
+          limestoneReceiptState.items
+      }
+    : null;
+}
+
+
+/* 등록·수정한 날짜가 보던 날짜와 다르면 그 날짜로 옮겨 보여 준다. */
+async function showLimestoneReceiptDay(
+  date
+) {
+  if (
+    limestoneReceiptState.queryMode === "day" &&
+    limestoneReceiptState.selectedDay !== date
+  ) {
+    await setLimestoneDayQuery(
+      date
+    );
+
+    return;
+  }
+
+
+  await loadLimestoneReceipts();
+}
+
+
+/* 입고가 바뀌면 서버가 그날 사용량도 다시 계산한다. 화면의 사용량도 새로 읽는다. */
+function afterLimestoneReceiptChange(
+  result,
+  dates
+) {
+  if (
+    result?.usageSync?.ok === false
+  ) {
+    showLimestoneToast(
+      "입고기록은 바뀌었지만 그날 사용량을 다시 계산하지 못했습니다. [사용량 계산]에서 [입고량 새로고침]을 눌러 주세요."
+    );
+  }
+
+
+  window.refreshLimestoneUsageAfterReceiptChange?.(
+    dates
+  );
+}
+
+
+async function reopenLimestoneReceipts() {
+  const today =
+    getLimestoneToday();
+
+
+  if (
+    limestoneChosenOn &&
+    limestoneChosenOn !== today
+  ) {
+    await setLimestoneDayQuery(
+      today
+    );
+
+    return;
+  }
+
+
+  await loadLimestoneReceipts();
+}
+
+
+function openLimestoneDayPicker() {
+  const {
+    dayPicker
+  } =
+    getLimestoneReceiptElements();
+
+
+  if (
+    typeof dayPicker?.showPicker !==
+      "function"
+  ) {
+    return false;
+  }
+
+
+  try {
+    dayPicker.showPicker();
+
+    return true;
+
+  } catch (
+    error
+  ) {
+    console.warn(
+      "달력을 열지 못했습니다:",
+      error
+    );
+
+    return false;
+  }
+}
+
+
+/* =====================================================
   기본 조회 설정
 
   오늘 하루만 조회한다.
@@ -108613,6 +108890,10 @@ function setDefaultLimestoneDateRange() {
 
   limestoneReceiptState
     .selectedDay =
+    today;
+
+
+  limestoneChosenOn =
     today;
 
 
@@ -108710,6 +108991,10 @@ async function setLimestoneDayQuery(
   limestoneReceiptState
     .selectedDay =
     normalizedDate;
+
+
+  limestoneChosenOn =
+    getLimestoneToday();
 
 
   startDateInput.value =
@@ -109080,6 +109365,10 @@ async function applyLimestonePeriodSearch() {
   limestoneReceiptState
     .queryMode =
     "range";
+
+
+  limestoneChosenOn =
+    getLimestoneToday();
 
 
   /*
@@ -111634,6 +111923,17 @@ function setLimestoneLoading(
     true;
 
 
+  /* 다른 날짜를 불러오는 동안 앞 날짜의 숫자를 흐리게 보인다. */
+  document.getElementById(
+    "limestoneDashboard"
+  )?.setAttribute(
+    "aria-busy",
+    isLoading
+      ? "true"
+      : "false"
+  );
+
+
   if (
     loading
   ) {
@@ -113491,6 +113791,16 @@ async function loadLimestoneReceipts() {
   };
 
 
+  const requestedRange =
+    [
+      startDate,
+      endDate,
+      unitNo
+    ].join(
+      "|"
+    );
+
+
   updateLimestonePeriodDisplay();
 
 
@@ -113688,6 +113998,10 @@ async function loadLimestoneReceipts() {
       true;
 
 
+    limestoneShownRange =
+      requestedRange;
+
+
     console.log(
       "석회석 조회 완료:",
       {
@@ -113718,6 +114032,15 @@ async function loadLimestoneReceipts() {
       "석회석 입고기록 조회 실패:",
       error
     );
+
+
+    /* 같은 조건을 다시 읽다 실패했으면 보던 기록은 그대로 둔다. */
+    if (
+      limestoneShownRange !==
+        requestedRange
+    ) {
+      showLimestoneLoadFailure();
+    }
 
 
     showLimestoneToast(
@@ -113866,6 +114189,35 @@ function openLimestoneManualEntryModal() {
   );
 
 
+  /* 어느 날 몇 시로 등록되는지 보이게 한다. 지난 날짜면 시각은 비워 둔다. */
+  const quickEntry =
+    getLimestoneQuickEntry();
+
+
+  if (
+    quickEntry
+  ) {
+    /* 기간 조회 중에는 기간의 마지막 날(이달이면 말일)이 들어 있어 오늘로 한다. PC와 같다. */
+    quickEntry.date.value =
+      limestoneReceiptState.queryMode === "day" &&
+      isValidLimestoneDate(
+        limestoneReceiptState.selectedDay
+      )
+        ? limestoneReceiptState.selectedDay
+        : getLimestoneToday();
+
+    quickEntry.time.value =
+      window.GSLimeEntryCheck.defaultTime(
+        quickEntry.date.value
+      );
+
+    quickEntry.day.open({
+      known:
+        getKnownLimestoneDay()
+    });
+  }
+
+
   modal.hidden =
     false;
 
@@ -113894,6 +114246,145 @@ function openLimestoneManualEntryModal() {
       quantityInput?.focus();
     }
   );
+}
+
+
+/* PC 입력 창의 날짜·시각과 '그날 이미 등록된 입고'. 처음 열 때 만든다. */
+function getLimestoneEditorDay() {
+  if (
+    !limestoneEditorDay &&
+    window.GSLimeEntryCheck
+  ) {
+    const {
+      receiptDateInput,
+      receiptTimeInput
+    } =
+      getLimestoneReceiptElements();
+
+
+    limestoneEditorDay =
+      window.GSLimeEntryCheck.createDay({
+        kind:
+          "limestone",
+
+        dateInput:
+          receiptDateInput,
+
+        timeInput:
+          receiptTimeInput,
+
+        host:
+          document.getElementById(
+            "limestoneReceiptEditorDay"
+          ),
+
+        load:
+          loadLimestoneDayItems
+      });
+  }
+
+
+  return limestoneEditorDay;
+}
+
+
+function getLimestoneQuickEntry() {
+  const check =
+    window.GSLimeEntryCheck;
+
+
+  if (
+    !limestoneQuickEntry &&
+    check
+  ) {
+    const fields =
+      check.quickFields(
+        getLimestoneManualEntryElements().modal,
+        "limestoneManualEntry"
+      );
+
+
+    if (
+      fields
+    ) {
+      limestoneQuickEntry = {
+        date:
+          fields.date,
+
+        time:
+          fields.time,
+
+        day:
+          check.createDay({
+            kind:
+              "limestone",
+
+            dateInput:
+              fields.date,
+
+            timeInput:
+              fields.time,
+
+            host:
+              fields.host,
+
+            load:
+              loadLimestoneDayItems
+          })
+      };
+
+
+      [
+        fields.date,
+        fields.time
+      ].forEach(
+        input => {
+          input.addEventListener(
+            "input",
+            () => {
+              showLimestoneManualEntryError(
+                ""
+              );
+            }
+          );
+        }
+      );
+    }
+  }
+
+
+  return limestoneQuickEntry;
+}
+
+
+/* 적던 톤수가 있으면 닫기 전에 묻는다. */
+function requestCloseLimestoneManualEntryModal() {
+  const {
+    quantityInput
+  } =
+    getLimestoneManualEntryElements();
+
+
+  const typed =
+    Boolean(
+      String(
+        quantityInput?.value ||
+        ""
+      ).trim()
+    );
+
+
+  if (
+    window.GSLimeEntryCheck?.mayClose(
+      typed
+    ) ===
+      false
+  ) {
+    return;
+  }
+
+
+  closeLimestoneManualEntryModal();
 }
 
 
@@ -113935,6 +114426,11 @@ function closeLimestoneManualEntryModal() {
   document.body.classList.remove(
     "is-limestone-manual-entry-open"
   );
+
+
+  limestoneQuickEntry
+    ?.day
+    .close();
 
 
   if (
@@ -114197,8 +114693,13 @@ function getLimestoneManualEntryQuantity() {
     if (
       receiptTimeInput
     ) {
+      /* 지난 날짜에는 지금 시각을 채우지 않는다. */
       receiptTimeInput.value =
-        getLimestoneCurrentTime();
+        window.GSLimeEntryCheck
+          ? window.GSLimeEntryCheck.defaultTime(
+              receiptDateInput?.value
+            )
+          : getLimestoneCurrentTime();
     }
 
 
@@ -114400,6 +114901,20 @@ function getLimestoneManualEntryQuantity() {
     }
 
 
+    getLimestoneEditorDay()
+      ?.open({
+        id:
+          receipt?.id,
+
+        known:
+          getKnownLimestoneDay()
+      });
+
+
+    limestoneEditorDraft =
+      readLimestoneEditorDraft();
+
+
     editorPanel.hidden =
       false;
 
@@ -114454,6 +114969,72 @@ function getLimestoneManualEntryQuantity() {
   }
 
 
+  /* 열 때와 달라졌는지 보려고 값만 모은다. 3010과 30.10은 같은 값으로 본다. */
+  function readLimestoneEditorDraft() {
+    const {
+      receiptDateInput,
+      receiptTimeInput,
+      receiptUnitInput,
+      receiptQuantityInput,
+      receiptNoteInput
+    } =
+      getLimestoneReceiptElements();
+
+    const check =
+      window.GSLimeEntryCheck;
+
+    const read =
+      input =>
+        String(
+          input?.value ||
+          ""
+        ).trim();
+
+
+    return JSON.stringify([
+      read(receiptDateInput),
+      check?.readTime(read(receiptTimeInput)) ||
+        read(receiptTimeInput),
+      read(receiptUnitInput),
+      check?.readTons(read(receiptQuantityInput)) ??
+        read(receiptQuantityInput),
+      read(receiptNoteInput)
+    ]);
+  }
+
+
+  /* 창 밖 누름 · ESC · × · 취소: 적던 내용이 있으면 먼저 묻는다. */
+  function requestCloseLimestoneReceiptEditor() {
+    const {
+      editorPanel
+    } =
+      getLimestoneReceiptElements();
+
+
+    if (
+      editorPanel?.dataset
+        .saving ===
+        "true"
+    ) {
+      return;
+    }
+
+
+    if (
+      window.GSLimeEntryCheck?.mayClose(
+        readLimestoneEditorDraft() !==
+          limestoneEditorDraft
+      ) ===
+        false
+    ) {
+      return;
+    }
+
+
+    closeLimestoneReceiptEditor();
+  }
+
+
   /* =====================================================
     입력창 닫기
   ====================================================== */
@@ -114504,6 +115085,10 @@ function getLimestoneManualEntryQuantity() {
     document.body.classList.remove(
       "is-limestone-receipt-editor-open"
     );
+
+
+    limestoneEditorDay
+      ?.close();
 
 
     resetLimestoneReceiptEditor();
@@ -114854,7 +115439,38 @@ function getLimestoneManualEntryQuantity() {
     }
 
 
+    const before =
+      isEditing
+        ? findLimestoneReceipt(
+            editingId
+          )
+        : null;
+
+
     try {
+      /* 톤수·같은 차·앞선 시각을 저장 전에 묻는다. */
+      if (
+        limestoneEditorDay &&
+        !(
+          await limestoneEditorDay.approve(
+            {
+              id:
+                editingId,
+
+              ...receipt
+            },
+            before
+          )
+        )
+      ) {
+        showLimestoneEditorMessage(
+          "내용을 확인한 뒤 다시 저장해 주세요."
+        );
+
+        return;
+      }
+
+
       const result =
         await requestLimestoneApi(
           LIMESTONE_RECEIPTS_API_URL,
@@ -114905,8 +115521,19 @@ function getLimestoneManualEntryQuantity() {
       );
 
 
+      afterLimestoneReceiptChange(
+        result,
+        [
+          receipt.receiptDate,
+          before?.receiptDate
+        ]
+      );
+
+
       try {
-        await loadLimestoneReceipts();
+        await showLimestoneReceiptDay(
+          receipt.receiptDate
+        );
 
       } catch (
         refreshError
@@ -114963,10 +115590,11 @@ function getLimestoneManualEntryQuantity() {
   모바일 석회석 수동입력 실제 저장
 
   날짜:
-  - 현재 입고현황에서 선택한 날짜
+  - 현재 입고현황에서 선택한 날짜(창에서 고칠 수 있다)
 
   시간:
-  - 등록 버튼을 누른 현재 시각
+  - 오늘이면 등록 버튼을 누른 현재 시각(창에서 고칠 수 있다)
+  - 지난 날짜면 직접 적은 입고 시각
 
   입력:
   - 실중량만 직접 입력
@@ -115034,21 +115662,59 @@ async function saveLimestoneManualEntry(
     혹시 선택일이 정상적이지 않으면
     오늘 날짜를 사용한다.
   */
+  const quickEntry =
+    getLimestoneQuickEntry();
+
+
   const receiptDate =
-    isValidLimestoneDate(
-      limestoneReceiptState
-        .selectedDay
-    )
-      ? limestoneReceiptState
-          .selectedDay
-      : getLimestoneToday();
+    quickEntry
+      ? quickEntry.date.value
+      : isValidLimestoneDate(
+          limestoneReceiptState
+            .selectedDay
+        )
+        ? limestoneReceiptState
+            .selectedDay
+        : getLimestoneToday();
 
 
   /*
-    시간은 사용자가 등록 버튼을 누른 시점
+    시간은 사용자가 등록 버튼을 누른 시점.
+    창에서 고쳤거나 지난 날짜면 적은 시각을 쓴다.
   */
   const receiptTime =
-    getLimestoneCurrentTime();
+    quickEntry
+      ? quickEntry.day.time()
+      : getLimestoneCurrentTime();
+
+
+  if (
+    !isValidLimestoneDate(
+      receiptDate
+    )
+  ) {
+    quickEntry?.date.focus();
+
+    showLimestoneManualEntryError(
+      "입고일자를 확인해 주세요."
+    );
+
+    return;
+  }
+
+
+  if (
+    !receiptTime
+  ) {
+    /* 칸을 옮기면 톤수 칸이 오류 글을 지우므로, 먼저 옮기고 나서 알린다. */
+    quickEntry?.time.focus();
+
+    showLimestoneManualEntryError(
+      "입고시간을 적어 주세요. 예: 1740"
+    );
+
+    return;
+  }
 
 
   const receipt = {
@@ -115124,6 +115790,22 @@ async function saveLimestoneManualEntry(
 
 
   try {
+    if (
+      quickEntry &&
+      !(
+        await quickEntry.day.approve(
+          receipt
+        )
+      )
+    ) {
+      showLimestoneManualEntryError(
+        "내용을 확인한 뒤 다시 등록해 주세요."
+      );
+
+      return;
+    }
+
+
     /* =================================================
       기존 석회석 입고기록 API 그대로 사용
     ================================================= */
@@ -115168,7 +115850,17 @@ async function saveLimestoneManualEntry(
 
       모두 바로 반영된다.
     */
-    await loadLimestoneReceipts();
+    afterLimestoneReceiptChange(
+      result,
+      [
+        receiptDate
+      ]
+    );
+
+
+    await showLimestoneReceiptDay(
+      receiptDate
+    );
 
 
     showLimestoneToast(
@@ -115360,6 +116052,14 @@ async function saveLimestoneManualEntry(
         );
 
 
+      afterLimestoneReceiptChange(
+        result,
+        [
+          receipt.receiptDate
+        ]
+      );
+
+
       await loadLimestoneReceipts();
 
 
@@ -115524,13 +116224,10 @@ if (
   /* ===================================================
     석회석 탭 열기
 
-    최초 진입에서만 입고기록을 조회한다.
+    열 때마다 보던 날짜를 다시 읽는다.
+    켜 둔 PC에 앞 근무가 보던 목록이 남아 있지 않게 한다.
 
-    이미 조회한 자료가 있으면
-    메뉴를 다시 눌러도 재조회하지 않는다.
-
-    최신 자료가 필요할 때는
-    새로고침 버튼을 사용한다.
+    날이 바뀐 뒤 다시 열면 오늘로 돌아간다.
   ==================================================== */
 
   limestoneTab.addEventListener(
@@ -115538,11 +116235,23 @@ if (
     () => {
       window.setTimeout(
         () => {
+          void reopenLimestoneReceipts();
+
+
+          /* 사용량 계산을 보고 있었으면 그 값도 새로 읽는다. */
+          const usageView =
+            document.getElementById(
+              "limestoneUsageCalculatorView"
+            );
+
+
           if (
-            !limestoneReceiptState
-              .hasLoaded
+            usageView &&
+            !usageView.hidden
           ) {
-            void loadLimestoneReceipts();
+            window.switchLimestoneSubview?.(
+              "usage"
+            );
           }
         },
         0
@@ -115594,14 +116303,72 @@ if (
   /* ===================================================
     가운데 날짜 클릭
 
-    오늘 하루로 이동
+    PC: 달력을 연다. [오늘] 버튼이 따로 있다.
+    휴대폰: 오늘 하루로 이동한다.
   ==================================================== */
 
   moveToTodayButton
     ?.addEventListener(
       "click",
+      () => {
+        if (
+          !openLimestoneDayPicker()
+        ) {
+          void moveLimestoneDateRangeToToday();
+        }
+      }
+    );
+
+
+  elements.goTodayButton
+    ?.addEventListener(
+      "click",
       moveLimestoneDateRangeToToday
     );
+
+
+  elements.dayPicker
+    ?.addEventListener(
+      "change",
+      () => {
+        const pickedDate =
+          elements.dayPicker.value;
+
+
+        if (
+          pickedDate &&
+          (
+            limestoneReceiptState.queryMode !== "day" ||
+            pickedDate !== limestoneReceiptState.selectedDay
+          )
+        ) {
+          void setLimestoneDayQuery(
+            pickedDate
+          );
+        }
+      }
+    );
+
+
+  /* 자정이 지나면 '오늘' 표시를 바로잡는다. 보던 날짜는 옮기지 않는다. */
+  let badgeDay =
+    getLimestoneToday();
+
+
+  window.setInterval(
+    () => {
+      if (
+        badgeDay !==
+          getLimestoneToday()
+      ) {
+        badgeDay =
+          getLimestoneToday();
+
+        updateLimestonePeriodDisplay();
+      }
+    },
+    60000
+  );
 
 
   /* ===================================================
@@ -115806,7 +116573,7 @@ manualEntryCloseButton
       event.preventDefault();
 
 
-      closeLimestoneManualEntryModal();
+      requestCloseLimestoneManualEntryModal();
     }
   );
 
@@ -115822,7 +116589,7 @@ manualEntryCancelButton
       event.preventDefault();
 
 
-      closeLimestoneManualEntryModal();
+      requestCloseLimestoneManualEntryModal();
     }
   );
 
@@ -115845,7 +116612,7 @@ manualEntryModal
       }
 
 
-      closeLimestoneManualEntryModal();
+      requestCloseLimestoneManualEntryModal();
     }
   );
 
@@ -115931,7 +116698,7 @@ document.addEventListener(
     event.stopImmediatePropagation();
 
 
-    closeLimestoneManualEntryModal();
+    requestCloseLimestoneManualEntryModal();
   },
   true
 );
@@ -116055,7 +116822,7 @@ document.addEventListener(
       }
 
 
-      closeLimestoneReceiptEditor();
+      requestCloseLimestoneReceiptEditor();
     }
   );
 
@@ -116087,7 +116854,7 @@ document.addEventListener(
         event.stopImmediatePropagation();
 
 
-        closeLimestoneReceiptEditor();
+        requestCloseLimestoneReceiptEditor();
 
 
         return;
@@ -116193,13 +116960,13 @@ document.addEventListener(
 
   closeEditorButton?.addEventListener(
     "click",
-    closeLimestoneReceiptEditor
+    requestCloseLimestoneReceiptEditor
   );
 
 
   cancelEditorButton?.addEventListener(
     "click",
-    closeLimestoneReceiptEditor
+    requestCloseLimestoneReceiptEditor
   );
 
 
@@ -166166,7 +166933,7 @@ const limestoneDate =
   현재 석회석 미리보기에 표시된 값
 =================================================== */
 
-const limestoneValuesForWorkbook =
+let limestoneValuesForWorkbook =
   isSelectedAutomaticDateReset
     ? null
     : limestoneValues;
@@ -166284,6 +167051,20 @@ const gearPinionForWorkbook =
         await finalWorkbookCurrentValueCollectorV9.refreshOrganicReceipts(
           finalWorkbookCurrentValueBundleV9, finalCofiringSavedValues
         );
+      assertWorkbookSelection();
+    }
+
+
+    // MORNING_FINAL_LIMESTONE_V1: 카드를 연 뒤에 석회석 입고가 등록·수정됐으면
+    // 미리보기에 보이는 날짜의 저장된 사용량을 다시 읽어 넣는다.
+    const finalLimestoneV1 =
+      !isSelectedAutomaticDateReset &&
+      typeof window.rereadLimestoneUsageForWorkbook === "function"
+        ? await window.rereadLimestoneUsageForWorkbook(limestoneValuesForWorkbook)
+        : null;
+
+    if (finalLimestoneV1?.changed === true) {
+      limestoneValuesForWorkbook = finalLimestoneV1.values;
       assertWorkbookSelection();
     }
 
@@ -166565,6 +167346,25 @@ if (finalWaterInflowV1 !== "" && Number(finalWaterInflowV1) === 0) {
   finalWorkbookMissingItemsV9.push({
     key: "water",
     label: `원수 유입·순수 사용 ${waterDay}· OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요`
+  });
+}
+
+/*
+  FINAL_LIMESTONE_MISSING_V1 (2026-12-29)
+
+  석회석 사용량이 없으면 최종 엑셀의 1·2호기 사용량 칸이 말없이 빈칸으로 나갔다.
+  누락 안내에 함께 알린다.
+*/
+if (!suppressAutomaticWorkbookValues && !limestoneValuesForWorkbook) {
+  const limestoneDate = String(document.getElementById("limestoneUsageDate")?.value || "").trim();
+
+  finalWorkbookMissingItemsV9.push({
+    key: "limestone",
+    label: `석회석 사용량${
+      /^\d{4}-\d{2}-\d{2}$/.test(limestoneDate)
+        ? ` (${Number(limestoneDate.slice(5, 7))}/${Number(limestoneDate.slice(8, 10))})`
+        : ""
+    }`
   });
 }
 
@@ -167413,18 +168213,43 @@ const outputFileName =
       );
 
     // MORNING_FINAL_ORGANIC_RECEIPT_V1: 화면 카드와 다른 입고 값을 넣었으면 완료 창에 알리고 카드도 새로 읽는다.
+    // MORNING_FINAL_LIMESTONE_V1: 석회석 사용량도 같다.
+    const organicChangedV1 = finalOrganicReceiptV1?.changed === true;
+    const limestoneChangedV1 = finalLimestoneV1?.changed === true;
+
     if (
       !suppressAutomaticWorkbookValues &&
-      finalOrganicReceiptV1?.changed === true
+      (organicChangedV1 || limestoneChangedV1)
     ) {
+      const limestoneTonsV1 = values =>
+        values
+          ? `1호기 ${formatFinalReceiptTonsV1(values.unitOneUsage)} · 2호기 ${formatFinalReceiptTonsV1(values.unitTwoUsage)} t`
+          : "없음";
+
       document.dispatchEvent(
         new CustomEvent("morningMeetingFinalExcelCreated", {
           detail: {
-            notice: `유기성 입고 ${formatFinalReceiptV1(finalOrganicReceiptV1.before)} → ${formatFinalReceiptV1(finalOrganicReceiptV1.after)} (하역기록 다시 읽음)`
+            notice: [
+              organicChangedV1
+                ? `유기성 입고 ${formatFinalReceiptV1(finalOrganicReceiptV1.before)} → ${formatFinalReceiptV1(finalOrganicReceiptV1.after)} (하역기록 다시 읽음)`
+                : "",
+              limestoneChangedV1
+                ? `석회석 사용량 ${limestoneTonsV1(finalLimestoneV1.before)} → ${limestoneTonsV1(finalLimestoneV1.values)} (저장값 다시 읽음)`
+                : ""
+            ].filter(Boolean).join(" / ")
           }
         })
       );
-      void window.morningMeetingClosedCofiring?.refresh?.({ force: true });
+
+      if (organicChangedV1) {
+        void window.morningMeetingClosedCofiring?.refresh?.({ force: true });
+      }
+
+      if (limestoneChangedV1) {
+        window.refreshLimestoneUsageAfterReceiptChange?.([
+          limestoneValuesForWorkbook.date
+        ]);
+      }
     }
 
 const completedFileName =
@@ -180113,6 +180938,8 @@ async function loadSavedLimestoneUsageRecords(
   );
 
   if (usageView) {
+    delete usageView.dataset.typedStock;
+
     usageView.dataset.savedUsageDate =
       targetDate;
 
@@ -180288,11 +181115,170 @@ async function loadSavedLimestoneUsageRecords(
         unitTwoUsage
       )} t`,
 
-      "D1 저장 기록"
-    ].join(" · ")
+      describeLimestoneSavedTime([unitOne, unitTwo])
+    ].filter(Boolean).join(" · ")
   );
 
   return true;
+}
+
+/* 언제 저장한 값인지 적는다. 두 호기 가운데 나중 시각이다. */
+function describeLimestoneSavedTime(records) {
+  const latest = Math.max(
+    ...records.map(item => {
+      const savedAt = Date.parse(
+        item?.updatedAt ||
+        item?.updated_at ||
+        ""
+      );
+
+      return Number.isFinite(savedAt)
+        ? savedAt
+        : 0;
+    })
+  );
+
+  if (!(latest > 0)) {
+    return "";
+  }
+
+  const savedAt = new Date(latest);
+  const pad = value =>
+    String(value).padStart(2, "0");
+
+  return `${savedAt.getMonth() + 1}/${savedAt.getDate()} ` +
+    `${pad(savedAt.getHours())}:${pad(savedAt.getMinutes())} 저장`;
+}
+
+/* =========================================================
+  MORNING_FINAL_LIMESTONE_V1 (2026-12-29)
+
+  최종 엑셀을 만들 때 미리보기에 보이는 날짜의 저장값을 다시 읽는다.
+  카드를 연 뒤에 입고가 등록·수정되면 서버의 사용량은 바로 바뀌지만
+  화면은 연 때의 값이라 엑셀에 옛 값이 들어갈 수 있었다.
+
+  - 날짜는 바꾸지 않는다(미리보기에서 확인한 날짜가 최종이다).
+  - 재고를 직접 적어 계산한 값이면 보이는 값을 그대로 쓴다.
+  - 못 읽으면 보이는 값을 그대로 쓴다.
+  - 화면에 사용량이 없어도(values가 null) 그 날짜의 저장값이 있으면 넣는다.
+    밤 12시 20분 자동 계산 전에 카드를 열어 둔 경우다.
+========================================================= */
+
+async function rereadLimestoneUsageForWorkbook(
+  values
+) {
+  const {
+    usageView,
+    dateInput
+  } = getLimestoneOisRequestElements();
+
+  const targetDate = String(
+    values?.date || dateInput?.value || ""
+  ).trim();
+
+  const keep = {
+    values,
+    before: values,
+    changed: false
+  };
+
+  if (
+    !isValidLimestoneOisDate(targetDate) ||
+    String(dateInput?.value || "").trim() !== targetDate ||
+    (values && usageView?.dataset.savedUsageDate !== targetDate) ||
+    usageView?.dataset.typedStock === "1"
+  ) {
+    return keep;
+  }
+
+  try {
+    const requestUrl = new URL(
+      OIS_REQUEST_API_URL,
+      window.location.origin
+    );
+
+    requestUrl.searchParams.set("action", "usage_records");
+    requestUrl.searchParams.set("targetDate", targetDate);
+    requestUrl.searchParams.set("_", String(Date.now()));
+
+    const response = await fetch(
+      requestUrl.toString(),
+      {
+        method: "GET",
+
+        headers:
+          typeof getShiftLogAuthHeaders === "function"
+            ? getShiftLogAuthHeaders()
+            : {
+                Accept: "application/json"
+              },
+
+        cache: "no-store"
+      }
+    );
+
+    const result = await readLimestoneOisApiResponse(
+      response,
+      "저장된 석회석 사용량을 불러오지 못했습니다."
+    );
+
+    const find = unitNo =>
+      (Array.isArray(result.items) ? result.items : []).find(item =>
+        Number(item?.unitNo ?? item?.unit_no) === unitNo &&
+        String(item?.usageDate ?? item?.usage_date ?? "").trim() === targetDate
+      );
+
+    const tons = value => {
+      const number = normalizeLimestoneOisNumber(value);
+
+      return number === null
+        ? null
+        : Math.trunc((number + Math.sign(number) * 1e-9) * 100) / 100;
+    };
+
+    const usage = item => {
+      const number = tons(item?.usageQuantity ?? item?.usage_quantity);
+
+      return number === null
+        ? null
+        : Math.max(0, number);
+    };
+
+    const latest = {
+      unitOneReceipt: tons(find(1)?.receiptQuantity ?? find(1)?.receipt_quantity),
+      unitTwoReceipt: tons(find(2)?.receiptQuantity ?? find(2)?.receipt_quantity),
+      unitOneUsage: usage(find(1)),
+      unitTwoUsage: usage(find(2))
+    };
+
+    const keys = Object.keys(latest);
+
+    if (keys.some(key => latest[key] === null)) {
+      return keep;
+    }
+
+    return {
+      values: {
+        ...values,
+        date: targetDate,
+        ...latest
+      },
+
+      before: values,
+
+      changed: !values || keys.some(key =>
+        Math.abs(Number(values[key]) - latest[key]) > 0.005
+      )
+    };
+
+  } catch (error) {
+    console.warn(
+      "최종 엑셀용 석회석 저장값 확인 실패 · 화면 값을 사용합니다:",
+      error
+    );
+
+    return keep;
+  }
 }
 
 /* =====================================================
@@ -180835,6 +181821,7 @@ async function loadSavedLimestoneUsageRecords(
     ) {
       delete usageView.dataset.savedUsageDate;
       delete usageView.dataset.savedUsageUpdatedAt;
+      delete usageView.dataset.typedStock;
 
       delete usageView.dataset
         .oisRequestId;
@@ -180959,6 +181946,11 @@ async function loadSavedLimestoneUsageRecords(
   window
   .loadSavedLimestoneUsageRecords =
   loadSavedLimestoneUsageRecords;
+
+
+  window
+  .rereadLimestoneUsageForWorkbook =
+  rereadLimestoneUsageForWorkbook;
 
 
   if (
@@ -230508,6 +231500,61 @@ if (
   }
 
 
+  /*
+    MORNING_LIMESTONE_ALIGN_V1 (2026-12-29)
+    석회석 [사용량 계산]과 이 화면의 석회석 카드는 같은 날짜 칸을 쓴다.
+    사용량 계산에서 다른 날을 보고 돌아오면 카드가 그날 값(‘날짜 확인’)으로 남고
+    최종 엑셀에도 그대로 들어갔다. 메뉴를 다시 열 때 기준일로 되돌려 저장값을 읽는다.
+    회사 PC 조회는 하지 않는다.
+  */
+  function alignLimestoneDate() {
+    const input =
+      document.getElementById(
+        "limestoneUsageDate"
+      );
+
+    const baseDate =
+      String(
+        window.getEfficiencyMorningMeetingAutoBaseDate?.() ||
+        ""
+      ).trim();
+
+
+    if (
+      !input ||
+      !isValidDate(baseDate)
+    ) {
+      return;
+    }
+
+
+    if (
+      input.value !== baseDate
+    ) {
+      input.value =
+        baseDate;
+
+      input.dispatchEvent(
+        new Event(
+          "change",
+          {
+            bubbles:
+              true
+          }
+        )
+      );
+
+      return;
+    }
+
+
+    /* 같은 날짜면 그 사이 입고가 바뀌었을 수 있어 저장값만 새로 읽는다. */
+    window.refreshLimestoneUsageAfterReceiptChange?.([
+      baseDate
+    ]);
+  }
+
+
   function renewDefaultWorkDate() {
     if (
       !defaultedOn ||
@@ -231237,7 +232284,15 @@ if (
       )
       ?.addEventListener(
         "click",
-        renewDefaultWorkDate
+        () => {
+          renewDefaultWorkDate();
+
+
+          window.setTimeout(
+            alignLimestoneDate,
+            0
+          );
+        }
       );
 
 
