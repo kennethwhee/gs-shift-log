@@ -5371,6 +5371,13 @@ async function ensureAuxiliaryMaterialDailyTable(
     "data_source TEXT NOT NULL DEFAULT 'ois'"
   );
 
+  /* AUXILIARY_MANUAL_FIELDS_V1: 손으로 고친 칸 {필드: {by, at}}. OIS로 다시 받으면 비움 */
+  await ensureAuxiliaryMaterialDailyColumn(
+    database,
+    "manual_fields_json",
+    "manual_fields_json TEXT NOT NULL DEFAULT '{}'"
+  );
+
 
   await database
     .prepare(`
@@ -5627,6 +5634,52 @@ function calculateLimePowderTonPerDay(
 }
 
 
+/* AUXILIARY_MANUAL_FIELDS_V1
+   손으로 고친 값을 칸마다 기록한다. [재조회]로 OIS 값을 다시 받으면 그 날의 기록을 비운다.
+   Limestone 사용량·입고량은 석회석 화면 값을 따로 쓰므로(재조회해도 화면 값이 그대로) 기록하지 않는다. */
+const AUXILIARY_MATERIAL_TRACKED_MANUAL_FIELDS = Object.freeze({
+  soxPpm: "sox_ppm",
+  limeSlurryFlowM3h: "lime_slurry_flow_m3h",
+  limeSlurryDensityKgm3: "lime_slurry_density_kgm3",
+  limePowderTpd: "lime_powder_tpd",
+  noxPpm: "nox_ppm",
+  ammoniaM3d: "ammonia_m3d"
+});
+
+function parseAuxiliaryMaterialManualFields(value) {
+  let parsed = {};
+  try {
+    parsed = JSON.parse(normalizeText(value) || "{}");
+  } catch {
+    parsed = {};
+  }
+  const fields = {};
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fields;
+  for (const key of Object.keys(AUXILIARY_MATERIAL_TRACKED_MANUAL_FIELDS)) {
+    const entry = parsed[key];
+    if (!entry || typeof entry !== "object") continue;
+    fields[key] = {
+      by: normalizeText(entry.by).slice(0, 40),
+      at: normalizeText(entry.at).slice(0, 40)
+    };
+  }
+  return fields;
+}
+
+function mergeAuxiliaryMaterialManualFields(existingRow, item, user, now, isEqual) {
+  const fields = parseAuxiliaryMaterialManualFields(existingRow?.manual_fields_json);
+  const candidates = item.isSparsePatch
+    ? item.changedFields
+    : Object.keys(AUXILIARY_MATERIAL_TRACKED_MANUAL_FIELDS);
+  for (const key of candidates) {
+    const column = AUXILIARY_MATERIAL_TRACKED_MANUAL_FIELDS[key];
+    if (!column) continue;
+    if (isEqual(item.values[key], existingRow?.[column])) continue;
+    fields[key] = { by: normalizeText(user?.name).slice(0, 40), at: now };
+  }
+  return JSON.stringify(fields);
+}
+
 function convertAuxiliaryMaterialRow(
   row
 ) {
@@ -5726,6 +5779,11 @@ function convertAuxiliaryMaterialRow(
     remarks:
       normalizeText(
         row.remarks
+      ),
+
+    manualFields:
+      parseAuxiliaryMaterialManualFields(
+        row.manual_fields_json
       ),
 
     sampleCount:
@@ -6129,6 +6187,7 @@ async function saveAuxiliaryMaterialDailyRecords(
           updated_by_id = excluded.updated_by_id,
           updated_by_name = excluded.updated_by_name,
           updated_at = excluded.updated_at,
+          manual_fields_json = '{}',
           revision = auxiliary_material_daily.revision + 1
       `)
       .bind(
@@ -7262,6 +7321,7 @@ async function updateAuxiliaryMaterialManualRecords(context, body) {
 
             remarks = ?,
             is_complete = ?,
+            manual_fields_json = ?,
 
             updated_by_id = ?,
             updated_by_name = ?,
@@ -7293,6 +7353,13 @@ async function updateAuxiliaryMaterialManualRecords(context, body) {
 
           item.remarks,
           isComplete ? 1 : 0,
+          mergeAuxiliaryMaterialManualFields(
+            existing,
+            item,
+            user,
+            now,
+            areComparableNumbersEqual
+          ),
 
           user.employeeNo,
           user.name,
@@ -25560,6 +25627,8 @@ export const __oisDataRequestsTest = {
   normalizeMorningMeetingAutoHistoryOverrideValues,
   restoreMorningMeetingAutoHistoryBlankOverrides,
   ensureAuxiliaryMaterialDailyTable,
+  saveAuxiliaryMaterialDailyRecords,
+  parseAuxiliaryMaterialManualFields,
   normalizeAuxiliaryMaterialManualTarget,
   normalizeAuxiliaryMaterialManualRecord,
   updateAuxiliaryMaterialManualRecords,
