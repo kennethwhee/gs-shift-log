@@ -1,0 +1,146 @@
+/* ARM_ROLL_COMPACT_V1: ARM ROLL · SCRAP BOX 한 화면 (PC) */
+#efficiencyArmRollView.arc-active {
+  --arc-text: #1d2733;
+  --arc-muted: #6b7684;
+  --arc-line: #dfe5ee;
+  --arc-soft: #f6f8fb;
+  --arc-request: #b86e00;
+  --arc-request-bg: #fff6e5;
+  --arc-alarm: #c43a3a;
+  --arc-alarm-bg: #fdeeee;
+  --arc-normal: #1f7a4d;
+  color: var(--arc-text);
+}
+
+/* 머리줄: 버튼 하나, 설명 짧게 */
+#efficiencyArmRollView.arc-active .arm-roll-box-view-heading { padding-bottom: 8px !important; margin-bottom: 8px !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-sync-button { display: none !important; }
+
+/* 조회줄 한 줄 */
+#efficiencyArmRollView.arc-active .arm-roll-box-query-card {
+  display: flex !important; align-items: center !important; gap: 10px !important; flex-wrap: nowrap !important;
+  padding: 8px 12px !important; margin: 0 0 10px !important; min-height: 0 !important;
+}
+#efficiencyArmRollView.arc-active .arm-roll-box-quick-range { display: flex !important; gap: 4px !important; margin: 0 !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-range-button { height: 30px !important; padding: 0 10px !important; font-size: 12px !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-search-form { display: flex !important; align-items: center !important; gap: 6px !important; margin: 0 !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-search-form .form-field { display: flex !important; flex-direction: row !important; align-items: center !important; gap: 6px !important; margin: 0 !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-search-form .form-field__label { font-size: 12px !important; margin: 0 !important; white-space: nowrap; }
+#efficiencyArmRollView.arc-active .arm-roll-box-search-form input[type="date"] { height: 30px !important; width: 140px !important; padding: 0 8px !important; font-size: 12px !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-search-button { height: 30px !important; min-width: 56px !important; padding: 0 12px !important; font-size: 12px !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-active-range {
+  display: flex !important; align-items: baseline !important; gap: 6px !important; margin: 0 0 0 auto !important; padding: 0 !important; border: 0 !important;
+}
+#efficiencyArmRollView.arc-active .arm-roll-box-active-range > span { display: none !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-active-range strong { font-size: 12px !important; }
+#efficiencyArmRollView.arc-active .arm-roll-box-active-range small { font-size: 11px !important; color: var(--arc-muted) !important; }
+
+/* 예전 카드·차트·표는 숨김 */
+#efficiencyArmRollView.arc-active .arm-roll-box-current-grid,
+#efficiencyArmRollView.arc-active .arm-roll-box-section-card { display: none !important; }
+
+/* 카드 */
+#efficiencyArmRollView .arc-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 10px; }
+#efficiencyArmRollView .arc-card {
+  border: 1px solid var(--arc-line); border-left: 4px solid var(--arc-color); border-radius: 10px; background: #fff;
+  padding: 9px 14px 10px; display: grid; gap: 4px; min-width: 0;
+}
+#efficiencyArmRollView .arc-card.is-request { background: #fffdf8; box-shadow: inset 0 0 0 1px #f1d6a6; }
+#efficiencyArmRollView .arc-card.is-alarm { background: #fffafa; box-shadow: inset 0 0 0 1px #efb9b9; }
+#efficiencyArmRollView .arc-card header { display: flex; align-items: center; gap: 8px; }
+#efficiencyArmRollView .arc-card header strong { font-size: 13px; font-weight: 800; letter-spacing: 0; }
+#efficiencyArmRollView .arc-card.is-empty { border-left-style: dashed; background: #fbfcfd; }
+#efficiencyArmRollView .arc-card.is-empty .arc-level > b, #efficiencyArmRollView .arc-card.is-empty header strong { color: #8a94a3; }
+#efficiencyArmRollView .arc-card.is-empty p { color: #8a94a3; }
+#efficiencyArmRollView .arc-state { margin-left: auto; font-size: 11px; font-weight: 800; padding: 1px 8px; border-radius: 999px; }
+#efficiencyArmRollView .arc-state.is-normal { color: var(--arc-normal); background: #e8f5ee; }
+#efficiencyArmRollView .arc-state.is-request { color: var(--arc-request); background: var(--arc-request-bg); }
+#efficiencyArmRollView .arc-state.is-alarm { color: var(--arc-alarm); background: var(--arc-alarm-bg); }
+#efficiencyArmRollView .arc-state.is-empty { color: #6b7684; background: #eef1f5; }
+#efficiencyArmRollView .arc-level { display: flex; align-items: center; gap: 4px; }
+#efficiencyArmRollView .arc-level > b { font-size: 30px; line-height: 1; font-weight: 800; letter-spacing: -0.5px; }
+#efficiencyArmRollView .arc-level > i { font-style: normal; font-size: 13px; color: var(--arc-muted); align-self: flex-end; margin-right: 10px; }
+#efficiencyArmRollView .arc-bar { position: relative; flex: 1; height: 8px; border-radius: 99px; background: #edf1f6; }
+#efficiencyArmRollView .arc-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--arc-color); }
+#efficiencyArmRollView .arc-bar > em { position: absolute; top: -3px; width: 2px; height: 14px; background: #e0a43a; border-radius: 1px; }
+#efficiencyArmRollView .arc-bar > em.is-alarm { background: #d65151; }
+#efficiencyArmRollView .arc-card p { margin: 0; font-size: 12px; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#efficiencyArmRollView .arc-due { font-weight: 800; }
+#efficiencyArmRollView .arc-due.is-request { color: var(--arc-request); }
+#efficiencyArmRollView .arc-due.is-alarm { color: var(--arc-alarm); }
+#efficiencyArmRollView .arc-request { font-size: 11px; font-weight: 700; color: #1f5fbf; background: #eaf1fd; padding: 1px 6px; border-radius: 6px; white-space: nowrap; }
+#efficiencyArmRollView .arc-card header .arc-request { margin-left: auto; }
+#efficiencyArmRollView .arc-card header .arc-request + .arc-state { margin-left: 0; }
+
+/* 판 */
+#efficiencyArmRollView .arc-panel { border: 1px solid var(--arc-line); border-radius: 10px; background: #fff; overflow: hidden; min-width: 0; }
+#efficiencyArmRollView .arc-panel > header { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-bottom: 1px solid var(--arc-line); background: var(--arc-soft); }
+#efficiencyArmRollView .arc-panel > header h4 { margin: 0; font-size: 13px; font-weight: 800; }
+#efficiencyArmRollView .arc-panel > header small { color: var(--arc-muted); font-size: 11px; }
+#efficiencyArmRollView .arc-trend { margin-bottom: 10px; }
+#efficiencyArmRollView .arc-legend { margin-left: auto; display: flex; gap: 12px; font-size: 11px; font-weight: 700; color: #4b5563; }
+#efficiencyArmRollView .arc-legend span::before { content: ''; display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--arc-color); vertical-align: middle; margin-right: 5px; }
+#efficiencyArmRollView .arc-legend span.is-event::before { width: 0; height: 11px; border-left: 2px dashed #8a94a3; background: none; }
+#efficiencyArmRollView .arc-legend span.is-off { opacity: .45; }
+#efficiencyArmRollView .arc-root { min-width: 0; transition: opacity .15s; }
+#efficiencyArmRollView .arc-root.is-loading { opacity: .55; }
+#efficiencyArmRollView .arc-chart-box { padding: 4px 6px 0; overflow: hidden; }
+#efficiencyArmRollView .arc-chart { display: block; width: 100%; height: auto; }
+#efficiencyArmRollView .arc-chart .arc-grid { stroke: #e7ebf1; stroke-width: 1; }
+#efficiencyArmRollView .arc-chart .arc-grid.is-request { stroke: #e0a43a; stroke-dasharray: 5 4; }
+#efficiencyArmRollView .arc-chart .arc-grid.is-alarm { stroke: #d65151; stroke-dasharray: 5 4; }
+#efficiencyArmRollView .arc-chart .arc-axis { font-size: 11px; fill: #7b8594; font-family: inherit; }
+#efficiencyArmRollView .arc-chart .arc-axis.is-request { fill: var(--arc-request); font-weight: 700; }
+#efficiencyArmRollView .arc-chart .arc-axis.is-alarm { fill: var(--arc-alarm); font-weight: 700; }
+#efficiencyArmRollView .arc-chart .arc-line { fill: none; stroke-width: 2.2; stroke-linejoin: round; }
+#efficiencyArmRollView .arc-chart .arc-event { stroke-width: 1.4; stroke-dasharray: 3 3; opacity: 0.55; }
+
+/* 표 두 개 나란히 */
+#efficiencyArmRollView .arc-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 10px; }
+#efficiencyArmRollView .arc-scroll { max-height: 352px; overflow: auto; }
+#efficiencyArmRollView .arc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+#efficiencyArmRollView .arc-table thead th {
+  position: sticky; top: 0; z-index: 1; background: #fbfcfe; font-size: 11px; font-weight: 800; color: #4b5563;
+  padding: 6px 10px; border-bottom: 1px solid var(--arc-line); text-align: center; white-space: nowrap;
+}
+#efficiencyArmRollView .arc-daily thead th[style] { box-shadow: inset 0 -2px 0 var(--arc-color); }
+#efficiencyArmRollView .arc-table tbody th, #efficiencyArmRollView .arc-table tbody td { padding: 0 10px; height: 31px; border-bottom: 1px solid #eef1f5; white-space: nowrap; }
+#efficiencyArmRollView .arc-table tbody tr:last-child > * { border-bottom: 0; }
+#efficiencyArmRollView .arc-daily tbody th { text-align: left; font-weight: 800; width: 1%; }
+#efficiencyArmRollView .arc-table tbody th span, #efficiencyArmRollView .arc-table tbody td span { color: var(--arc-muted); font-weight: 500; font-size: 11px; }
+#efficiencyArmRollView .arc-daily td { text-align: center; }
+#efficiencyArmRollView .arc-daily td b { font-weight: 800; }
+#efficiencyArmRollView .arc-daily td small { margin-left: 6px; font-size: 11px; color: #6b7684; }
+#efficiencyArmRollView .arc-daily td small.is-flat { color: #b4bcc8; }
+#efficiencyArmRollView .arc-daily td.is-request { background: var(--arc-request-bg); }
+#efficiencyArmRollView .arc-daily td.is-request b { color: var(--arc-request); }
+#efficiencyArmRollView .arc-daily td.is-alarm { background: var(--arc-alarm-bg); }
+#efficiencyArmRollView .arc-daily td.is-alarm b { color: var(--arc-alarm); }
+#efficiencyArmRollView .arc-daily td.is-blank { color: #c2c9d3; }
+#efficiencyArmRollView .arc-chip { margin-left: 6px; font-size: 10.5px; font-weight: 800; color: #0f6b4c; background: #e3f4ec; border-radius: 5px; padding: 1px 5px; }
+#efficiencyArmRollView .arc-history tbody th { text-align: left; font-weight: 800; }
+#efficiencyArmRollView .arc-history tbody th i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--arc-color); margin-right: 6px; vertical-align: middle; }
+#efficiencyArmRollView .arc-history td { text-align: center; }
+#efficiencyArmRollView .arc-history td.is-request b { color: var(--arc-request); }
+#efficiencyArmRollView .arc-history td.is-alarm b { color: var(--arc-alarm); }
+#efficiencyArmRollView .arc-history td.arc-note { text-align: left; max-width: 260px; overflow: hidden; text-overflow: ellipsis; color: #4b5563; font-size: 12px; }
+#efficiencyArmRollView .arc-none { margin: 0; padding: 18px 14px; color: var(--arc-muted); font-size: 12px; }
+#efficiencyArmRollView .arc-none.is-error { color: var(--arc-alarm); font-weight: 700; }
+
+@media (max-width: 1500px) {
+  #efficiencyArmRollView .arc-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #efficiencyArmRollView .arc-split { grid-template-columns: minmax(0, 1fr); }
+  #efficiencyArmRollView .arc-scroll { max-height: none; }
+}
+@media (max-width: 900px) {
+  #efficiencyArmRollView.arc-active .arm-roll-box-query-card { flex-wrap: wrap !important; }
+  #efficiencyArmRollView.arc-active .arm-roll-box-search-form { flex-wrap: wrap !important; }
+  #efficiencyArmRollView.arc-active .arm-roll-box-search-form input[type="date"] { width: 132px !important; }
+  #efficiencyArmRollView.arc-active .arm-roll-box-active-range { margin: 0 !important; }
+  #efficiencyArmRollView .arc-cards { grid-template-columns: minmax(0, 1fr); }
+  #efficiencyArmRollView .arc-card p { white-space: normal; }
+  #efficiencyArmRollView .arc-legend { gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  #efficiencyArmRollView .arc-table tbody th, #efficiencyArmRollView .arc-table tbody td { padding: 0 6px; }
+  #efficiencyArmRollView .arc-history td.arc-note { display: none; }
+  #efficiencyArmRollView .arc-history thead th:last-child { display: none; }
+}
