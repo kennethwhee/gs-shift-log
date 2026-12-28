@@ -31,8 +31,8 @@ class Element {
   dispatch(event,target=this) {for(const fn of this.listeners[event]||[])fn({target});}
   closest(tag) {return this.tag===tag?this:null;}
 }
-function app(storage = new Map()) {
-  const panel=new Element(),modal=new Element(),calls=[],nodes=[],observers=[];
+function app(storage = new Map(), clock = {now:Date.parse('2026-12-01T03:00:00Z')}) {
+  const panel=new Element(),modal=new Element(),calls=[],nodes=[],observers=[],timers=[];
   panel.hidden=true;let open=false;
   modal.classList={contains:name=>name==='is-open'&&open};
   Object.defineProperty(panel,'innerHTML',{get(){return this._html;},set(html){
@@ -45,17 +45,20 @@ function app(storage = new Map()) {
   const find=selector=>nodes.filter(n=>n.hasAttribute(selector.slice(1,-1)));
   panel.querySelector=selector=>find(selector)[0]||null;panel.querySelectorAll=find;
   panel.contains=node=>nodes.includes(node);
-  class FixedDate extends Date {constructor(...args){super(...(args.length?args:['2026-12-01T03:00:00Z']));}static now(){return Date.parse('2026-12-01T03:00:00Z');}}
-  const host={document:{readyState:'complete',getElementById:id=>id==='efficiencySmpDispatchView'?panel:id==='efficiencyTeamModal'?modal:null},
-    GSSmpDispatchModel:M,Date:FixedDate,AbortController,DOMException,setTimeout,clearTimeout,
+  class FixedDate extends Date {constructor(...args){super(...(args.length?args:[clock.now]));}static now(){return clock.now;}}
+  const host={setInterval:fn=>timers.push(fn),document:{readyState:'complete',visibilityState:'visible',getElementById:id=>id==='efficiencySmpDispatchView'?panel:id==='efficiencyTeamModal'?modal:null},
+    GSSmpDispatchModel:M,Date:FixedDate,AbortController,DOMException,clearTimeout,setTimeout:(fn,ms)=>setTimeout(fn,ms).unref(),   // 답을 주지 않은 조회의 35초 제한이 시험을 붙잡지 않게
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     MutationObserver:class {constructor(fn){observers.push(fn);}observe(){}},
-    fetch:(url,options)=>new Promise(resolve=>calls.push({url,options,resolve:(value,status=200)=>resolve({ok:status<400,json:async()=>value})}))};
+    fetch:(url,options)=>new Promise((resolve,reject)=>calls.push({url,options,reject,resolve:(value,status=200)=>resolve({ok:status<400,json:async()=>{if(value instanceof Error)throw value;return value;}})}))};
   vm.runInNewContext(source,host);
   const node=name=>panel.querySelector('[data-smp-'+name+']');
   const show=()=>{open=true;panel.hidden=false;host.GSSmpDispatch.selectView('smp-dispatch');};
   const hide=()=>{open=false;for(const fn of observers)fn();};
-  return {panel,modal,host,calls,node,nodes,storage,show,hide,
+  // 화면을 열어 둔 채 시간이 흐른 뒤 30초마다 도는 확인을 한 번 돌린다.
+  const later=minutes=>{clock.now+=minutes*60000;for(const fn of timers)fn();};
+  const days=()=>nodes.filter(n=>n.hasAttribute('data-smp-day')).map(n=>n.textContent),pressed=()=>nodes.filter(n=>n.attributes['aria-pressed']==='true').map(n=>n.dataset.smpOffset).join();
+  return {panel,modal,host,calls,node,nodes,storage,show,hide,clock,later,days,pressed,
     click:n=>panel.dispatch('click',n),
     date:date=>{node('date').value=date;node('date').dispatch('change');},
     change:(key,value)=>{const n=nodes.find(n=>n.dataset.smpParam===key);n.value=value;n.dispatch('input');}};
@@ -92,10 +95,11 @@ test('wrong-date and HTTP failures clear old prices, plans and savings',async()=
   const a=app();a.show();a.calls[0].resolve(payload(D));await settle();
   a.date('2026-12-02');assert.doesNotMatch(a.node('result').innerHTML,/2,120,505/);
   a.calls[1].resolve(payload(D));await settle();
-  assert.match(a.node('status').textContent,/24시간 SMP 응답/);
+  assert.match(a.node('result').innerHTML,/24시간 SMP 응답을 확인하지 못했습니다/);
   assert.equal(a.node('summary').innerHTML,'');assert.equal(a.node('chart').innerHTML,'');
   a.click(a.node('refresh'));a.calls[2].resolve({ok:false,message:'공식 자료 조회 실패'},502);await settle();
-  assert.equal(a.node('status').textContent,'공식 자료 조회 실패');
+  assert.equal(a.node('status').textContent,'2026-12-02 단가 조회 실패');
+  assert.match(a.node('result').innerHTML,/role="alert"><strong>단가를 불러오지 못했습니다<\/strong><p>감발 여부를 판단하지 않았습니다\. 공식 자료 조회 실패<\/p>/);
   assert.doesNotMatch(a.node('result').innerHTML,/계산상 감발 유리|2,120,505/);
 });
 test('conditions apply only after verified save, persist on reload, and update the main alert without fetching',async()=>{
@@ -163,4 +167,60 @@ test('closing the view cancels the request and reopening retries without accepti
   a.calls[0].resolve(payload(D));await settle();assert.equal(a.node('summary').innerHTML,'');
   a.show();assert.equal(a.calls.length,2);a.calls[1].resolve(payload(D,Array(24).fill(100)));await settle();
   assert.match(a.node('result').innerHTML,/정상운전 유지/);
+});
+// SMP_DAY_CHANGE_V1 (2026-12-29): 12/28에 연 화면이 자정이 지나도 '오늘 12/28'로 남아 있던 일
+const evening=()=>({now:Date.parse('2026-12-28T22:00:00+09:00')});
+test('자정이 지나 메뉴를 다시 열면 단추 날짜가 바뀌고 새 오늘 단가를 부른다',async()=>{
+  const a=app(new Map(),evening());a.show();a.calls[0].resolve(payload('2026-12-28'));await settle();
+  assert.equal(a.pressed(),'0');a.hide();a.clock.now+=125*60000;   // 00:05
+  a.show();assert.equal(a.calls.length,2);assert.match(a.calls[1].url,/date=2026-12-29$/);
+  assert.deepEqual(a.days(),['12/29','12/30','12/31']);assert.equal(a.pressed(),'0');assert.equal(a.node('date').max,'2027-01-29');
+  a.calls[1].resolve(payload('2026-12-29'));await settle();assert.match(a.node('status').textContent,/^2026-12-29 .*자동 분석 완료/);
+});
+test('화면을 열어 둔 채 자정이 지나면 스스로 새 오늘로 넘어가고 그 사실을 알린다',async()=>{
+  const a=app(new Map(),evening());a.show();a.calls[0].resolve(payload('2026-12-28'));await settle();
+  a.later(119);assert.equal(a.calls.length,1,'자정 전에는 그대로');
+  a.later(1);assert.equal(a.calls.length,2);assert.match(a.calls[1].url,/date=2026-12-29$/);
+  a.calls[1].resolve(payload('2026-12-29'));await settle();assert.match(a.node('status').textContent,/날짜가 바뀌어 오늘 단가로 넘어왔습니다/);
+});
+test('직접 고른 날짜와 내일 단가는 자정에 바꾸지 않고, 내일이던 날은 오늘 단추로 옮겨 간다',async()=>{
+  for(const [date,pressed] of [['2026-12-20',''],['2026-12-29','0'],['2026-12-30','1']]){
+    const a=app(new Map(),evening());a.show();a.date(date);a.calls[1].resolve(payload(date));await settle();
+    a.later(125);assert.equal(a.node('date').value,date);assert.equal(a.calls.length,2);assert.equal(a.pressed(),pressed,date);
+    assert.deepEqual(a.days(),['12/29','12/30','12/31']);
+  }
+});
+test('조회 중에 자정이 지나도 화면이 멈추지 않고, 늦게 온 어제 응답은 쓰지 않는다',async()=>{
+  const a=app(new Map(),evening());a.show();a.clock.now+=125*60000;a.show();
+  assert.equal(a.calls.length,2);a.calls[0].resolve(payload('2026-12-28'));await settle();assert.equal(a.node('summary').innerHTML,'');
+  a.calls[1].resolve(payload('2026-12-29'));await settle();assert.match(a.node('status').textContent,/^2026-12-29/);
+});
+test('인터넷이 끊기거나 서버가 엉뚱한 답을 해도 영어 오류 문구를 보이지 않는다',async()=>{
+  const named=(name,message)=>Object.assign(new Error(message),{name});
+  for(const [fail,expected] of [[c=>c.reject(new TypeError('Failed to fetch')),/인터넷 연결을 확인/],[c=>c.resolve(new SyntaxError('Unexpected token < in JSON')),/서버에서 단가를 받지 못했습니다/],
+    [c=>c.reject(named('TimeoutError','signal timed out')),/시간이 초과/],[c=>c.resolve({ok:false,message:'전력거래소 응답 시간이 초과되었습니다. 다시 조회해 주세요.'},502),/전력거래소 응답 시간이 초과/]]){
+    const a=app();a.show();fail(a.calls[0]);await settle();const html=a.node('result').innerHTML;
+    assert.match(html,expected);assert.doesNotMatch(html.replace(/<[^>]*>/g,''),/[A-Za-z]{3,}/);assert.match(a.node('status').textContent,/단가 조회 실패/);
+  }
+});
+test('아직 안 올라온 단가: 언제 볼 수 있는지 알리고, 열어 두어도 되풀이해서 조회하지 않는다',async()=>{
+  const at='2026-12-28T06:20:00Z',cases=[['2026-12-29',{state:'checked',checkedAt:at},/아직 12\/29 단가를 올리지 않았습니다\(12\/28 15:20 확인\)\. 나중에 다시 조회를/],
+    ['2026-12-29',{state:'later',checkedAt:''},/12\/29 단가는 낮 12시가 지나면 확인합니다/],['2026-12-29',{state:'failed',checkedAt:at},/홈페이지를 확인하지 못했습니다\. 단가 출처를 눌러 12\/29/],
+    ['2026-12-30',null,/하루 전에 공개됩니다\. 12\/30 단가는 12\/29에/],['2026-12-01',null,/이 날짜의 단가 자료가 없습니다/]];
+  for(const [date,homepage,text] of cases){
+    const a=app(new Map(),{now:Date.parse('2026-12-28T16:00:00+09:00')});a.show();a.date(date);a.calls[1].resolve({...payload(date,null),homepage});await settle();
+    assert.match(a.node('result').innerHTML,/공식 단가 공개 대기/);assert.match(a.node('result').innerHTML,text);
+    for(let n=0;n<7;n++)a.later(60);assert.equal(a.calls.length,2,date);
+  }
+});
+test('그래프는 0원·음수·큰 단가에서도 막대가 칸을 벗어나지 않고, 감발 시간과 원가를 같은 눈금에 놓는다',async()=>{
+  for(const prices of [reference,Array(24).fill(0),Array.from({length:24},(_,h)=>h===12?-30:h*4),Array.from({length:24},(_,h)=>h===3?1200.5:80),Array(24).fill(53.98)]){
+    const a=app();a.show();a.calls[0].resolve(payload(D,prices));await settle();const html=a.node('chart').innerHTML;
+    assert.equal((html.match(/<div class="smp-column[ "]/g)||[]).length,24);
+    const spots=[...html.matchAll(/(bottom|height|left|width):(-?[\d.]+)%/g)].map(m=>Number(m[2]));assert.ok(spots.length>50);assert.ok(spots.every(n=>n>=0&&n<=100.001),String(spots.filter(n=>n<0||n>100.001)));
+    for(const [,bottom,height] of html.matchAll(/<i style="bottom:([\d.]+)%;height:([\d.]+)%"/g))assert.ok(Number(bottom)+Number(height)<=100.02);
+    const ticks=(html.match(/<hr /g)||[]).length;assert.ok(ticks>=2&&ticks<=8,String(ticks));assert.doesNotMatch(html,/NaN|undefined|Infinity/);
+  }
+  const a=app();a.show();a.calls[0].resolve(payload(D));await settle();
+  assert.match(a.node('chart').innerHTML,/감발 11:30~13:39/);assert.match(a.node('chart').innerHTML,/<strong>0\.00원\/kWh<\/strong>12:00~13:00 · 원가보다 -46\.98/);
 });

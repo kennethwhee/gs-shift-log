@@ -69,3 +69,14 @@ test('upstream errors or malformed dates are never cached as successful prices',
   await assert.rejects(client.read('2026-02-30'));
   assert.equal(calls, 2);
 });
+test('감발이 끝나면 금일 알림에서 빠지고, 남은 구간의 시간과 이익만 남는다', () => {
+  const { plans } = S.describeToday(day(), '2026-12-01', { ...M.DEFAULTS, cost: 100 });   // 01:36~06:02, 11:51~13:41
+  const left = clock => S.remainingPlans(plans, S.minuteOfDay(Date.parse(`2026-12-01T${clock}:00+09:00`))).map(plan => M.clock(plan.downStart));
+  assert.deepEqual(left('00:00'), ['01:36', '11:51']); assert.deepEqual(left('06:01'), ['01:36', '11:51']);
+  assert.deepEqual(left('06:02'), ['11:51']); assert.deepEqual(left('13:40'), ['11:51']); assert.deepEqual(left('13:41'), []); assert.deepEqual(left('23:59'), []);
+});
+test('[다시 조회]는 서버에도 새로 확인해 달라고 전한다', async () => {
+  const urls = [], client = S.createPriceClient(async url => { urls.push(url); return response(day()); });
+  await client.read('2026-12-01'); await client.read('2026-12-01', { refresh: true });
+  assert.deepEqual(urls, ['/api/smp-hourly?date=2026-12-01', '/api/smp-hourly?date=2026-12-01&fresh=1']);
+});
