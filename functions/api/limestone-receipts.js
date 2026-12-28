@@ -813,6 +813,25 @@ function convertReceiptRow(
   기록 조회
 ========================================================= */
 
+/* 입고가 바뀐 뒤 그날 사용량을 다시 계산했는지 화면에 알린다(2026-12-29).
+   예전에는 실패해도 응답에 나오지 않아 사용량이 옛 입고량으로 남은 것을 알 수 없었다. */
+function summarizeUsageSync(results) {
+  return {
+    ok:
+      results.every(
+        result =>
+          result?.ok !== false
+      ),
+
+    updatedCount:
+      results.filter(
+        result =>
+          result?.updated === true
+      ).length
+  };
+}
+
+
 /* =========================================================
   입고 변경 → 저장된 Limestone 사용량 즉시 동기화
 
@@ -3097,6 +3116,11 @@ export async function onRequestPost(
         item:
           createdReceipt,
 
+        usageSync:
+          summarizeUsageSync([
+            usageSync
+          ]),
+
         message:
           "석회석 입고기록을 등록했습니다."
       },
@@ -3419,6 +3443,11 @@ export async function onRequestPut(
       item:
         updatedReceipt,
 
+      usageSync:
+        summarizeUsageSync(
+          usageSyncResults
+        ),
+
       message:
         "석회석 입고기록을 수정했습니다."
     });
@@ -3688,6 +3717,11 @@ export async function onRequestDelete(
 
       deletedId:
         receiptId,
+
+      usageSync:
+        summarizeUsageSync([
+          usageSync
+        ]),
 
       message:
         "석회석 입고기록을 삭제했습니다."

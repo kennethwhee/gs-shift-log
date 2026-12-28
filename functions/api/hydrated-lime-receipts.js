@@ -192,10 +192,11 @@ function validTime(value) {
 function validateQuantity(value) {
   const number = Number(value);
 
-  if (!Number.isFinite(number) || number < 0 || number > 1000000) {
+  // 석회석과 같은 범위다. 소수점을 빠뜨린 3,113 t 같은 값은 받지 않는다.
+  if (!Number.isFinite(number) || number < 0.01 || number > 999.99) {
     return {
       ok: false,
-      message: "소석회 입고량은 0 이상 1,000,000 이하의 숫자로 입력해 주세요."
+      message: "소석회 입고량은 0.01~999.99 ton 범위로 입력해 주세요."
     };
   }
 
@@ -203,6 +204,26 @@ function validateQuantity(value) {
     ok: true,
     value: Math.round(number * 1000) / 1000
   };
+}
+
+/* 화면이 보낸 revision이 지금 기록과 다르면 다른 사람이 먼저 고친 것이다.
+   revision을 보내지 않는 예전 화면은 그대로 저장된다. */
+function isStaleRevision(requested, record) {
+  const revision = Number(requested);
+
+  return Number.isInteger(revision) && revision > 0 && revision !== Number(record?.revision || 1);
+}
+
+function staleResponse(record) {
+  return jsonResponse(
+    {
+      ok: false,
+      conflict: true,
+      currentItem: mapRow(record),
+      message: "다른 사람이 먼저 이 기록을 고쳤습니다. 새로 불러온 내용을 확인한 뒤 다시 해 주세요."
+    },
+    409
+  );
 }
 
 function normalizeNote(value) {
@@ -420,7 +441,7 @@ export async function onRequestPost(context) {
     if (Number.isInteger(id) && id > 0) {
       const existing = await context.env.DB
         .prepare(`
-          SELECT id
+          SELECT *
           FROM hydrated_lime_receipts
           WHERE id = ?
           LIMIT 1
@@ -438,7 +459,11 @@ export async function onRequestPost(context) {
         );
       }
 
-      await context.env.DB
+      if (isStaleRevision(body.revision, existing)) {
+        return staleResponse(existing);
+      }
+
+      const updated = await context.env.DB
         .prepare(`
           UPDATE hydrated_lime_receipts
           SET
@@ -451,6 +476,7 @@ export async function onRequestPost(context) {
             updated_at = ?,
             revision = revision + 1
           WHERE id = ?
+            AND revision = ?
         `)
         .bind(
           receiptDate,
@@ -460,9 +486,22 @@ export async function onRequestPost(context) {
           user.employeeNo,
           user.name,
           now,
-          id
+          id,
+          Number(existing.revision || 1)
         )
         .run();
+
+      // 확인한 뒤 저장하기 전 사이에 다른 사람이 고친 경우
+      if (Number(updated?.meta?.changes || 0) !== 1) {
+        const current = await context.env.DB
+          .prepare("SELECT * FROM hydrated_lime_receipts WHERE id = ? LIMIT 1")
+          .bind(id)
+          .first();
+
+        return current
+          ? staleResponse(current)
+          : jsonResponse({ ok: false, message: "수정할 소석회 입고 기록을 찾을 수 없습니다." }, 404);
+      }
     } else {
       const result = await context.env.DB
         .prepare(`
@@ -547,6 +586,17 @@ export async function onRequestDelete(context) {
         },
         400
       );
+    }
+
+    if (url.searchParams.has("revision")) {
+      const existing = await context.env.DB
+        .prepare("SELECT * FROM hydrated_lime_receipts WHERE id = ? LIMIT 1")
+        .bind(id)
+        .first();
+
+      if (existing && isStaleRevision(url.searchParams.get("revision"), existing)) {
+        return staleResponse(existing);
+      }
     }
 
     const result = await context.env.DB
