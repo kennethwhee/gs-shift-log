@@ -89,9 +89,11 @@ export function officialCumulatives(historyRows, cardRows, toDaily) {
   return official;
 }
 
+const firstDay = (date, kind) => kind === 'monthly' ? date.slice(0, 7) + '-01' : date.slice(0, 4) + '-01-01';
+
 /* 가장 가까운 확정 누적 + 그 뒤 TO 일일 합. 중간에 빠진 날이 있으면 만들지 않는다(null). */
 export function cumulativeFromOfficial(date, kind, toDaily, official) {
-  const start = kind === 'monthly' ? date.slice(0, 7) + '-01' : date.slice(0, 4) + '-01-01';
+  const start = firstDay(date, kind);
   let sum = 0;
   for (let day = date; day >= start; day = addDays(day, -1)) {
     const value = official.get(day)?.[kind] ?? null;
@@ -101,6 +103,19 @@ export function cumulativeFromOfficial(date, kind, toDaily, official) {
     sum += daily;
   }
   return null;
+}
+
+/* SOLAR_MISSING_DAYS_V1 (2026-12-29)
+ * 누적을 이어 세지 못한 까닭: 가장 가까운 확정 누적 뒤로 일일 발전량이 빠진 날(오래된 날부터).
+ * 12/27을 비워 둔 채 12/28만 넣으면 월간·년간 누적이 말없이 '-'로 나왔다. */
+export function missingDays(date, kind, toDaily, official) {
+  const start = firstDay(date, kind), days = [];
+  for (let day = date; day >= start; day = addDays(day, -1)) {
+    const value = official.get(day)?.[kind] ?? null;
+    if (value !== null && plausible(day, kind, value, start, toDaily)) break;
+    if (!toDaily.has(day)) days.push(day);
+  }
+  return days.reverse();
 }
 
 // 12-03 최종 엑셀은 월이 바뀌었는데 11월 누적(7,724)이 이어져 있었다. 그 달 일일 합과 크게 다르면 출발값으로 쓰지 않는다.
