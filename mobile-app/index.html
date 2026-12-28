@@ -378,7 +378,7 @@
               tagName === "SCRIPT" &&
               (
                 source.includes(
-                  "/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&efficiencyMobile=20261030-entry-fix-v2&smpDispatch=20261201-v7&startup=20261217-v1&procedure=20261218-v1&diarySafe=20261224-v1&diaryHandover=20261224-v1&diarySync=20261224-v1&diaryList=20261225-v1&diarySearch=20261225-v1&effDay=20261225-v1"
+                  "/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&efficiencyMobile=20261030-entry-fix-v2&smpDispatch=20261201-v7&startup=20261217-v1&procedure=20261218-v1&diarySafe=20261224-v1&diaryHandover=20261224-v1&diarySync=20261224-v1&diaryList=20261225-v1&diarySearch=20261225-v1&effDay=20261225-v1&limeReview=20261229-v1"
                 ) ||
                 source.includes(
                   "/maintenance/shift-log-navigation.js"
@@ -984,7 +984,7 @@
   <link rel="stylesheet" href="/maintenance/diary-safe-save-v1.css?v=20261225-v4">
   <link
     rel="preload"
-    href="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;diarySafe=20261224-v1&amp;diaryHandover=20261224-v1&amp;diarySync=20261224-v1&amp;diaryList=20261225-v1&amp;diarySearch=20261225-v1&amp;effDay=20261225-v1"
+    href="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;diarySafe=20261224-v1&amp;diaryHandover=20261224-v1&amp;diarySync=20261224-v1&amp;diaryList=20261225-v1&amp;diarySearch=20261225-v1&amp;effDay=20261225-v1&amp;limeReview=20261229-v1"
     as="script"
   >
 
@@ -1094,12 +1094,16 @@
 
 
   <script src="/maintenance/limestone-receipt-manual-input-v1.js?v=20260903-v1.1-direct-weight" defer></script>
+  <!-- LIME_ENTRY_CHECK_V1: 석회석·소석회 입고 입력 확인(PC와 함께 쓴다) -->
+  <link rel="stylesheet" href="/maintenance/limestone-entry-check-v1.css?v=20261229-v1">
+  <script src="/maintenance/limestone-entry-check-v1.js?v=20261229-v1" defer></script>
 <script src="/assets/login-preferences.js?v=20260925-account-menu-v8"></script>
   <!-- MOBILE-LIMESTONE-HYDRATED-NESTED-V4 -->
   <link rel="stylesheet" href="/maintenance/mobile-hydrated-lime-receipts-v9.css?v=20260928-v13r2-font15">
-  <script src="/maintenance/mobile-hydrated-lime-receipts-v9.js?v=20260928-v10-row4" defer></script>
+  <script src="/maintenance/mobile-hydrated-lime-receipts-v9.js?v=20261229-v11" defer></script>
   <link rel="stylesheet" href="/maintenance/mobile-limestone-history-v10.css?v=20260928-v10" />
   <link rel="stylesheet" href="/maintenance/mobile-limestone-actions-v11.css?v=20260928-v11">
+  <link rel="stylesheet" href="/maintenance/mobile-limestone-polish-v1.css?v=20261229-v1">
 <!-- GS_MOBILE_MENU_COMPACT_V1_CSS -->
 <link rel="stylesheet" href="/assets/mobile-menu-compact-v1.css?v=20261021-v1">
 <link rel="stylesheet" href="/assets/header-tag-menu-v1.css?v=20261225-v2">
@@ -10078,6 +10082,15 @@
         오늘
       </span>
 
+      <!-- 오늘이 아닐 때만 보인다. 가운데 날짜를 누르면 오늘로 간다 -->
+      <span
+        class="limestone-go-today-hint"
+        id="limestoneGoTodayHint"
+        hidden
+      >
+        오늘로
+      </span>
+
     </button>
 
 
@@ -16011,7 +16024,7 @@
 <script src="/maintenance/arm-roll-box-replacement-v1.js?v=20261225-v1"></script>
 
 <script
-  src="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;diarySafe=20261224-v1&amp;diaryHandover=20261224-v1&amp;diarySync=20261224-v1&amp;diaryList=20261225-v1&amp;diarySearch=20261225-v1&amp;effDay=20261225-v1"
+  src="/mobile-app/mobile-runtime-v14.js?v=20260928-limestone-core-edit-delete-v3&amp;efficiencyMobile=20261030-entry-fix-v2&amp;smpDispatch=20261201-v7&amp;startup=20261217-v1&amp;procedure=20261218-v1&amp;diarySafe=20261224-v1&amp;diaryHandover=20261224-v1&amp;diarySync=20261224-v1&amp;diaryList=20261225-v1&amp;diarySearch=20261225-v1&amp;effDay=20261225-v1&amp;limeReview=20261229-v1"
   onload="window.__markMobileAppBootResourceV13?.('sharedScript',true)"
   onerror="window.__setMobileAppBootStageV13?.('shared-script-error','업무일지 프로그램을 불러오지 못했습니다.');window.__showMobileAppBootRecoveryV13?.('업무일지 프로그램을 불러오지 못했습니다. 다시 시도해 주세요.')"
 ></script>
@@ -17249,7 +17262,7 @@
   </div>
 </section>
 
-<script src="/maintenance/mobile-limestone-edit-v5.js?v=20260928-v6r2-uniform"></script>
+<script src="/maintenance/mobile-limestone-edit-v5.js?v=20261229-v7"></script>
   <script src="/maintenance/mobile-lime-top-tabs-v1.js?v=20260928-v1"></script>
 <!-- GS_MOBILE_MENU_COMPACT_V1_JS -->
 <script src="/assets/mobile-menu-compact-v1.js?v=20261021-v1" defer></script>
