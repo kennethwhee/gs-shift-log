@@ -36,6 +36,9 @@
     } catch (error) { view.error = error.message; }
     return view;
   }
+  /* 끝난 감발은 알림에서 뺀다: 정상출력으로 돌아올 시각이 지나면 그 구간은 더 권하지 않는다. */
+  const remainingPlans = (plans, minute) => plans.filter(plan => plan.upEnd > minute);
+  const minuteOfDay = (now = Date.now()) => { const time = new Date(now + 9 * 3600000).toISOString(); return Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16)); };
   function createPriceClient(fetcher, now = Date.now) {
     const cache = new Map(), pending = new Map();
     function read(date, options = {}) {
@@ -44,7 +47,7 @@
       const cached = cache.get(date);
       if (!options.refresh && cached && now() - cached.at < (cached.payload.item.state === 'available' ? 120000 : 30000)) return Promise.resolve(cached.payload);
       const task = (async () => {
-        const response = await fetcher('/api/smp-hourly?date=' + encodeURIComponent(date), {
+        const response = await fetcher('/api/smp-hourly?date=' + encodeURIComponent(date) + (options.refresh ? '&fresh=1' : ''), {
           method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(35000)
         });
         const payload = await response.json();
@@ -88,12 +91,13 @@
       for (const [id, key] of [['smpTodayMaximum', 'maximum'], ['smpTodayMinimum', 'minimum'], ['smpTodayAverage', 'weightedAverage']]) text($(id), format(view?.[key]));
       const message = state.failed ? '단가 조회 실패' : !view ? '조회 중' : view.state !== 'available' ? '공식 단가 공개 대기' : view.error ? '운전조건 확인 필요' : '';
       text($('smpTodayState'), message); hidden($('smpTodayState'), !message);
-      const show = allowed() && view?.state === 'available' && view.plans.length > 0 && view.savings > 0;
+      const plans = remainingPlans(view?.plans || [], minuteOfDay()), savings = plans.reduce((sum, plan) => sum + plan.savings, 0);
+      const show = allowed() && view?.state === 'available' && plans.length > 0 && savings > 0;
       if (show) {
-        const first = view.plans[0];
-        const title = `금일 감발 검토 ${view.plans.length}구간`;
-        const time = `${M.clock(first.downStart)}~${M.clock(first.upEnd)}${view.plans.length > 1 ? ` 외 ${view.plans.length - 1}구간` : ''}`;
-        const gain = `예상 이익 ${format(view.savings, 0)}원`;
+        const first = plans[0];
+        const title = `금일 감발 검토 ${plans.length}구간`;
+        const time = `${M.clock(first.downStart)}~${M.clock(first.upEnd)}${plans.length > 1 ? ` 외 ${plans.length - 1}구간` : ''}`;
+        const gain = `예상 이익 ${format(savings, 0)}원`;
         text($('smpTodayMainAlertText'), title); text($('smpTodayMainAlertTime'), time); text($('smpTodayMainAlertGain'), gain);
         const identity = JSON.stringify([state.date, view.parameters, view.plans.map(plan => [plan.downStart, plan.downEnd, plan.upStart, plan.upEnd]), Math.round(view.savings)]);
         if (alert.dataset.mainFloatingIdentity !== identity) alert.dataset.mainFloatingIdentity = identity;
@@ -160,5 +164,5 @@
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true }); else init();
     return { readDay, openToday, setConditions, refresh };
   }
-  return { SETTINGS_KEY, todayKey, validateDay, describeToday, createPriceClient, install };
+  return { SETTINGS_KEY, todayKey, minuteOfDay, validateDay, describeToday, remainingPlans, createPriceClient, install };
 });

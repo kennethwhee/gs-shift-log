@@ -14,11 +14,10 @@
 .smp-dispatch button[aria-pressed="true"] { background: #edf1ff; color: #2f49b4; border-color: #9aaef0; }
 .smp-dispatch button.smp-primary { background: var(--smp-blue); color: #fff; border-color: var(--smp-blue); }
 .smp-dispatch button.smp-primary:hover { background: #3048b4; }
-.smp-heading, .smp-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.smp-heading { margin-bottom: 9px; padding-top: 16px; }
-.smp-heading p { margin-top: 2px; color: var(--smp-muted); font-size: 14px; }
-.smp-heading a { flex: 0 0 auto; color: #4a5e9d; font-size: 14px; text-underline-offset: 3px; }
-.smp-controls { position: sticky; top: 0; z-index: 5; padding-top: 3px; background: #fff; }
+.smp-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.smp-dispatch .smp-heading { margin-right: 14px; }
+.smp-source { flex: 0 0 auto; margin-left: 4px; color: #4a5e9d; font-size: 14px; text-underline-offset: 3px; }
+.smp-controls { position: sticky; top: 0; z-index: 5; padding-top: 12px; background: #fff; }
 .smp-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .smp-date-label { display: flex; align-items: center; gap: 8px; color: #40516b; font-size: 14px; font-weight: 600; }
 .smp-dispatch input { width: 100%; min-width: 0; min-height: 37px; padding: 6px 9px; border: 1px solid #cbd5e1; border-radius: 5px; color: var(--smp-ink); background: #fff; font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; }
@@ -29,9 +28,9 @@
 .smp-toolbar > .smp-primary { margin-left: auto; min-height: 38px; }
 .smp-source-mini, .smp-date-text { display: none; } /* 휴대폰에서만: 날짜 줄 오른쪽 '출처', 날짜 칸의 작은 글자 */
 .smp-settings { margin-top: 8px; padding: 8px 0; border-top: 1px solid #edf0f5; border-bottom: 1px solid #edf0f5; }
-.smp-settings > summary { cursor: pointer; color: #30425c; font-size: 14px; font-weight: 650; }
+.smp-settings > summary { position: relative; padding-right: 76px; cursor: pointer; color: #30425c; font-size: 14px; font-weight: 650; }
 .smp-settings > summary > [data-smp-conditions] { margin-left: 8px; color: var(--smp-muted); font-weight: 450; }
-.smp-settings-action { float: right; margin-left: 10px; color: #3b54b1; font-size: 14px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.smp-settings-action { position: absolute; top: 0; right: 0; color: #3b54b1; font-size: 14px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 .smp-settings[open] > summary { margin-bottom: 10px; }
 .smp-section-heading { margin-bottom: 8px; }
 .smp-section-heading > span { color: var(--smp-muted); font-size: 14px; }
@@ -62,6 +61,8 @@
 .smp-verdict strong { display: block; color: #263e80; font-size: 23px; font-weight: 750; letter-spacing: -.035em; }
 .smp-verdict-positive strong { color: #086e61; }
 .smp-verdict p { margin-top: 4px; color: var(--smp-muted); font-size: 14px; }
+.smp-verdict .smp-when { margin-left: 6px; padding: 1px 8px; border-radius: 10px; background: #d9efe7; color: #086e61; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.smp-verdict .smp-when.smp-past { background: #e8edf3; color: #53627b; }
 .smp-savings { border-left: 1px solid #dbe5e0; padding-left: 20px; }
 .smp-savings strong { font-size: 29px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .smp-dispatch strong small { margin-left: 4px; color: var(--smp-muted); font-size: 14px; font-weight: 450; letter-spacing: 0; }
@@ -83,7 +84,6 @@
 .smp-schedule td.smp-phase-down::before { color: #9a4b0c; }
 .smp-schedule td.smp-phase-up::before { color: #1d4ed8; }
 
-.smp-return-time { display: block; margin-top: 2px; color: var(--smp-muted); font-size: 14px; font-weight: 450; }
 .smp-calculation, .smp-method, .smp-chart-details { margin: 8px 0; color: var(--smp-muted); font-size: 14px; }
 .smp-calculation > summary, .smp-method > summary, .smp-chart-details > summary { cursor: pointer; padding: 4px 0; }
 .smp-calculation .smp-schedule-scroll { margin-top: 5px; }
@@ -108,11 +108,43 @@
 .smp-hourly .smp-price { color: #253c5d; font-weight: 650; }
 .smp-hourly tbody tr.smp-low { background: #fff6e9; }
 .smp-hourly .smp-difference-low { color: #a34a09; font-weight: 600; }
+.smp-hourly tbody tr.smp-now:not(.smp-low) { background: #eef2ff; }
+.smp-hourly tbody tr.smp-now th { font-weight: 650; }
+.smp-hourly tbody tr.smp-now th::after { content: "지금"; margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: var(--smp-blue); color: #fff; font-size: 11px; font-weight: 600; }
 .smp-hourly-section > .smp-note { margin-top: 6px; }
-.smp-chart { margin: 6px 0 0; padding: 10px 12px; border: 1px solid var(--smp-line); border-radius: 5px; }
+.smp-chart { margin: 6px 0 0; padding: 10px 14px 6px; border: 1px solid var(--smp-line); border-radius: 5px; }
 .smp-chart figcaption { display: flex; justify-content: space-between; align-items: center; gap: 10px; color: var(--smp-muted); font-size: 14px; }
-.smp-chart svg { display: block; width: 100%; height: 118px; margin-top: 3px; }
-.smp-chart-labels { display: flex; justify-content: space-between; padding: 0 3%; color: #63718a; font-size: 12px; }
+.smp-key { display: inline-block; width: 10px; height: 10px; margin: 0 5px 0 10px; border-radius: 2px; background: #4f6fea; }
+.smp-key.smp-under { background: #d97706; }
+.smp-key.smp-dash { width: 18px; height: 0; margin-left: 16px; border-top: 1.5px dashed #b45309; border-radius: 0; background: none; vertical-align: 4px; }
+/* 그래프: 왼쪽 눈금, 가운데 막대 24개(한 칸 = 1시간), 아래 시각. 감발 시간은 연한 초록 띠, 원가는 점선, 지금은 세로선 */
+.smp-plot { display: grid; grid-template: minmax(0,1fr) 20px / 36px minmax(0,1fr); height: 190px; margin-top: 24px; }
+.smp-ticks, .smp-area { position: relative; grid-row: 1; }
+.smp-area { grid-column: 2; }
+.smp-ticks span { position: absolute; right: 8px; transform: translateY(50%); color: #63718a; font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
+.smp-area hr { position: absolute; right: 0; left: 0; height: 0; margin: 0; border: 0; border-top: 1px solid #edf0f5; }
+.smp-area hr.smp-zero { border-top-color: #cbd5e1; }
+.smp-band { position: absolute; top: 0; bottom: 0; background: #e3f4ee; }
+.smp-band span { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); color: #087566; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.smp-columns { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(24,minmax(0,1fr)); }
+.smp-column { position: relative; }
+.smp-column > i { position: absolute; left: 50%; width: min(24px, calc(100% - 4px)); min-height: 2px; transform: translateX(-50%); border-radius: 4px 4px 0 0; background: #4f6fea; }
+.smp-column.smp-under > i { background: #d97706; }
+.smp-column:hover > i { filter: brightness(.88); }
+.smp-column > b { position: absolute; left: 50%; padding-bottom: 3px; transform: translateX(-50%); color: #314564; font-size: 12px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff; }
+.smp-tip { position: absolute; bottom: calc(100% + 2px); left: 50%; z-index: 3; display: none; padding: 5px 9px; transform: translateX(-50%); border-radius: 5px; background: #1e293b; color: #dbe3ee; font-size: 12px; white-space: nowrap; pointer-events: none; }
+.smp-tip strong { display: block; color: #fff; font-size: 14px; }
+.smp-column:nth-child(-n+3) .smp-tip { left: 0; transform: none; }
+.smp-late .smp-tip { right: 0; left: auto; transform: none; }
+.smp-column:hover .smp-tip { display: block; }
+.smp-cost-line { position: absolute; right: 0; left: 0; border-top: 1.5px dashed #b45309; pointer-events: none; }
+.smp-now-line { position: absolute; top: -4px; bottom: 0; border-left: 1.5px solid #475569; pointer-events: none; }
+.smp-now-line span { position: absolute; bottom: 100%; left: 0; transform: translateX(-50%); color: #334155; font-size: 12px; font-weight: 650; line-height: 1.35; white-space: nowrap; }
+.smp-now-line.smp-early span { transform: translateX(-12%); }
+.smp-now-line.smp-late span { transform: translateX(-88%); }
+.smp-chart-labels { position: relative; grid-column: 2; color: #63718a; font-size: 12px; }
+.smp-chart-labels span { position: absolute; top: 4px; transform: translateX(-50%); line-height: 1.2; white-space: nowrap; }
+.smp-chart-labels span:last-child { transform: translateX(-100%); }
 .smp-method { margin-top: 8px; }
 .smp-method p { margin-top: 6px; }
 .smp-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -128,9 +160,6 @@
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__label { font-size: 14px !important; white-space: nowrap !important; }
   html body #efficiencyTeamModal .efficiency-team-tabs > #efficiencySmpDispatchTab .efficiency-team-tab__icon { width: 17px !important; height: 17px !important; }
   #efficiencySmpDispatchView.is-active { padding: 10px !important; overflow-x: hidden !important; }
-  .smp-heading { gap: 8px; align-items: start; padding-top: 0; }
-  .smp-dispatch h3 { font-size: 21px; }
-  .smp-heading p { max-width: 25em; }
   .smp-controls { position: static; }
   .smp-toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
   .smp-date-label { display: block; }
@@ -140,7 +169,8 @@
   .smp-day-buttons small { display: block; }
   .smp-toolbar > .smp-primary { width: 100%; margin: 0; grid-column: 1 / -1; }
   .smp-settings > summary > [data-smp-conditions] { display: block; margin: 4px 0 0; line-height: 1.65; }
-  .smp-settings-action { float: none; margin-left: 0; display: block; margin-top: 2px; }
+  .smp-settings > summary { padding-right: 0; }
+  .smp-settings-action { position: static; display: block; margin-top: 2px; }
   .smp-inputs { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .smp-verdict { gap: 10px; padding: 12px; }
   .smp-verdict strong { font-size: 21px; }
@@ -153,7 +183,6 @@
   .smp-schedule td { display: block; min-width: 0; padding: 9px 10px; border-top: 0; font-size: 15px; text-align: left !important; white-space: normal; }
   .smp-schedule td:last-child { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid #edf1f5; }
   .smp-schedule td::before { display: block; margin-bottom: 3px; content: attr(data-label); color: var(--smp-muted); font-size: 14px; font-weight: 450; }
-  .smp-schedule .smp-return-time { font-size: 14px; }
   .smp-hourly-section > .smp-section-heading { align-items: start; flex-direction: column; gap: 4px; }
   .smp-summary { justify-content: start; gap: 5px 12px; }
   .smp-hourly-grid { grid-template-columns: minmax(0,1fr); gap: 9px; }
@@ -163,6 +192,25 @@
 @media (max-width: 420px) {
   .smp-verdict { grid-template-columns: minmax(0,1fr); }
   .smp-savings { padding: 9px 0 0; border-left: 0; border-top: 1px solid #dbe5e0; }
+}
+
+/* SMP_DISPATCH_WIDE_V1 (2026-12-29): 넓은 PC 화면은 양옆을 비우지 않고 — 판단 옆에 감발 운전 시간, 24시간 표 옆에 그래프.
+   평소에는 스크롤 없이 한 화면에 들어온다. 좁은 창은 예전처럼 위아래로 놓는다. */
+@media (min-width: 1540px) {
+  .smp-dispatch { max-width: 1600px; }
+  .smp-body, .smp-outcome-plans { display: grid; grid-template-columns: minmax(0,46fr) minmax(0,54fr); column-gap: 22px; align-items: start; }
+  .smp-body > * { grid-column: 1 / -1; min-width: 0; }
+  .smp-body > .smp-hourly-section { grid-column: 1; margin-top: 0; padding-top: 10px; }
+  .smp-body > .smp-chart-details { grid-column: 2; margin: 0; padding-top: 10px; border-top: 1px solid var(--smp-line); }
+  .smp-chart-details > summary { height: 24px; margin-bottom: 8px; padding: 0; color: var(--smp-ink); font-size: 16px; font-weight: 700; line-height: 24px; }
+  .smp-chart { margin-top: 0; }
+  .smp-plot { height: 328px; }
+  .smp-verdict, .smp-awaiting, .smp-message { margin: 2px 0 10px; }
+  .smp-body > .smp-method { margin: 0; }
+  .smp-chart-details [data-smp-chart]:empty::before { content: "단가가 들어오면 그래프가 나옵니다."; display: grid; place-items: center; height: 391px; border: 1px solid var(--smp-line); border-radius: 5px; background: #fafbfd; color: #7a889c; }
+  .smp-body .smp-hourly th:first-child { width: 46%; }
+  .smp-outcome-plans > .smp-verdict { min-height: 149px; }
+  .smp-outcome-plans > .smp-plans { margin-bottom: 6px; }
 }
 
 /* SMP_DISPATCH_MOBILE_V2: 휴대폰은 촘촘하고 작은 글씨로 — 날짜·오늘/내일/모레·다시 조회(↻)·출처 한 줄, 운전조건 한 줄,
@@ -186,16 +234,17 @@
   #efficiencySmpDispatchView .smp-day-buttons small { display: block; font-size: 8.5px; }
   #efficiencySmpDispatchView .smp-toolbar > .smp-primary { flex: none; grid-column: auto; width: 30px; min-width: 30px; height: 30px; min-height: 30px; margin: 0; padding: 0; font-size: 0; }
   #efficiencySmpDispatchView .smp-toolbar > .smp-primary::before { content: "↻"; font-size: 15px; line-height: 1; }
+  #efficiencySmpDispatchView .smp-source { display: none; }
   #efficiencySmpDispatchView .smp-source-mini { display: block; flex: none; padding: 0 1px; color: #4a5e9d; font-size: 10px; text-underline-offset: 2px; }
 
   /* 운전조건: 한 줄(길면 …), 오른쪽 '조건 변경' */
   #efficiencySmpDispatchView .smp-settings { margin-top: 4px; padding: 3px 0; }
-  #efficiencySmpDispatchView .smp-settings > summary { display: flex; align-items: baseline; gap: 4px; font-size: 10.5px; list-style: none; }
+  #efficiencySmpDispatchView .smp-settings > summary { display: flex; align-items: baseline; gap: 4px; font-size: 10.5px; list-style: none; white-space: nowrap; }
   #efficiencySmpDispatchView .smp-settings > summary::-webkit-details-marker { display: none; }
   #efficiencySmpDispatchView .smp-settings > summary::before { content: "▸"; flex: none; color: #64748b; font-size: 10px; }
   #efficiencySmpDispatchView .smp-settings[open] > summary::before { content: "▾"; }
   #efficiencySmpDispatchView .smp-settings > summary > [data-smp-conditions] { display: block; flex: 1 1 auto; min-width: 0; margin: 0; overflow: hidden; font-size: 10px; line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
-  #efficiencySmpDispatchView .smp-settings-action { display: block; flex: none; float: none; margin: 0; font-size: 10px; }
+  #efficiencySmpDispatchView .smp-settings-action { display: block; flex: none; margin: 0; font-size: 10px; }
   #efficiencySmpDispatchView .smp-settings[open] > summary { margin-bottom: 5px; }
   #efficiencySmpDispatchView .smp-settings h4 { font-size: 11.5px; }
   #efficiencySmpDispatchView .smp-settings .smp-section-heading button { min-height: 26px; padding: 1px 8px; font-size: 11px; }
@@ -214,6 +263,7 @@
   #efficiencySmpDispatchView .smp-verdict { grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; margin: 2px 0 6px; padding: 4px 7px; line-height: 1.25; }
   #efficiencySmpDispatchView .smp-verdict > div > span { margin-bottom: 0; font-size: 9px; }
   #efficiencySmpDispatchView .smp-verdict strong { font-size: 11.5px; letter-spacing: -.02em; line-height: 1.25; }
+  #efficiencySmpDispatchView .smp-verdict .smp-when { margin-left: 2px; padding: 0 4px; border-radius: 6px; font-size: 9px; }
   #efficiencySmpDispatchView .smp-verdict p { margin-top: 0; font-size: 9px; line-height: 1.3; }
   #efficiencySmpDispatchView .smp-savings { padding: 0 0 0 6px; border-top: 0; border-left: 1px solid #dbe5e0; }
   #efficiencySmpDispatchView .smp-savings strong { font-size: 12px; }
@@ -229,7 +279,6 @@
   #efficiencySmpDispatchView .smp-plans .smp-section-heading > span { font-size: 9.5px; }
   #efficiencySmpDispatchView .smp-schedule td { padding: 3px 6px; font-size: 11px; }
   #efficiencySmpDispatchView .smp-schedule td::before { margin-bottom: 0; font-size: 9px; }
-  #efficiencySmpDispatchView .smp-schedule .smp-return-time { font-size: 9.5px; }
   #efficiencySmpDispatchView :is(.smp-calculation, .smp-method, .smp-chart-details) { margin: 4px 0; font-size: 10.5px; }
   #efficiencySmpDispatchView :is(.smp-calculation, .smp-method, .smp-chart-details) > summary { padding: 2px 0; }
   #efficiencySmpDispatchView .smp-method p { margin-top: 3px; font-size: 10px; }
@@ -248,12 +297,19 @@
   #efficiencySmpDispatchView .smp-hourly th, #efficiencySmpDispatchView .smp-hourly td { padding: 1px 4px; }
   #efficiencySmpDispatchView .smp-hourly th:first-child { width: 31%; }
   #efficiencySmpDispatchView .smp-hourly thead th { font-size: 9px; }
+  #efficiencySmpDispatchView .smp-hourly tbody tr.smp-now th::after { margin-left: 3px; padding: 0 2px; border-radius: 2px; font-size: 8px; }
   #efficiencySmpDispatchView :is(.smp-long, .smp-hour-end) { display: none; }
   #efficiencySmpDispatchView .smp-hourly-section > .smp-note { margin-top: 3px; font-size: 9px; }
 
   /* 그래프: 낮게 */
   #efficiencySmpDispatchView .smp-chart { margin-top: 3px; padding: 5px 7px; }
   #efficiencySmpDispatchView .smp-chart figcaption { font-size: 10px; }
-  #efficiencySmpDispatchView .smp-chart svg { height: 88px; }
+  #efficiencySmpDispatchView .smp-key { width: 7px; height: 7px; margin: 0 2px 0 5px; }
+  #efficiencySmpDispatchView .smp-key.smp-dash { width: 12px; height: 0; margin-left: 7px; vertical-align: 3px; }
+  #efficiencySmpDispatchView .smp-plot { grid-template: minmax(0,1fr) 13px / 0 minmax(0,1fr); height: 104px; margin-top: 18px; }
+  #efficiencySmpDispatchView :is(.smp-ticks, .smp-column > b, .smp-tip, .smp-band span) { display: none; }
+  #efficiencySmpDispatchView .smp-now-line span { font-size: 9px; }
   #efficiencySmpDispatchView .smp-chart-labels { font-size: 9px; }
+  #efficiencySmpDispatchView .smp-chart-labels span { top: 2px; }
+  #efficiencySmpDispatchView .smp-chart-labels span:first-child { transform: none; }
 }
