@@ -1,0 +1,166 @@
+/* AUXILIARY_REVIEW_V1 (2026-12-29) · 부재료 월별 관리 · PC 표 */
+
+/* 같은 동작이라 하나만 둔다: [월 저장자료 보기]를 남기고 [새로고침]을 숨김 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #refreshAuxiliaryMaterialHistoryButton { display: none !important; }
+
+/* 저장일수와 같은 숫자라 '27건'은 숨김 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialRowCount { display: none !important; }
+
+/* [다시 조회]를 옆 버튼과 같은 모양으로 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #requeryAuxiliaryMaterialOisButton {
+  border-color: rgb(185, 200, 220);
+  color: rgb(50, 71, 98);
+  white-space: nowrap;
+}
+
+/* [설정]: 엑셀 등록·기존 엑셀 자료·Slurry 고정값은 펼쳤을 때만 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialSettingsToggle {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px 0 9px;
+  border: 1px solid rgb(185, 200, 220);
+  border-radius: 7px;
+  background: #fff;
+  color: rgb(50, 71, 98);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  cursor: pointer;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialSettingsToggle::after { content: " ▾"; font-size: 10px; }
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialSettingsToggle[aria-expanded="true"] { background: #eef3fb; border-color: rgb(140, 163, 196); }
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialSettingsToggle[aria-expanded="true"]::after { content: " ▴"; }
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialSettingsToggle:hover { background: #f3f6fb; }
+
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView:not(.aux-settings-open) #importAuxiliaryMaterialExcelButton,
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView:not(.aux-settings-open) .auxiliary-material-excel-import,
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView:not(.aux-settings-open) .auxiliary-material-density-setting {
+  display: none !important;
+}
+
+/* 정지일: 그 호기 칸을 흐리게 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody td.is-stopped-unit {
+  color: #a3acb9 !important;
+  background-color: #f6f7f9 !important;
+  font-weight: 500 !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody .aux-stop-tag {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #eceff3;
+  color: #5d6878;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* 손으로 고친 값: 엑셀 메모처럼 오른쪽 위 작은 삼각형 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody td.is-manual-value {
+  background-image: linear-gradient(225deg, #e8590c 0 6px, transparent 6px) !important;
+  background-repeat: no-repeat !important;
+}
+
+/* 월 합계 줄과 월 평균 줄의 입고량 칸 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody tr.aux-total-row td { border-top: 1px solid #d9d2ea; }
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody .aux-total-hint { color: #8a7fa8; font-size: 11px; font-weight: 700; }
+
+/* 8/10부터 밀도 칸은 모두 고정값이라 칸마다 밑줄을 긋지 않는다(마우스를 올리면 '고정값 적용 중') */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialTableBody td.is-fixed-density {
+  box-shadow: none !important;
+}
+
+/* [설정]을 펼쳐도 한 줄로: 밀도 고정값 묶음을 좁게(1680px 창에서도 버튼 줄 오른쪽에 붙음) */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting {
+  gap: 5px !important;
+  padding: 0 0 0 6px !important;
+  min-height: 34px !important;
+  align-items: center !important;
+  outline: none !important;
+  border-left: 1px solid #e3c98f !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__description > strong {
+  font-size: 9px !important;
+  line-height: 1.15 !important;
+  white-space: nowrap !important;
+  width: auto !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__fields {
+  gap: 5px !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__fields > label {
+  gap: 3px !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__fields > label > span:first-child {
+  font-size: 9px !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialDensityEffectiveDate {
+  width: 104px !important;
+  min-width: 104px !important;
+  padding: 0 4px !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialUnitOneFixedDensity,
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialUnitTwoFixedDensity {
+  width: 58px !important;
+  min-width: 58px !important;
+  padding: 0 4px !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-input-wrap > small {
+  display: none !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #saveAuxiliaryMaterialFixedDensityButton {
+  padding: 0 7px !important;
+  white-space: nowrap !important;
+}
+
+/* 창이 1800px보다 좁으면 더 줄인다: 제목·단위 숨김, '밀도 시작일', [저장] (마우스를 올리면 전체 설명) */
+@media screen and (max-width: 1800px) {
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__description {
+    display: none !important;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__fields > label:first-child > span:first-child {
+    font-size: 0 !important;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView .auxiliary-material-density-setting__fields > label:first-child > span:first-child::after {
+    content: "밀도 시작일";
+    font-size: 9px;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialDensityEffectiveDate {
+    width: 96px !important;
+    min-width: 96px !important;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialUnitOneFixedDensity,
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #auxiliaryMaterialUnitTwoFixedDensity {
+    width: 52px !important;
+    min-width: 52px !important;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #saveAuxiliaryMaterialFixedDensityButton {
+    font-size: 0 !important;
+  }
+  html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #saveAuxiliaryMaterialFixedDensityButton::after {
+    content: "저장";
+    font-size: 9px;
+  }
+}
+
+/* 밀도 숫자 칸: 위아래 화살표를 숨겨 좁은 칸에서도 1068.0이 다 보이게, [저장]은 글자 폭만큼 */
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView :is(#auxiliaryMaterialUnitOneFixedDensity, #auxiliaryMaterialUnitTwoFixedDensity) {
+  appearance: textfield !important;
+  -moz-appearance: textfield !important;
+  font-size: 10px !important;
+  text-align: right !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView :is(#auxiliaryMaterialUnitOneFixedDensity, #auxiliaryMaterialUnitTwoFixedDensity)::-webkit-inner-spin-button,
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView :is(#auxiliaryMaterialUnitOneFixedDensity, #auxiliaryMaterialUnitTwoFixedDensity)::-webkit-outer-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+html body #efficiencyTeamModal #efficiencyAuxiliaryMaterialsView#efficiencyAuxiliaryMaterialsView #saveAuxiliaryMaterialFixedDensityButton {
+  min-width: 0 !important;
+  width: auto !important;
+}
