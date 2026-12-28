@@ -2998,6 +2998,28 @@ async function findOisRequestRows(database,startDate,endDate){
 }
 
 
+/* BED_ASH_REVIEW_V1: 조회 결과가 어디까지 담고 있는지(1분 자료는 intervalEnd, 시간별 자료는 마지막 값의 시각). */
+function requestCoverageEndMilliseconds(row){
+  const result=requestResult(row);
+  if(isMinuteResult(result)){const end=Date.parse(result.intervalEnd||'');return Number.isFinite(end)?end:0;}
+  let end=0;
+  for(const unit of Array.isArray(result?.units)?result.units:[]){
+    for(const sample of Array.isArray(unit?.samples)?unit.samples:[]){
+      const at=Date.parse(sample?.sampledAt||'');
+      if(typeof sample?.levelTon==='number'&&Number.isFinite(sample.levelTon)&&Number.isFinite(at)&&at>end)end=at;
+    }
+  }
+  return end;
+}
+
+/* BED_ASH_REVIEW_V1: 지난 날짜인데 1분 자료가 그날 끝까지 없으면(그날 중에 받은 것) 다시 받아야 하는 날로 본다. */
+function isPartialPastMinuteRequest(row,date,evaluationTime){
+  if(!isMinuteRequest(row)||!isValidIsoDate(date))return false;
+  const today=getKstDateFromTimestamp(formatKstIsoFromEpoch(evaluationTime));
+  if(!(date<today))return false;
+  return requestCoverageEndMilliseconds(row)<Date.parse(`${addIsoDateDays(date,1)}T00:00:00+09:00`);
+}
+
 function selectRequestRowsByDate(
   rows
 ) {
@@ -3063,6 +3085,10 @@ function selectRequestRowsByDate(
   for(const row of rows){
     const date=normalizeText(row.target_date);
     if(row.status==='complete'&&isMinuteRequest(row)&&!isMinuteRequest(completedByDate.get(date))){
+      // BED_ASH_REVIEW_V1: 그날 0시대에 받아 둔 짧은 1분 자료가 나중에 받은 하루치 시간별 자료를
+      // 가리지 않게 한다(12/27: 00:00~00:38 1분 자료 때문에 11~13시 반출이 빠짐).
+      const current=completedByDate.get(date);
+      if(current&&requestCoverageEndMilliseconds(current)>requestCoverageEndMilliseconds(row))continue;
       completedByDate.set(date,row);
       if(latestByDate.get(date)?.status==='complete')latestByDate.set(date,row);
     }
@@ -4794,6 +4820,27 @@ function buildLatestLevels(
 }
 
 
+/* BED_ASH_REVIEW_V1: DataPARC는 값이 그대로인 분을 'No Data'로 주고, 그래도 10분 안에는 꼭 한 번 값을 남긴다
+ * (12/25·26·28 두 호기 모두 빈칸이 가장 길게 이어진 것이 9분). 그래서 10분 넘게 빈 것만 자료가 끊긴 것으로 본다. */
+const LONG_MINUTE_GAP_MILLISECONDS=10*MINUTE_MILLISECONDS;
+function longMinuteGaps(points,valid,start){
+  if(!points.length)return {hasLongGaps:false,longGapCount:0,latestStale:false};
+  // 날짜마다 따로 본다. 하루가 통째로 없거나 시간별 자료로 대신 받은 날은 '자료 없음'으로 따로 알리므로 끊김으로 세지 않는다.
+  const byDay=new Map();
+  for(const point of points){const day=getKstDateFromTimestamp(formatKstIsoFromEpoch(point[0]));if(!byDay.has(day))byDay.set(day,[]);byDay.get(day).push(point);}
+  let count=0;
+  for(const dayPoints of byDay.values()){
+    const times=dayPoints.filter(([,sample])=>valid(sample)).map(([at])=>at);
+    if(!times.length){count+=1;continue;}
+    if(times[0]-Math.max(dayPoints[0][0],start)>=LONG_MINUTE_GAP_MILLISECONDS)count+=1;
+    times.forEach((at,index)=>{if(index>0&&at-times[index-1]>LONG_MINUTE_GAP_MILLISECONDS)count+=1;});
+    if(dayPoints.at(-1)[0]-times.at(-1)>=LONG_MINUTE_GAP_MILLISECONDS)count+=1;
+  }
+  const lastTimes=points.filter(([,sample])=>valid(sample)).map(([at])=>at);
+  const latestStale=!lastTimes.length||points.at(-1)[0]-lastTimes.at(-1)>=LONG_MINUTE_GAP_MILLISECONDS;
+  return {hasLongGaps:count>0,longGapCount:count,latestStale};
+}
+
 function buildUnitCoverage(samples,startTimestamp,endTimestampExclusive){
   const start=Date.parse(startTimestamp),end=Date.parse(endTimestampExclusive);
   const displaySamples=selectDisplayLevelSamples(samples,startTimestamp,endTimestampExclusive);
@@ -4822,7 +4869,8 @@ function buildUnitCoverage(samples,startTimestamp,endTimestampExclusive){
       hasGaps:validCount<points.length||points.some(([at],index)=>index>0&&at-points[index-1][0]!==MINUTE_MILLISECONDS),
       latestMinuteBucketAt:last?(last[1].bucketAt||last[1].sampledAt):null,
       latestMinuteMissing:last?!valid(last[1]):false,latestValidAt:latestValid?.sampledAt||null,
-      hourlySampleCount:hourlyTimes.size
+      hourlySampleCount:hourlyTimes.size,
+      ...longMinuteGaps(points,valid,start)
     };
   }
   return coverage;
@@ -5136,7 +5184,9 @@ async function handleRangeGet(
     );
 
 
-  coverage.minuteDates=dates.filter(date=>isMinuteRequest(completedByDate.get(date)));
+  // BED_ASH_REVIEW_V1: 그날 중에 받아 하루를 다 담지 못한 1분 자료는 '받은 날'로 치지 않는다 → 화면이 다시 조회한다.
+  coverage.partialMinuteDates=dates.filter(date=>isPartialPastMinuteRequest(completedByDate.get(date),date,evaluationTime));
+  coverage.minuteDates=dates.filter(date=>isMinuteRequest(completedByDate.get(date))&&!coverage.partialMinuteDates.includes(date));
   coverage.hourlyDates=dates.filter(date=>completedByDate.has(date)&&!isMinuteRequest(completedByDate.get(date)));
   coverage.precisionFailures=dates.flatMap(date=>{const result=parseJsonObject(latestRawByDate.get(date)?.result_json);return result?.precisionFailure?[{date,message:String(result.precisionFailure.message||result.precisionFailure)}]:[];});
 
@@ -6602,6 +6652,9 @@ export const __bedAshTest = {
   detectMinuteBedAshObservationsForUnit,
   annotateCrossUnitOverlaps,
   selectRequestRowsByDate,
+  requestCoverageEndMilliseconds,
+  isPartialPastMinuteRequest,
+  longMinuteGaps,
   ensureSchema,
   findActiveEventRows,
   findOisRequestRows,
