@@ -120115,16 +120115,29 @@ const ARM_ROLL_BOX_SERIES = Object.freeze([
         ];
 
 
+      /*
+        ARM_ROLL_COMPACT_V1: 하루 값은 그날 마지막 근무(N/S)다.
+        일지를 나중에 고친 시각은 D/S·N/S 순서를 바꾸지 않는다.
+      */
+      const shiftOrder =
+        value => value === "NS" ? 2 : 1;
+
       if (
         !current ||
-        Number(
-          record.modifiedTime ||
-          0
-        ) >=
+        shiftOrder(record.shift) >
+          shiftOrder(current.shift) ||
+        (
+          shiftOrder(record.shift) ===
+            shiftOrder(current.shift) &&
           Number(
-            current.modifiedTime ||
+            record.modifiedTime ||
             0
-          )
+          ) >=
+            Number(
+              current.modifiedTime ||
+              0
+            )
+        )
       ) {
         row[
           seriesKey
