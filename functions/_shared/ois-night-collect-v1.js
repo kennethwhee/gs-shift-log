@@ -88,6 +88,9 @@ function hasValue(item, row, settledAt) {
   if (item.key === 'water') return Number(row.has_inflow) === 1;
   if (item.key === 'steamProduction') return Number(row.has_production) === 1;
   if (item.key === 'steamSales') return Number(row.has_sales) === 1;
+  // BED_ASH_REVIEW_V1: 1분 자료를 못 받아 시간별 자료로 대신 받은 날은 1분 자료를 다시 받는다(12/27).
+  // 시간별 자료는 그동안 화면에 쓰인다. 옛 줄(has_minute 없음)은 받은 것으로 본다.
+  if (item.key === 'bedAsh') return row.has_minute === undefined || row.has_minute === null || Number(row.has_minute) === 1;
   return true;
 }
 
@@ -125,7 +128,8 @@ function stateOf(item, date, { rows, saved, resets, now, since, pulse }) {
   // 지난 밤에 이미 해 본 날짜는 밤마다 한 번씩만 더 해 본다.
   const limit = auto.some(row => time(row.requested_at) < today) ? 1 : item.gaps.length + 1;
   const last = auto.at(-1);
-  const known = last ? { tries: auto.length, message: last.status === 'failed' ? last.error_message : '아직 OIS에 값이 없습니다.' } : {};
+  const known = last ? { tries: auto.length, message: last.status === 'failed' ? last.error_message
+    : item.key === 'bedAsh' && last.status === 'complete' ? '1분 자료를 못 받아 시간별 자료로 대신 받았습니다.' : '아직 OIS에 값이 없습니다.' } : {};
   const lastCall = item.until ? dayEnd + item.until * MINUTE : Infinity;
   if (now >= lastCall && !last) return done || { state: 'missed', message: '낮 12시가 지나 받을 수 없습니다.' };
   if (now < due) return { state: 'waiting', nextAt: iso(due) };
@@ -180,13 +184,17 @@ const steamHas = keys => `CASE WHEN request_type = 'steam_status' AND status = '
   THEN ${keys.map(key => `json_extract(result_json, '$.${key}') IS NOT NULL`).join(' AND ')} ELSE 0 END`;
 const hasInflow = `CASE WHEN request_type = 'water_environment' AND status = 'complete' AND json_valid(result_json)
   THEN CAST(COALESCE(json_extract(result_json, '$.rawWaterInflow'), 0) AS REAL) <> 0 ELSE 0 END`;
+// BED_ASH_REVIEW_V1: Bed Ash를 1분 자료로 받았는가(시간별로 대신 받으면 precisionFailure가 붙는다)
+const hasMinute = `CASE WHEN request_type = 'bed_ash_level' AND status = 'complete' AND json_valid(result_json)
+  THEN json_extract(result_json, '$.precisionFailure') IS NULL ELSE 1 END`;
 
 const readRows = (db, dates) => all(db.prepare(`
   SELECT id, request_type, target_date, status, requested_by_id, requested_at, completed_at, updated_at, expires_at,
     substr(error_message, 1, 200) AS error_message, result_json IS NOT NULL AS has_result,
     ${steamHas(['unitOneProduction', 'unitTwoProduction', 'totalProduction'])} AS has_production,
     ${steamHas(['steamSalesLowPressure', 'steamSalesHighPressure', 'steamSales'])} AS has_sales,
-    ${hasInflow} AS has_inflow
+    ${hasInflow} AS has_inflow,
+    ${hasMinute} AS has_minute
   FROM ois_data_requests
   WHERE request_type IN (${marks(TYPES)}) AND target_date IN (${marks(dates)})
 `).bind(...TYPES, ...dates));
