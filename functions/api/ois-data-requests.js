@@ -22,6 +22,7 @@ import bedAshMinuteContract from "../../efficiency/bed-ash-minute-contract.js";
 import { AUTO_RETRY_MARK, DAY_CLOSED_REQUEST_TYPES, dayNotReadyMessage, fillSteamHalves, hiddenExcelLaneToHold, shouldRetryOnce, withoutHiddenExcel } from "../_shared/ois-request-rules-v1.js";
 import { NIGHT_USER_ID, canCollectAtNight, runNightCollectStep } from "../_shared/ois-night-collect-v1.js";
 import { SOLAR_KEYS, addDays as shiftSolarDay, toDailyMap, withoutShiftedSolar } from "../_shared/solar-day-align-v1.js";
+import { applyWaterBalance } from "../_shared/water-balance-v1.js";
 
 "use strict";
 /* COFIRING_API_BUILD_FINGERPRINT_V1 */
@@ -9276,6 +9277,7 @@ async function handleStatusBatchGet(
         }
       );
   if (!compact) await applySteamCoalRuleToItems(context.env.DB, items);
+  if (!compact) await applyWaterBalance(context.env.DB, items);
 
 
   const missingIds =
@@ -9377,6 +9379,7 @@ async function handleUserGet(
 
 
   await applySteamCoalRuleToItems(context.env.DB, [requestItem]);
+  await applyWaterBalance(context.env.DB, [requestItem]);
   return jsonResponse({
     ok:
       true,
@@ -16397,6 +16400,7 @@ async function handleCompletedHistoryGet(
       await overridesPromise
     );
   await applySteamCoalRuleToItems(context.env.DB, items);
+  await applyWaterBalance(context.env.DB, items);
 
   return jsonResponse({
     ok:
@@ -22054,6 +22058,7 @@ async function createUserRequest(
       // MORNING_STEAM_COAL_ZERO_V1: a reused steam result reads like every other read.
       const reusedItem = convertRequestRow(completedRow);
       await applySteamCoalRuleToItems(context.env.DB, [reusedItem]);
+      await applyWaterBalance(context.env.DB, [reusedItem]);
       return jsonResponse({
         ok:
           true,
