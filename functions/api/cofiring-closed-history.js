@@ -3,6 +3,8 @@ import adjustment from '../../maintenance/cofiring-period-adjustment-v56.js';
 import {listCorrections,snapshotEvidence,correctionWriteGuard} from '../_shared/cofiring-inventory-correction-store.js';
 import { effectiveAllocation } from '../_shared/cofiring-allocation-ratio.js';
 import { closedReceiptChecks } from '../_shared/cofiring-closed-receipt-check.js';
+import { savedSettingsFor, settingsDifferences, settingsMismatchMessage } from '../_shared/cofiring-saved-settings.js';
+import { addClosedMonthView, missingClosedDates } from '../_shared/cofiring-closed-month-view.js';
 
 const json=(body,status=200)=>new Response(JSON.stringify(body),{
   status,
@@ -271,25 +273,31 @@ function nextClosedDate(date){
   if(!Number.isFinite(ms))return null;
   return new Date(ms+86400000).toISOString().slice(0,10);
 }
+const previousClosedDate=date=>new Date(Date.parse(date+'T00:00:00Z')-86400000).toISOString().slice(0,10);
 function closedDailyAdjustmentDate(row){
   const start=String(row?.start_local||''),end=String(row?.end_local||'');
   const date=start.slice(0,10),next=nextClosedDate(date);
-  if(!next||start!==date+'T00:00'||end!==next+'T00:01')return null;
+  // 하루 전체 조정은 다음 날 00:00까지로 저장된다(00:01은 예전 표기).
+  if(!next||start!==date+'T00:00'||(end!==next+'T00:00'&&end!==next+'T00:01'))return null;
   return date;
 }
-async function adjustmentStatesByDate(db,month){
+// entries를 넘기면 날짜별 조정 내용(원복한 날은 null)도 함께 담는다.
+async function adjustmentStatesByDate(db,month,entries=null){
   const next=nextClosedMonth(month);if(!next)return new Map();
   try{
     const rows=await db.prepare(`SELECT a.start_local,a.end_local,a.cleared,a.adjustment_json,a.revision,a.updated_at
       FROM ${PERIOD_ADJUSTMENT_TABLE} a
       WHERE a.start_local>=? AND a.start_local<?
-        AND a.revision=(SELECT MAX(b.revision) FROM ${PERIOD_ADJUSTMENT_TABLE} b WHERE b.period_key=a.period_key)`)
+        AND a.revision=(SELECT MAX(b.revision) FROM ${PERIOD_ADJUSTMENT_TABLE} b WHERE b.period_key=a.period_key)
+      ORDER BY a.end_local DESC`)
       .bind(month+'-01T00:00',next+'-01T00:00').all();
+    // 같은 날에 두 표기가 다 있으면 마감 기간과 같은 00:00 조정이 나중에 담겨 남는다.
     const states=new Map();
     for(const row of rows.results||[]){
       const date=closedDailyAdjustmentDate(row);
       if(!date)continue;
       states.set(date,!!closedStoredAdjustment(row));
+      entries?.set(date,closedStoredAdjustment(row));
     }
     return states;
   }catch{return new Map();}
@@ -299,12 +307,12 @@ async function activeAdjustmentDates(db,month){
   return new Set([...states].filter(([,active])=>active).map(([date])=>date));
 }
 async function applyMonthAdjustmentFlags(db,month,items){
-  const states=await adjustmentStatesByDate(db,month);
+  const entries=new Map(),states=await adjustmentStatesByDate(db,month,entries);
   for(const item of items||[]){
     const date=String(item?.targetDate||'');
     if(states.has(date))item.adjustmentApplied=states.get(date);
   }
-  return items;
+  return entries;
 }
 const MAX_BODY_BYTES=1500000;
 const versioned=(revision,version)=>Number.isSafeInteger(revision)&&revision>=0&&
@@ -366,12 +374,18 @@ export async function onRequestGet(context){
       ${month?'WHERE target_date>=? AND target_date<?':''} ORDER BY target_date DESC LIMIT ?`)
       .bind(...(month?[month+'-01',month+'-32',limit]:[limit])).all();
     const items=await Promise.all((rows.results||[]).map(row=>publicRow(row)));
-    await applyMonthAdjustmentFlags(db,month,items);
-    if(month&&items.length){
-      const checks=await closedReceiptChecks(db,month+'-01',nextClosedMonth(month)+'-01');
+    const adjustments=await applyMonthAdjustmentFlags(db,month,items);
+    if(!month)return json({ok:true,items});
+    const from=month+'-01',to=nextClosedMonth(month)+'-01';
+    if(items.length){
+      const checks=await closedReceiptChecks(db,from,to);
       for(const item of items)if(checks.has(item.targetDate))item.receiptCheck=checks.get(item.targetDate);
+      await addClosedMonthView(db,from,to,items,adjustments,
+        (base,settings,entry)=>projectClosedPeriodAdjustment({originalResult:base,settings},entry)?.result||null);
     }
-    return json({ok:true,items});
+    const first=await db.prepare('SELECT MIN(target_date) AS first_date FROM cofiring_closed_snapshots').first();
+    const missing=missingClosedDates(text(first?.first_date),from,to,previousClosedDate(koreanToday()),items.map(item=>item.targetDate));
+    return json({ok:true,items,missing});
   }catch(error){
     console.error('cofiring closed snapshot GET:',error);
     return json({ok:false,message:'마감 데이터를 불러오지 못했습니다.'},500);
@@ -417,6 +431,11 @@ export async function onRequestPost(context){
       for(const entry of canonical.snapshot.organicCorrections||[])await snapshotEvidence(db,entry);
     }
     catch(error){return json({ok:false,code:'CALCULATION_MISMATCH',message:error.message},400);}
+    // COFIRING_SETTINGS_GUARD_V1: 화면이 다른 날짜의 발열량이나 바뀌기 전 값으로 계산한 결과는 마감하지 않는다.
+    const savedSettings=await savedSettingsFor(db,targetDate);
+    const forestUsed=['unit1','unit2'].some(unit=>canonical.snapshot.manual[unit].forest>0);
+    const differences=savedSettings?settingsDifferences(savedSettings.settings,canonical.snapshot.settings,forestUsed):[];
+    if(differences.length)return json({ok:false,code:'SETTINGS_MISMATCH',message:settingsMismatchMessage(targetDate,differences)},409);
     const snapshotText=JSON.stringify(canonical.snapshot),summaryText=JSON.stringify(canonical.summary),now=new Date().toISOString();
     if(new TextEncoder().encode(snapshotText).length>MAX_BODY_BYTES)return json({ok:false,message:'마감 스냅샷 크기가 너무 큽니다.'},413);
     const correctionGuard=correctionWriteGuard(canonical.snapshot.organicCorrections||[]);
