@@ -106,7 +106,7 @@ test('missing numeric data is partial, empty data is unpublished, malformed tabl
 test('hourly endpoint validates dates before fetching and labels an observed source date', async () => {
   const original=globalThis.fetch;let calls=0;
   try {
-    globalThis.fetch=async url=>{calls++;assert.match(String(url),/issue_date=2026-12-01$/);return new Response(page(D,[Array(24).fill(100)]));};
+    globalThis.fetch=async(url,options)=>{calls++;return new Response(options.method==='POST'?epsisDayText:'EPSIS page');};
     for(const date of ['bad','2026-02-30','2099-01-01']) {
       const response=await onRequestGet({request:new Request('https://local/api/smp-hourly?date='+date)});assert.equal(response.status,400);
     }
@@ -171,15 +171,13 @@ test('a complete EPSIS result uses the existing session+POST contract without ca
     assert.equal(new URLSearchParams(calls[1].options.body).get('beginDate'),'20261201');assert.equal(new URLSearchParams(calls[1].options.body).get('selKind'),'land');
   } finally {globalThis.fetch=original;}
 });
-test('EPSIS absence checks the homepage, and homepage failure does not fabricate publication',async()=>{
-  const original=globalThis.fetch;
+test('EPSIS absence never fabricates publication, and a past day never opens the homepage',async()=>{
+  const original=globalThis.fetch,urls=[];
   try {
-    for(const homepageOk of [true,false]) {
-      globalThis.fetch=async(url,options)=>String(url).includes('selectEkmaSmpShdChart')?new Response('EPSIS page'):
-        options.method==='POST'?new Response(epsisEmptyText):homepageOk?new Response(page('2026-12-03',[Array(24).fill(100)])):new Response('unavailable',{status:503});
-      const r=await onRequestGet({request:new Request('https://local/api/smp-hourly?date=2026-12-03')});
-      const p=await r.json();assert.equal(r.status,200);assert.equal(p.sourceKind,homepageOk?'kpx':'epsis');assert.equal(p.item.state,homepageOk?'available':'unpublished');
-      if(!homepageOk){assert.equal(p.item.sourceDate,null);assert.match(p.message,/EPSIS/);assert.ok(p.item.hourly.every(v=>v===null));}
-    }
+    globalThis.fetch=async(url,options)=>{urls.push(String(url));return new Response(options.method==='POST'?epsisEmptyText:'EPSIS page');};
+    const r=await onRequestGet({request:new Request('https://local/api/smp-hourly?date=2026-12-03')});
+    const p=await r.json();assert.equal(r.status,200);assert.equal(p.sourceKind,'epsis');assert.equal(p.item.state,'unpublished');
+    assert.equal(p.item.sourceDate,null);assert.match(p.message,/EPSIS/);assert.ok(p.item.hourly.every(v=>v===null));
+    assert.equal(urls.length,2);assert.ok(urls.every(url=>url.startsWith('https://epsis.kpx.or.kr/')));
   } finally {globalThis.fetch=original;}
 });

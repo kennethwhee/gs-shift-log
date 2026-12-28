@@ -21,6 +21,8 @@ function homepage(last, published) {   // 홈페이지 한 장: last까지 7일,
   return `<input type="date" name="issue_date" value="${last}"><table><caption>육지 SMP</caption><thead><tr><th>구분</th>${dates.map(date => `<th>${Number(date.slice(5, 7))}.${date.slice(8)}(화)</th>`).join('')}</tr></thead><tbody>
     ${Array.from({ length: 24 }, (_, hour) => row(hour + 1 + 'h', days.map(day => day[hour]))).join('')}${row('최대', days.map(day => Math.max(...day)))}${row('최소', days.map(day => Math.min(...day)))}${row('가중평균', days.map(average))}</tbody></table>`;
 }
+// 2026-12-29에 실제로 받은 차단 안내문(200으로 온다)
+const blocked = '<html><head></head><body><center><h2> The request / response that are contrary to the Web firewall security policies have been blocked. </h2><table><tbody><tr><td>Detect time</td><td>2026-12-29 01:30:21</td></tr></tbody></table></center></body></html>';
 function d1() {
   const sqlite = new DatabaseSync(':memory:');
   const prepare = sql => { let args = []; const statement = {
@@ -34,6 +36,7 @@ async function site({ at = NOON, published = {}, epsisDays = {}, epsisDown = fal
   const calls = { epsis: 0, direct: 0, browser: [] }, state = { at, published, epsisDays, epsisDown, browserDown }, DB = d1();
   const BROWSER = { quickAction: async (action, options) => {
     assert.equal(action, 'content'); const last = new URL(options.url).searchParams.get('issue_date'); calls.browser.push(last);
+    if (state.browserDown === 'firewall') return Response.json({ success: true, result: blocked });
     if (state.browserDown) return new Response(state.browserDown, { status: 429 });
     return Response.json({ success: true, result: homepage(last, state.published) });
   } };
@@ -42,13 +45,13 @@ async function site({ at = NOON, published = {}, epsisDays = {}, epsisDown = fal
   globalThis.fetch = async (url, options) => {
     if (String(url).includes('selectEkmaSmpShdChart')) { calls.epsis++; if (state.epsisDown) throw new Error('down'); return new Response('session'); }
     if (options.method === 'POST') { const day = new URLSearchParams(options.body).get('beginDate').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'); return new Response(state.epsisDays[day] ? epsis(day, state.epsisDays[day]) : empty); }
-    calls.direct++; return new Response('Invalid SSL certificate', { status: 526 });   // 운영 서버에서 홈페이지를 바로 열 때
+    calls.direct++; return new Response(blocked);   // 서버가 홈페이지에 일반 조회를 보내면 방화벽이 막는다
   };
   const ask = async (date, { fresh = false, env = { DB, BROWSER } } = {}) => {
     const response = await onRequestGet({ request: new Request(`https://local/api/smp-hourly?date=${date}${fresh ? '&fresh=1' : ''}`), env });
     return { status: response.status, body: await response.json() };
   };
-  try { await run({ ask, calls, state, DB, BROWSER }); }
+  try { await run({ ask, calls, state, DB, BROWSER }); assert.equal(calls.direct, 0, '방화벽이 막는 일반 조회는 보내지 않는다'); }
   finally { globalThis.fetch = original.fetch; Date.now = original.now; console.warn = original.warn; console.error = original.error; }
 }
 
@@ -107,8 +110,17 @@ test('브라우저가 안 열려도 오류로 끝나지 않고, 홈페이지를 
   const failed = await ask('2026-12-30');
   assert.equal(failed.status, 200); assert.equal(failed.body.item.state, 'unpublished'); assert.equal(failed.body.homepage.state, 'failed');
   const again = await ask('2026-12-30'); assert.equal(calls.browser.length, 1); assert.equal(again.body.homepage.state, 'failed');
-  state.at += 60 * MINUTE; state.browserDown = ''; state.published['2026-12-30'] = prices(60);
-  assert.equal((await ask('2026-12-30')).body.item.state, 'available');
+  // 못 읽은 것은 본 것이 아니므로 조금 일찍 다시 본다: [다시 조회] 1분, 그냥 열 때 10분
+  state.at += 1 * MINUTE; await ask('2026-12-30'); assert.equal(calls.browser.length, 1); await ask('2026-12-30', { fresh: true }); assert.equal(calls.browser.length, 2);
+  state.at += 9 * MINUTE; await ask('2026-12-30'); assert.equal(calls.browser.length, 2);
+  state.at += 1 * MINUTE; state.browserDown = ''; state.published['2026-12-30'] = prices(60);
+  assert.equal((await ask('2026-12-30')).body.item.state, 'available'); assert.equal(calls.browser.length, 3);
+}));
+test('홈페이지 방화벽에 막히면 0원이나 공개 전으로 넘기지 않고, 이유를 남기고 확인하지 못했다고 알린다', () => site({ browserDown: 'firewall' }, async ({ ask, calls, state, DB }) => {
+  const failed = await ask('2026-12-30'); assert.equal(failed.status, 200); assert.equal(failed.body.homepage.state, 'failed'); assert.ok(failed.body.item.hourly.every(value => value === null));
+  assert.equal(DB.sqlite.prepare("SELECT check_note FROM smp_hourly_days_v1 WHERE target_date = '2026-12-30'").get().check_note, '홈페이지 방화벽에 막힘');
+  state.at += 1 * MINUTE; state.browserDown = ''; state.published['2026-12-30'] = prices(60);
+  assert.equal((await ask('2026-12-30', { fresh: true })).body.item.state, 'available'); assert.equal(calls.browser.length, 2);
 }));
 test('확인하다 멈춘 기록이 남아 있어도 화면이 기다리지 않고, 시간이 지나면 다시 확인한다', () => site({ published: { '2026-12-30': prices(90) } }, async ({ ask, calls, state, DB }) => {
   await ask('2026-12-28');   // 표를 만든다
