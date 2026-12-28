@@ -139203,6 +139203,15 @@ const hasAnalyzableFile =
       `${totalUploadedCount} / 6`;
   }
 
+  const clearButton =
+    document.getElementById("clearEfficiencyMorningMeetingAttachmentsButton");
+
+  if (clearButton) {
+    clearButton.disabled = totalUploadedCount === 0;
+  }
+
+  message?.classList?.remove("has-check");
+
 
   /* =====================================================
     자료 분석 버튼
@@ -139535,7 +139544,7 @@ window.updateEfficiencyMorningMeetingUploadSummary =
             status
           ) {
             status.textContent =
-              "엑셀 파일을 선택하거나 끌어다 놓으세요.";
+              "엑셀 파일을 선택하세요.";
 
 
             status.removeAttribute(
@@ -139880,6 +139889,35 @@ window.updateEfficiencyMorningMeetingUploadSummary =
       "click",
       resetMorningMeetingFiles
     );
+
+    document.addEventListener(
+      "efficiencyMorningMeetingClearAttachments",
+      resetMorningMeetingFiles
+    );
+
+    /*
+      ATTACHMENT_CLEAR_V1 (2026-12-29)
+      맨 아래 [초기화](화면 비우기)는 9/17부터 [자료삭제]로 바뀌어 붙인 파일은 두고 저장된 자동 수치만 지웠다.
+      그 자리에 붙인 파일만 비우는 단추를 두고, 자동 수치를 지우는 [자료삭제]는 [전체조회] 옆 하나만 남긴다.
+    */
+    document
+      .getElementById("clearEfficiencyMorningMeetingAttachmentsButton")
+      ?.addEventListener(
+        "click",
+        async () => {
+          if (window.efficiencyMorningMeetingUploadState?.coalAttachmentExporting === true) return;
+
+          const confirmed = await showCompactConfirm({
+            title: "붙인 파일 비우기",
+            message: "붙인 파일과 분석 결과를 화면에서 비웁니다.\n원본 파일과 자동 수치는 그대로 있습니다.",
+            confirmText: "비우기",
+            cancelText: "취소",
+            multiline: true
+          });
+
+          if (confirmed) document.dispatchEvent(new CustomEvent("efficiencyMorningMeetingClearAttachments"));
+        }
+      );
 
 
     updateMorningMeetingUploadSummary();
@@ -140335,7 +140373,7 @@ window.updateEfficiencyMorningMeetingUploadSummary =
     if (
       !match
     ) {
-      const selectedYear =
+      const selectedDate =
         String(
           (
             typeof window
@@ -140348,7 +140386,11 @@ window.updateEfficiencyMorningMeetingUploadSummary =
                   ?.workDate
           ) ||
           ""
-        ).slice(
+        );
+
+
+      const selectedYear =
+        selectedDate.slice(
           0,
           4
         );
@@ -140372,9 +140414,20 @@ window.updateEfficiencyMorningMeetingUploadSummary =
         ) &&
         yearlessMatch
       ) {
+        // COAL_LOG_YEAR_V1과 같은 규칙: 1/4 회의에서 12.31 시트를 새해 12/31로 읽지 않게 기준일과 가장 가까운 해로 본다.
+        const daysFrom = year =>
+          Math.abs(
+            Date.UTC(year, Number(yearlessMatch[1]) - 1, Number(yearlessMatch[2])) -
+            Date.parse(selectedDate)
+          ) || 0;
+
         match = [
           yearlessMatch[0],
-          selectedYear,
+          String(
+            [0, -1, 1]
+              .map(offset => Number(selectedYear) + offset)
+              .sort((first, second) => daysFrom(first) - daysFrom(second))[0]
+          ),
           yearlessMatch[1],
           yearlessMatch[2]
         ];
@@ -141514,7 +141567,9 @@ function renderMorningMeetingAnalysisPreview(
                       ? escapeMorningMeetingHtml(
                           result.reportDate
                         )
-                      : "날짜 미확인"
+                      : result.missing === true
+                        ? "미첨부"
+                        : "날짜 미확인"
                   }
                 </span>
 
@@ -145132,6 +145187,8 @@ const canCreate =
   }
 
 
+  elements.message.classList?.remove?.("has-check");
+
   if (
     !hasAllTeamAnalysis
   ) {
@@ -145166,7 +145223,7 @@ const canCreate =
     isSelectedDateResetActive
   ) {
     elements.message.textContent =
-      "선택 날짜가 전체 초기화 상태입니다. 전체자료를 다시 조회하거나 초기화 취소 후 생성해 주세요.";
+      "이 날짜의 자동 수치를 지워 둔 상태입니다. [전체조회]로 다시 받은 뒤 만들어 주세요.";
 
     return;
   }
@@ -145279,6 +145336,25 @@ if (
     "BO1·BO2 온도"
   );
 }
+
+
+  /* ===================================================
+    FINAL_DATE_CHECK_V1: 날짜·폴더가 맞지 않으면 먼저 알린다
+  ==================================================== */
+
+  const checkMessages =
+    window.morningMeetingChecks?.messages?.() || [];
+
+  elements.message.classList?.toggle?.("has-check", checkMessages.length > 0);
+
+  if (
+    checkMessages.length > 0
+  ) {
+    elements.message.textContent =
+      `확인해 주세요 · ${checkMessages.join(" ")}`;
+
+    return;
+  }
 
 
   /* ===================================================
@@ -145542,6 +145618,20 @@ function normalizeMorningMeetingOutputLine(
       ` ${dotNumberMatch[1]}) ` +
       `${dotNumberMatch[2].trim()}`
     );
+  }
+
+
+  // '-> 재기동', '- -> 재기동'처럼 화살표로 이어 쓴 줄은 '- > 재기동'으로 갈라지지 않게 화살표로 둔다.
+  const arrowMatch =
+    line.match(
+      /^(?:[-–—•·]\s+)?(?:[-–—=]+\s*>|→)\s*(.+)$/
+    );
+
+
+  if (
+    arrowMatch
+  ) {
+    return `   → ${arrowMatch[1].trim()}`;
   }
 
 
@@ -149054,6 +149144,144 @@ async function applyMorningMeetingOutsourcedWorkTable(zip, worksheetDocument, sh
 }
 
 /* =====================================================
+  REPORT_FRAME_V1 (2026-12-29) — 업무내용 바깥 굵은 선 마무리
+
+  양식 줄을 옮겨 담다 보면 굵은 선이 엉뚱한 줄에 남거나 사라졌다.
+  - 주말 파일을 양식으로 쓴 평일 자료: 교대파트 오른쪽 선과 맨 아래 선이 없음
+  - 연료 TM이 여러 건인 평일 자료: TM 줄마다 굵은 아래 선
+  모든 줄이 제자리에 놓인 뒤, 양식의 굵은 선(왼쪽·오른쪽)과
+  마지막으로 인쇄되는 줄의 아래 선만 맞춘다. 글·글꼴·안쪽 선은 그대로 둔다.
+===================================================== */
+
+async function finishMorningMeetingReportFrame(zip, worksheetDocument, sharedStrings, totalRowDelta) {
+  const sheetData = worksheetDocument.getElementsByTagNameNS(MAIN_XML_NAMESPACE, "sheetData")[0];
+  const stylesFile = zip.file("xl/styles.xml");
+  const workbookFile = zip.file("xl/workbook.xml");
+  if (!sheetData || !stylesFile || !workbookFile) return {applied: false, changedCells: 0};
+
+  const records = getMorningMeetingDirectXmlChildren(sheetData, "row").map(element => ({
+    element,
+    rowNumber: getMorningMeetingRowNumber(element),
+    text: getMorningMeetingRowColumnBText(element, sharedStrings),
+    cells: new Map(getMorningMeetingDirectXmlChildren(element, "c").map(cell =>
+      [getMorningMeetingCellColumn(cell.getAttribute("r")), cell]))
+  }));
+  const merges = Array.from(worksheetDocument.getElementsByTagNameNS(MAIN_XML_NAMESPACE, "mergeCell"));
+  // 5일 연휴에서는 전력단가 표가 한 줄 올라가면서 '1. 설비 운영팀' 줄만 B:AD로 남는다. 오른쪽이 비었으면 끝까지 넓힌다.
+  const operationTitle = records.find(record => /^1\s*[.)]\s*설비\s*운영팀$/.test(record.text));
+  const operationMerge = operationTitle && merges.find(item => item.getAttribute("ref") === `B${operationTitle.rowNumber}:AD${operationTitle.rowNumber}`);
+  if (operationMerge && ![...operationTitle.cells.keys()].some(column => getMorningMeetingColumnNumber(column) > 30)) {
+    operationMerge.setAttribute("ref", `B${operationTitle.rowNumber}:AO${operationTitle.rowNumber}`);
+  }
+  const fullWidthRows = new Set(merges.map(item =>
+    String(item.getAttribute("ref") || "").match(/^B(\d+):AO\1$/)?.[1]).filter(Boolean).map(Number));
+  const heading = records.find(record => /^▣\s*전일\s*특이사항/.test(record.text)) || operationTitle;
+  const tmTitle = records.find(record => /^6\s*[.)]\s*TM\s*사항$/i.test(record.text));
+  if (!heading || !tmTitle) return {applied: false, changedCells: 0};
+
+  const workbookDocument = parseMorningMeetingXml(await workbookFile.async("string"), "통합문서");
+  const printArea = Array.from(workbookDocument.getElementsByTagNameNS(MAIN_XML_NAMESPACE, "definedName"))
+    .find(item => item.getAttribute("name") === "_xlnm.Print_Area" && item.getAttribute("localSheetId") === "0");
+  const printEnd = Number(String(printArea?.textContent || "").match(/:\$[A-Z]+\$(\d+)\s*$/i)?.[1]) + Number(totalRowDelta || 0);
+  const lastRow = Number.isInteger(printEnd) && printEnd > tmTitle.rowNumber ? printEnd : 0;
+
+  const stylesDocument = parseMorningMeetingXml(await stylesFile.async("string"), "바깥 선 스타일");
+  const borders = stylesDocument.getElementsByTagNameNS(MAIN_XML_NAMESPACE, "borders")[0];
+  const cellXfs = stylesDocument.getElementsByTagNameNS(MAIN_XML_NAMESPACE, "cellXfs")[0];
+  if (!borders || !cellXfs) return {applied: false, changedCells: 0};
+  const borderList = getMorningMeetingDirectXmlChildren(borders, "border");
+  const formatList = getMorningMeetingDirectXmlChildren(cellXfs, "xf");
+  const pending = new Map();   // 새 모양을 모두 저장한 뒤에만 칸에 적는다(중간에 멈춰도 없는 모양 번호가 남지 않게).
+  const styleOf = cell => pending.get(cell) ?? Number(cell?.getAttribute("s") || 0);
+  const borderOf = styleId => borderList[Number(formatList[styleId]?.getAttribute("borderId") || 0)];
+  const sideOf = (cell, side) => cell
+    ? getMorningMeetingDirectXmlChildren(borderOf(styleOf(cell)) || borders, side)[0]?.getAttribute("style") || "" : "";
+  const isHeavy = style => style === "medium" || style === "thick";
+
+  // 양식에 원래 굵은 바깥 선이 있을 때만 맞춘다.
+  const frame = {left: sideOf(tmTitle.cells.get("B"), "left"), right: sideOf(tmTitle.cells.get("AO"), "right")};
+  const made = new Map();
+
+  const setSide = (cell, side, style) => {
+    if (!cell || sideOf(cell, side) === style) return;
+    const styleId = styleOf(cell);
+    const key = `${styleId}|${side}|${style}`;
+    if (!made.has(key)) {
+      const border = borderOf(styleId).cloneNode(true);
+      let line = getMorningMeetingDirectXmlChildren(border, side)[0];
+      if (!line) {
+        // 테두리 안의 순서(left, right, top, bottom, diagonal)를 지켜야 Excel이 파일을 고치려 하지 않는다.
+        line = stylesDocument.createElementNS(MAIN_XML_NAMESPACE, side);
+        const order = ["left", "right", "top", "bottom", "diagonal"];
+        const next = order.slice(order.indexOf(side) + 1)
+          .map(name => getMorningMeetingDirectXmlChildren(border, name)[0]).find(Boolean) || null;
+        border.insertBefore(line, next);
+      }
+      line.setAttribute("style", style);
+      if (!getMorningMeetingDirectXmlChildren(line, "color")[0]) {
+        const color = stylesDocument.createElementNS(MAIN_XML_NAMESPACE, "color");
+        color.setAttribute("indexed", "64");
+        line.appendChild(color);
+      }
+      borders.appendChild(border);
+      borderList.push(border);
+      const format = formatList[styleId].cloneNode(true);
+      format.setAttribute("borderId", String(borderList.length - 1));
+      format.setAttribute("applyBorder", "1");
+      cellXfs.appendChild(format);
+      formatList.push(format);
+      made.set(key, formatList.length - 1);
+    }
+    pending.set(cell, made.get(key));
+  };
+
+  // 연휴 표를 옮긴 줄은 B:AO로 합쳐져 있어도 오른쪽 칸 자체가 없을 때가 있다. 왼쪽 칸과 같은 모양으로 채운다.
+  const fillMissingCells = record => {
+    let previous = record.cells.get("B");
+    for (let number = 3; previous && number <= 41; number += 1) {
+      const column = number <= 26 ? String.fromCharCode(64 + number) : `A${String.fromCharCode(38 + number)}`;
+      if (!record.cells.has(column)) {
+        const cell = worksheetDocument.createElementNS(MAIN_XML_NAMESPACE, "c");
+        cell.setAttribute("r", `${column}${record.rowNumber}`);
+        // B 칸의 왼쪽 굵은 선까지 따라오지 않게 C부터의 모양만 이어 쓴다.
+        if (number > 3 && previous.getAttribute("s")) cell.setAttribute("s", previous.getAttribute("s"));
+        record.element.insertBefore(cell, previous.nextSibling);
+        record.cells.set(column, cell);
+      }
+      previous = record.cells.get(column);
+    }
+  };
+
+  records.forEach(record => {
+    if (record.rowNumber < heading.rowNumber || (lastRow && record.rowNumber > lastRow)) return;
+    // 인쇄 영역을 모르면 테두리 없는 끝의 여분 줄은 건드리지 않는다.
+    if (!lastRow && record.rowNumber > tmTitle.rowNumber) return;
+    if (isHeavy(frame.right) && fullWidthRows.has(record.rowNumber) && !record.cells.has("AO")) fillMissingCells(record);
+    if (isHeavy(frame.left)) setSide(record.cells.get("B"), "left", frame.left);
+    if (isHeavy(frame.right)) setSide(record.cells.get("AO"), "right", frame.right);
+    if (!lastRow || record.rowNumber <= tmTitle.rowNumber || !isHeavy(frame.left)) return;
+    record.cells.forEach((cell, column) => {
+      const number = getMorningMeetingColumnNumber(column);
+      if (number < 2 || number > 41) return;
+      const bottom = sideOf(cell, "bottom");
+      if (record.rowNumber === lastRow) {
+        if (!isHeavy(bottom)) setSide(cell, "bottom", frame.left);
+      } else if (isHeavy(bottom)) {
+        setSide(cell, "bottom", "hair");
+      }
+    });
+  });
+
+  if (pending.size > 0) {
+    borders.setAttribute("count", String(borderList.length));
+    cellXfs.setAttribute("count", String(formatList.length));
+    zip.file("xl/styles.xml", new XMLSerializer().serializeToString(stylesDocument));
+    pending.forEach((styleId, cell) => cell.setAttribute("s", String(styleId)));
+  }
+  return {applied: true, changedCells: pending.size, addedStyles: made.size, lastRow};
+}
+
+/* =====================================================
   네 팀 내용을 실제 줄 수만큼 생성
 ===================================================== */
 
@@ -150478,10 +150706,12 @@ function buildMorningMeetingShiftPartRows(
             );
 
 
+          // SHIFT_SUBLINE_INDENT_V1 (2026-12-29): 다른 팀의 세부 줄('   - 내용')처럼 들여 쓴다.
+          // 여기서만 앞 공백이 지워져 왼쪽 굵은 선에 붙어 나왔다.
           if (
             isContinuation
           ) {
-            return text;
+            return `   ${text}`;
           }
 
 
@@ -155535,7 +155765,12 @@ function formatMorningMeetingTmItemText(
     ).trim();
 
 
-  const mainText =
+  // TM_SUBLINE_INDENT_V1 (2026-12-29): 여러 줄로 적은 TM은 둘째 줄부터 세부 줄처럼 들여 쓴다.
+  const [
+    mainText =
+      "",
+    ...wrappedLines
+  ] =
     String(
       item?.content ||
       item?.text ||
@@ -155545,7 +155780,17 @@ function formatMorningMeetingTmItemText(
         /^\s*\d+\s*[.)]\s*/,
         ""
       )
-      .trim();
+      .split(
+        /\r\n?|\n/
+      )
+      .map(
+        line => {
+          return line.trim();
+        }
+      )
+      .filter(
+        Boolean
+      );
 
 
   const subLines =
@@ -155696,6 +155941,22 @@ function formatMorningMeetingTmItemText(
 
   return [
     firstLine,
+
+    ...wrappedLines.map(
+      line => {
+        const formatted =
+          normalizeMorningMeetingOutputLine(
+            line
+          );
+
+
+        return formatted.startsWith(
+          "   "
+        )
+          ? formatted
+          : `   ${line}`;
+      }
+    ),
 
     ...subLines.map(
       line => {
@@ -164821,8 +165082,16 @@ function applyMorningMeetingHeaderDateWeatherLayout(
     병합되는 나머지 셀의 기존 값만 제거
   */
 
+  // HEADER_WEATHER_CLEAR_V1 (2026-12-29): I4:M4는 비워 두는 칸이다. 어제 파일에 손으로 적은 날씨가 있으면
+  // '날씨: 맑음  맑음'으로 겹치거나 오늘 날씨 옆에 어제 날씨가 남았다.
   [
     "H4",
+
+    "I4",
+    "J4",
+    "K4",
+    "L4",
+    "M4",
 
     "O4",
     "P4",
@@ -164840,6 +165109,16 @@ function applyMorningMeetingHeaderDateWeatherLayout(
           worksheetDocument,
           address
         );
+
+
+      if (
+        !cellElement &&
+        /^[I-M]4$/.test(
+          address
+        )
+      ) {
+        return;
+      }
 
 
       if (
@@ -166998,6 +167277,7 @@ const gearPinionForWorkbook =
   if (
     elements.message
   ) {
+    elements.message.classList?.remove?.("has-check");
     elements.message.textContent =
       "운탄일지 수치·연료설비·교대파트·팀별 자료를 입력하고 있습니다.";
   }
@@ -167368,6 +167648,25 @@ if (!suppressAutomaticWorkbookValues && !limestoneValuesForWorkbook) {
   });
 }
 
+// FINAL_BLANK_CARDS_V1 (2026-12-29): 수처리·Gear/Pinion·온도·운탄일지가 통째로 없을 때도 말없이 빈칸으로 나갔다.
+finalWorkbookMissingItemsV9.push(
+  ...(window.morningMeetingChecks?.blankCards?.({
+    water: waterTreatmentForWorkbook,
+    gear: gearPinionForWorkbook,
+    boiler: boilerTemperaturesForWorkbook,
+    coalLog: Boolean(state.coalLogFile) && coalSelection.analyzed === true
+  }) || [])
+);
+// FINAL_DATE_CHECK_V1: 운탄일지 날짜, 저장 폴더의 연·월, 튀는 증기 판매량
+const finalCheckItemsV1 =
+  suppressAutomaticWorkbookValues
+    ? []
+    : window.morningMeetingChecks?.finalItems?.(dailyData, {
+        // 태양광 운전상태는 양식(어제 파일)에 적힌 글이 그대로 이어진다.
+        solarState: getMorningMeetingCellTextFromXml(
+          findMorningMeetingWorksheetCellByAddress(worksheetDocument, "Z18"), sharedStrings
+        )
+      }) || [];
 // POWER_INPUT_CHECK_V1: 자릿수가 이상한 발전량·송전량도 만들기 전에 알린다.
 const finalPowerWarningV1 =
   suppressAutomaticWorkbookValues
@@ -167381,6 +167680,42 @@ const finalPowerWarningV1 =
   유기성 사용량과 혼소율이 옛 마감값이다.
   막지 않고, 이대로 만들지 먼저 묻는다.
 =================================================== */
+
+/*
+  FINAL_DATE_CHECK_V1 (2026-12-29)
+  자동 수치 날짜는 따로 옮길 수 있다. 어제 값을 보려고 옮겨 둔 채 만들면
+  회의자료에 다른 날짜의 전력·증기·석회석·혼소율이 말없이 들어갔다.
+*/
+if (
+  !suppressAutomaticWorkbookValues &&
+  closedValuesTargetDate !== expectedWaterSourceDate &&
+  typeof showCompactConfirm === "function"
+) {
+  const shortDate = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
+  const useOtherDate = Boolean(
+    await showCompactConfirm({
+      title: "자동 수치 날짜가 다릅니다",
+      message: [
+        `${shortDate(finalMeetingDateV1)} 회의자료에는 ${shortDate(expectedWaterSourceDate)} 수치가 들어가야 합니다.`,
+        `지금 자동 수치는 ${shortDate(closedValuesTargetDate)} 것입니다.`
+      ].join("\n"),
+      confirmText: "그대로 만들기",
+      cancelText: "날짜 맞추기",
+      multiline: true
+    })
+  );
+  if (!useOtherDate) {
+    window.setEfficiencyMorningMeetingAutoBaseDate?.(expectedWaterSourceDate);
+    if (elements.message) {
+      elements.message.textContent = "최종 엑셀 생성을 취소했습니다.";
+    }
+    if (typeof showToast === "function") {
+      showToast(`자동 수치 날짜를 ${shortDate(expectedWaterSourceDate)}에 맞췄습니다. 확인한 뒤 다시 [최종 엑셀 만들기]를 눌러 주세요.`, 4000);
+    }
+    return;
+  }
+  assertWorkbookSelection();
+}
 
 const finalOrganicReceiptV1 =
   suppressAutomaticWorkbookValues
@@ -167405,6 +167740,15 @@ let finalReceiptChecksV1 = [];
 
 if (!suppressAutomaticWorkbookValues) {
   if (isWeekendMode) {
+    // HOLIDAY_COFIRING_MISSING_V1 (2026-12-29): 쉬는 날을 아직 마감하지 않았으면 혼소율 표가 말없이 빈칸으로 나갔다.
+    const unclosedRatioItem =
+      await window.morningMeetingChecks
+        ?.unclosedRatioItem?.(weekendStartDateText, weekendEndDateText);
+
+    if (unclosedRatioItem) {
+      finalWorkbookMissingItemsV9.push(unclosedRatioItem);
+    }
+
     try {
       finalReceiptChecksV1 =
         await window.morningMeetingClosedCofiring
@@ -167484,13 +167828,22 @@ if (
 
 if (
   !suppressAutomaticWorkbookValues &&
-  (finalWorkbookMissingItemsV9.length > 0 || finalPowerWarningV1)
+  (finalWorkbookMissingItemsV9.length > 0 || finalPowerWarningV1 || finalCheckItemsV1.some(item => item.soft !== true))
 ) {
+  const finalSolarKeysV1 = ["solarDailyGeneration", "solarMonthlyCumulative", "solarYearlyCumulative"];
+  const finalSolarMissingV1 = finalSolarKeysV1.every(key =>
+    finalWorkbookMissingItemsV9.some(item => item?.key === key));
   const finalWorkbookMissingMessageV9 =
     [
-      ...finalWorkbookMissingItemsV9.map(item => {
-        return `- ${item?.label || item?.key || "알 수 없는 항목"}`;
-      }),
+      ...finalWorkbookMissingItemsV9
+        .filter(item => !finalSolarMissingV1 || !finalSolarKeysV1.slice(1).includes(item?.key))
+        .map(item => {
+          const label = finalSolarMissingV1 && item?.key === finalSolarKeysV1[0]
+            ? "태양광 발전량 (일일·월간·년간)"
+            : item?.label || item?.key || "알 수 없는 항목";
+          return `- ${label}`;
+        }),
+      ...finalCheckItemsV1.map(item => `- 확인: ${item.label}`),
       ...(finalPowerWarningV1 ? [`- 확인: ${finalPowerWarningV1}`] : []),
       "",
       "그래도 진행하시겠습니까?"
@@ -167501,7 +167854,9 @@ if (
   if (typeof showCompactConfirm === "function") {
     finalWorkbookContinueV9 = Boolean(
       await showCompactConfirm({
-        title: finalWorkbookMissingItemsV9.length > 0 ? "누락된 자동 수치" : "전력 수치 확인",
+        title: finalCheckItemsV1.length > 0
+          ? "만들기 전에 확인"
+          : finalWorkbookMissingItemsV9.length > 0 ? "누락된 자동 수치" : "전력 수치 확인",
         message: finalWorkbookMissingMessageV9,
         confirmText: "예",
         cancelText: "아니오",
@@ -168046,7 +168401,8 @@ console.log(
       }
       const holidayCofiringResult = await window.morningMeetingHolidayCofiringSavedV1.apply(
         worksheetDocument, sharedStrings, {
-          enabled: true, referenceDate: weekendEndDateText, captured: holidayCofiringSavedCapture
+          enabled: true, startDate: weekendStartDateText, referenceDate: weekendEndDateText, captured: holidayCofiringSavedCapture,
+          writeHeader: (cell, text) => setMorningMeetingDynamicCellText(worksheetDocument, cell, text)
         }
       );
       assertWorkbookSelection();
@@ -168061,16 +168417,6 @@ console.log(
     await applyMorningMeetingOutsourcedWorkTable(
       zip, worksheetDocument, sharedStrings, teamAnalysisForWorkbook.mechanical
     );
-
-    zip.file(
-      worksheetPath,
-
-      new XMLSerializer()
-        .serializeToString(
-          worksheetDocument
-        )
-    );
-
 
     /* ===================================================
       전체 행 이동량
@@ -168102,6 +168448,30 @@ console.log(
           ?.rowDelta ||
         0
       );;
+
+
+    // REPORT_FRAME_V1: 모든 줄이 제자리에 놓인 뒤 바깥 굵은 선을 맞춘다.
+    // 모양만 다듬는 일이라 실패해도 자료는 그대로 만든다.
+    try {
+      console.log(
+        "오전회의 바깥 선 마무리:",
+        await finishMorningMeetingReportFrame(
+          zip, worksheetDocument, sharedStrings, totalRowDelta
+        )
+      );
+    } catch (error) {
+      console.warn("오전회의 바깥 선 마무리 실패:", error);
+    }
+
+
+    zip.file(
+      worksheetPath,
+
+      new XMLSerializer()
+        .serializeToString(
+          worksheetDocument
+        )
+    );
 
 
     /*
@@ -168947,6 +169317,11 @@ function initialize() {
       "click",
       resetMorningMeetingTemplateFile
     );
+
+  document.addEventListener(
+    "efficiencyMorningMeetingClearAttachments",
+    resetMorningMeetingTemplateFile
+  );
 
 
   updateMorningMeetingCreateButton();
@@ -171756,6 +172131,8 @@ function updateSelectedText(
               등의 번호도 제거한다.
             */
 
+            // SHIFT_SUBLINE_KEEP_V1 (2026-12-29): 한 업무를 여러 줄로 적으면 둘째 줄부터 새 업무처럼 번호가 붙었다.
+            // 앞에 표시(- : → 등)가 없는 줄에는 '- '를 붙여 세부 줄로 둔다.
             const content =
               String(
                 item.content ||
@@ -171765,7 +172142,34 @@ function updateSelectedText(
                   /^\s*\d+\s*[.)]\s*/,
                   ""
                 )
-                .trim();
+                .split(
+                  /\r\n?|\n/
+                )
+                .map(
+                  line => {
+                    return line.trim();
+                  }
+                )
+                .filter(
+                  Boolean
+                )
+                .map(
+                  (
+                    line,
+                    lineIndex
+                  ) => {
+                    return lineIndex ===
+                      0 ||
+                      /^[-–—•·:※→(]/.test(
+                        line
+                      )
+                      ? line
+                      : `- ${line}`;
+                  }
+                )
+                .join(
+                  "\n"
+                );
 
 
             const workDate =
@@ -172929,6 +173333,10 @@ function extractMorningMeetingBoilerTemperatures(
     result.missing.length ===
       0;
 
+  // BOILER_LATEST_LOG_V1: 일지에서 막 읽은 값이라는 표시. 저장해 둔 옛 값으로 덮지 않으려고 쓴다.
+  result.extractedAt =
+    new Date().toISOString();
+
 
   return result;
 }
@@ -173762,6 +174170,14 @@ if (
           reportDate
         );
 
+      // MORNING_CHECKS_V1: N/S 일지에 D/S 온도가 그대로 남아 있는지 견줘 보려고 둔다.
+      state.shiftPart.boilerDay =
+        extractMorningMeetingBoilerTemperatures(
+          state.shiftPart
+            .dayLogs,
+          reportDate
+        );
+
 
       console.log(
         "오전회의 BO1·BO2 온도 추출 결과:",
@@ -173830,6 +174246,14 @@ if (
         extractMorningMeetingBoilerTemperatures(
           state.shiftPart
             .nightLogs,
+          reportDate
+        );
+
+      // MORNING_CHECKS_V1: N/S 일지에 D/S 온도가 그대로 남아 있는지 견줘 보려고 둔다.
+      state.shiftPart.boilerDay =
+        extractMorningMeetingBoilerTemperatures(
+          state.shiftPart
+            .dayLogs,
           reportDate
         );
 
@@ -175845,6 +176269,11 @@ function resetShiftPart() {
         "click",
         resetCoalLogFiles
       );
+
+    document.addEventListener(
+      "efficiencyMorningMeetingClearAttachments",
+      resetCoalLogFiles
+    );
   }
 
 
@@ -178292,10 +178721,58 @@ function normalizeCoalLogFileNameWorkDate(
     );
 
 
-  return normalizeCoalLogWorkDate(
-    `${year}-${month}-${day}`
-  );
+  /*
+    COAL_LOG_YEAR_V1 (2026-12-29)
+    1/4 회의자료에 12/31 일지를 붙이면 12/31을 새해(2027-12-31)로 읽어
+    유연탄 재고가 12/31 값으로 들어가고 업무 순서도 뒤로 밀렸다.
+    기준일과 가장 가까운 해의 날짜로 본다.
+  */
+  const reference =
+    getCoalLogReferenceDate();
+
+  const candidates =
+    (reference ? [year - 1, year, year + 1] : [year])
+      .map(value => normalizeCoalLogWorkDate(`${value}-${month}-${day}`))
+      .filter(Boolean);
+
+  if (reference) {
+    const distance = value =>
+      Math.abs(Date.parse(value) - Date.parse(reference));
+    candidates.sort((first, second) => distance(first) - distance(second));
+  }
+
+  return candidates[0] || "";
 }
+
+
+function getCoalLogReferenceDate() {
+  const state =
+    getState();
+
+  let weekendMode = null;
+
+  try {
+    weekendMode =
+      window.getEfficiencyMorningMeetingWeekendMode?.() || state.weekendMode;
+  } catch {
+    weekendMode = state.weekendMode;
+  }
+
+  const candidates = [
+    ...(weekendMode?.enabled === true ? [weekendMode.endDate, weekendMode.startDate] : []),
+    state.shiftPart?.reportDate,
+    window.getEfficiencyMorningMeetingWorkDate?.(),
+    state.workDate
+  ];
+
+  return candidates
+    .map(value => String(value || "").trim())
+    .find(value => /^20\d{2}-\d{2}-\d{2}$/.test(value)) || "";
+}
+
+/* 폴더에서 운탄일지를 고를 때도 같은 규칙으로 파일 이름의 날짜를 읽는다. */
+window.getEfficiencyMorningMeetingCoalLogFileDate =
+  name => normalizeCoalLogFileNameWorkDate(name);
 
 
 /* =====================================================
@@ -186176,7 +186653,14 @@ async function createWaterRequest(
       demiWaterTankRate:
         normalizeNumber(
           result.demiWaterTankRate
-        )
+        ),
+
+      // WATER_BALANCE_V1: 재고로 다시 계산한 날에만 있다(OIS에 나온 값).
+      ...(
+        normalizeNumber(result.pureWaterUsageOis) === null
+          ? {}
+          : { pureWaterUsageOis: normalizeNumber(result.pureWaterUsageOis) }
+      )
     };
 
 
@@ -196394,6 +196878,7 @@ function getBoilerData() {
           )}`
         : "- / -"
     );
+    window.morningMeetingChecks?.renderWater?.();
 
 
     const hasRawTank =
@@ -196578,9 +197063,12 @@ function renderLimestonePreview(
   );
 
 
+  // LIMESTONE_RECEIPT_BLANK_V1: 재고를 아직 받지 않은 날의 0은 '입고 없음'이 아니라 아직 모르는 값이다.
+  const hasReceipt = (receipt, endStock) =>
+    receipt !== null && (receipt !== 0 || endStock !== null);
+
   const unitOneReceiptText =
-    data.unitOneReceipt !==
-      null
+    hasReceipt(data.unitOneReceipt, data.unitOneEnd)
       ? `${formatLimestoneNumber(
           data.unitOneReceipt
         )} t`
@@ -196588,8 +197076,7 @@ function renderLimestonePreview(
 
 
   const unitTwoReceiptText =
-    data.unitTwoReceipt !==
-      null
+    hasReceipt(data.unitTwoReceipt, data.unitTwoEnd)
       ? `${formatLimestoneNumber(
           data.unitTwoReceipt
         )} t`
@@ -198261,7 +198748,7 @@ function renderSiloPreview() {
 
   card.title =
     isResetActive
-      ? `${currentBaseDate} 전체자료 초기화 상태`
+      ? `${currentBaseDate} 자동 수치를 지운 날짜`
       : errorMessage ||
         (
           siloDate
@@ -199373,6 +199860,8 @@ function renderSiloPreview() {
         "조회 대기"
       );
 
+      window.morningMeetingChecks?.renderBoiler?.();
+
 
       return;
     }
@@ -199381,6 +199870,8 @@ function renderSiloPreview() {
     recalculateBoilerTemperatureStatus(
       boilerTemperatures
     );
+
+    window.morningMeetingChecks?.renderBoiler?.();
 
 
     if (
@@ -208406,6 +208897,26 @@ function restoreBoilerTemperatures(
   }
 
 
+  /*
+    BOILER_LATEST_LOG_V1 (2026-12-29)
+    [자료 분석]이나 [업무일지 불러오기]로 새 온도를 읽어도 0.3초 뒤 저장해 둔 옛 값으로 되돌아가
+    최종 엑셀에 먼저 저장된 온도가 들어갔다. 일지에서 막 읽은 값이 있으면 그대로 둔다.
+    화면에서 직접 고친 값은 전처럼 되살린다.
+  */
+  const latestFromLog =
+    getState()
+      .boilerTemperatures;
+
+  if (
+    savedValue.userEdited !== true &&
+    latestFromLog?.extractedAt &&
+    latestFromLog.complete === true &&
+    normalizeDate(latestFromLog.reportDate) === reportDate
+  ) {
+    return true;
+  }
+
+
   /* =====================================================
     저장된 BO1·BO2 12개 온도 확인
   ====================================================== */
@@ -208541,6 +209052,8 @@ function restoreBoilerTemperatures(
 
   restoredValue.reportDate =
     reportDate;
+
+  delete restoredValue.extractedAt;
 
 
   restoredValue.missing =
@@ -216863,14 +217376,7 @@ function render() {
     평일 / 주말 상태
   ==================================================== */
 
-  if (
-    elements.status
-  ) {
-    elements.status.textContent =
-      isEnabled
-        ? "주말 취합"
-        : "평일 취합";
-  }
+  renderStatusText();
 
 
   /* ===================================================
@@ -217015,6 +217521,16 @@ function handleModeChange(
       true;
 
 
+  // 종료일이 기준일과 같으면 직접 고른 기간이므로 그대로 둔다. 빈칸이거나 지난 주말에 쓰던 기간이면 새로 채운다.
+  if (
+    state.weekendMode.enabled &&
+    state.weekendMode.endDate !== normalizeDate(window.getEfficiencyMorningMeetingWorkDate?.()) &&
+    fillWeekendDates()
+  ) {
+    return;
+  }
+
+
   /*
     제목·안내문·기간 선택창을
     평일 또는 주말 상태로 즉시 변경한다.
@@ -217041,6 +217557,66 @@ function handleModeChange(
       });
   }
 }
+
+
+  /* =====================================================
+    WEEKEND_DATES_V1 (2026-12-29)
+
+    주말을 켜면 시작일(쉬기 전 마지막 근무일)과 종료일(어제)이 늘 빈칸이라 매번 두 번 골라야 했다.
+    토·일과 날짜가 정해진 공휴일만 쉬는 날로 보고 채운다. 설·추석·대체공휴일은 직접 고친다.
+  ====================================================== */
+
+  const FIXED_HOLIDAYS =
+    new Set(["01-01", "03-01", "05-01", "05-05", "06-06", "08-15", "10-03", "10-09", "12-25"]);
+
+  function isRestDay(date) {
+    const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+    return weekday === 0 || weekday === 6 || FIXED_HOLIDAYS.has(date.slice(5));
+  }
+
+  /* 월요일이나 공휴일 다음 날에 주말을 켜지 않으면 쉰 날 가운데 마지막 하루치만 모인다. */
+  function weekendForgotten() {
+    const workDate = normalizeDate(window.getEfficiencyMorningMeetingWorkDate?.());
+    return getState().weekendMode.enabled !== true && Boolean(workDate) && isRestDay(workDate);
+  }
+
+  function renderStatusText() {
+    const { status } = getElements();
+    if (!status) return;
+
+    const forgotten = weekendForgotten();
+    status.textContent =
+      getState().weekendMode.enabled === true
+        ? "주말 취합"
+        : forgotten ? "쉬는 날 뒤에는 켜세요" : "평일 취합";
+    status.classList?.toggle?.("is-check", forgotten);
+  }
+
+  window.isEfficiencyMorningMeetingWeekendForgotten = weekendForgotten;
+
+  function fillWeekendDates() {
+    const elements = getElements();
+    const endDate = normalizeDate(window.getEfficiencyMorningMeetingWorkDate?.());
+
+    if (!endDate || !elements.startDate || !elements.endDate || !isRestDay(endDate)) {
+      return false;
+    }
+
+    let startDate = endDate;
+
+    for (let count = 0; count < 15 && isRestDay(startDate); count += 1) {
+      const date = new Date(`${startDate}T00:00:00Z`);
+      date.setUTCDate(date.getUTCDate() - 1);
+      startDate = date.toISOString().slice(0, 10);
+    }
+
+    for (const [input, value] of [[elements.startDate, startDate], [elements.endDate, endDate]]) {
+      input.value = value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    return true;
+  }
 
 
   /* =====================================================
@@ -217156,6 +217732,15 @@ function handleModeChange(
       "change",
       handleEndDateChange
     );
+
+
+    document.addEventListener(
+      "efficiencyMorningMeetingWorkDateChanged",
+      renderStatusText
+    );
+
+    // 업무내용 기준일은 이 뒤에 정해진다.
+    window.setTimeout(renderStatusText, 0);
 
 
     elements.checkbox.dataset
@@ -220299,11 +220884,11 @@ function render() {
     setWaitingValues(
       "조회 대기",
       "#7c8799",
-      `${baseDate} 전체 초기화 상태`
+      `${baseDate} 자동 수치를 지운 날짜`
     );
 
     card.title =
-      `${baseDate} 전체 초기화 상태`;
+      `${baseDate} 자동 수치를 지운 날짜`;
 
     syncState(
       meetingDate,
@@ -229938,7 +230523,7 @@ async function chooseOrAuthorizeFolder(
 
   function applyFile(
     config,
-    file
+    files
   ) {
     const input =
       document.getElementById(
@@ -229947,7 +230532,7 @@ async function chooseOrAuthorizeFolder(
 
     if (
       !input ||
-      !file
+      !files?.length
     ) {
       throw new Error(
         `${config.label} 파일 입력칸을 찾지 못했습니다.`
@@ -229957,8 +230542,8 @@ async function chooseOrAuthorizeFolder(
     const transfer =
       new DataTransfer();
 
-    transfer.items.add(
-      file
+    files.forEach(
+      file => transfer.items.add(file)
     );
 
     input.value =
@@ -229977,6 +230562,77 @@ async function chooseOrAuthorizeFolder(
       )
     );
   }
+
+/* 폴더가 설정돼 있는데 아직 붙지 않은 자료 */
+function missingFolderTypes() {
+  const state =
+    window.efficiencyMorningMeetingUploadState ||
+    {};
+
+  const attached = {
+    ...state.files,
+    template: state.templateFile,
+    coal: state.coalLogFile || state.coalLogFiles?.length > 0
+  };
+
+  return FILE_TYPES.filter(
+    config => handles.has(config.key) && !attached[config.key]
+  );
+}
+
+  /*
+    COAL_LOG_BY_DATE_V1 (2026-12-29)
+
+    폴더에서 가장 나중에 저장된 파일 하나만 불러와서, 어제 일지가 아직 없으면
+    그제 것이 들어가고 연휴에는 하루치만 들어왔다.
+    파일 이름의 날짜로 필요한 날의 일지를 고른다(같은 날짜가 여러 개면 나중에 저장된 것).
+    이름에서 그 날짜를 찾지 못하면 예전처럼 가장 최근 파일을 쓴다. 날짜가 다르면 하단 안내에 나온다.
+  */
+  function neededCoalDates() {
+    const weekend =
+      window.getEfficiencyMorningMeetingWeekendMode?.();
+
+    if (weekend?.enabled !== true) {
+      return [String(window.getEfficiencyMorningMeetingWorkDate?.() || "")].filter(Boolean);
+    }
+
+    const dates = [];
+    const day = 24 * 60 * 60 * 1000;
+    const last = Date.parse(weekend.endDate || "");
+
+    for (let time = Date.parse(weekend.startDate || ""); time <= last && dates.length < 40; time += day) {
+      dates.push(new Date(time).toISOString().slice(0, 10));
+    }
+
+    return dates;
+  }
+
+  async function coalFiles(handle) {
+    const dates = neededCoalDates();
+    const byDate = new Map(dates.map(date => [date, []]));
+
+    for await (const entry of handle.values()) {
+      const name = String(entry.name || "");
+      if (entry.kind !== "file" || !/\.xlsx$/i.test(name) || name.startsWith("~$")) continue;
+      byDate.get(window.getEfficiencyMorningMeetingCoalLogFileDate?.(name))?.push(entry);
+    }
+
+    if (![...byDate.values()].some(entries => entries.length > 0)) {
+      const file = await latestXlsx(handle);
+      return file ? [file] : [];
+    }
+
+    const files = [];
+
+    for (const entries of byDate.values()) {
+      const sameDate = await Promise.all(entries.map(entry => entry.getFile()));
+      sameDate.sort((first, second) => (second.lastModified || 0) - (first.lastModified || 0));
+      if (sameDate.length) files.push(sameDate[0]);
+    }
+
+    return files;
+  }
+
 
 async function loadFoldersBeforeAnalysis() {
   if (
@@ -230010,13 +230666,7 @@ async function loadFoldersBeforeAnalysis() {
 
   try {
     const configuredTypes =
-      FILE_TYPES.filter(
-        config => {
-          return handles.has(
-            config.key
-          );
-        }
-      );
+      missingFolderTypes();
 
     for (
       const config
@@ -230050,13 +230700,13 @@ async function loadFoldersBeforeAnalysis() {
           continue;
         }
 
-        const file =
-          await latestXlsx(
-            handle
-          );
+        const files =
+          config.key === "coal"
+            ? await coalFiles(handle)
+            : [await latestXlsx(handle)].filter(Boolean);
 
         if (
-          !file
+          !files.length
         ) {
           failures.push(
             `${config.label}(XLSX 없음)`
@@ -230066,10 +230716,12 @@ async function loadFoldersBeforeAnalysis() {
         }
 
         // A folder reload must not restore a file explicitly excluded this session.
-        if (config.key === "coal" && window.isEfficiencyMorningMeetingCoalLogFileExcluded?.(file)) continue;
+        const usableFiles =
+          files.filter(file => config.key !== "coal" || !window.isEfficiencyMorningMeetingCoalLogFileExcluded?.(file));
+        if (!usableFiles.length) continue;
         selectedFiles.set(
           config.key,
-          file
+          usableFiles
         );
 
       } catch (
@@ -230107,17 +230759,17 @@ async function loadFoldersBeforeAnalysis() {
 
       FILE_TYPES.forEach(
         config => {
-          const file =
+          const files =
             selectedFiles.get(
               config.key
             );
 
           if (
-            file
+            files
           ) {
             applyFile(
               config,
-              file
+              files
             );
           }
         }
@@ -230222,23 +230874,14 @@ async function handleAnalysisClickCapture(
 
     → 그대로 13일 파일 분석
     → 폴더의 최신 14일 파일로 변경하지 않음
+
+    FOLDER_FILL_MISSING_V1 (2026-12-29)
+    다만 팀 파일만 먼저 붙이면 폴더의 일일발전현황·운탄일지를 아예 불러오지 않아
+    운탄일지 수치가 빈칸으로 나갔다. 아직 붙지 않은 자료만 폴더에서 채운다.
   */
 
   if (
-    hasAttachedMorningMeetingFile()
-  ) {
-    return;
-  }
-
-
-  /*
-    직접 첨부된 파일이 없고
-    설정된 폴더도 없으면
-    기존 분석 기능으로 그대로 넘긴다.
-  */
-
-  if (
-    handles.size ===
+    missingFolderTypes().length ===
       0
   ) {
     return;
@@ -230246,8 +230889,6 @@ async function handleAnalysisClickCapture(
 
 
   /*
-    여기부터는 첨부파일이 하나도 없는 경우다.
-
     폴더 자동 불러오기가 끝날 때까지
     최초 분석 클릭을 잠시 중단한다.
   */
@@ -230418,6 +231059,17 @@ async function initialize() {
 
   reset?.addEventListener(
     "click",
+    () => {
+      window.setTimeout(
+        render,
+        0
+      );
+    }
+  );
+
+  // ATTACHMENT_CLEAR_V1: [첨부 비우기] 뒤에도 폴더가 지정돼 있으면 [자료 분석]을 누를 수 있다.
+  document.addEventListener(
+    "efficiencyMorningMeetingClearAttachments",
     () => {
       window.setTimeout(
         render,
@@ -233638,11 +234290,18 @@ if (
           ?.organic
       );
 
+    // 유기성 사용량을 직접 입력해 마감한 날(12/23)은 재고가 organicInventory에만 있다. 카드·최종 엑셀과 같은 값을 쓴다.
     const stored=
       numberOrNull(
         snapshot
           ?.organicUsage
           ?.endTotal
+      ) ??
+      numberOrNull(
+        snapshot
+          ?.organicInventory
+          ?.end
+          ?.total
       );
 
     if(
@@ -235397,6 +236056,11 @@ function getWaterValues(
     pureWaterUsage:
       numberOrNull(
         water.pureWaterUsage
+      ),
+
+    pureWaterUsageOis:
+      numberOrNull(
+        water.pureWaterUsageOis
       )
   };
 }
@@ -237114,6 +237778,22 @@ function renderRows(
       const powerClassName =
         powerCheck ? "is-power is-needs-check" : "is-power";
 
+      // MORNING_CHECKS_V1: 증기 판매량이 평소보다 훨씬 큰 날(OIS 값이 튄 날)도 같은 색으로 알려 준다.
+      const steamSalesShown =
+        numberOrNull(readValue("steamSales", getSteamSales(dailyData)));
+
+      const steamSalesSplit =
+        sumCompleteNumbers(dailyData?.steamSalesLowPressure, dailyData?.steamSalesHighPressure);
+
+      const steamSalesCheck =
+        window.morningMeetingChecks?.steamWarning?.({
+          steamSales: steamSalesShown,
+          // 합계를 직접 고친 날은 저압·고압 원본을 보지 않는다.
+          ...(steamSalesShown !== null && steamSalesSplit !== null && Math.abs(steamSalesShown - steamSalesSplit) < 0.05
+            ? { steamSalesLowPressure: dailyData.steamSalesLowPressure, steamSalesHighPressure: dailyData.steamSalesHighPressure }
+            : {})
+        }) || "";
+
 
       /*
         Gear / Pinion 결합 셀
@@ -237346,7 +238026,10 @@ function renderRows(
             "is-water",
 
           title:
-            "순수 사용",
+            waterValues.pureWaterUsageOis === undefined ||
+            waterValues.pureWaterUsageOis === null
+              ? "순수 사용"
+              : `순수 사용 · 전날 재고로 계산한 값입니다(OIS에는 ${waterValues.pureWaterUsageOis.toLocaleString("ko-KR")} ton).`,
 
           label:
             "순수 사용",
@@ -237630,10 +238313,10 @@ function renderRows(
             ),
 
           className:
-            "is-steam",
+            steamSalesCheck ? "is-steam is-needs-check" : "is-steam",
 
           title:
-            "증기 판매",
+            steamSalesCheck ? `${steamSalesCheck} [수치 수정]에서 고칠 수 있습니다.` : "증기 판매",
 
           label:
             "증기 판매",
@@ -240763,6 +241446,7 @@ function initialize() {
     "#efficiencyMorningMeetingWaterPanel button",
     "#efficiencyMorningMeetingAutoPreview button:not(#efficiencyMorningMeetingLimestonePreviousButton):not(#efficiencyMorningMeetingLimestoneTodayButton):not(#efficiencyMorningMeetingLimestoneNextButton)",
     "#resetEfficiencyMorningMeetingButton",
+    "#clearEfficiencyMorningMeetingAttachmentsButton",
     "#analyzeEfficiencyMorningMeetingButton",
     "#selectEfficiencyMorningMeetingOutputFolderButton",
     "#createEfficiencyMorningMeetingWorkbookButton",
