@@ -172,15 +172,12 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingView #analyzeEfficiencyM
 html body #efficiencyTeamModal #efficiencyMorningMeetingView .efficiency-morning-meeting-output-folder-control { order: 3; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingView #createEfficiencyMorningMeetingWorkbookButton { order: 4; }
 
-html body #efficiencyTeamModal #efficiencyMorningMeetingView #resetEfficiencyMorningMeetingButton {
+html body #efficiencyTeamModal #efficiencyMorningMeetingView #clearEfficiencyMorningMeetingAttachmentsButton {
   order: 0;
   flex: 0 0 auto;
   height: 30px;
   min-height: 30px;
   padding: 0 11px;
-  border: 1px solid #e2aaaa;
-  background: #fffafa;
-  color: #a82424;
   font-size: 11.5px;
   box-shadow: none;
 }
@@ -298,6 +295,8 @@ html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-limestone-quantity-table__row > span { font-size: 11.5px; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .efficiency-morning-meeting-limestone-quantity-table__row > strong { font-size: 13px; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .morning-meeting-cofiring-table__head > span { font-size: 10px; }
+/* 두 줄 머리글(유기성 · 축분 · 미이용산림)이 칸 밖으로 나가지 않게 */
+html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .morning-meeting-cofiring-table__head > span { box-sizing: border-box; min-height: 27px; padding-top: 2px; padding-bottom: 2px; line-height: 1.15; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .morning-meeting-cofiring-table__row > strong { font-size: 12px; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview .morning-meeting-cofiring-table__row > strong.is-unit { font-size: 11px; }
 html body #efficiencyTeamModal #efficiencyMorningMeetingAutoPreview #efficiencyMorningMeetingCofiringDate { font-size: 9.5px !important; line-height: 1.2 !important; }
