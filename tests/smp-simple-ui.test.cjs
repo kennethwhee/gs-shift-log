@@ -213,6 +213,21 @@ test('아직 안 올라온 단가: 언제 볼 수 있는지 알리고, 열어 �
     for(let n=0;n<7;n++)a.later(60);assert.equal(a.calls.length,2,date);
   }
 });
+// SMP_AHEAD_DAYS_V1 (2026-12-29): 연휴 앞에는 모레 뒤의 단가도 함께 올라올 수 있다
+test('모레 뒤의 단가도 올라와 있으면 그 날짜 단추가 더 나오고, 누르면 그날을 부르고, 날이 바뀌면 정리된다',async()=>{
+  const labels=a=>[...a.node('ahead').innerHTML.matchAll(/data-smp-go="([^"]+)" aria-pressed="(\w+)">(.)<small>([^<]+)</g)].map(m=>m.slice(1).join(' '));
+  const a=app(new Map(),evening());a.show();assert.equal(a.node('ahead').hidden,true,'평소에는 나오지 않는다');
+  const ahead=['2026-12-29','2026-12-30','2026-12-31','2027-01-01'];
+  a.calls[0].resolve({...payload('2026-12-28'),ahead:ahead.slice(0,2)});await settle();assert.equal(a.node('ahead').hidden,true,'내일·모레는 원래 단추로 본다');
+  a.click(a.nodes.find(n=>n.dataset.smpOffset==='1'));a.calls[1].resolve({...payload('2026-12-29'),ahead});await settle();
+  assert.equal(a.node('ahead').hidden,false);assert.deepEqual(labels(a),['2026-12-31 false 목 12/31','2027-01-01 false 금 1/1'].map(t=>t.replace('1/1','01/01')));
+  const go=new Element('button',{'data-smp-go':'2027-01-01'});a.nodes.push(go);a.click(go);
+  assert.equal(a.calls.length,3);assert.match(a.calls[2].url,/date=2027-01-01$/);assert.equal(a.node('date').value,'2027-01-01');assert.equal(a.pressed(),'');
+  assert.deepEqual(labels(a),['2026-12-31 false 목 12/31','2027-01-01 true 금 01/01']);
+  a.calls[2].resolve({...payload('2027-01-01'),ahead});await settle();assert.match(a.node('status').textContent,/^2027-01-01 공식 단가 24시간/);
+  a.later(125);assert.deepEqual(a.days(),['12/29','12/30','12/31']);assert.deepEqual(labels(a),['2027-01-01 true 금 01/01'],'12/31은 이제 모레 단추로 본다');
+  a.date('2026-12-29');a.calls[3].resolve(payload('2026-12-29'));await settle();assert.deepEqual(labels(a),['2027-01-01 false 금 01/01'],'옛 서버가 알려 주지 않아도 그대로 둔다');
+});
 test('그래프는 0원·음수·큰 단가에서도 막대가 칸을 벗어나지 않고, 감발 시간과 원가를 같은 눈금에 놓는다',async()=>{
   for(const prices of [reference,Array(24).fill(0),Array.from({length:24},(_,h)=>h===12?-30:h*4),Array.from({length:24},(_,h)=>h===3?1200.5:80),Array(24).fill(53.98)]){
     const a=app();a.show();a.calls[0].resolve(payload(D,prices));await settle();const html=a.node('chart').innerHTML;

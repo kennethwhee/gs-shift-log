@@ -1071,8 +1071,8 @@ test('the SMP view is compact on phones', () => {
   assert.match(view, /<span class="smp-date-text" data-smp-date-text aria-hidden="true">/, 'phones show a small date text over the real date box');
   assert.match(phone, /\.smp-date-label input \{ position: absolute; inset: 0; z-index: 1;[^}]*opacity: 0; font-size: 16px;/, 'the real date box stays 16px and opens the picker');
   for (const page of ['index.html', 'mobile-app/index.html']) {
-    assert.match(read(page), /smp-dispatch\.css\?v=20261229-v10/);
-    assert.match(read(page), /smp-dispatch\.js\?v=20261229-v10/);
+    assert.match(read(page), /smp-dispatch\.css\?v=20261229-v11/);
+    assert.match(read(page), /smp-dispatch\.js\?v=20261229-v11/);
   }
 });
 
