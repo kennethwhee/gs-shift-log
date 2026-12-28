@@ -512,3 +512,10 @@ test('final table hook follows final history and holiday saves, before worksheet
   assert.ok(finalHistory >= 0 && holidaySaved > finalHistory && hook > holidaySaved && save > hook,
     'table formatting must be applied after all shifting and before worksheet serialization');
 });
+
+test('작업자를 아주 많이 적어도 행 높이는 엑셀 한계(409.5)를 넘지 않는다', async () => {
+  const names = Array.from({ length: 40 }, (_, index) => `작업자 ${index + 1}`).join('\n');
+  const f = fixture({ jobs: [['외주', '정비', 'A-101', '종일', names, '일반']] });
+  await f.paint();
+  assert.equal(assertUniformTableHeight(f.worksheet, 10, 1, 400), 409);
+});
