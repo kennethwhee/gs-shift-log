@@ -630,6 +630,13 @@
     return { sourceGapCount: count, hasSourceGaps: value?.hasSourceGaps === true || count > 0 };
   }
 
+  // BED_ASH_REVIEW_V1: 화면에 '자료 끊김'으로 보일지만 정한다(계근 저장을 막는 기준 sourceGapMetadata는 그대로).
+  // DataPARC는 값이 그대로인 분을 'No Data'로 주고 10분 안에는 꼭 값을 남긴다. 감지 구간 안의 빈칸은 모두 10분 이하라
+  // '값 그대로'이고, 자료가 10분 넘게 끊겨 닫힌 구간(data_gap)만 끊긴 것으로 본다.
+  function hasRealSourceGap(value) {
+    return text(value?.closeReason) === "data_gap" || value?.hasLongSourceGap === true;
+  }
+
   function normalizeMinuteObservations(value, unitNo) {
     if (!Array.isArray(value)) return [];
     const seen = new Set();
@@ -760,7 +767,7 @@
       if (!["1", "2"].includes(text(unitNo)) || typeof amount !== "number" ||
           !Number.isFinite(amount) || amount <= 0) return;
       const key = `${unitNo}:${text(observation.eventKey) || `${text(observation.startAt)}:${text(observation.endAt)}`}`;
-      const hasSourceGaps = sourceGapMetadata(observation).hasSourceGaps;
+      const hasSourceGaps = hasRealSourceGap(observation);
       const sharedReviewedEvidence = observation.sharedReviewedEvidence === true;
       const previous = observed.get(key);
       if (previous) {
@@ -853,9 +860,10 @@
       minuteSampleCount: count(raw.minuteSampleCount),
       validMinuteSampleCount: count(raw.validMinuteSampleCount),
       missingMinuteSampleCount: count(raw.missingMinuteSampleCount),
-      hasGaps: raw.hasGaps === true,
+      // BED_ASH_REVIEW_V1: 서버가 '10분 넘게 끊긴 것'을 따로 알려 주면 그것만 공백으로 본다.
+      hasGaps: typeof raw.hasLongGaps === "boolean" ? raw.hasLongGaps : raw.hasGaps === true,
       latestMinuteBucketAt: text(raw.latestMinuteBucketAt),
-      latestMinuteMissing: raw.latestMinuteMissing === true,
+      latestMinuteMissing: typeof raw.latestStale === "boolean" ? raw.latestStale : raw.latestMinuteMissing === true,
       latestValidAt: text(raw.latestValidAt),
       hourlySampleCount: count(raw.hourlySampleCount)
     };
@@ -943,6 +951,8 @@
       completeDates,
       minuteDates: uniqueDateList(coverage.minuteDates),
       hourlyDates: uniqueDateList(coverage.hourlyDates),
+      // BED_ASH_REVIEW_V1: 그날 중에 받아 하루를 다 담지 못한 지난 날(서버가 줄 때만)
+      ...(Array.isArray(coverage.partialMinuteDates) ? { partialMinuteDates: uniqueDateList(coverage.partialMinuteDates) } : {}),
       precisionFailures: Array.isArray(coverage.precisionFailures) ? coverage.precisionFailures : [],
       missingDates,
       pendingDates,
@@ -1030,7 +1040,8 @@
     const elapsedTime = document.getElementById?.("bedAshDischargeElapsedTime");
     if (!elapsedTime) return;
     const timing = state.queryTiming;
-    elapsedTime.hidden = !timing;
+    // BED_ASH_REVIEW_V1: 저장된 자료만 읽은 때는 시간이 의미 없으므로 숨긴다.
+    elapsedTime.hidden = !timing || timing.phase === "저장 자료";
     if (!timing) {
       elapsedTime.textContent = "";
       return;
@@ -1117,7 +1128,9 @@
     const summary = state.summary;
 
     if (elements.totalAmount) {
-      elements.totalAmount.textContent = summary.observedCount ? formatTon(summary.observedTon) : "감지 내역 없음";
+      // 자료가 하나도 없으면 '반출 없음'이라고 단정하지 않는다
+      const anySource = [1, 2].some(unitNo => state.unitCoverage[unitNo]?.validMinuteSampleCount || state.unitCoverage[unitNo]?.hourlySampleCount);
+      elements.totalAmount.textContent = summary.observedCount ? formatTon(summary.observedTon) : anySource ? "반출 없음" : "자료 없음";
       elements.totalAmount.dataset.state = summary.observedCount ? "observed" : "none";
       setCardSupportingText(
         elements.totalAmount,
@@ -1145,18 +1158,19 @@
   }
 
   function observedCardDetail(summary) {
-    return `감지 ${summary.observedCount}구간 · 계근 확정 ${summary.confirmedCount}건 · ${formatTon(summary.confirmedTon)}` +
-      (summary.observedGapCount ? ` · 공백 포함 ${summary.observedGapCount}구간` : "") +
+    // BED_ASH_REVIEW_V1: 계근 확인은 쓰지 않으므로(확정 0건) 반출 횟수만. 예전에 확정한 기록이 있으면 그때만 붙인다.
+    return `${summary.observedCount}회 반출` +
+      (summary.confirmedCount ? ` · 계근 확정 ${summary.confirmedCount}건 · ${formatTon(summary.confirmedTon)}` : "") +
+      (summary.observedGapCount ? ` · 자료 끊김 ${summary.observedGapCount}회` : "") +
       (summary.sharedObservedCount ? ` · 공유 근거 ${summary.sharedObservedCount}구간` : "");
   }
 
   function renderUnitSummary(element, unit, coverage) {
     const hasSource = Boolean(coverage?.validMinuteSampleCount || coverage?.hourlySampleCount);
     element.textContent = unit.observedCount ? formatTon(unit.observedTon)
-      : hasSource ? "감지 내역 없음" : "자료 없음";
+      : hasSource ? "반출 없음" : "자료 없음";
     element.dataset.state = unit.observedCount ? "observed" : hasSource ? "none" : "unknown";
-    setCardSupportingText(element, observedCardDetail(unit) +
-      (!unit.observedCount && !hasSource ? " · 반출 여부 확인 불가" : ""));
+    setCardSupportingText(element, !unit.observedCount ? (hasSource ? "선택 기간 합계" : "자료가 없어 반출 여부를 알 수 없음") : observedCardDetail(unit));
   }
 
   function renderLatestLevel(level, levelElement, timeElement, coverage) {
@@ -1177,12 +1191,21 @@
       levelElement.textContent = formatTon(level.levelTon);
     }
     if (timeElement) {
+      // BED_ASH_REVIEW_V1: 중간 빈칸은 재고와 상관없다. 마지막 값 뒤로 자료가 없을 때만 알린다
+      // (10분 넘게 끊겼거나, 지난 날인데 그날 끝보다 10분 넘게 이른 값 — 그날 중에 받은 자료).
       timeElement.textContent = `${formatLatestClock(level.sampledAt)} 기준` +
-        (coverage?.latestMinuteMissing
-          ? " · 이후 미수신"
-          : coverage?.hasGaps ? " · 중간 공백" : "");
+        (coverage?.latestMinuteMissing || endsEarly(level.sampledAt, coverage) ? " · 이후 자료 없음" : "");
       timeElement.title = latestLevelSourceMessage(level, coverage);
     }
+  }
+
+  function endsEarly(sampledAt, coverage) {
+    // 시간별 자료로 받은 날은 마지막 값이 23시라도 하루를 다 담은 것이다.
+    if (state.period !== "daily" || !coverage?.hasMinuteSource) return false;
+    const parts = getTimestampParts(sampledAt);
+    const day = parts ? `${parts.year}-${parts.month}-${parts.day}` : "";
+    if (!day || day >= getKstToday()) return false;
+    return Date.parse(`${addDays(day, 1)}T00:00:00+09:00`) - Date.parse(sampledAt) > 10 * 60 * 1000;
   }
 
   function latestLevelSourceMessage(level, coverage) {
@@ -1473,7 +1496,7 @@
     const timeCell = createElement("td", "bed-ash-discharge-time-cell");
     const detectionRange = formatDetectionRange(event.startAt, event.endAt);
     const observations = event.minuteObservations || [];
-    if (event.hasSourceGaps || observations.some(item => item.hasSourceGaps)) row.classList.add("has-source-gaps");
+    if (hasRealSourceGap(event)) row.classList.add("has-source-gaps");
     const confirmedTime = event.status === "confirmed" && event.confirmedAt
       ? formatTimestamp(event.confirmedAt)
       : "";
@@ -1501,9 +1524,7 @@
       createElement(
         "strong",
         "",
-        confirmedTime && !isMinuteEvent(event) ? `실제 ${confirmedTime}`
-          : event.status === "pending" && isMinuteEvent(event)
-            ? `${isRapidDischargeEvent(event) ? "감지 구간" : "관측 구간"} ${detectionRange}` : detectionRange
+        confirmedTime && !isMinuteEvent(event) ? `실제 ${confirmedTime}` : detectionRange
       ),
       createElement(
         "small",
@@ -1521,17 +1542,16 @@
       row.classList.add("is-unit-overlap");
       const overlapNote = createElement(
         "small", "bed-ash-discharge-overlap-note",
-        "시간 겹침 · 차량 확인"
+        "1·2호기 같은 시간대"
       );
-      overlapNote.setAttribute("title", "1·2호기 감지 구간이 겹칩니다. 차량별 계근 기록을 확인하세요.");
+      overlapNote.setAttribute("title", "1·2호기가 같은 시간대에 줄었습니다.");
       timeCell.appendChild(overlapNote);
     }
-    if (isMinuteEvent(event) && event.status === "pending" && !event.reviewReady) {
-      if (event.hasSourceGaps) appendSourceGapNotice(timeCell, event);
-      else timeCell.appendChild(createElement(
-        "small", "bed-ash-discharge-minute-pending-note",
-        "관측 구간 확인 중 · 종료 자료 확인 필요"
-      ));
+    // BED_ASH_REVIEW_V1: 계근 확인을 쓰지 않으므로 '확인 필요' 안내는 없애고, 자료가 정말 끊긴 구간만 알린다.
+    if (isMinuteEvent(event) && event.status === "pending" && hasRealSourceGap(event)) {
+      const notice = createElement("small", "bed-ash-discharge-minute-pending-note", "자료 끊김 · 양이 더 많을 수 있음");
+      notice.title = "반출 중에 자료가 10분 넘게 끊겨 끝난 시각과 양이 정확하지 않을 수 있습니다.";
+      timeCell.appendChild(notice);
     }
     row.appendChild(timeCell);
 
@@ -1600,8 +1620,7 @@
       estimatedCell.append(
         createElement("strong", "", formatTon(visibleAmountTon)),
         createElement("small", "", event.status === "confirmed" ? "계근 확정량"
-          : isRapidDischargeEvent(event) ? "반출 감지량 · 추정"
-          : isMinuteEvent(event) ? "관측 감소량 · 계근 확인" : "반출량")
+          : isMinuteEvent(event) ? "중량 변화로 계산" : "시간별 자료로 계산")
       );
     }
     row.appendChild(estimatedCell);
@@ -1770,7 +1789,7 @@
     if (elements.eventCount) {
       const observed = visibleEvents.filter(event => event.status === "pending").length;
       const confirmed = visibleEvents.filter(event => event.status === "confirmed").length;
-      elements.eventCount.textContent = `감지 ${observed}구간 · 계근 확정 ${confirmed}건`;
+      elements.eventCount.textContent = `${observed}회` + (confirmed ? ` · 계근 확정 ${confirmed}건` : "");
     }
     if (elements.emptyState) {
       elements.emptyState.hidden = state.loading || visibleEvents.length > 0;
@@ -1778,7 +1797,7 @@
         elements.emptyState.textContent = "선택한 확인 상태에 해당하는 내역이 없습니다.";
       } else {
         elements.emptyState.textContent =
-          "표시할 반출 감지 내역이 없습니다. 계근 기록은 별도로 확인하세요.";
+          "이 기간에는 반출이 없습니다.";
       }
     }
   }
@@ -2150,7 +2169,11 @@
     const pending = coverage.pendingDates.length;
     const failed = coverage.failedDates.length;
     const minuteDates = new Set(coverage.minuteDates || []);
-    const partialMinuteCount = coverage.missingDates.filter(date => minuteDates.has(date)).length;
+    // BED_ASH_REVIEW_V1: 서버가 '그날 중에 받아 하루를 다 담지 못한 날'을 따로 알려 주면 그것만 센다
+    // (missingDates에는 1분 자료를 다 받은 날도 들어 있어 '일부 미수신'이 날마다 나왔다).
+    const partialMinuteCount = Array.isArray(coverage.partialMinuteDates)
+      ? coverage.partialMinuteDates.length
+      : coverage.missingDates.filter(date => minuteDates.has(date)).length;
     const missing = coverage.missingDates.filter(date => !minuteDates.has(date)).length;
     const needsSupport = !hasMinuteRange(coverage);
     const baseline = needsSupport ? coverage.baseline : null;
@@ -2163,13 +2186,12 @@
     const quality = [1, 2].flatMap(unitNo => {
       const unit = state.unitCoverage[unitNo];
       return unit?.hasMinuteSource && unit.hasGaps
-        ? [`${unitNo}호기 ${unit.validMinuteSampleCount ? "자료 누락 있음" : "1분 자료 미수신"}`] : [];
+        ? [`${unitNo}호기 ${unit.validMinuteSampleCount ? "자료 끊긴 때 있음" : "1분 자료 없음"}`] : [];
     });
-    const incomplete = state.summary.incompleteCount
-      ? [`자료 확인 ${state.summary.incompleteCount}구간`] : [];
+    const incomplete = [];
     const fallback = (coverage.precisionFailures?.length
-      ? " · 정밀 조회 미수신 · 기존 자료 표시"
-      : "") + (partialMinuteCount ? ` · 1분 자료 일부 미수신 ${partialMinuteCount}일` : "") +
+      ? " · 1분 자료를 못 받아 시간별 자료로 표시"
+      : "") + (partialMinuteCount ? ` · 하루를 다 받지 못한 날 ${partialMinuteCount}일` : "") +
       [...quality, ...incomplete].map(message => ` · ${message}`).join("");
 
     if (pending > 0 || baseline?.pending || lookahead?.pending) {
@@ -2226,9 +2248,8 @@
     });
     const gaps = Object.values(state.unitCoverage).some(unit => unit?.hasGaps) ||
       state.summary.observedGapCount > 0;
-    return `조회 완료 · 반출 감지 ${state.summary.observedCount}구간` +
-      (missingUnits.length ? ` · ${missingUnits.map(unitNo => `${unitNo}호기 미수신`).join(" · ")}` : gaps ? " · 자료 공백 있음" : "") +
-      (state.summary.incompleteCount && !gaps && !missingUnits.length ? " · 종료 자료 확인 필요" : "");
+    return `조회 완료 · 반출 ${state.summary.observedCount}회` +
+      (missingUnits.length ? ` · ${missingUnits.map(unitNo => `${unitNo}호기 자료 없음`).join(" · ")}` : gaps ? " · 자료 끊긴 때 있음" : "");
   }
 
   function delay(milliseconds) {
