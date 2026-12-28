@@ -31,6 +31,7 @@
       <div class="smp-controls"><div class="smp-toolbar"><h3 class="smp-heading">SMP 감발 검토</h3>
         <label class="smp-date-label">분석 날짜<input data-smp-date type="date" value="${today()}" min="2000-01-01" max="${M.shiftDate(today(),31)}"><span class="smp-date-text" data-smp-date-text aria-hidden="true">${dateText(today())}</span></label>
         <div class="smp-day-buttons">${[[0,'오늘'],[1,'내일'],[2,'모레']].map(([n,label]) => `<button type="button" data-smp-offset="${n}" aria-pressed="${n===0}">${label}<small data-smp-day="${n}">${shortDate(M.shiftDate(today(),n))}</small></button>`).join('')}</div>
+        <div class="smp-ahead" data-smp-ahead hidden></div>
         <button type="button" class="smp-primary" data-smp-refresh>다시 조회</button>
         <a class="smp-source" data-smp-source href="${source(today())}" target="_blank" rel="noopener noreferrer">단가 출처</a>
         <a class="smp-source-mini" data-smp-source-mini href="${source(today())}" target="_blank" rel="noopener noreferrer" aria-label="단가 출처">출처</a>
@@ -54,10 +55,10 @@
       <details class="smp-chart-details" open><summary>SMP 그래프</summary><div data-smp-chart></div></details>
       <details class="smp-method"><summary>계산 기준</summary><p>시간별 SMP와 생산원가, 감발·증발 소요시간을 비교해 정상운전 대비 예상 이익이 가장 큰 구간을 찾습니다. 원가 미만이어도 부하변동 손실이 더 크면 정상운전 유지로 표시합니다.</p>
         <p>당일 00:00과 24:00은 정상출력으로 두고 시작 시각을 1분 단위로 비교합니다. 여러 감발 구간은 운전시간이 겹치지 않도록 선택합니다.</p>
-        <p>예상 이익은 발전출력 차이 기준입니다. 소내전력 변화, 열판매, REC, 재기동 비용은 포함하지 않습니다.</p><p>공식 단가는 전력거래소가 공개한 24시간 자료만 사용합니다. 미공개 자료나 빈 값을 0원으로 계산하지 않습니다. 내일 단가는 전력거래소 홈페이지에 올라오면 볼 수 있습니다.</p></details>
+        <p>예상 이익은 발전출력 차이 기준입니다. 소내전력 변화, 열판매, REC, 재기동 비용은 포함하지 않습니다.</p><p>공식 단가는 전력거래소가 공개한 24시간 자료만 사용합니다. 미공개 자료나 빈 값을 0원으로 계산하지 않습니다. 내일 단가는 전력거래소 홈페이지에 올라오면 볼 수 있고, 연휴 앞처럼 그 뒤의 단가도 올라와 있으면 날짜 단추가 더 나옵니다.</p></details>
     </div></div>`;
     const $ = name => panel.querySelector('[data-smp-' + name + ']');
-    const state = { data: null, request: null, sequence: 0, loadedDate: '', loadedAt: 0, today: today(), failed: '',
+    const state = { data: null, ahead: [], request: null, sequence: 0, loadedDate: '', loadedAt: 0, today: today(), failed: '',
       applied: { ...M.DEFAULTS }, hasSaved: false, savedAt: '' };
     try {
       const saved = root.localStorage?.getItem(SETTINGS_KEY);
@@ -139,7 +140,7 @@
       const date = $('date').value, now = today();
       if (item.state !== 'unpublished') return '일부 시간대 단가가 없습니다. 24시간 자료가 확인되면 분석할 수 있습니다.';
       if (date < now) return '전력거래소에 이 날짜의 단가 자료가 없습니다.';
-      if (date > M.shiftDate(now, 1)) return `단가는 하루 전에 공개됩니다. ${shortDate(date)} 단가는 ${shortDate(M.shiftDate(date, -1))}에 확인할 수 있습니다.`;
+      if (date > M.shiftDate(now, 1)) return `단가는 보통 하루 전에 공개됩니다. ${shortDate(date)} 단가는 ${shortDate(M.shiftDate(date, -1))}에 확인할 수 있습니다.`;
       const seen = state.data?.homepage, checked = shortTime(seen?.checkedAt);
       if (seen?.state === 'failed') return `전력거래소 홈페이지를 확인하지 못했습니다. 단가 출처를 눌러 ${shortDate(date)} 단가가 올라왔는지 확인해 주세요.`;
       if (seen?.state === 'later') return `${shortDate(date)} 단가는 낮 12시가 지나면 확인합니다. 지금 확인하려면 다시 조회를 눌러 주세요.`;
@@ -206,7 +207,15 @@
         $('date-text').textContent = dateText($('date').value);
       }
       panel.querySelectorAll('[data-smp-offset]').forEach(button => button.setAttribute('aria-pressed', String($('date').value === M.shiftDate(now, Number(button.dataset.smpOffset)))));
+      showAhead();
       return moved;
+    }
+    /* SMP_AHEAD_DAYS_V1: 모레 뒤의 단가도 올라와 있으면(연휴 앞) 그 날짜의 단추를 더 보여 준다. 없으면 아무것도 나오지 않는다. */
+    function showAhead() {
+      const now = today(), dates = state.ahead.filter(date => M.validDate(date) && date > M.shiftDate(now, 2) && date <= M.shiftDate(now, 6));
+      const html = dates.map(date => `<button type="button" data-smp-go="${date}" aria-pressed="${$('date').value === date}">${dateText(date).slice(-2,-1)}<small>${shortDate(date)}</small></button>`).join('');
+      if ($('ahead').innerHTML !== html) $('ahead').innerHTML = html;
+      $('ahead').hidden = !dates.length;
     }
     /* 화면을 열어 둔 동안 30초마다: 날짜가 바뀌었는지와 지금 시간만 본다. 단가를 되풀이해서 조회하지는 않는다. */
     function tick() {
@@ -239,6 +248,7 @@
         validate(payload,date);
         if (request.signal.aborted) throw new DOMException('Search cancelled','AbortError');
         if (state.sequence !== sequence || $('date').value !== date || !visible()) return;
+        if (Array.isArray(payload.ahead)) { state.ahead = payload.ahead.map(String); showAhead(); }
         state.data = payload; state.loadedDate = date; state.loadedAt = Date.now(); state.request = null; render();
         const time = shortTime(payload.collectedAt);
         $('status').textContent = `${date} ${payload.item.state === 'available' ? '공식 단가 24시간, 자동 분석 완료' : payload.item.state === 'unpublished' ? '공식 단가 미공개, 분석 대기' : '일부 단가 누락, 분석 대기'}${time ? ' · 조회 ' + time : ''}${note ? ' · ' + note : ''}`;
@@ -256,6 +266,7 @@
       const button = event.target.closest('button');
       if (!button || !panel.contains(button)) return;
       if (button.hasAttribute('data-smp-offset')) { syncDays(); $('date').value = M.shiftDate(today(),Number(button.dataset.smpOffset)); void load(); }
+      else if (button.hasAttribute('data-smp-go')) { $('date').value = button.dataset.smpGo; void load(); }
       else if (button.hasAttribute('data-smp-refresh')) void load(true);
       else if (button.hasAttribute('data-smp-reset')) {
         panel.querySelectorAll('[data-smp-param]').forEach(input => { input.value = M.DEFAULTS[input.dataset.smpParam]; }); updateConditions();

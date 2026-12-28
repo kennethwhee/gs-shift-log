@@ -22,9 +22,9 @@
 .smp-date-label { display: flex; align-items: center; gap: 8px; color: #40516b; font-size: 14px; font-weight: 600; }
 .smp-dispatch input { width: 100%; min-width: 0; min-height: 37px; padding: 6px 9px; border: 1px solid #cbd5e1; border-radius: 5px; color: var(--smp-ink); background: #fff; font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; }
 .smp-date-label input { width: 157px; min-height: 38px; }
-.smp-day-buttons { display: flex; gap: 4px; }
-.smp-day-buttons button { min-height: 38px; display: flex; align-items: center; gap: 6px; }
-.smp-day-buttons small { color: inherit; opacity: .75; font-size: 12px; font-weight: 450; }
+.smp-day-buttons, .smp-ahead { display: flex; gap: 4px; }
+:is(.smp-day-buttons, .smp-ahead) button { min-height: 38px; display: flex; align-items: center; gap: 6px; }
+:is(.smp-day-buttons, .smp-ahead) small { color: inherit; opacity: .75; font-size: 12px; font-weight: 450; }
 .smp-toolbar > .smp-primary { margin-left: auto; min-height: 38px; }
 .smp-source-mini, .smp-date-text { display: none; } /* 휴대폰에서만: 날짜 줄 오른쪽 '출처', 날짜 칸의 작은 글자 */
 .smp-settings { margin-top: 8px; padding: 8px 0; border-top: 1px solid #edf0f5; border-bottom: 1px solid #edf0f5; }
@@ -221,17 +221,18 @@
   #efficiencySmpDispatchView .smp-dispatch { font-size: 11px; line-height: 1.35; }
   #efficiencySmpDispatchView .smp-heading { display: none; }
   #efficiencySmpDispatchView .smp-controls { position: static; padding-top: 0; }
-  #efficiencySmpDispatchView .smp-toolbar { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
+  #efficiencySmpDispatchView .smp-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   /* 날짜 칸: 작은 글자(2026-12-17 (목))를 보여 주고, 실제 날짜 칸은 투명하게 위에 겹쳐 누르면 달력이 열린다.
      실제 칸 글자는 16px 그대로: 아이폰은 이보다 작은 칸을 누르면 화면을 확대한다 */
-  #efficiencySmpDispatchView .smp-date-label { position: relative; display: block; flex: 1 1 auto; min-width: 0; height: 30px; font-size: 0; }
+  #efficiencySmpDispatchView .smp-date-label { position: relative; display: block; flex: 1 1 0; min-width: 84px; height: 30px; font-size: 0; }
   #efficiencySmpDispatchView .smp-date-label input { position: absolute; inset: 0; z-index: 1; display: block; width: 100%; min-width: 0; height: 100%; min-height: 0; margin: 0; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: pointer; }
   #efficiencySmpDispatchView .smp-date-text { display: flex; align-items: center; justify-content: space-between; gap: 4px; height: 100%; padding: 0 7px; border: 1px solid #cbd5e1; border-radius: 5px; background: #fff; color: var(--smp-ink); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
   #efficiencySmpDispatchView .smp-date-text::after { content: "▾"; flex: none; color: #64748b; font-size: 10px; }
   #efficiencySmpDispatchView .smp-date-label:focus-within .smp-date-text { outline: 2px solid #92a5ef; outline-offset: 1px; }
   #efficiencySmpDispatchView .smp-day-buttons { flex: none; align-self: auto; gap: 3px; }
-  #efficiencySmpDispatchView .smp-day-buttons button { display: grid; justify-items: center; align-content: center; gap: 0; width: 40px; min-width: 0; min-height: 30px; height: 30px; padding: 0 2px; font-size: 10.5px; line-height: 1.15; }
-  #efficiencySmpDispatchView .smp-day-buttons small { display: block; font-size: 8.5px; }
+  #efficiencySmpDispatchView .smp-ahead { order: 1; flex: 1 0 100%; gap: 3px; } /* 모레 뒤의 날짜(올라와 있을 때만)는 다음 줄에 */
+  #efficiencySmpDispatchView :is(.smp-day-buttons, .smp-ahead) button { display: grid; justify-items: center; align-content: center; gap: 0; width: 40px; min-width: 0; min-height: 30px; height: 30px; padding: 0 2px; font-size: 10.5px; line-height: 1.15; }
+  #efficiencySmpDispatchView :is(.smp-day-buttons, .smp-ahead) small { display: block; font-size: 8.5px; }
   #efficiencySmpDispatchView .smp-toolbar > .smp-primary { flex: none; grid-column: auto; width: 30px; min-width: 30px; height: 30px; min-height: 30px; margin: 0; padding: 0; font-size: 0; }
   #efficiencySmpDispatchView .smp-toolbar > .smp-primary::before { content: "↻"; font-size: 15px; line-height: 1; }
   #efficiencySmpDispatchView .smp-source { display: none; }
