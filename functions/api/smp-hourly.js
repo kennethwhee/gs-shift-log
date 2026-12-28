@@ -5,9 +5,11 @@ const EPSIS_DATA_URL = 'https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpShd.ajax';
 const TIMEOUT_MS = 25000;
 /* SMP_DAY_AHEAD_V1 (2026-12-29)
  * EPSIS는 그날 00:20이 되어야 단가를 올린다. 내일 단가와 자정~00:20의 오늘 단가는 전력거래소 홈페이지에만 있다.
- * 그런데 홈페이지는 이 서버의 일반 조회(fetch)로는 연결되지 않아, Cloudflare 브라우저(BROWSER)로 연다.
+ * 이 서버가 보내는 일반 조회(fetch)는 홈페이지 방화벽이 막는다(Cloudflare가 자동으로 붙이는 IPv6 주소 머리글 때문, 200으로 차단 안내문이 온다).
+ * 그래서 홈페이지에는 일반 조회를 보내지 않고 Cloudflare 브라우저(BROWSER)로만 연다.
  * 자주 열지 않는다: 누가 화면에서 그 날짜를 볼 때만 열고, 받은 단가는 D1에 남겨 다시 열지 않는다(보통 하루 한 번).
- * 아직 안 올라왔을 때만 1시간이 지난 뒤 다시 연다([다시 조회]를 누르면 10분). 내일 단가는 낮 12시 전에는 보지 않는다. */
+ * 아직 안 올라왔을 때만 1시간이 지난 뒤 다시 연다([다시 조회]를 누르면 10분). 내일 단가는 낮 12시 전에는 보지 않는다.
+ * 열었는데 읽지 못했으면 10분([다시 조회]는 1분) 뒤에 다시 열 수 있다. */
 const STORE = 'smp_hourly_days_v1';
 const MINUTE = 60000;
 const FIRST_HOUR = 12;
@@ -135,6 +137,7 @@ async function browserPage(browser, date, signal) {
   if (!response.ok) throw new Error('HTTP ' + response.status);
   const body = await response.json();
   if (body?.success !== true || typeof body.result !== 'string' || body.result.length > 600000) throw new Error('응답 형식이 다름');
+  if (/Web firewall security policies/i.test(body.result)) throw new Error('홈페이지 방화벽에 막힘');
   return body.result;
 }
 const iso = ms => new Date(ms).toISOString();
@@ -165,31 +168,18 @@ async function saveDays(db, items, sourceKind, at) {
     .bind(item.targetDate, JSON.stringify(item.hourly), item.maximum, item.minimum, item.weightedAverage, sourceKind, at)));
 }
 /* 여러 사람이 함께 열어도 홈페이지는 한 번만 연다: 마지막으로 본 뒤 시간이 지났을 때 한 요청만 차례를 얻는다. */
-async function takeTurn(db, date, now, gap) {
+async function takeTurn(db, date, now, fresh) {
+  const seen = iso(now - (fresh ? 10 : 60) * MINUTE), failed = iso(now - (fresh ? 1 : 10) * MINUTE);
   const result = await db.prepare(`INSERT INTO ${STORE} (target_date, checked_at, check_note) VALUES (?, ?, ?)
     ON CONFLICT(target_date) DO UPDATE SET checked_at = excluded.checked_at, check_note = excluded.check_note
-    WHERE hourly_json IS NULL AND checked_at <= ?`).bind(date, iso(now), CHECKING, iso(now - gap)).run();
+    WHERE hourly_json IS NULL AND checked_at <= CASE check_note WHEN '' THEN ? ELSE ? END`).bind(date, iso(now), CHECKING, seen, failed).run();
   return Number(result?.meta?.changes) > 0;
 }
 /* 오늘·내일 단가를 홈페이지에서 찾는다. 돌려주는 것: 찾은 단가(selected)와 언제 보았는지(homepage) */
 async function lookAtHomepage({ db, browser, date, today, now, fresh, signal }) {
-  const soon = date >= today && date <= shift(today, 1), page = soon ? shift(today, PAGE_AHEAD) : date, notes = [];
-  const open = async () => {
-    try {
-      const { body } = await readText(KPX_URL + '&issue_date=' + encodeURIComponent(page), {
-        method:'GET',headers:{Accept:'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',...BROWSER_HEADERS}
-      }, signal, 'KPX homepage');
-      return parseKpxPage(body, page, today);
-    } catch (error) {
-      if (!soon || !db || typeof browser?.quickAction !== 'function') throw error;
-      notes.push(String(error?.message || error));
-      return parseKpxPage(await browserPage(browser, page, signal), page, today);
-    }
-  };
-  const pick = days => { const item = days.find(day => day.targetDate === date); if (!item) throw new Error('KPX requested day missing'); return { ...origin('kpx', date), item, days }; };
-  if (!soon || !db) return { selected: pick(await open()), homepage: { state: 'checked', checkedAt: iso(now) } };
+  if (!db || typeof browser?.quickAction !== 'function') return { homepage: { state: 'failed', checkedAt: '' }, note: '저장소나 브라우저가 연결되지 않음' };
   if (date > today && !fresh && Number(iso(now + 9 * 60 * MINUTE).slice(11, 13)) < FIRST_HOUR) return { homepage: { state: 'later', checkedAt: '' } };
-  if (!(await takeTurn(db, date, now, (fresh ? 10 : 60) * MINUTE))) {
+  if (!(await takeTurn(db, date, now, fresh))) {
     let row = await readRow(db, date);
     // 다른 사람이 막 열어 보는 중이면 그 결과를 잠깐 기다린다.
     for (let n = 0; n < 12 && row?.check_note === CHECKING && now - Date.parse(row.checked_at) < 20000; n++) { await wait(700); row = await readRow(db, date); }
@@ -197,11 +187,13 @@ async function lookAtHomepage({ db, browser, date, today, now, fresh, signal }) 
   }
   let note = '';
   try {
-    const selected = pick(await open());
-    await saveDays(db, selected.days.filter(day => day.targetDate >= today), 'kpx', iso(now));
-    return { selected, homepage: { state: 'checked', checkedAt: iso(now) } };
+    const page = shift(today, PAGE_AHEAD), days = parseKpxPage(await browserPage(browser, page, signal), page, today);
+    const item = days.find(day => day.targetDate === date);
+    if (!item) throw new Error('KPX requested day missing');
+    await saveDays(db, days.filter(day => day.targetDate >= today), 'kpx', iso(now));
+    return { selected: { ...origin('kpx', date), item, days }, homepage: { state: 'checked', checkedAt: iso(now) } };
   } catch (error) {
-    note = [...notes, String(error?.message || error)].join(' / ').slice(0, 200) || '실패';
+    note = String(error?.message || error).slice(0, 200) || '실패';
     return { homepage: { state: 'failed', checkedAt: iso(now) }, note };
   } finally {
     await quietly(() => db.prepare(`UPDATE ${STORE} SET check_note = ? WHERE target_date = ? AND hourly_json IS NULL`).bind(note, date).run());
@@ -239,9 +231,8 @@ export async function onRequestGet(context) {
       } catch (error) { failures.push('EPSIS: '+String(error?.message||error)); }
     }
     if (selected?.item.state !== 'available' && stored) selected = stored;
-    // A complete EPSIS record is the same working official route used by the morning summary.
-    // If unavailable, check the KPX homepage as well, including future publication columns.
-    if (selected?.item.state !== 'available' && date <= shift(today, 1)) {
+    // EPSIS에 아직 없는 오늘·내일 단가만 홈페이지에서 찾는다.
+    if (selected?.item.state !== 'available' && date >= today && date <= shift(today, 1)) {
       try {
         const found = await lookAtHomepage({ db, browser: context.env?.BROWSER, date, today, now, fresh, signal: controller.signal });
         homepage = found.homepage; if (found.note) failures.push('KPX: '+found.note);
@@ -249,7 +240,7 @@ export async function onRequestGet(context) {
       } catch (error) { failures.push('KPX: '+String(error?.message||error)); homepage = { state: 'failed', checkedAt: iso(now) }; }
     }
     // 아직 공개 전인 날은 EPSIS가 안 되어도 오류가 아니다.
-    if (!selected && (date > shift(today, 1) || (date >= today && homepage && homepage.state !== 'failed'))) selected = { ...origin('kpx', date), item: dayRecord(date, Array(24).fill(null), null, null, null, today) };
+    if (!selected && (date > shift(today, 1) || (homepage && homepage.state !== 'failed'))) selected = { ...origin('kpx', date), item: dayRecord(date, Array(24).fill(null), null, null, null, today) };
     if (!selected) throw new Error(failures.join('; ') || 'No verified SMP source');
     const {item,source,sourceKind,sourceUrl} = selected;
     if (item.state === 'unpublished' && failures.length) console.warn('SMP unpublished:', date, failures.join('; '));
