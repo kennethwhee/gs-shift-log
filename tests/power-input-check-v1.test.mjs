@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 
-// POWER_INPUT_CHECK_V1 · POWER_UNIT_CHECK_V1 · FINAL_WEATHER_MISSING_V1 · FINAL_SMP_MISSING_V1 (2026-12-25)
+// POWER_INPUT_CHECK_V1 · POWER_UNIT_CHECK_V1 · FINAL_WEATHER_MISSING_V1 · FINAL_SMP_MISSING_V1 (2026-12-25) · FINAL_LIMESTONE_MISSING_V1 (2026-12-29)
 const root = new URL('../', import.meta.url);
 const read = path => fs.readFileSync(new URL(path, root), 'utf8');
 const { powerWarning } = createRequire(import.meta.url)('../maintenance/to-night-power.js');
@@ -54,6 +54,7 @@ function missingItems(state, extra = {}) {
     scheduleDate: new Date('2026-12-25T00:00:00Z'), finalWorkbookCurrentValueCollectorV9: {},
     finalWorkbookCurrentValueBundleV9: { missing: Object.freeze([{ key: 'steamSales', label: '증기 판매량' }]) },
     isWeekendMode: false, weekendStartDateText: '', weekendEndDateText: '', waterTreatmentForWorkbook: null,
+    limestoneValuesForWorkbook: { date: '2026-12-24', unitOneUsage: 21.92, unitTwoUsage: 37.66 }, document: { getElementById: () => null },
     window: { toNightPower: { inputWarning: powerWarning } }, ...extra });
 }
 const weather = { morningWeatherDate: '2026-12-25', morningWeather: { sourceDate: '2026-12-25', condition: '맑음', temperature: -5, minimumTemperature: -9, maximumTemperature: 0 } };
@@ -73,6 +74,16 @@ test('최종 엑셀: 원수 유입이 0이면 날짜와 함께 누락 안내에 
   assert.deepEqual(run({ sourceDate: '2026-12-24', rawWaterInflow: 0 }), ['원수 유입·순수 사용 (12/24) · OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요']);
   assert.deepEqual(run({ rawWaterInflow: '0' }), ['원수 유입·순수 사용 · OIS에 올라오기 전에 조회해 0입니다. 밤 12시 45분 뒤 수처리 [개별조회]를 다시 눌러 주세요'], '날짜를 모르면 날짜만 뺀다');
   for (const water of [null, undefined, {}, { rawWaterInflow: null }, { rawWaterInflow: '' }, { rawWaterInflow: '-' }, { rawWaterInflow: 5910 }, { rawWaterInflow: '5,910' }]) assert.deepEqual(run(water), [], JSON.stringify(water));
+});
+
+test('최종 엑셀: 석회석 사용량이 없으면 말없이 빈칸으로 내보내지 않고 누락 안내에 넣는다', () => {
+  const run = extra => [...missingItems({ ...weather, smpPriceByDate: prices('2026-12-25') }, extra).items].slice(1);
+  const shown = value => ({ getElementById: id => id === 'limestoneUsageDate' ? { value } : null });
+  assert.deepEqual(run({}), [], '사용량이 있으면 묻지 않는다');
+  assert.deepEqual(run({ limestoneValuesForWorkbook: { unitOneUsage: 0, unitTwoUsage: 0 } }), [], '0톤도 있는 값이다');
+  assert.deepEqual(run({ limestoneValuesForWorkbook: null, document: shown('2026-12-24') }), ['석회석 사용량 (12/24)']);
+  assert.deepEqual(run({ limestoneValuesForWorkbook: null, document: shown('') }), ['석회석 사용량'], '날짜를 모르면 날짜만 뺀다');
+  assert.deepEqual(run({ limestoneValuesForWorkbook: null, suppressAutomaticWorkbookValues: true }), [], '선택일 초기화로 비운 때는 묻지 않는다');
 });
 
 test('최종 엑셀: 전력단가가 비면 어느 날짜인지 누락 안내에 넣는다', () => {

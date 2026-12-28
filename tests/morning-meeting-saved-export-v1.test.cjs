@@ -80,7 +80,8 @@ function generationFixture(f, duringPermission = () => {}, {answer = true, ...st
   Object.assign(f.ctx, {
     getMorningMeetingWorkbookElements: () => ({}), getMorningMeetingWorkbookState: () => state,
     hideMorningMeetingWorkbookError(){}, synchronizeMorningMeetingPreviewText(){},
-    getMorningMeetingLimestoneWorkbookValues: () => null,
+    // FINAL_LIMESTONE_MISSING_V1: 석회석 사용량도 없으면 누락 안내가 뜨므로 있는 상태로 시험한다.
+    getMorningMeetingLimestoneWorkbookValues: () => ({date:DATE,unitOneReceipt:31.1,unitTwoReceipt:29.63,unitOneUsage:21.92,unitTwoUsage:37.66}),
     MORNING_MEETING_DYNAMIC_TEAM_CONFIG: [{key:'team'}],
     parseMorningMeetingReportDate: value => new Date(value+'T00:00:00Z'),
     addMorningMeetingDateDays: (value,n) => new Date(value.getTime()+n*86400000),
