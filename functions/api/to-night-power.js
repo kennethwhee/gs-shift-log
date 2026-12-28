@@ -5,7 +5,7 @@
  * historical baseline/fallback. Cumulative values are derived, never persisted
  * into the TO table, so legacy synchronization still cannot clear manual input.
  */
-import { addDays as shiftDay, cumulativeFromOfficial, officialCumulatives, toDailyMap } from '../_shared/solar-day-align-v1.js';
+import { addDays as shiftDay, cumulativeFromOfficial, missingDays, officialCumulatives, toDailyMap } from '../_shared/solar-day-align-v1.js';
 const FIELDS = Object.freeze(['generatorEcmsGen1', 'ismartReception', 'epowerTransmission', 'solarDailyGeneration']);
 const CAPABILITIES = Object.freeze({partialValues: true, clearFields: true});
 const INPUT_POSITIONS = Object.freeze(['TO', 'BCO1', 'BCO2', 'TGO']);
@@ -161,7 +161,7 @@ async function loadSolarSources(db, yearStart, date) {
     toRows: toRows.filter(inYear), historyRows: historyRows.filter(inYear)};
 }
 async function solarFields(db, date, item) {
-  if (!item) return {solarCumulative: null, solarBasis: null};
+  if (!item) return {solarCumulative: null, solarBasis: null, solarMissing: null};
   const {toDaily, official, toRows, historyRows} = await loadSolarSources(db, periodStart(date, 'yearly'), date);
   const derive = kind => {
     if (!toDaily.has(date)) return {total: null, from: null};
@@ -171,9 +171,12 @@ async function solarFields(db, date, item) {
       : {total: deriveOneCumulative(date, kind, toRows, historyRows), from: null};
   };
   const monthly = derive('monthly'), yearly = derive('yearly');
+  // SOLAR_MISSING_DAYS_V1: 그날 값은 있는데 누적이 없으면, 어느 날이 비어서인지 함께 알려 준다.
+  const missing = (kind, total) => total === null && toDaily.has(date) ? missingDays(date, kind, toDaily, official) : [];
   // solarBasis: 어느 날의 확정 누적에서 이어 센 값인지(없으면 null = TO 일일 합).
   return {solarCumulative: {monthly: monthly.total, yearly: yearly.total},
-    solarBasis: {monthlyFrom: monthly.from, yearlyFrom: yearly.from}};
+    solarBasis: {monthlyFrom: monthly.from, yearlyFrom: yearly.from},
+    solarMissing: {monthly: missing('monthly', monthly.total), yearly: missing('yearly', yearly.total)}};
 }
 async function ensureSchema(db) {
   await db.batch([
