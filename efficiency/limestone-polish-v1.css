@@ -1,0 +1,121 @@
+/* LIMESTONE_POLISH_V1 (2026-12-29)
+   효율팀 › 석회석/소석회 세 화면(입고 현황 · 사용량 계산 · 소석회)의 모양을 맞춘다. PC 전용(1024px 이상).
+   - 좌우 끝선, 날짜 줄 높이, 합계 카드 크기, 표 머리 모양을 같게 한다.
+   - 호기 색은 표·입력 버튼과 같게 1호기 파랑, 2호기 초록으로 쓴다(카드만 1호기 초록, 2호기 보라였다). */
+
+/* 가운데 날짜: 눌러서 달력을 연다. 달력 창은 보이지 않는 날짜 칸 자리에 뜬다. */
+#limestoneDashboard .limestone-day-label-box { position: relative; min-width: 0; }
+#limestoneDashboard .limestone-day-label-box > .limestone-current-day-button { width: 100%; }
+#limestoneDashboard .limestone-day-picker {
+  position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; min-height: 0 !important;
+  margin: 0 !important; padding: 0 !important; border: 0 !important; opacity: 0; pointer-events: none;
+}
+#limestoneDashboard .limestone-day-calendar-icon {
+  flex: 0 0 auto; width: 15px; height: 15px; margin-left: 2px; background: #5a7898;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#limestoneDashboard .limestone-day-navigation { grid-template-columns: 38px minmax(0, 1fr) 38px auto auto !important; }
+
+/* 다른 날짜를 불러오는 동안 앞 날짜의 숫자를 흐리게 둔다. */
+#limestoneDashboard[aria-busy="true"] :is(.limestone-summary-card strong, .limestone-table-wrap, .limestone-receipt-scroll) { opacity: .38; transition: opacity .12s ease .15s; }
+
+/* 빠진 입고 안내 */
+.limestone-usage-stock-gap { margin: 0; padding: 9px 14px; border-top: 1px solid #f0d9ad; background: #fff8ea; color: #8a5200; font-size: 12px; font-weight: 800; line-height: 1.5; word-break: keep-all; }
+.limestone-usage-stock-gap[hidden] { display: none !important; }
+
+@media (min-width: 1024px) {
+  html body #efficiencyTeamModal #efficiencyLimestoneView { --lime-one: #17639f; --lime-one-bar: #1f6fbf; --lime-two: #1b7a4b; --lime-two-bar: #1f8a56; --lime-all: #2b4766; --lime-all-bar: #4a6787; }
+
+  /* 1) 바깥 여백과 끝선 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(#limestoneDashboard, #limestoneUsageCalculatorView, #hydratedLimeReceiptView) { box-sizing: border-box; padding: 10px 12px 12px !important; scrollbar-gutter: auto !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard { gap: 10px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-receipt-scroll { scrollbar-gutter: auto !important; }
+
+  /* 2) 날짜 줄 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-day-navigation { display: grid; grid-template-columns: 34px 230px 34px auto auto !important; align-items: center; justify-content: center; gap: 6px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-current-day-button { width: 100% !important; min-width: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-open-period-button { min-width: 62px; margin-left: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-date-card {
+    grid-template-columns: 34px 200px 34px 62px minmax(0, 1fr) !important; align-items: center !important; gap: 6px !important;
+    min-height: 50px; margin: 0 0 10px !important; padding: 7px 10px !important; border-radius: 10px !important; background: #f9fbfd !important; box-shadow: none !important; border-color: #d2deeb !important;
+  }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-date-field { gap: 0 !important; margin: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-date-field > span { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-usage-date-arrow, #limestoneUsageDate, #limestoneUsageTodayButton) { align-self: center !important; height: 34px !important; min-height: 34px !important; border-radius: 7px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-date-arrow { width: 34px !important; min-width: 34px !important; border-color: #b9cee3 !important; color: #1e5f99 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneUsageDate { width: 100% !important; padding: 0 10px !important; border-color: #a9c5e3 !important; color: #193b60 !important; font-size: 13px !important; font-weight: 900 !important; text-align: center; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneUsageTodayButton { padding: 0 10px !important; border-color: #b8cade !important; background: #f3f7fb !important; color: #3c5875 !important; font-size: 12px !important; font-weight: 900 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneUsageStatus { align-self: center !important; min-height: 0 !important; margin: 0 0 0 8px !important; padding: 0 4px !important; border: 0 !important; background: none !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneUsageStatusTitle { font-size: 13px !important; line-height: 1.35 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneUsageStatusDescription { margin: 1px 0 0 !important; color: #64748a !important; font-size: 11.5px !important; line-height: 1.35 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-month-card { min-height: 50px; box-sizing: border-box; padding: 7px 10px !important; }
+
+  /* 3) 합계 카드 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-grid, .limestone-usage-summary-grid, .hlr-summary-grid) { gap: 10px !important; margin: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card, .hlr-summary-card) {
+    display: flex !important; align-items: center !important; justify-content: space-between !important; gap: 8px !important; box-sizing: border-box;
+    height: 60px !important; min-height: 60px !important; padding: 0 14px 0 18px !important; border: 1px solid #cfdceb !important; border-radius: 10px !important; background: #fff !important; box-shadow: none !important;
+  }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card) > span { flex: 1 1 auto; margin: 0 !important; color: #40566f !important; font-size: 12.5px !important; font-weight: 850 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card) > strong { margin: 0 !important; font-size: 24px !important; font-weight: 900 !important; line-height: 1 !important; font-variant-numeric: tabular-nums; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card) > small { margin: 5px 0 0 !important; color: #75879b !important; font-size: 11px !important; font-weight: 800 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card { position: relative; overflow: hidden; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--hlr-bar, #1f6fbf); }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card.is-green { --hlr-bar: #1f9366; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card.is-purple { --hlr-bar: #7a4ea8; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card.is-orange { --hlr-bar: #c57500; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card > span { color: #40566f !important; font-weight: 850 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card > span > em { margin-left: 6px; color: #75879b; font-size: 11px; font-style: normal; font-weight: 700; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-summary-card > strong { font-size: 24px !important; line-height: 1 !important; font-variant-numeric: tabular-nums; }
+
+  /* 호기 색: 1호기 파랑, 2호기 초록, 전체 남색 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-total::before { background: var(--lime-all-bar) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-total > strong { color: var(--lime-all) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-one::before { background: var(--lime-one-bar) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-one > strong { color: var(--lime-one) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-two::before { background: var(--lime-two-bar) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView :is(.limestone-summary-card, .limestone-usage-summary-card).is-unit-two > strong { color: var(--lime-two) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView [data-limestone-usage-unit="1"] > :is(th, td) :is(strong, input), html body #efficiencyTeamModal #efficiencyLimestoneView [data-limestone-usage-unit="1"] > th { color: var(--lime-one) !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView [data-limestone-usage-unit="2"] > :is(th, td) :is(strong, input), html body #efficiencyTeamModal #efficiencyLimestoneView [data-limestone-usage-unit="2"] > th { color: var(--lime-two) !important; }
+
+  /* 4) 표 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table-card { margin: 10px 0 0 !important; border-radius: 10px !important; box-shadow: none !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table-card__header { display: flex !important; align-items: center !important; box-sizing: border-box; min-height: 44px !important; height: 44px !important; padding: 0 12px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table-card__header > div { display: flex; align-items: baseline; gap: 10px; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table-card__header :is(span, h4) { margin: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table-card__header h4 { font-size: 15px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table thead th { padding: 9px 12px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table tbody :is(th, td) { padding: 11px 12px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-formula-help { font-size: 11.5px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-table th { height: 34px; padding: 5px 10px !important; background: #f3f6fa !important; color: #56687e !important; font-size: 12px !important; font-weight: 800 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-table td { font-size: 12px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table thead th { background: #f3f6fa !important; color: #56687e !important; }
+
+  /* 소석회도 입고 현황처럼 표가 아래까지 차고, 길면 표 안에서만 움직인다. */
+  html body #efficiencyTeamModal #efficiencyLimestoneView #hydratedLimeReceiptView:not([hidden]) { display: flex !important; flex: 1 1 auto; flex-direction: column; gap: 10px !important; min-height: 0; overflow: hidden; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #hydratedLimeReceiptView > :is(.hlr-month-card, .hlr-summary-grid) { flex: 0 0 auto; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-history-card { display: flex !important; flex: 1 1 auto; flex-direction: column; min-height: 160px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .hlr-table thead th { position: sticky; top: 0; z-index: 1; }
+
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-usage-table input:focus { border-color: #5c94cf !important; outline: 0 !important; box-shadow: 0 0 0 3px rgb(31 95 174 / 14%) !important; }
+
+  /* 기간 조회 창: 낮은 화면(배율 125% PC)에서 [조회하기]가 잘려 보이지 않았다. 창을 낮추고, 그래도 넘치면 휠로 내린다. */
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneDashboard:has(.limestone-period-search-panel:not([hidden])) { overflow-y: auto !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm:not([hidden]) { display: grid !important; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px 24px; margin: 10px auto 0 !important; padding: 12px 14px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > * { grid-column: 1 / -1; margin: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-search-panel__header { align-items: center; padding: 0 0 8px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-query-mode { grid-row: 2; grid-column: 1; padding: 0 !important; border: 0 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-common-fields { grid-row: 2; grid-column: 2; padding: 0 !important; border: 0 !important; background: none !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-common-fields .form-field { display: flex !important; flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; gap: 12px !important; width: auto !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-common-fields .form-field__label { flex: 0 0 auto; width: auto !important; margin: 0 !important; white-space: nowrap; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-common-fields select { width: 150px !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #limestoneSearchForm > .limestone-period-search-actions { padding: 0 !important; border: 0 !important; }
+
+  /* 5) 머리줄 버튼: 주로 누르는 버튼은 오른쪽 끝, 같은 파랑 */
+  html body #efficiencyTeamModal #efficiencyLimestoneView #loadLimestoneUsageOisButton { order: 2; border-color: #1f5fae !important; background: #1f5fae !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView #loadLimestoneUsageOisButton:hover:not(:disabled) { background: #184f94 !important; }
+  html body #efficiencyTeamModal #efficiencyLimestoneView .limestone-add-button > span { letter-spacing: 0 !important; word-spacing: 0 !important; }
+}
