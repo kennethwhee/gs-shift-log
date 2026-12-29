@@ -205,7 +205,7 @@ test('인터넷이 끊기거나 서버가 엉뚱한 답을 해도 영어 오류 
 });
 test('아직 안 올라온 단가: 언제 볼 수 있는지 알리고, 열어 두어도 되풀이해서 조회하지 않는다',async()=>{
   const at='2026-12-28T06:20:00Z',cases=[['2026-12-29',{state:'checked',checkedAt:at},/아직 12\/29 단가를 올리지 않았습니다\(12\/28 15:20 확인\)\. 나중에 다시 조회를/],
-    ['2026-12-29',{state:'later',checkedAt:''},/12\/29 단가는 낮 12시가 지나면 확인합니다/],['2026-12-29',{state:'failed',checkedAt:at},/홈페이지를 확인하지 못했습니다\. 단가 출처를 눌러 12\/29/],
+    ['2026-12-29',{state:'later',checkedAt:''},/12\/29 단가는 저녁 7시 30분이 지나면 확인합니다/],['2026-12-29',{state:'failed',checkedAt:at},/홈페이지를 확인하지 못했습니다\. 단가 출처를 눌러 12\/29/],
     ['2026-12-30',null,/하루 전에 공개됩니다\. 12\/30 단가는 12\/29에/],['2026-12-01',null,/이 날짜의 단가 자료가 없습니다/]];
   for(const [date,homepage,text] of cases){
     const a=app(new Map(),{now:Date.parse('2026-12-28T16:00:00+09:00')});a.show();a.date(date);a.calls[1].resolve({...payload(date,null),homepage});await settle();

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { onRequestGet } from '../functions/api/smp-hourly.js';
 
 const empty = fs.readFileSync(new URL('./fixtures/smp-epsis-empty.txt', import.meta.url), 'utf8');
-const NOON = Date.parse('2026-12-29T17:00:00+09:00'), MINUTE = 60000;
+const EVENING = Date.parse('2026-12-29T19:30:00+09:00'), MINUTE = 60000;
 const shift = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
 const prices = seed => Array.from({ length: 24 }, (_, hour) => hour === 12 ? 5.99 : seed + hour);
 const average = values => values.reduce((a, b) => a + b, 0) / values.length;
@@ -33,7 +33,7 @@ function d1() {
   }; return statement; };
   return { sqlite, prepare, batch: async list => { const out = []; for (const item of list) out.push(await item.run()); return out; } };
 }
-async function site({ at = NOON, published = {}, epsisDays = {}, epsisDown = false, browserDown = '' } = {}, run) {
+async function site({ at = EVENING, published = {}, epsisDays = {}, epsisDown = false, browserDown = '' } = {}, run) {
   const calls = { epsis: 0, direct: 0, browser: [] }, state = { at, published, epsisDays, epsisDown, browserDown }, DB = d1();
   const BROWSER = { quickAction: async (action, options) => {
     assert.equal(action, 'content'); const last = new URL(options.url).searchParams.get('issue_date'); calls.browser.push(last);
@@ -62,23 +62,28 @@ test('내일 단가: EPSIS에 없어도 홈페이지에 올라왔으면 전날�
   const first = await ask('2026-12-30');
   assert.equal(first.status, 200); assert.equal(first.body.item.state, 'available'); assert.equal(first.body.sourceKind, 'kpx');
   assert.deepEqual(first.body.item.hourly, prices(90)); assert.equal(first.body.item.sourceDate, '2026-12-30');
-  for (let n = 0; n < 40; n++) { state.at += 10 * MINUTE; const again = await ask('2026-12-30', { fresh: n % 3 === 0 }); assert.deepEqual(again.body.item, first.body.item); }   // 17:00~23:40
+  for (let n = 0; n < 26; n++) { state.at += 10 * MINUTE; const again = await ask('2026-12-30', { fresh: n % 3 === 0 }); assert.deepEqual(again.body.item, first.body.item); }   // 19:40~23:50
   assert.equal(calls.browser.length, 1, '하루 한 번'); assert.equal(calls.epsis, 1);
 }));
 test('아직 안 올라왔으면 0원으로 계산하지 않고, 1시간([다시 조회]는 10분)이 지나 누가 다시 열 때만 한 번 더 본다', () => site({}, async ({ ask, calls, state }) => {
   const waiting = await ask('2026-12-30');
   assert.equal(waiting.status, 200); assert.equal(waiting.body.item.state, 'unpublished'); assert.ok(waiting.body.item.hourly.every(value => value === null));
-  assert.deepEqual(waiting.body.homepage, { state: 'checked', checkedAt: new Date(NOON).toISOString() });
+  assert.deepEqual(waiting.body.homepage, { state: 'checked', checkedAt: new Date(EVENING).toISOString() });
   state.at += 9 * MINUTE; const soon = await ask('2026-12-30', { fresh: true }); assert.equal(calls.browser.length, 1); assert.deepEqual(soon.body.homepage, waiting.body.homepage, '마지막으로 본 시각을 그대로 알린다');
   state.at += 1 * MINUTE; await ask('2026-12-30'); assert.equal(calls.browser.length, 1); await ask('2026-12-30', { fresh: true }); assert.equal(calls.browser.length, 2);
   state.at += 59 * MINUTE; await ask('2026-12-30'); assert.equal(calls.browser.length, 2);
   state.at += 1 * MINUTE; state.published['2026-12-30'] = prices(80);
   const published = await ask('2026-12-30'); assert.equal(calls.browser.length, 3); assert.equal(published.body.item.state, 'available');
 }));
-test('낮 12시 전에는 내일 단가를 확인하지 않는다([다시 조회]를 누르면 확인한다)', () => site({ at: Date.parse('2026-12-29T09:00:00+09:00') }, async ({ ask, calls, state }) => {
-  const morning = await ask('2026-12-30'); assert.equal(calls.browser.length, 0); assert.equal(morning.body.item.state, 'unpublished'); assert.equal(morning.body.homepage.state, 'later');
-  await ask('2026-12-30', { fresh: true }); assert.equal(calls.browser.length, 1);
-  state.at = Date.parse('2026-12-29T12:00:00+09:00'); await ask('2026-12-30'); assert.equal(calls.browser.length, 2);
+test('저녁 7시 30분 전에는 내일 단가를 확인하지 않는다([다시 조회]를 누르면 확인한다)', () => site({}, async ({ ask, calls, state }) => {
+  const at = clock => { state.at = Date.parse(`2026-12-29T${clock}+09:00`); };
+  for (const clock of ['00:30:00', '09:00:00', '12:00:00', '17:00:00', '19:29:59']) { at(clock); const { body } = await ask('2026-12-30'); assert.equal(body.item.state, 'unpublished'); assert.deepEqual(body.homepage, { state: 'later', checkedAt: '' }, clock); }
+  assert.equal(calls.browser.length, 0);
+  // 그 전에 [다시 조회]로 미리 본 사람이 있어도 7시 30분의 첫 확인은 늦어지지 않는다. 그 뒤로는 한 시간에 한 번
+  at('19:25:00'); await ask('2026-12-30', { fresh: true }); assert.equal(calls.browser.length, 1);
+  at('19:30:00'); await ask('2026-12-30'); assert.equal(calls.browser.length, 2);
+  for (const clock of ['19:30:01', '19:55:00', '20:29:59']) { at(clock); assert.equal((await ask('2026-12-30')).body.homepage.state, 'checked'); } assert.equal(calls.browser.length, 2);
+  at('20:30:00'); state.published['2026-12-30'] = prices(90); assert.equal((await ask('2026-12-30')).body.item.state, 'available'); assert.equal(calls.browser.length, 3);
 }));
 test('동시에 여러 명이 열어도 홈페이지는 한 번만 열고, 모두 그 결과를 받는다', () => site({ published: { '2026-12-30': prices(90) } }, async ({ ask, calls }) => {
   const all = await Promise.all(Array.from({ length: 12 }, () => ask('2026-12-30')));
@@ -92,7 +97,7 @@ test('자정이 지나면: 전날 받아 둔 단가를 바로 쓰고, EPSIS에 �
   const settled = await ask('2026-12-30'); assert.deepEqual(settled.body.item, early.body.item); assert.deepEqual(row(DB, '2026-12-30'), { source_kind: 'both', check_note: '' });
   const before = calls.epsis; for (let n = 0; n < 5; n++) await ask('2026-12-30');
   assert.equal(calls.epsis, before, '확인이 끝난 날은 EPSIS에도 다시 묻지 않는다'); assert.equal(calls.browser.length, 1, '두 곳이 같으면 홈페이지를 더 열지 않는다');
-  state.at = Date.parse('2026-12-30T15:00:00+09:00'); await ask('2026-12-31');   // 다음 날 단가를 보느라 홈페이지를 다시 열어도
+  state.at = Date.parse('2026-12-30T20:00:00+09:00'); await ask('2026-12-31'); assert.equal(calls.browser.length, 2);   // 다음 날 단가를 보느라 홈페이지를 다시 열어도
   assert.equal(row(DB, '2026-12-30').source_kind, 'both', '확인이 끝난 날은 되돌리지 않는다');
 }));
 test('전날 아무도 안 열어 봤으면 자정에 한 번만 확인해 오늘 단가를 채운다', () => site({ at: Date.parse('2026-12-29T00:00:30+09:00') }, async ({ ask, calls, state }) => {
@@ -148,14 +153,14 @@ test('모레부터 먼저 눌러도 내일 것과 한 차례로 본다: 아직 �
   assert.equal(calls.browser.length, 1); assert.deepEqual((await ask('2026-12-31')).body.ahead, []);
   state.at += 60 * MINUTE; state.published['2026-12-30'] = prices(90);
   assert.equal((await ask('2026-12-31')).body.item.state, 'unpublished'); assert.equal(calls.browser.length, 2); assert.equal((await ask('2026-12-30')).body.item.hourly[0], 90);
-  state.at += 240 * MINUTE; for (const date of ['2026-12-30', '2026-12-31', '2027-01-01']) await ask(date); assert.equal(calls.browser.length, 2, '평일에는 하루에 더 열지 않는다');
+  state.at += 180 * MINUTE; for (const date of ['2026-12-30', '2026-12-31', '2027-01-01']) await ask(date); assert.equal(calls.browser.length, 2, '평일에는 하루에 더 열지 않는다');
   state.published['2026-12-31'] = prices(95);   // [다시 조회]를 누르면 그 날짜를 다시 본다(10분에 한 번)
   assert.equal((await ask('2026-12-31', { fresh: true })).body.item.hourly[0], 95); await ask('2027-01-01', { fresh: true }); await ask('2027-01-01', { fresh: true }); assert.equal(calls.browser.length, 4);
 }));
-test('며칠 앞서 받아 둔 단가는 전날 낮 12시 뒤에 한 번 더 확인한다(그사이 고쳐졌을 수 있다)', () => site({ published: { '2026-12-30': prices(90), '2026-12-31': prices(95), '2027-01-01': prices(80) } }, async ({ ask, calls, state }) => {
+test('며칠 앞서 받아 둔 단가는 전날 저녁 7시 30분 뒤에 한 번 더 확인한다(그사이 고쳐졌을 수 있다)', () => site({ published: { '2026-12-30': prices(90), '2026-12-31': prices(95), '2027-01-01': prices(80) } }, async ({ ask, calls, state }) => {
   await ask('2026-12-30'); state.published['2027-01-01'] = prices(60);
-  state.at = Date.parse('2026-12-31T09:00:00+09:00'); const before = calls.epsis; assert.equal((await ask('2027-01-01')).body.item.hourly[0], 80); assert.equal(calls.browser.length, 1, '낮 12시 전에는 받아 둔 것을 쓴다'); assert.equal(calls.epsis, before);
-  state.at = Date.parse('2026-12-31T17:30:00+09:00'); assert.equal((await ask('2027-01-01')).body.item.hourly[0], 60); for (let n = 0; n < 5; n++) await ask('2027-01-01', { fresh: n > 2 });
+  state.at = Date.parse('2026-12-31T19:29:00+09:00'); const before = calls.epsis; assert.equal((await ask('2027-01-01')).body.item.hourly[0], 80); assert.equal(calls.browser.length, 1, '그 전에는 받아 둔 것을 쓴다'); assert.equal(calls.epsis, before);
+  state.at = Date.parse('2026-12-31T19:30:00+09:00'); assert.equal((await ask('2027-01-01')).body.item.hourly[0], 60); for (let n = 0; n < 5; n++) await ask('2027-01-01', { fresh: n > 2 });
   assert.equal(calls.browser.length, 2, '한 번만 더 본다');
 }));
 // SMP_TWO_SOURCES_V1: 실제로 있었던 일(숫자는 지어낸 것) — 하루 24칸 가운데 한 칸만 EPSIS가 다르다
