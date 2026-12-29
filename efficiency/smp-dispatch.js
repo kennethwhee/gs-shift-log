@@ -143,7 +143,7 @@
       if (date > M.shiftDate(now, 1)) return `단가는 보통 하루 전에 공개됩니다. ${shortDate(date)} 단가는 ${shortDate(M.shiftDate(date, -1))}에 확인할 수 있습니다.`;
       const seen = state.data?.homepage, checked = shortTime(seen?.checkedAt);
       if (seen?.state === 'failed') return `전력거래소 홈페이지를 확인하지 못했습니다. 단가 출처를 눌러 ${shortDate(date)} 단가가 올라왔는지 확인해 주세요.`;
-      if (seen?.state === 'later') return `${shortDate(date)} 단가는 낮 12시가 지나면 확인합니다. 지금 확인하려면 다시 조회를 눌러 주세요.`;
+      if (seen?.state === 'later') return `${shortDate(date)} 단가는 저녁 7시 30분이 지나면 확인합니다. 지금 확인하려면 다시 조회를 눌러 주세요.`;
       return `전력거래소가 아직 ${shortDate(date)} 단가를 올리지 않았습니다${checked ? `(${checked} 확인)` : ''}. 나중에 다시 조회를 눌러 주세요.`;
     }
     function render() {
