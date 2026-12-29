@@ -203,11 +203,17 @@ test('screen: the same cells as the server, every added row as wide as the origi
   });
   // 사용자 TAG(12-30 03:46) + 그 전 확인 TAG, Rolling은 Lead 보일러
   assert.deepEqual([...calc.tagsFor('tiein', 2)], ['HICUM04BLR1', 'HICUM04BLR2', 'MKA10CE001-XE01_V2', 'PIC104LBA01CP201', 'PIC204LBA01CP201', '106LBA01CT901XQ01', '206LBA01CT901XQ01',
-    '106LBB10CP901XQ01', '206LBB10CP901XQ01', '106LBB10CT201XQ01', '206LBB10CT201XQ01', '000LBG20CP901XQ01', 'LP_TOTAL', 'HP_TOTAL_CONVERT']);
-  assert.equal(calc.tagsFor('tieout', 1).length, 16, 'Tie-out = 16 TAGs (one request holds 16)');
+    '106LBB10CP901XQ01', '206LBB10CP901XQ01', '106LBB10CT201XQ01', '206LBB10CT201XQ01', '000LBG20CP901XQ01']);
+  assert.equal(calc.tagsFor('tieout', 1).length, 14, 'Tie-out = 14 TAGs (one request holds 16)');
   assert.ok(calc.tagsFor('tieout', 1).includes('106LBA01CF901-CAL') && calc.tagsFor('tieout', 1).includes('206LBA01CF901-CAL'));
   assert.deepEqual([...calc.tagsFor('rolling', 2)], ['HICUM04BLR2', 'PIC204LBA01CP201', '206LBA01CT901XQ01', '206LBA01CF901-CAL', '206LBB10CP901XQ01', '206LBB10CT201XQ01',
-    'MAA10CT045-XE01_V2', 'MAB10CT045-XE01_V2', '000LBG20CP901XQ01', 'LP_TOTAL', '000LBG30CP201XQ01', 'HP_TOTAL_CONVERT']);
+    'MAA10CT045-XE01_V2', 'MAB10CT045-XE01_V2', '000LBG20CP901XQ01', '000LBG30CP201XQ01']);
+  // TBN_RECORDS_V2: LP·HP 유량은 DataPARC에 없는 DCS 계산 TAG(LP_TOTAL · HP_TOTAL_CONVERT) → 직접 입력, 채우기 요청에 넣지 않음(05:03 사용자)
+  for (const kind of calc.KINDS) for (const unit of [1, 2]) assert.ok(!calc.tagsFor(kind, unit).some(tag => /^(LP_TOTAL|HP_TOTAL_CONVERT)$/.test(tag)), `${kind} #${unit}: no DCS-only TAG`);
+  assert.equal(calc.tagOf('tiein', 2, 'lpf'), '');
+  assert.equal(calc.tagOf('rolling', 1, 'hpf'), '');
+  assert.match(calc.MANUAL.lpf, /DataPARC에 없음 — DCS LP_TOTAL/);
+  assert.match(calc.MANUAL.hpf, /DataPARC에 없음 — DCS HP_TOTAL_CONVERT/);
   for (const kind of calc.KINDS) for (const unit of [1, 2]) for (const tag of calc.tagsFor(kind, unit)) assert.match(tag, /^[A-Z0-9][A-Z0-9_-]{1,63}$/, 'a TAG the minute-data request accepts');
 });
 
@@ -220,7 +226,7 @@ test('screen: filling takes that minute of the saved 1-minute values, rounds lik
   const part = { date: '2026-12-21', tags: Object.fromEntries(Object.entries(tags).map(([tag, value]) => [tag, { status: 'ok', values: minutes(value, at) }])) };
   part.tags['206LBA01CT901XQ01'] = { status: 'failed', failure: '없음' };
   const { values, missing } = calc.fillValues('tiein', 2, '2026-12-21T04:04', part, model);
-  assert.deepEqual(plain(values), { blr1: '92.4', blr2: '0', mw: '96.4', msp1: '157', msp2: '152', mst1: '541', rhp1: '30.1', rht2: '519', lpp: '8.3', lpf: '0', hpf: '6.1' });
+  assert.deepEqual(plain(values), { blr1: '92.4', blr2: '0', mw: '96.4', msp1: '157', msp2: '152', mst1: '541', rhp1: '30.1', rht2: '519', lpp: '8.3' }, 'LP·HP 유량은 직접 입력(DataPARC 값이 있어도 채우지 않음)');
   assert.deepEqual([...missing].sort(), ['mst2', 'rhp2', 'rht1'].sort(), 'a failed or empty TAG stays blank — never guessed');
   assert.deepEqual(plain(calc.fillValues('tiein', 2, '2026-12-21T04:05', part, model).values), {}, 'another minute has no value');
   assert.equal(calc.shown('msp1', 99.5), '100');
@@ -272,7 +278,7 @@ test('screen wiring: PC + signed in only, writes say desktop, the module loads a
   assert.match(css, /html body #efficiencyTeamModal #efficiencyStartupProcedureView \.spr-actions,/, 'phones hide the header buttons (add included)');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const view = html.indexOf('/efficiency/startup-procedure.js?v=20261230-v9'), edit = html.indexOf('/efficiency/startup-procedure-edit.js'), records = html.indexOf('/efficiency/startup-tbn-records.js?v=20261230-v1');
+    const view = html.indexOf('/efficiency/startup-procedure.js?v=20261230-v9'), edit = html.indexOf('/efficiency/startup-procedure-edit.js'), records = html.indexOf('/efficiency/startup-tbn-records.js?v=20261230-v2');
     assert.ok(view > 0 && edit > view && records > edit, `${page}: view → edit → TBN records`);
     assert.match(html, /\/efficiency\/startup-procedure\.css\?v=20261230-v11"/);
   }
