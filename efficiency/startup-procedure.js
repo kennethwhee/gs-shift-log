@@ -9,7 +9,9 @@
    12-18 내용 수정(PROCEDURE_EDIT_V1): 로그인 직원이 PC에서 탭 내용을 고쳐 저장(/api/startup-procedures — 버전마다 누가·언제·사유, 이전 버전·원본으로 되돌리기).
    서버 저장본(최신 버전)이 있으면 화면·찾기·출력 모두 그 내용, 없으면 원본 데이터 파일 그대로. 수정·이력 화면은 startup-procedure-edit.js(host로 연결).
    12-25 '비상 정지 계획' 탭(STOP_PLANS_V1): 정상 운전 중 세워야 하는 상황(튜브 누설 5종 · 회 누출 · BFP 전부 트립 · 소내 정전 · 터빈 트립)마다
-   판단 → 조치 → 정지 순서 — startup-stop-plans-data.js. 표 위 단추로 상황을 고르고, 기준 시각은 상황마다 따로. 보기 전용. */
+   판단 → 조치 → 정지 순서 — startup-stop-plans-data.js. 표 위 단추로 상황을 고르고, 기준 시각은 상황마다 따로. 보기 전용.
+   12-30 'TBN Rolling·Tie-in·Tie-out' 탭 기록 추가(TBN_RECORDS_V1): 원본 엑셀 줄은 그대로, 이 화면에서 추가한 기록(/api/startup-tbn-records)을
+   표마다 맨 위에 더해 보인다(찾기·출력 포함). 추가 창·불러오기는 startup-tbn-records.js(host.setRecords로 연결). */
 (function (root) {
   'use strict';
   const DATA = root.GSStartupProcedureData;
@@ -46,6 +48,10 @@
   }
   const upsetOf = () => savedDocs.upset?.content ? { ...UPSET, sections: savedDocs.upset.content.sections, notes: savedDocs.upset.content.notes } : UPSET;
   const savedOf = key => savedDocs[key] || null;
+  /* 추가한 TBN 기록(TBN_RECORDS_V1): startup-tbn-records.js가 연결되면
+     { count(index), total(), rowsHtml(index, hl, {report, query}), matches(index, query), text(index), slotHtml(), sourceNote(), onTab(key) } */
+  let records = null;
+  const recordsOn = key => key === 'records' && Boolean(records);
   /* 저장 시각(ISO) → 한국 시각 'YYYY-MM-DD HH:MM' */
   const kstText = iso => { const ms = Date.parse(iso || ''); return Number.isFinite(ms) ? new Date(ms + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : ''; };
   const savedLabel = info => `수정본 v${info.revision} · ${kstText(info.savedAt)} ${info.savedByName}`;
@@ -324,12 +330,14 @@
     const cs = typeof cell === 'object' && cell.c > 1 ? cell.c : 1, rs = typeof cell === 'object' && cell.r > 1 ? cell.r : 1;
     return `<${tag}${cs > 1 ? ` colspan="${cs}"` : ''}${rs > 1 ? ` rowspan="${rs}"` : ''}>${String(refText(cell)).split('\n').map(line => hl(line)).join('<br>')}</${tag}>`;
   };
-  function refTableHtml(key, table, index, { hl = escape, rows = table.rows, report = false } = {}) {
+  function refTableHtml(key, table, index, { hl = escape, rows = table.rows, report = false, query = '' } = {}) {
+    const added = recordsOn(key) ? records.count(index) : 0; // TBN_RECORDS_V1: 추가한 기록은 표 맨 위(새 시점부터)
+    const addedRows = added ? records.rowsHtml(index, hl, { report, query }) : '';
     return `<section class="spr-ref-section" id="spr-${key}-${index}">
-      <h4 class="spr-ref-title">${escape(table.title)}${report ? '' : ` <small>${table.rows.length}줄</small>`}</h4>
+      <h4 class="spr-ref-title">${escape(table.title)}${report ? '' : ` <small>${table.rows.length}줄${added ? ` · <b class="spr-ref-addn">추가 ${added}줄</b>` : ''}</small>`}</h4>
       <div class="spr-ref-scroll"><table class="spr-ref-table">
         <thead>${table.head.map(row => `<tr>${row.map(cell => refCell(cell, 'th', escape)).join('')}</tr>`).join('')}</thead>
-        <tbody>${rows.map(row => `<tr>${row.map(cell => refCell(cell, 'td', hl)).join('')}</tr>`).join('')}</tbody>
+        <tbody>${addedRows}${rows.map(row => `<tr>${row.map(cell => refCell(cell, 'td', hl)).join('')}</tr>`).join('')}</tbody>
       </table></div></section>`;
   }
   const refSub = key => key === 'records' ? '지난 기동 때 실제 운전 값(참고용)' : '보일러 기동 조건 · 승온율 · 터빈 Rolling 조건';
@@ -378,7 +386,7 @@
           <p class="spr-report-source">원본 ${escape(REF.source.file)}<br>${escape(REF.source.date)} · ${escape(REF.source.version)} · '${escape(doc.sheet)}' 시트</p>
         </header>
         ${doc.tables.map((table, index) => refTableHtml(key, table, index, { report: true })).join('')}
-        <footer class="spr-report-foot"><p class="spr-report-meta"><span>원본 엑셀 시트 그대로(참고용)</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p></footer>
+        <footer class="spr-report-foot"><p class="spr-report-meta"><span>${recordsOn(key) && records.total() ? `원본 엑셀 시트(참고용) + GS Shift Log에서 추가한 기록 ${records.total()}건(표마다 맨 위)` : '원본 엑셀 시트 그대로(참고용)'}</span><span>GS Shift Log · 출력 ${escape(kstNow())}</span></p></footer>
       </div></body></html>`;
   }
   function reportHtml(key, baseValue) {
@@ -653,6 +661,7 @@
           ${KEYS.map(key => `<button type="button" role="tab" data-spr-tab="${key}" aria-selected="false">${tabName(key).split('·').map((part, index, all) => `<span>${escape(part)}${index < all.length - 1 ? '·' : ''}</span>`).join('')}</button>`).join('')}
         </div>
         <div class="spr-actions">
+          <div class="spr-rec-slot" data-spr-rec-slot></div>
           <div class="spr-edit-slot" data-spr-edit-slot></div>
           <div class="spr-print" role="group" aria-label="출력">
           <button type="button" data-spr-preview>출력 미리보기</button>
@@ -720,10 +729,12 @@
         source.textContent = `${STOP.source.status} · ${STOP.source.made}`;
         source.title = `근거\n${STOP.source.docs.map(([short, name]) => `${short} = ${name}`).join('\n')}`;
       } else {
-        source.textContent = info ? savedLabel(info) : upset ? `매뉴얼 6장 번역 ${UPSET.source.translated}` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version}${ref ? ' · 보기 전용' : ''}`;
+        source.textContent = info ? savedLabel(info) : upset ? `매뉴얼 6장 번역 ${UPSET.source.translated}` : `원본 엑셀 ${DATA.source.date} · ${DATA.source.version}${recordsOn(state.key) ? records.sourceNote() : ref ? ' · 보기 전용' : ''}`;
         source.title = info ? `수정 사유: ${info.reason}\n원본 파일: ${file}` : `원본 파일: ${file}${ref ? `\n시트: ${REF.docs[state.key].sheet}` : ''}`;
       }
       source.classList.toggle('is-edited', Boolean(info) && !stop);
+      $('[data-spr-rec-slot]').innerHTML = recordsOn(state.key) ? records.slotHtml() : ''; // TBN_RECORDS_V1: [+ 기록 추가]
+      records?.onTab(state.key);
       // 목록 이름: 절차 탭은 '단계 목록', 비정상 운전은 '항목 목록'(펼친 목록 머리·접힌 세로 막대·버튼 설명 모두)
       const listName = upset ? '항목 목록' : ref ? '표 목록' : '단계 목록';
       panel.querySelectorAll('[data-spr-toc-label]').forEach(label => { label.textContent = listName; });
@@ -765,7 +776,7 @@
       const dim = index => Boolean(query && texts && !texts[index].includes(query));
       if (isRef(key)) {
         return `<ol>${list.map((table, index) => `<li${dim(index) ? ' class="is-dim"' : ''}><a href="#spr-${key}-${index}" data-spr-jump="${index}">
-          <span class="spr-toc-min">${table.rows.length}</span><span class="spr-toc-name" title="${escape(table.title)}">${escape(table.title)}</span></a></li>`).join('')}</ol>`;
+          <span class="spr-toc-min">${table.rows.length + (recordsOn(key) ? records.count(index) : 0)}</span><span class="spr-toc-name" title="${escape(table.title)}">${escape(table.title)}</span></a></li>`).join('')}</ol>`;
       }
       if (key === 'upset') {
         return `<ol>${list.map((section, index) => `<li${dim(index) ? ' class="is-dim"' : ''}><a href="#spr-upset-${index}" data-spr-jump="${index}"${section.group ? ' class="is-group"' : ''}>
@@ -806,18 +817,22 @@
       let matched = 0;
       const sections = doc.tables.map((table, index) => {
         const texts = table.rows.map(refRowText);
-        const hits = query ? texts.filter(text => text.includes(query)).length : table.rows.length;
+        const extra = query && recordsOn(state.key) ? records.matches(index, query) : 0; // 추가한 기록 중 찾는 글자가 든 줄(TBN_RECORDS_V1)
+        const hits = query ? texts.filter(text => text.includes(query)).length + extra : table.rows.length;
         if (query) matched += hits;
         if (query && !hits) return '';
         const rows = query && !refMerged(table) ? table.rows.filter((row, i) => texts[i].includes(query)) : table.rows;
-        return refTableHtml(state.key, table, index, { hl, rows });
+        return refTableHtml(state.key, table, index, { hl, rows, query });
       }).join('');
-      $('[data-spr-ref]').innerHTML = `<h3 class="spr-ref-heading">${escape(doc.sheet)} <small>${escape(refSub(state.key))} · 원본 엑셀 시트 그대로</small></h3>${sections}`;
+      const addedNote = recordsOn(state.key) && records.total() ? `원본 엑셀 시트 + 추가 기록 ${records.total()}건(표마다 맨 위)` : '원본 엑셀 시트 그대로';
+      $('[data-spr-ref]').innerHTML = `<h3 class="spr-ref-heading">${escape(doc.sheet)} <small>${escape(refSub(state.key))} · ${addedNote}</small></h3>${sections}`;
       $('[data-spr-empty]').textContent = '찾는 글자가 든 줄이 없습니다.';
       $('[data-spr-empty]').hidden = !query || matched > 0;
       $('[data-spr-find-count]').textContent = query ? `${matched}줄` : '';
-      $('[data-spr-toc]').innerHTML = tocHtml(state.key, doc.tables, { query, texts: doc.tables.map(table => table.rows.map(refRowText).join(' ')) });
-      $('[data-spr-foot]').innerHTML = `<p>원본: ${escape(REF.source.file)} · '${escape(doc.sheet)}' 시트. 이 탭은 보기 전용입니다.</p>`;
+      $('[data-spr-toc]').innerHTML = tocHtml(state.key, doc.tables, { query, texts: doc.tables.map((table, index) => `${table.rows.map(refRowText).join(' ')}${recordsOn(state.key) ? ` ${records.text(index)}` : ''}`) });
+      $('[data-spr-foot]').innerHTML = recordsOn(state.key)
+        ? `<p>원본: ${escape(REF.source.file)} · '${escape(doc.sheet)}' 시트(보기 전용). 표 맨 위 초록 줄은 이 화면에서 추가한 기록입니다(PC에서 눌러 고치기 — 추가한 사람·최고관리자).</p>`
+        : `<p>원본: ${escape(REF.source.file)} · '${escape(doc.sheet)}' 시트. 이 탭은 보기 전용입니다.</p>`;
     }
     /* 비상 정지 계획(STOP_PLANS_V1): 표 위 상황 고르기(묶음마다 단추) + 고른 상황 머리(제목 · 정지 방식 · 근거 · 이럴 때 · 시점 기준).
        찾는 중이면 찾는 글자가 없는 상황 단추는 흐리게(다른 상황에서 찾을 수 있게) */
@@ -1054,12 +1069,15 @@
       procOf, upsetOf, savedOf,
       setSaved(key, item) { if (item) savedDocs[key] = item; else delete savedDocs[key]; textCache.delete(key); },
       render, renderTabs, renderSteps, refit,
-      setEditor(value) { editor = value; }
+      setEditor(value) { editor = value; },
+      REF, isRef,
+      setRecords(value) { records = value; } // TBN_RECORDS_V1(startup-tbn-records.js)
     });
     root.GSStartupProcedure.host = host;
     render();
     if (!panel.hidden) controller.selectView(VIEW);
     root.GSStartupProcedureEdit?.attach(host); // 수정 모듈이 먼저 실행됐으면 지금 연결(아니면 수정 모듈이 실행될 때 host를 찾아 연결)
+    root.GSStartupTbnRecords?.attach(host); // TBN 기록 추가 모듈도 같은 방식
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();

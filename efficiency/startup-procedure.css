@@ -637,3 +637,64 @@
   html body #efficiencyTeamModal #efficiencyStartupProcedureView .spr-link { min-height: 28px; padding: 0 7px; gap: 4px; font-size: 11px; white-space: nowrap; }
 }
 @media print { .spr-ed-bar, .spr-dialog { display: none !important; } }
+
+/* ---------------- TBN 기록 추가(TBN_RECORDS_V1, 12-30): 'TBN Rolling·Tie-in·Tie-out' 탭 [+ 기록 추가] · 표 맨 위 초록 줄 · 추가 창 ---------------- */
+.spr-rec-slot { display: flex; align-items: center; gap: 8px; }
+.spr-rec-slot:empty { display: none; }
+.spr .tbn-add { border-color: var(--spr-tone-line); background: var(--spr-tone-bg); color: var(--spr-tone); font-weight: 750; white-space: nowrap; }
+.spr .tbn-add:hover:not(:disabled) { border-color: var(--spr-tone); background: #d5f0f6; }
+.spr-ref-addn { color: #15803d; font-weight: 700; }
+.spr-ref-table tr.spr-ref-added > td { background: #effaf3; }
+.spr-ref-table tr.spr-ref-added > td:first-child { box-shadow: inset 3px 0 0 #22a35a; }
+.spr-ref-table tr.spr-ref-added.is-editable { cursor: pointer; }
+.spr-ref-table tr.spr-ref-added.is-editable:hover > td, .spr-ref-table tr.spr-ref-added.is-editable:focus-visible > td { background: #dcf4e6; }
+.spr-ref-table tr.spr-ref-added:focus-visible { outline: 2px solid #22a35a; outline-offset: -2px; }
+.spr-ref-when b { font-weight: 750; }
+.spr-ref-unit { padding: 0 5px; border-radius: 3px; background: #d7f5e2; color: #166534; font-size: 11.5px; font-weight: 750; }
+.spr-ref-pen { margin-left: 5px; color: #64748b; font-size: 12px; }
+.spr-ref-table tr[data-tbn-flash] > td { animation: tbn-flash 2.2s ease-out; } /* 방금 저장한 줄 */
+@keyframes tbn-flash { from { background: #a7f3d0; } }
+.tbn-dialog .tbn-box { width: min(840px, 100%); }
+.tbn-dialog .tbn-body { padding: 14px 18px 16px; background: #fff; }
+.tbn-pick { display: grid; gap: 8px; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--spr-line); }
+.tbn-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.tbn-cap { width: 92px; color: #40516b; font-size: 13px; font-weight: 700; }
+.tbn-cap-at { width: auto; margin-left: 18px; }
+.tbn-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: #f1f4f8; }
+.spr .tbn-seg button { min-height: 30px; padding: 2px 12px; border-color: transparent; background: transparent; font-size: 13.5px; }
+.spr .tbn-seg button[aria-checked="true"] { border-color: var(--spr-tone-line); background: #fff; color: var(--spr-tone); font-weight: 750; box-shadow: 0 1px 2px rgba(15, 23, 42, .08); }
+.spr .tbn-pick input[type="datetime-local"] { width: 200px; min-height: 32px; }
+.spr .tbn-mini { min-height: 30px; padding: 2px 9px; font-size: 13px; }
+.tbn-fill-line { padding-left: 98px; }
+.spr .tbn-fill { min-height: 32px; border-color: var(--spr-tone); background: var(--spr-tone); color: #fff; font-weight: 750; }
+.spr .tbn-fill:hover:not(:disabled) { border-color: #0b5f75; background: #0b5f75; }
+.tbn-note { color: var(--spr-muted); font-size: 12.5px; }
+.tbn-note.is-busy { color: #1d4ed8; font-weight: 650; }
+.tbn-note.is-done { color: #15803d; font-weight: 650; }
+.tbn-note.is-warn { color: #b45309; font-weight: 650; }
+.tbn-note.is-error { color: #b91c1c; font-weight: 650; }
+.tbn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 22px; }
+.tbn-item { display: grid; grid-template-columns: 130px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 34px; }
+.tbn-item.is-wide { grid-column: 1 / -1; }
+.tbn-label { color: #334155; font-size: 13px; font-weight: 650; line-height: 1.25; }
+.tbn-label small { display: block; color: var(--spr-muted); font-size: 11px; font-weight: 500; }
+.tbn-ctl { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.spr .tbn-num { width: 72px; min-width: 72px; max-width: 150px; min-height: 32px; padding: 3px 7px; text-align: right; field-sizing: content; } /* 괄호 메모를 적으면 칸이 늘어남 */
+.spr .tbn-num.is-auto { border-color: #a9c8f0; background: #eef6ff; }
+.spr .tbn-num.is-bad, .spr .tbn-pick input.is-bad { border-color: #dc2626; background: #fef2f2; }
+.tbn-pair { display: inline-flex; align-items: center; gap: 4px; }
+.tbn-pair b { color: var(--spr-muted); font-weight: 600; }
+.tbn-unit { color: var(--spr-muted); font-size: 12px; }
+.tbn-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.spr .tbn-chips button { min-height: 30px; padding: 2px 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.spr .tbn-chips button[aria-checked="true"] { border-color: var(--spr-tone); background: var(--spr-tone-bg); color: var(--spr-tone); font-weight: 750; }
+.spr .tbn-chips button.is-auto[aria-checked="true"] { border-color: #7fb0ea; background: #eef6ff; color: #1d4ed8; }
+.tbn-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.tbn-left { display: inline-flex; align-items: center; gap: 6px; }
+.tbn-legend { display: inline-flex; align-items: center; gap: 5px; margin-left: auto; color: var(--spr-muted); font-size: 12px; }
+.tbn-legend i { width: 22px; height: 12px; border: 1px solid #a9c8f0; border-radius: 6px; background: #dbeafe; }
+.spr .tbn-danger-quiet { border-color: transparent; background: transparent; color: #b91c1c; }
+.spr .tbn-danger-quiet:hover:not(:disabled) { border-color: #f5c2c2; background: #fef2f2; }
+.spr .tbn-danger { border-color: #b91c1c; background: #b91c1c; color: #fff; }
+.tbn-confirm { color: #b91c1c; font-size: 13px; font-weight: 700; }
+@media print { .spr-ref-pen { display: none !important; } }
