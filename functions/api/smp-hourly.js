@@ -8,7 +8,7 @@ const TIMEOUT_MS = 25000;
  * 이 서버가 보내는 일반 조회(fetch)는 홈페이지 방화벽이 막는다(Cloudflare가 자동으로 붙이는 IPv6 주소 머리글 때문, 200으로 차단 안내문이 온다).
  * 그래서 홈페이지에는 일반 조회를 보내지 않고 Cloudflare 브라우저(BROWSER)로만 연다.
  * 자주 열지 않는다: 누가 화면에서 그 날짜를 볼 때만 열고, 받은 단가는 D1에 남겨 다시 열지 않는다(보통 하루 한 번).
- * 아직 안 올라왔을 때만 1시간이 지난 뒤 다시 연다([다시 조회]를 누르면 10분). 내일 단가는 낮 12시 전에는 보지 않는다.
+ * 아직 안 올라왔을 때만 1시간이 지난 뒤 다시 연다([다시 조회]를 누르면 10분). 내일 단가는 저녁 7시 30분부터 본다(그 전에는 [다시 조회]를 눌렀을 때만).
  * 열었는데 읽지 못했으면 10분([다시 조회]는 1분) 뒤에 다시 열 수 있다.
  * SMP_AHEAD_DAYS_V1 (2026-12-29): 홈페이지 한 장에 7일이 나온다. 오늘부터 6일 뒤까지를 한 번에 보고 단가가 올라와 있는 날은 모두 남긴다
  *   (연휴 앞에는 며칠치가 함께 올라올 수 있다). 모레부터는 내일 것과 같은 차례로 보므로 여는 횟수는 늘지 않는다.
@@ -17,7 +17,7 @@ const TIMEOUT_MS = 25000;
  *   같으면 확인 끝(both), 다르면 홈페이지를 한 번 더 열어 그 값으로 끝낸다. EPSIS 값은 홈페이지를 못 읽었을 때와 지난 날짜에 쓴다. */
 const STORE = 'smp_hourly_days_v1';
 const MINUTE = 60000;
-const FIRST_HOUR = 12;
+const FIRST_LOOK = 'T19:30:00+09:00';   // 2026-12-29에 한 시간마다 지켜보니 저녁 7시에는 없고 7시 29분에는 있었다. 휴일은 더 늦을 수 있다
 const PAGE_AHEAD = 6;    // 홈페이지 한 장에 7일이 나온다: 오늘부터 6일 뒤까지
 const CROSS_MINUTES = 180;   // 단가가 이미 있는데 견주려고 여는 것은 급하지 않다: 못 열었으면 3시간 뒤에
 const CHECKING = '확인 중', DIFFERENT = 'EPSIS와 다름';
@@ -147,7 +147,7 @@ async function browserPage(browser, date, signal) {
   return body.result;
 }
 const iso = ms => new Date(ms).toISOString();
-const koreaDay = ms => iso(ms + 9 * 60 * MINUTE).slice(0, 10), koreaHour = ms => Number(iso(ms + 9 * 60 * MINUTE).slice(11, 13));
+const koreaDay = ms => iso(ms + 9 * 60 * MINUTE).slice(0, 10), firstLook = ms => Date.parse(koreaDay(ms) + FIRST_LOOK);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 /* 날짜마다 한 줄: 받은 24시간 단가(아직 없으면 빈칸)와 홈페이지를 마지막으로 연 시각.
  * source_kind — kpx: 홈페이지에서 받음, epsis: EPSIS에서만 받음, both: 두 곳을 견주어 확인이 끝남(값은 홈페이지 것) */
@@ -186,16 +186,18 @@ function difference(epsis, page) {
  * 단가가 이미 있는 날은 다시 견줄 때(again)만 연다. */
 async function takeTurn(db, date, now, fresh, again) {
   const ago = minutes => iso(now - minutes * MINUTE);
+  // 내일 단가: 저녁 7시 30분 전에 [다시 조회]로 미리 본 것 때문에 7시 30분의 첫 확인이 늦어지지 않게 한다.
+  const unseen = fresh ? ago(10) : iso(Math.max(now - 60 * MINUTE, date > koreaDay(now) ? firstLook(now) - 1 : 0));
   const result = await db.prepare(`INSERT INTO ${STORE} (target_date, checked_at, check_note) VALUES (?, ?, ?)
     ON CONFLICT(target_date) DO UPDATE SET checked_at = excluded.checked_at, check_note = excluded.check_note
     WHERE (hourly_json IS NULL OR ? = 1) AND checked_at <= CASE WHEN hourly_json IS NOT NULL THEN ? WHEN check_note = '' THEN ? ELSE ? END`)
-    .bind(date, iso(now), CHECKING, again ? 1 : 0, ago(fresh ? 10 : CROSS_MINUTES), ago(fresh ? 10 : 60), ago(fresh ? 1 : 10)).run();
+    .bind(date, iso(now), CHECKING, again ? 1 : 0, ago(fresh ? 10 : CROSS_MINUTES), unseen, ago(fresh ? 1 : 10)).run();
   return Number(result?.meta?.changes) > 0;
 }
 /* 단가를 홈페이지에서 찾는다. 돌려주는 것: 찾은 단가(selected), 언제 보았는지(homepage), 이번에 직접 열었는지(opened) */
 async function lookAtHomepage({ db, browser, date, today, now, fresh, again, signal }) {
   if (!db || typeof browser?.quickAction !== 'function') return { homepage: { state: 'failed', checkedAt: '' }, note: '저장소나 브라우저가 연결되지 않음' };
-  if (date > today && !fresh && koreaHour(now) < FIRST_HOUR) return { homepage: { state: 'later', checkedAt: '' } };
+  if (date > today && !fresh && now < firstLook(now)) return { homepage: { state: 'later', checkedAt: '' } };
   // 모레부터는 내일 것과 함께 본다: 내일 단가를 이미 받았으면 그때 모두 본 것이라 따로 열지 않는다([다시 조회]는 연다).
   const turn = date > shift(today, 1) && !fresh ? shift(today, 1) : date;
   if (!(await takeTurn(db, turn, now, fresh, again))) {
@@ -251,8 +253,8 @@ export async function onRequestGet(context) {
         return found;
       } catch (error) { failures.push('KPX: '+String(error?.message||error)); homepage = { state: 'failed', checkedAt: iso(now) }; return {}; }
     };
-    // 며칠 앞서 받아 둔 단가는 전날 낮 12시 뒤에 한 번 더 본다. 그 밖에 미리 받아 둔 단가와 확인이 끝난 날은 다시 묻지 않는다.
-    const early = stored && date === shift(today, 1) && koreaDay(Date.parse(stored.collectedAt) || 0) < today && koreaHour(now) >= FIRST_HOUR;
+    // 며칠 앞서 받아 둔 단가는 전날 저녁 7시 30분 뒤에 한 번 더 본다. 그 밖에 미리 받아 둔 단가와 확인이 끝난 날은 다시 묻지 않는다.
+    const early = stored && date === shift(today, 1) && koreaDay(Date.parse(stored.collectedAt) || 0) < today && now >= firstLook(now);
     const settled = stored && (date > today ? !early : !fresh && (stored.kind === 'both' || (stored.kind === 'epsis' && date < today)));
     if (settled) selected = stored;
     else {
