@@ -11,7 +11,9 @@
    - TAG: BLR Master HICUM04BLRn · Steam Flow n06LBA01CF901-CAL · Main Steam 압력 PICn04LBA01CP201(HP Bypass, 12-23 사용자) ·
      사용자 DCS Popup Trend(12-30 03:46): Main Steam 온도 n06LBA01CT901XQ01 · RH(IP Steam Inlet) 압력 n06LBB10CP901XQ01 · 온도 n06LBB10CT201XQ01 ·
      LP Process STM 압력 000LBG20CP901XQ01 · 유량 LP_TOTAL · HP Process STM 압력 000LBG30CP201XQ01 · 유량 HP_TOTAL_CONVERT ·
-     발전량 MKA10CE001-XE01_V2 · TBN Casing MAA10CT045-XE01_V2 · MAB10CT045-XE01_V2. Rolling은 Lead 보일러 TAG. */
+     발전량 MKA10CE001-XE01_V2 · TBN Casing MAA10CT045-XE01_V2 · MAB10CT045-XE01_V2. Rolling은 Lead 보일러 TAG.
+   TBN_RECORDS_V2(12-30 05시): LP·HP Process STM Flow는 직접 입력 — DCS 계산 TAG LP_TOTAL · HP_TOTAL_CONVERT는 DataPARC에 없음
+     (회사 PC 조회 'RAW_SHAPE' 실패 3번, 05:03 사용자 'LP HP 사용량은 이거 밖에 없어'). 채우기 TAG에서 빼서 이미 읽은 날짜는 회사 PC 요청 없이 바로 채움. */
 (function (root) {
   'use strict';
   const document = root.document;
@@ -33,10 +35,10 @@
     hpt: () => 'MAA10CT045-XE01_V2', // Temperature Casing HPT
     ipt: () => 'MAB10CT045-XE01_V2', // Temperature Casing IPT
     lpp: () => '000LBG20CP901XQ01', // LP PROCESS STM HDR PRESS
-    lpf: () => 'LP_TOTAL', // LP Total - HP Total
-    hpp: () => '000LBG30CP201XQ01', // HP PROCESS STM HDR PRESS
-    hpf: () => 'HP_TOTAL_CONVERT' // 고압 열판매량 환산 /1000
+    hpp: () => '000LBG30CP201XQ01' // HP PROCESS STM HDR PRESS
   });
+  /* DataPARC에 없는 칸(직접 입력): DCS Popup Trend에만 있는 계산 TAG */
+  const MANUAL = Object.freeze({ lpf: 'DataPARC에 없음 — DCS LP_TOTAL 값을 직접 넣으세요', hpf: 'DataPARC에 없음 — DCS HP_TOTAL_CONVERT 값을 직접 넣으세요' });
   const DP = Object.freeze({ blr: 1, mw: 1, flow: 0, msp: 0, mst: 0, rhp: 1, rht: 0, hpt: 0, ipt: 0, lpp: 1, lpf: 1, hpp: 1, hpf: 1 });
   const NON_NEGATIVE = new Set(['blr', 'mw', 'flow', 'lpf', 'hpf']);
   const CHOICES = Object.freeze({ mode: ['Cold', 'Warm', 'Hot'], curve: ['N1', 'N2', 'N3', 'N4', 'N5', 'N6'], lpSrc: ['#1', '#2', '#1, #2', 'Aux. BLR'], htr6: ['#1', '#2', '#1, #2'] });
@@ -133,7 +135,7 @@
   }
   const rowText = item => `${cellTexts(item).join(' ')}${item.kind === 'rolling' ? '' : ` #${item.unit}`}`.toLowerCase();
   const byNewest = (a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.unit - b.unit || b.id - a.id);
-  const calc = Object.freeze({ KINDS, FIELDS, COLUMNS, TAGS, LAYOUT, validAt, tagOf, tagsFor, shown, valueAt, fillValues, cellTexts, rowText, byNewest });
+  const calc = Object.freeze({ KINDS, FIELDS, COLUMNS, TAGS, MANUAL, LAYOUT, validAt, tagOf, tagsFor, shown, valueAt, fillValues, cellTexts, rowText, byNewest });
 
   /* ---------------- 화면 연결 ---------------- */
   let attached = false;
@@ -314,8 +316,8 @@
         const input = name => {
           const tag = tagOf(st.kind, st.unit, name);
           const auto = st.auto.has(name) && st.values[name];
-          const tip = `${tag ? `TAG ${tag}` : '직접 입력'}${auto ? ' · DataPARC 값(고치면 직접 입력)' : ''}`;
-          return `<input type="text" inputmode="decimal" autocomplete="off" class="tbn-num${auto ? ' is-auto' : ''}${st.bad.has(name) ? ' is-bad' : ''}" data-tbn-key="${name}" value="${escape(st.values[name] || '')}" placeholder="${/[12]$/.test(name) ? `#${name.slice(-1)}` : '-'}" title="${escape(tip)}" aria-label="${escape(`${LABELS[baseOf(name)][0]}${/[12]$/.test(name) ? ` #${name.slice(-1)}` : ''}`)}">`;
+          const tip = `${tag ? `TAG ${tag}` : MANUAL[name] || '직접 입력'}${auto ? ' · DataPARC 값(고치면 직접 입력)' : ''}`;
+          return `<input type="text" inputmode="decimal" autocomplete="off" class="tbn-num${auto ? ' is-auto' : ''}${st.bad.has(name) ? ' is-bad' : ''}" data-tbn-key="${name}" value="${escape(st.values[name] || '')}" placeholder="${/[12]$/.test(name) ? `#${name.slice(-1)}` : MANUAL[name] ? '직접' : '-'}" title="${escape(tip)}" aria-label="${escape(`${LABELS[baseOf(name)][0]}${/[12]$/.test(name) ? ` #${name.slice(-1)}` : ''}`)}">`;
         };
         const unit = LABELS[key][1] ? `<span class="tbn-unit">${escape(LABELS[key][1])}</span>` : '';
         return PAIRED[st.kind].includes(key) ? `<span class="tbn-pair">${input(`${key}1`)}<b>:</b>${input(`${key}2`)}</span>${unit}` : `${input(key)}${unit}`;
@@ -508,7 +510,7 @@
         if (!input) return;
         const key = input.dataset.tbnKey;
         st.values[key] = input.value;
-        if (st.auto.delete(key) || st.bad.delete(key)) { input.classList.remove('is-auto', 'is-bad'); input.title = `${tagOf(st.kind, st.unit, key) ? `TAG ${tagOf(st.kind, st.unit, key)}` : '직접 입력'}`; }
+        if (st.auto.delete(key) || st.bad.delete(key)) { input.classList.remove('is-auto', 'is-bad'); input.title = `${tagOf(st.kind, st.unit, key) ? `TAG ${tagOf(st.kind, st.unit, key)}` : MANUAL[key] || '직접 입력'}`; }
       });
       layer.addEventListener('change', event => {
         if (!event.target.matches('[data-tbn-at]')) return;
