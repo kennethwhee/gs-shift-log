@@ -18,7 +18,7 @@ test('no "check first" panel any more: the picker opens right away (NOW_CARD_V1,
   assert.doesNotMatch(dialog, /\bgate\b/, '확인 칸 상태 변수도 없음');
   assert.match(dialog, /if \(shutdown \|\| busy \|\| !chosen\(\) \|\| \$\('create'\)\.disabled\) return;/, '[다음 →]은 고른 것만 보면 됨');
   // 회사 PC 일은 [기동 조건] 탭의 가져오기와 같은 것 — 누를 때만
-  assert.match(cond, /fetch: \(\) => fetchNow\(\),/);
+  assert.match(cond, /fetch: options => fetchNow\(options\),/); // 창은 { quick: true }(QUICK_NOW_V1, 12-29)
   assert.match(cond, /forceRefresh: false/, '지난 날짜는 다시 읽지 않음');
 });
 
@@ -38,8 +38,8 @@ test('CSS: the panel rules are gone; the spinner keyframes stay for the [지금 
   assert.match(css, /\.ssp-situ-check-stale \{ display: flex;/, '확인 단계 알림 줄은 그대로');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v67/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v67/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

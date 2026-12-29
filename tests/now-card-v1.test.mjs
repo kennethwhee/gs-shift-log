@@ -22,7 +22,7 @@ test('markup: the situation row = [지금 조건으로] · 또는 · Cold·Warm�
 
 test('auto-pick only with fresh values (≤ 30 min) or when opened from the condition tab; old values are only shown in the card', () => {
   assert.match(dialog, /const fromCondition = Boolean\(hint\) && !shutdown;/, '[기동 조건] 탭 [이 상황으로 새 기동 계획]에서 열면 그 판단으로');
-  assert.match(dialog, /const autoPick = \(\) => !shutdown && \(fromCondition \|\| isFresh\(condition\?\.report\)\);/);
+  assert.match(dialog, /const autoPick = \(\) => !shutdown && !condition\?\.busy && \(fromCondition \|\| isFresh\(condition\?\.report\)\);/, '읽는 중(QUICK_NOW_V1: 오늘 → 필요하면 어제)에는 바꾸지 않음');
   assert.match(dialog, /const shownReco = \(\) => autoPick\(\) && Boolean\(reco\);/);
   assert.match(dialog, /if \(!picked && autoPick\(\)\) \{[^\n]*\n\s*const first = reco \? firstBasis\(reco\) : null;/, '오래된 값으로는 골라 두지 않음');
   assert.match(dialog, /card\.classList\.toggle\('is-reco', showReco && card\.dataset\.situCard === reco\);\s*card\.querySelector\('\.ssp-situ-badge'\)\.hidden = !showReco \|\| card\.dataset\.situCard !== reco;/, '타일 추천 표시도 같은 때만');
@@ -31,7 +31,7 @@ test('auto-pick only with fresh values (≤ 30 min) or when opened from the cond
 });
 
 test('clicking [지금 조건으로]: fresh values → pick at once; otherwise the company PC reads (same fetch as the condition tab) and the result is picked unless the user picked meanwhile', () => {
-  assert.match(dialog, /if \(event\.target\.closest\('\[data-situ-now\]'\)\) \{[^\n]*\n\s*event\.preventDefault\(\);\s*if \(!C \|\| condition\?\.busy\) return;\s*picked = false; asked = true;\s*if \(isFresh\(condition\?\.report\)\) \{ recommend\(\); return; \}\s*if \(C\.fetch && condition\?\.canFetch\) void C\.fetch\(\);\s*paintNow\(\);\s*return;\s*\}/);
+  assert.match(dialog, /if \(event\.target\.closest\('\[data-situ-now\]'\)\) \{[^\n]*\n\s*event\.preventDefault\(\);\s*if \(!C \|\| condition\?\.busy\) return;\s*picked = false; asked = true;\s*if \(isFresh\(condition\?\.report\)\) \{ recommend\(\); return; \}\s*if \(C\.fetch && condition\?\.canFetch\) void C\.fetch\(\{ quick: true \}\);[^\n]*\n\s*paintNow\(\);\s*return;\s*\}/);
   // 다 읽으면 이벤트로 판단이 오고(applySnapshot → applyUnitCondition → recommend) — 그 사이 직접 고르면 picked = true라 그대로
   assert.match(dialog, /function onConditionChange\(event\) \{\s*if \(!form\.isConnected\) return;\s*applySnapshot\(event\.detail\);/);
   assert.match(dialog, /if \(event\.target\.matches\('input\[name="situ-kind"\]'\)\) \{ pickKind\(event\.target\.value\); picked = true; \}/);
@@ -40,17 +40,18 @@ test('clicking [지금 조건으로]: fresh values → pick at once; otherwise t
   assert.match(dialog, /function startCondition\(firstFocus\) \{\s*nowLoading = true; paintNow\(\);\s*Promise\.resolve\(C\.latest\(\)\)\.then\(snap => \{\s*if \(!form\.isConnected\) return;\s*nowLoading = false;\s*applySnapshot\(snap, true\);/);
 });
 
-test('card states: loading / reading / failed / no values / condition → recommendation ("✓ 이 조건으로 골라 둠" or "n시간 전 값 — 누르면 새로 확인")', () => {
+test('card states: loading / reading / failed / no values / condition → recommendation ("✓ 이 조건으로 골라 둠" or "n시간 전 값 — 눌러서 현재 기동 조건을 확인하세요")', () => {
   const paint = dialog.slice(dialog.indexOf('function paintNow()'), dialog.indexOf('function applyUnitCondition()'));
   assert.match(paint, /const used = !picked && shownReco\(\) && tiles\(\)\.find\(input => input\.checked\)\?\.value === reco;/);
   assert.match(paint, /const failed = asked && !nowLoading && !condition\?\.busy && !fresh && \['error', 'warn'\]\.includes\(condition\?\.kind\) && Boolean\(condition\?\.note\);/, '눌러서 확인했는데 새 값이 없을 때만 실패');
   assert.match(paint, /text\.textContent = '회사 PC가 DataPARC에서 읽는 중…';\s*time\.textContent = \[condition\.note, '기다리지 않고 옆에서 바로 골라도 됩니다'\]/);
   assert.match(paint, /text\.textContent = '지금 조건을 확인하지 못했습니다';/);
   assert.match(paint, /replace\(\/아직 가져온 값이 없습니다\[\^·\]\*·\\s\*\/, ''\)/, '기동 조건 탭 안내는 빼고 까닭만');
-  assert.match(paint, /text\.textContent = '지금 값을 읽어 Cold·Warm·Hot을 골라 줍니다';\s*time\.textContent = canFetch \? '누르면 회사 PC가 읽음 · 약 1~2분'/);
+  assert.match(paint, /if \(canFetch\) \{\s*text\.innerHTML = cta\(\);\s*time\.textContent = 'DataPARC 값으로 Cold·Warm·Hot을 골라 줍니다 · 약 1~2분';\s*\} else \{\s*text\.textContent = '지금 값을 읽어 Cold·Warm·Hot을 골라 줍니다';/, '값이 없으면 "눌러서 현재 기동 조건을 확인하세요"(NOW_CTA_V1)');
   assert.match(paint, /: `\$\{unitNo\(current\.unit\)\} 보일러 정지\$\{finite\(current\.hours\) \? ` \$\{spanText\(current\.hours\)\}째` : ''\}`;/);
   assert.match(paint, /`\$\{escape\(what\)\}\$\{running \? ' — 상황을 직접 고르세요' : ''\}`/, '두 보일러 모두 운전 중이면 직접 고르기');
-  assert.match(paint, /time\.textContent = fresh \? `\$\{used \? '✓ 이 조건으로 골라 둠 · ' : ''\}값 기준 \$\{M\.wallText\(latestEnd\(report\)\)\}`\s*: used \? `✓ \[기동 조건\] 판단으로 골라 둠 · \$\{age\}\$\{again\}` : `\$\{age\}\$\{again\}`;/);
+  assert.match(paint, /time\.innerHTML = fresh \? `\$\{used \? '✓ 이 조건으로 골라 둠 · ' : ''\}값 기준 \$\{escape\(M\.wallText\(latestEnd\(report\)\)\)\}\$\{!used && recoItem \? ` · \$\{cta\('눌러서 이 조건으로 고르기'\)\}` : ''\}`\s*: used \? `✓ \[기동 조건\] 판단으로 골라 둠 · \$\{age\}\$\{again\}` : `\$\{age\}\$\{again\}`;/);
+  assert.match(paint, /again = canFetch \? ` — \$\{cta\(\)\}` : ''/, '오래된 값 = "n시간 전 값 — 눌러서 현재 기동 조건을 확인하세요"');
   assert.match(paint, /tile\.disabled = fresh \? !recoItem : !canFetch;/, '새 값인데 추천이 없으면(운전 중) 누를 것 없음, 오래된 값은 로그인한 PC면 새로 확인');
   // 고르기가 바뀔 때마다 칸도(✓ 표시)
   assert.match(dialog, /if \(!shutdown\) paintNow\(\); \/\/ 고른 상황이 지금 조건의 추천인지/);
@@ -70,7 +71,7 @@ test('CSS: card look and states, "또는", narrow window stacks; versions', () =
   assert.match(part, /@media screen and \(max-width: 1100px\) \{\s*\.ssp-situ-pick\.has-now \{ grid-template-columns: minmax\(0, 1fr\); \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v67/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v67/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
   }
 });

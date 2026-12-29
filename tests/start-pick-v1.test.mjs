@@ -98,7 +98,7 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   // 조건 탭이 내주는 판단(저장된 값만 GET, 회사 PC 일은 fetch()만)
   assert.match(cond, /root\.GSStartupCondition = Object\.freeze\(\{\s*async latest\(\{ maxAgeMs = 120000 \} = \{\}\) \{/);
   assert.match(cond, /if \(!state\.job && \(!state\.data \|\| Date\.now\(\) - loadedAt > maxAgeMs\)\) await loadSaved\(\);/);
-  assert.match(cond, /fetch: \(\) => fetchNow\(\),/);
+  assert.match(cond, /fetch: options => fetchNow\(options\),/); // QUICK_NOW_V1(12-29): 창은 { quick: true }
   assert.match(cond, /new root\.CustomEvent\('gs-startup-condition-change', \{ detail: snapshot\(\) \}\)/);
   assert.match(cond, /function note\(text, kind = ''\) \{ state\.note = text \|\| ''; state\.kind = kind; paintStatus\(\); changed\(\); \}/);
   // 창: 기동만, 미리 고른 것(긴급정비 등)이 없을 때 지금 조건으로
@@ -124,15 +124,15 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   assert.match(view, /const verdict = !recoItem \|\| !item \? 'none' : item\.key === recoItem\.key \? 'ok' : 'warn';/);
   assert.match(view, /data-situ-follow>추천대로 \$\{escape\(recoItem\.name\)\}로 바꾸기<\/button>/);
   assert.match(view, /<section class="ssp-situ-confirm" data-situ-confirm hidden aria-label="만들기 전 확인"><\/section>/);
-  assert.match(view, /if \(event\.target\.closest\('\[data-situ-refresh\]'\)\) \{ event\.preventDefault\(\); void C\?\.fetch\?\.\(\); return; \}/);
+  assert.match(view, /if \(event\.target\.closest\('\[data-situ-refresh\]'\)\) \{ event\.preventDefault\(\); void C\?\.fetch\?\.\(\{ quick: true \}\); return; \}/);
   const part = css.slice(css.indexOf('START_PICK_V1'));
   assert.match(part, /\.ssp-situ-box\.is-confirm \.ssp-situ-rows \{ display: none; \}/, '확인 단계에서는 고르는 줄(지금 조건·상황·기준·다른 방법·호기·0시)을 모두 숨김');
   assert.match(part, /\.ssp-situ-check\.is-warn \{/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v49/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v67/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v67/);
-    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261229-v5/);
   }
 });
