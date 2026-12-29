@@ -63,8 +63,8 @@ test('QUICK_NOW_V1: earlier days only when a stopped boiler stopped before the f
 test('versions', () => {
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v69/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v69/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261229-v5/);
   }
 });

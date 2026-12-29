@@ -166,7 +166,7 @@ test('picker: chips under the 긴급정비 정지 basis, same radio name so choo
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v49/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v69/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v69/);
   }
 });

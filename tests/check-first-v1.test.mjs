@@ -38,8 +38,8 @@ test('CSS: the panel rules are gone; the spinner keyframes stay for the [지금 
   assert.match(css, /\.ssp-situ-check-stale \{ display: flex;/, '확인 단계 알림 줄은 그대로');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v68/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v68/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v69/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v69/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });
