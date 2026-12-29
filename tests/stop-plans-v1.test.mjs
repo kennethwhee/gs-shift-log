@@ -171,7 +171,7 @@ test('screen wiring: chips above the table, base time per situation, view only, 
   assert.match(css, /#efficiencyStartupProcedureView \.spr-step > \.spr-datacell:empty \{ display: none; \}/);
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v4'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261225-v8');
+    const data = html.indexOf('/efficiency/startup-stop-plans-data.js?v=20261225-v4'), viewFile = html.indexOf('/efficiency/startup-procedure.js?v=20261230-v9');
     assert.ok(data > 0 && viewFile > data, `${page}: plan data loads before the view`);
   }
 });
