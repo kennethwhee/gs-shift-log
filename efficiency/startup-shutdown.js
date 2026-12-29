@@ -899,7 +899,7 @@
           : current.kind === 'running' ? `${unitNo(current.unit)} 보일러 운전 중`
             : `${unitNo(current.unit)} 보일러 정지${finite(current.hours) ? ` ${spanText(current.hours)}째` : ''}`;
       text.innerHTML = recoItem ? `${escape(what)} → <b class="ssp-situ-nowreco is-${recoItem.key}">${escape(recoItem.name)}</b>`
-        : `${escape(what)}${running ? ' — 상황을 직접 고르세요' : ''}`;
+        : `${escape(what)}${running ? '<span class="ssp-situ-nowline">상황을 직접 고르세요</span>' : ''}`; // NOW_LINE_V1(12-29 23:15 사용자 '상황을 직접고르시오 이거를 다음줄로'): 운전 중이면 다음 줄에
       const age = escape(finite(behind) ? `${spanText(behind)} 전 값` : '값 시각 모름'), again = canFetch ? ` — ${cta()}` : '';
       time.innerHTML = fresh ? `${used ? '✓ 이 조건으로 골라 둠 · ' : ''}값 기준 ${escape(M.wallText(latestEnd(report)))}${!used && recoItem ? ` · ${cta('눌러서 이 조건으로 고르기')}` : ''}`
         : used ? `✓ [기동 조건] 판단으로 골라 둠 · ${age}${again}` : `${age}${again}`;

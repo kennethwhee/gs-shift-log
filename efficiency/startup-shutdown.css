@@ -1377,3 +1377,5 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 .ssp-situ-nowcta { color: #1d4ed8; font-weight: 750; }
 .ssp-situ-nowcard.is-failed .ssp-situ-nowcta { color: #b91c1c; }
 .ssp .ssp-situ-nowcard:hover:not(:disabled) .ssp-situ-nowcta { text-decoration: underline; text-underline-offset: 2px; }
+/* NOW_LINE_V1(12-29 23:15 사용자 '상황을 직접고르시오 이거를 다음줄로'): '#1·#2 보일러 모두 운전 중' 아래 줄에 '상황을 직접 고르세요' */
+.ssp-situ-nowline { display: block; }
