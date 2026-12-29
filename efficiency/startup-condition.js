@@ -177,31 +177,54 @@
       }
       analyse();
     }
-    async function fetchNow() {
+    /* 날짜마다 한 건씩 회사 PC에 요청하고 끝날 때까지 기다림. 서버가 이미 읽어 둔 결과(같은 TAG, 지난 날짜 하루 전체 · 오늘 10분 안)는 그대로 돌려준다 */
+    async function readDates(dates, tags, seq, started) {
+      const jobs = [];
+      for (const date of dates) {
+        const payload = await shared.request(OIS, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestType: 'startup_actual_minute', targetDate: date, tags, stepTags: [], forceRefresh: false }) });
+        if (!payload.item?.id) throw new Error('요청 번호를 받지 못했습니다.');
+        jobs.push({ date, item: payload.item });
+      }
+      while (jobs.some(job => active(job.item)) && Date.now() - started < WAIT_MS && seq === state.fetchSeq) {
+        const waiting = jobs.filter(job => active(job.item)), claimed = waiting.some(job => job.item.status === 'processing');
+        note(`${claimed ? 'DataPARC 조회 중' : '회사 PC 대기'} · ${waiting.map(job => dayLabel(job.date)).join(', ')} · ${Math.round((Date.now() - started) / 1000)}초`, 'busy');
+        await waitMs(POLL_MS);
+        for (const job of waiting) {
+          try { job.item = (await shared.request(`${OIS}?id=${encodeURIComponent(job.item.id)}&compact=1`)).item || job.item; }
+          catch (error) { if (error.status === 401) throw error; } // 잠깐 끊긴 것은 다음 확인에서 다시
+        }
+      }
+      return jobs;
+    }
+    /* QUICK_NOW_V1(12-29 21:15 사용자 '눌러서 조회 해봤는데 조회시간이 너무 오래걸려' — 2일치 4.5분): 새 기동 계획 창의 [지금 조건으로]는
+       오늘만 먼저 읽고, 정지한 보일러의 정지 시각을 모르거나 읽은 첫날 0시 전이면 그때만 하루씩 앞 날짜(분석 기간 안)를 더 읽는다.
+       [기동 조건] 탭 [DataPARC에서 가져오기]는 예전처럼 분석 기간 전체 */
+    function needsEarlier(report, dayStart) {
+      return Boolean(report?.boilers?.some(item => item.run?.known && item.run.running === false
+        && (item.run.stoppedAt === null || item.run.stoppedAt === undefined || item.run.stoppedAt < dayStart + 60000)));
+    }
+    async function fetchNow({ quick = false } = {}) {
       if (state.job || isPhone() || !shared.signedIn()) return;
       const dates = datesFor(state.days), tags = tagList();
       if (!tags.length) { note('TAG 설정에 TAG가 없습니다.', 'error'); return; }
       const seq = ++state.fetchSeq, started = Date.now();
-      state.job = { seq }; paintStatus();
+      state.job = { seq, quick: Boolean(quick) }; paintStatus();
       try {
-        note(`값 요청 · ${dates.map(dayLabel).join(', ')} · TAG ${tags.length}개`, 'busy');
-        const jobs = [];
-        for (const date of dates) { // 날짜마다 한 건. 서버가 이미 읽어 둔 결과(같은 TAG, 지난 날짜)는 그대로 돌려준다
-          const payload = await shared.request(OIS, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ requestType: 'startup_actual_minute', targetDate: date, tags, stepTags: [], forceRefresh: false }) });
-          if (!payload.item?.id) throw new Error('요청 번호를 받지 못했습니다.');
-          jobs.push({ date, item: payload.item });
-        }
-        while (jobs.some(job => active(job.item)) && Date.now() - started < WAIT_MS && seq === state.fetchSeq) {
-          const waiting = jobs.filter(job => active(job.item)), claimed = waiting.some(job => job.item.status === 'processing');
-          note(`${claimed ? 'DataPARC 조회 중' : '회사 PC 대기'} · ${waiting.map(job => dayLabel(job.date)).join(', ')} · ${Math.round((Date.now() - started) / 1000)}초`, 'busy');
-          await waitMs(POLL_MS);
-          for (const job of waiting) {
-            try { job.item = (await shared.request(`${OIS}?id=${encodeURIComponent(job.item.id)}&compact=1`)).item || job.item; }
-            catch (error) { if (error.status === 401) throw error; } // 잠깐 끊긴 것은 다음 확인에서 다시
-          }
-        }
+        const first = quick ? dates.slice(-1) : dates;
+        note(`값 요청 · ${first.map(dayLabel).join(', ')} · TAG ${tags.length}개`, 'busy');
+        const jobs = await readDates(first, tags, seq, started);
         if (seq !== state.fetchSeq) return;
+        let earliest = first[0];
+        for (const date of quick ? dates.slice(0, -1).reverse() : []) { // 어제, 그제 … — 필요할 때만
+          if (jobs.some(job => active(job.item) || job.item?.status !== 'complete')) break; // 못 읽은 날짜가 있으면 더 가지 않음
+          await loadSaved();
+          if (seq !== state.fetchSeq) return;
+          if (!needsEarlier(state.report, Date.parse(`${earliest}T00:00:00Z`))) break;
+          jobs.push(...await readDates([date], tags, seq, started));
+          if (seq !== state.fetchSeq) return;
+          earliest = date;
+        }
         const late = jobs.filter(job => active(job.item)), failed = jobs.filter(job => !active(job.item) && job.item?.status !== 'complete');
         state.job = null;
         await loadSaved();
@@ -233,7 +256,7 @@
         else analyse(); // 지금 시각으로 다시(정지 몇 시간째·값이 몇 분 전인지)
         return snapshot();
       },
-      fetch: () => fetchNow(),
+      fetch: options => fetchNow(options),
       snapshot
     });
     function nextChange(item) { return (item.changes || [])[0] || null; }

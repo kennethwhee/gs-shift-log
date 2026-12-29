@@ -1372,3 +1372,8 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
   .ssp-situ-pick.has-now { grid-template-columns: minmax(0, 1fr); }
   .ssp-situ-or { justify-self: center; }
 }
+/* NOW_CTA_V1(12-29 21:10 사용자 '눌러서 현재 기동조건을 확인하세요 라는 문구가 없어서 눌러야되는건가 싶었어'): 누를 일이 있으면 파란 글(실패 칸에선 빨강) */
+.ssp .ssp-situ-nowcard { word-break: keep-all; overflow-wrap: anywhere; } /* 한글은 낱말 사이에서 줄바꿈('눌러서 다 / 시 확인' 대신) */
+.ssp-situ-nowcta { color: #1d4ed8; font-weight: 750; }
+.ssp-situ-nowcard.is-failed .ssp-situ-nowcta { color: #b91c1c; }
+.ssp .ssp-situ-nowcard:hover:not(:disabled) .ssp-situ-nowcta { text-decoration: underline; text-underline-offset: 2px; }

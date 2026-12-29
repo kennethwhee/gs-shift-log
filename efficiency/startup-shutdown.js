@@ -653,6 +653,7 @@
        맨 위 '지금 조건' 줄 대신 상황 첫 칸 [지금 조건으로] · 또는 · Cold·Warm·Hot. [지금 조건으로]를 누르면 새 값(30분 안)이면 바로,
        아니면 회사 PC가 DataPARC에서 읽은 뒤(기동 조건 탭 [DataPARC에서 가져오기]와 같음) 그 조건의 상황을 골라 준다 — 그 사이 직접 고르면 그대로 */
     const NOW_TITLE = '회사 PC가 DataPARC에서 지금 값을 읽어 Cold·Warm·Hot 중 맞는 Start-up을 골라 줍니다(날짜마다 약 1~2분) — [기동 조건] 탭의 [DataPARC에서 가져오기]와 같습니다';
+    const NOW_CTA = '눌러서 현재 기동 조건을 확인하세요';
     const nowCard = shutdown ? '' : `<button type="button" class="ssp-situ-nowcard" data-situ-now title="${NOW_TITLE}">
               <span class="ssp-situ-name"><b>지금 조건으로</b><em class="ssp-situ-nowtag">DataPARC</em></span>
               <span class="ssp-situ-sub" data-situ-now-text aria-live="polite">지금 조건을 읽는 중…</span>
@@ -849,7 +850,7 @@
     }
     const behindHours = report => { const end = report ? latestEnd(report) : null; return finite(end) ? (M.nowWall() - end) / 3600000 : null; };
     const isFresh = report => { const hours = behindHours(report); return hours !== null && hours <= 0.5; }; // null(값 없음)은 '오래됨'
-    const autoPick = () => !shutdown && (fromCondition || isFresh(condition?.report)); // 지금 조건으로 골라 두는 때(NOW_CARD_V1)
+    const autoPick = () => !shutdown && !condition?.busy && (fromCondition || isFresh(condition?.report)); // 지금 조건으로 골라 두는 때(NOW_CARD_V1) — 읽는 중(QUICK_NOW_V1: 오늘 → 필요하면 어제)에는 바꾸지 않음
     const shownReco = () => autoPick() && Boolean(reco);
     /* NOW_CARD_V1: [지금 조건으로] 칸 — 읽는 중 / 회사 PC가 DataPARC에서 읽는 중 / 확인하지 못함 / 값 없음 /
        지금 조건 → 추천(새 값이면 '✓ 이 조건으로 골라 둠 · 값 기준', 오래된 값이면 'n시간 전 값 — 누르면 새로 확인') */
@@ -865,6 +866,8 @@
       tile.classList.toggle('is-used', used);
       tile.classList.toggle('is-failed', failed);
       tile.title = NOW_TITLE;
+      // NOW_CTA_V1(12-29 21:10 사용자 '눌러서 현재 기동조건을 확인하세요 라는 문구가 없어서 눌러야되는건가 싶었어'): 누를 일이 있으면 파란 글로 말해 줌
+      const cta = (label = NOW_CTA) => `<span class="ssp-situ-nowcta">${label}</span>`;
       if (nowLoading) { text.textContent = '지금 조건을 읽는 중…'; time.textContent = ''; tile.disabled = true; return; }
       if (condition?.busy) {
         text.textContent = '회사 PC가 DataPARC에서 읽는 중…';
@@ -875,13 +878,18 @@
       if (failed) {
         text.textContent = '지금 조건을 확인하지 못했습니다';
         const why = String(condition.note).replace(/아직 가져온 값이 없습니다[^·]*·\s*/, ''); // 기동 조건 탭 안내([DataPARC에서 가져오기]를 누르세요)는 빼고 까닭만
-        time.textContent = `${why}${canFetch ? ' — 누르면 다시 확인' : ''}`;
+        time.innerHTML = canFetch ? `${escape(why)} — ${cta('눌러서 다시 확인하세요')}` : escape(why);
         tile.disabled = !canFetch;
         return;
       }
       if (!report) {
-        text.textContent = '지금 값을 읽어 Cold·Warm·Hot을 골라 줍니다';
-        time.textContent = canFetch ? '누르면 회사 PC가 읽음 · 약 1~2분' : condition?.canFetch === false ? '로그인한 PC에서 쓸 수 있습니다' : '';
+        if (canFetch) {
+          text.innerHTML = cta();
+          time.textContent = 'DataPARC 값으로 Cold·Warm·Hot을 골라 줍니다 · 약 1~2분';
+        } else {
+          text.textContent = '지금 값을 읽어 Cold·Warm·Hot을 골라 줍니다';
+          time.textContent = condition?.canFetch === false ? '로그인한 PC에서 쓸 수 있습니다' : '';
+        }
         tile.disabled = !canFetch;
         return;
       }
@@ -892,8 +900,8 @@
             : `${unitNo(current.unit)} 보일러 정지${finite(current.hours) ? ` ${spanText(current.hours)}째` : ''}`;
       text.innerHTML = recoItem ? `${escape(what)} → <b class="ssp-situ-nowreco is-${recoItem.key}">${escape(recoItem.name)}</b>`
         : `${escape(what)}${running ? ' — 상황을 직접 고르세요' : ''}`;
-      const age = finite(behind) ? `${spanText(behind)} 전 값` : '값 시각 모름', again = canFetch ? ' — 누르면 새로 확인' : '';
-      time.textContent = fresh ? `${used ? '✓ 이 조건으로 골라 둠 · ' : ''}값 기준 ${M.wallText(latestEnd(report))}`
+      const age = escape(finite(behind) ? `${spanText(behind)} 전 값` : '값 시각 모름'), again = canFetch ? ` — ${cta()}` : '';
+      time.innerHTML = fresh ? `${used ? '✓ 이 조건으로 골라 둠 · ' : ''}값 기준 ${escape(M.wallText(latestEnd(report)))}${!used && recoItem ? ` · ${cta('눌러서 이 조건으로 고르기')}` : ''}`
         : used ? `✓ [기동 조건] 판단으로 골라 둠 · ${age}${again}` : `${age}${again}`;
       tile.disabled = fresh ? !recoItem : !canFetch;
       tile.title = [String(conditionHtml(current, report, { mark: false })).replace(/<[^>]+>/g, ''), M.startReason(current), NOW_TITLE].filter(Boolean).join('\n');
@@ -1035,11 +1043,11 @@
         if (!C || condition?.busy) return;
         picked = false; asked = true;
         if (isFresh(condition?.report)) { recommend(); return; }
-        if (C.fetch && condition?.canFetch) void C.fetch();
+        if (C.fetch && condition?.canFetch) void C.fetch({ quick: true }); // QUICK_NOW_V1: 오늘만 먼저(필요하면 어제)
         paintNow();
         return;
       }
-      if (event.target.closest('[data-situ-refresh]')) { event.preventDefault(); void C?.fetch?.(); return; } // 확인 단계의 [지금 조건 확인]
+      if (event.target.closest('[data-situ-refresh]')) { event.preventDefault(); void C?.fetch?.({ quick: true }); return; } // 확인 단계의 [지금 조건 확인]
       if (event.target.closest('[data-situ-follow]')) { // 확인 단계에서 추천대로 바꾸기
         event.preventDefault();
         const first = reco ? firstBasis(reco) : null;
