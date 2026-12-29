@@ -10,21 +10,20 @@ const stop = read('efficiency/shutdown-plan.js');
 const css = read('efficiency/startup-shutdown.css');
 const dialog = view.slice(view.indexOf('function situationDialog('), view.indexOf('function templateDialog('));
 
-test('one sheet with a label column: 지금 조건 / 상황 / 기준 / 다른 방법 / 호기·0시, then only [취소][다음 →] at the bottom', () => {
-  const order = ['<span class="ssp-situ-label">지금 조건</span>', 'id="sspSituKindLabel">상황</span>', '<span class="ssp-situ-label">기준</span>',
+test('one sheet with a label column: 상황([지금 조건으로] 또는 Cold·Warm·Hot) / 기준 / 다른 방법 / 호기·0시, then only [취소][다음 →] at the bottom', () => {
+  const order = ['id="sspSituKindLabel">상황</span>', '<span class="ssp-situ-label">기준</span>',
     '<span class="ssp-situ-label">다른 방법</span>', '<span class="ssp-situ-label">호기·0시</span>'].map(text => dialog.indexOf(text));
   assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `rows in order: ${order}`);
-  assert.match(dialog, /const finder = shutdown \? '' : `<div class="ssp-situ-row ssp-situ-finder" role="group" aria-label="지금 조건"/, '정지 창에는 지금 조건 줄이 없음');
-  assert.match(dialog, /<div class="ssp-situ-rows">\s*\$\{finder\}/);
-  assert.match(dialog, /<div class="ssp-situ-cards" data-situ-cards role="radiogroup" aria-labelledby="sspSituKindLabel"><\/div>/);
+  // NOW_CARD_V1(12-29): 맨 위 '지금 조건' 줄 대신 상황 첫 칸 [지금 조건으로] — 정지 창에는 없음
+  assert.match(dialog, /const nowCard = shutdown \? '' : `<button type="button" class="ssp-situ-nowcard" data-situ-now title="\$\{NOW_TITLE\}">/, '정지 창에는 [지금 조건으로] 칸이 없음');
+  assert.match(dialog, /<div class="ssp-situ-rows">\s*<div class="ssp-situ-row"><span class="ssp-situ-label" id="sspSituKindLabel">상황<\/span>/);
+  assert.match(dialog, /<div class="ssp-situ-pick\$\{shutdown \? '' : ' has-now'\}">\$\{nowCard\}<div class="ssp-situ-cards" data-situ-cards role="radiogroup" aria-labelledby="sspSituKindLabel"><\/div><\/div>/);
   assert.match(dialog, /<div class="ssp-situ-bases" data-situ-bases><\/div>/);
   assert.match(dialog, /<div class="ssp-situ-made">\s*<label>호기<select data-situ-unit>/, '호기·0시는 줄 안으로');
-  assert.match(dialog, /<footer class="ssp-situ-foot">\s*<span class="ssp-situ-actions"><button type="button" class="ssp-situ-skip" data-situ-skip hidden>확인 없이 고르기<\/button><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기<\/button><button type="button" data-situ-close>취소<\/button><button type="submit" class="ssp-primary" data-situ-create disabled>/);
+  assert.match(dialog, /<footer class="ssp-situ-foot">\s*<span class="ssp-situ-actions"><button type="button" class="ssp-situ-back" data-situ-back hidden>← 다시 고르기<\/button><button type="button" data-situ-close>취소<\/button><button type="submit" class="ssp-primary" data-situ-create disabled>/);
   assert.match(dialog, /: '<option value="">저장된 계획이 없습니다<\/option>'\}<\/select>/, '복사할 계획이 없으면 칸 안에 안내');
-  // 지금 조건: 왼쪽 글(+ 추천 줄), 오른쪽 값 기준·[지금 조건 확인](CHECK_FIRST_V1에서 이름 바꿈) — 예전 점선 아래 둘째 줄은 없음
-  assert.match(dialog, /<div class="ssp-situ-now-main"><p class="ssp-situ-now" data-situ-now><span data-situ-now-text>지금 조건을 읽는 중…<\/span><\/p><p class="ssp-situ-reco" data-situ-reco><\/p><\/div>/);
-  assert.match(dialog, /<div class="ssp-situ-now-side"><small data-situ-now-time><\/small><button type="button" class="ssp-situ-refresh" data-situ-refresh hidden>지금 조건 확인<\/button><\/div>/);
-  assert.doesNotMatch(view, /ssp-situ-now-foot/);
+  // 맨 위 지금 조건 줄(왼쪽 글·추천 줄·오른쪽 [지금 조건 확인])은 NOW_CARD_V1에서 없앰
+  assert.doesNotMatch(view, /ssp-situ-finder|ssp-situ-now-main|ssp-situ-now-side|ssp-situ-now-foot|data-situ-reco/);
 });
 
 test('situation tiles pick the situation and its first basis in one click; the basis list shows only the chosen situation', () => {
@@ -71,8 +70,8 @@ test('CSS: label column rows, tiles with a colour edge, one bordered basis list,
   assert.match(css, /\.ssp\.ssp-situ-layer \{ display: none !important; \} \/\* 휴대폰은 보기 전용 \*\//, '휴대폰은 여전히 창 없음');
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v67/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v67/);
     assert.match(html, /\/efficiency\/shutdown-plan\.js\?v=20261224-v20/);
   }
 });

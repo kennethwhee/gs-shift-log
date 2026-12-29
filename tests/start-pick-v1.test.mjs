@@ -107,10 +107,12 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   assert.match(view, /current = report \? M\.unitStartCondition\(report, \$\('unit'\)\.value\) : null;/);
   assert.match(view, /reco = current\?\.situation && M\.situationOf\('startup', current\.situation\) \? current\.situation : '';/);
   assert.doesNotMatch(view, /data-situ-hours|data-situ-temp|M\.recommendStart\(/, '손으로 넣던 조건 칸은 뺌(12:33 사용자)');
-  assert.match(view, /→ <span class="ssp-situ-chip is-\$\{recoItem\.key\}">\$\{escape\(recoItem\.name\)\}<\/span> 추천 <small>\$\{escape\(M\.startReason\(current\)\)\}<\/small>/);
+  // 추천·까닭은 [지금 조건으로] 칸에(NOW_CARD_V1 12-29: 맨 위 지금 조건 줄 대신) — 까닭(startReason)은 칸에 마우스를 올리면
+  assert.match(view, /text\.innerHTML = recoItem \? `\$\{escape\(what\)\} → <b class="ssp-situ-nowreco is-\$\{recoItem\.key\}">\$\{escape\(recoItem\.name\)\}<\/b>`/);
+  assert.match(view, /tile\.title = \[String\(conditionHtml\(current, report, \{ mark: false \}\)\)\.replace\(\/<\[\^>\]\+>\/g, ''\), M\.startReason\(current\), NOW_TITLE\]/);
   assert.match(view, /if \(first && !unitTouched && \(advice\?\.kind === 'boiler' \|\| advice\?\.kind === 'plant'\) && advice\.unit && \$\('unit'\)\.value !== advice\.unit\) \{/, '처음 한 번만 정지한 보일러로');
   assert.match(view, /if \(fresh\) applyUnitCondition\(\); else paintNow\(\);/);
-  assert.match(view, /if \(!shutdown\) form\.querySelector\('\.ssp-situ-finder'\)\.hidden = true;/, '판단할 값이 없으면 상자 숨김');
+  assert.match(view, /if \(!shutdown\) form\.querySelector\('\.ssp-situ-pick'\)\?\.classList\.replace\('has-now', 'no-now'\);/, '판단 모듈이 없으면 [지금 조건으로] 칸 숨김');
   assert.match(view, /onClose: \(\) => root\.removeEventListener\('gs-startup-condition-change', onConditionChange\)/);
   // 확인 단계
   assert.match(view, /\$\{shutdown \? '만들기' : '다음 →'\}<\/button>/);
@@ -129,8 +131,8 @@ test('screen: the start dialog preselects from the condition tab judgement and a
   for (const page of ['index.html', 'mobile-app/index.html']) {
     const html = read(page);
     assert.match(html, /\/efficiency\/startup-plan-model\.js\?v=20261225-v49/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261225-v66/);
-    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261225-v66/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.js\?v=20261229-v67/);
+    assert.match(html, /\/efficiency\/startup-shutdown\.css\?v=20261229-v67/);
     assert.match(html, /\/efficiency\/startup-condition\.js\?v=20261224-v4/);
   }
 });
