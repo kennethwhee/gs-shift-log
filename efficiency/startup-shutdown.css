@@ -1194,20 +1194,6 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
 }
 
 /* START_PICK_V1(12-24): 새 기동 계획 창 — 지금 조건(기동 조건 탭 판단)으로 골라 두기 + [다음 →] 확인 단계 */
-.ssp-situ-finder[hidden] { display: none; }
-.ssp-situ-now-box { display: flex; align-items: center; gap: 8px 16px; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 10px; background: #f8fafc; }
-.ssp-situ-now-main { flex: 1 1 auto; display: grid; gap: 2px; min-width: 0; }
-.ssp-situ-now { margin: 0; color: #1e293b; font-size: 13.5px; line-height: 1.5; }
-.ssp-situ-now [data-situ-now-text] small { color: #64748b; font-size: 12px; }
-.ssp-situ-now .ssp-situ-moved { margin-left: 2px; padding: 0 6px; border-radius: 4px; background: #ede9fe; color: #5b21b6; font-weight: 700; white-space: nowrap; }
-.ssp-situ-reco { margin: 0; color: #9a3412; font-size: 13.5px; font-weight: 700; }
-.ssp-situ-reco:empty { display: none; }
-.ssp-situ-reco .ssp-situ-chip { padding: 1px 10px; font-size: 13.5px; vertical-align: 1px; }
-.ssp-situ-reco small { margin-left: 4px; color: #7c5a3a; font-size: 12.5px; font-weight: 500; }
-.ssp-situ-now-side { flex: none; display: flex; align-items: center; gap: 8px; }
-.ssp-situ-now-side [data-situ-now-time] { color: #64748b; font-size: 12px; white-space: nowrap; }
-.ssp-situ-finder.is-stale [data-situ-now-time] { color: #b45309; font-weight: 700; }
-.ssp-situ-finder.is-empty [data-situ-now-text] { color: #64748b; }
 .ssp .ssp-situ-refresh { min-height: 30px; padding: 2px 10px; font-size: 12.5px; }
 .ssp-situ-box.is-confirm .ssp-situ-rows { display: none; }
 .ssp-situ-box.is-confirm .ssp-situ-actions { flex: 1 1 auto; }
@@ -1297,25 +1283,8 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssp :is(.ssp-adv-toggle, .ssp-adv-summary) { display: none !important; }
 }
 
-/* CHECK_FIRST_V1(12-24 17:50 사용자 '현재 기동 조건을 알 수 없어서 확인을 한번 하고 갈 수 있게'): 새 기동 계획 창 — 저장된 값이 30분 넘게 지났거나 없으면 고르기 전에 '먼저 지금 조건 확인' 칸 */
-.ssp-situ-box.is-gate :is(.ssp-situ-rows, [data-situ-create], [data-situ-back]) { display: none; }
-.ssp-situ-box.is-gate .ssp-situ-actions { flex: 1 1 auto; }
-.ssp .ssp-situ-skip { margin-right: auto; }
-.ssp-situ-skip[hidden] { display: none; }
-.ssp-situ-gate { display: grid; gap: 8px; padding: 18px 20px; border: 1px solid #fed7aa; border-left: 5px solid #ea580c; border-radius: 10px; background: #fff7ed; }
-.ssp-situ-gate[hidden] { display: none; }
-.ssp-situ-gate-head { color: #9a3412; font-size: 16px; font-weight: 800; line-height: 1.45; }
-.ssp-situ-gate-head small { color: #9a6b4f; font-size: 12.5px; font-weight: 600; }
-.ssp-situ-gate :is(.ssp-situ-gate-was, .ssp-situ-gate-note, .ssp-situ-gate-help) { color: #475569; font-size: 13.5px; line-height: 1.55; }
-.ssp-situ-gate-was small { color: #64748b; font-size: 12px; }
-.ssp-situ-gate-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; }
-.ssp-situ-gate-actions small { color: #7c5a3a; font-size: 12.5px; }
-.ssp .ssp-situ-gate-actions [data-situ-check] { min-height: 38px; padding: 4px 16px; font-weight: 750; }
-.ssp-situ-gate.is-busy { border-color: #bfdbfe; border-left-color: #2563eb; background: #eff6ff; }
-.ssp-situ-gate.is-busy .ssp-situ-gate-head { display: flex; align-items: center; gap: 10px; color: #1d4ed8; }
-.ssp-situ-gate.is-busy .ssp-situ-gate-head::before { content: ''; flex: none; width: 15px; height: 15px; border: 2.5px solid #bfdbfe; border-top-color: #2563eb; border-radius: 50%; animation: ssp-situ-spin .9s linear infinite; }
+/* 확인 단계(START_PICK_V1·CHECK_FIRST_V1): 오래된 값이면 '⚠ n시간 전 값으로 판단했습니다' + [지금 조건 확인]. 돌아가는 표시는 [지금 조건으로] 칸(NOW_CARD_V1)도 씀 */
 @keyframes ssp-situ-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .ssp-situ-gate.is-busy .ssp-situ-gate-head::before { animation: none; } }
 .ssp-situ-check-stale { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 2px; color: #9a3412; font-size: 13px; font-weight: 650; }
 .ssp-situ-check-stale small { color: #7c5a3a; font-weight: 500; }
 
@@ -1374,4 +1343,32 @@ html body #efficiencyTeamModal .efficiency-team-tabs.efficiency-team-tabs > #eff
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssc-calc-table.is-timeline th { grid-row: span 3; width: auto; border: 0; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssc-calc-table.is-timeline td { display: block; padding: 1px 6px; border: 0; white-space: normal; }
   html body #efficiencyTeamModal #efficiencyStartupShutdownView .ssc-calc-table.is-timeline td.is-clock { font-size: 11px; }
+}
+
+/* NOW_CARD_V1(12-29 사용자 '지금 조건 또는 상황을 클릭하여 커브를 만들게 선택사항을 줘야 — 지금은 지금 조건을 무조건 눌러야 할 것 같은 느낌'):
+   새 기동 계획 창 상황 줄 = [지금 조건으로] · 또는 · Cold·Warm·Hot. 먼저 확인 칸(CHECK_FIRST_V1)과 맨 위 '지금 조건' 줄은 없앰 */
+.ssp-situ-pick { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ssp-situ-pick.has-now { grid-template-columns: minmax(0, 1fr) auto minmax(0, 3fr); align-items: stretch; }
+.ssp-situ-pick.no-now > :is(.ssp-situ-nowcard, .ssp-situ-or) { display: none; }
+.ssp .ssp-situ-nowcard { display: grid; align-content: start; gap: 3px; min-width: 0; min-height: 0; margin: 0; padding: 10px 12px 11px; border: 1px dashed #94a3b8; border-left: 4px solid #64748b; border-radius: 10px; background: #f8fafc; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ssp .ssp-situ-nowcard:hover:not(:disabled) { border-color: #3d56c6; border-left-color: #3d56c6; background: #eef2ff; }
+.ssp .ssp-situ-nowcard:disabled { opacity: 1; cursor: default; }
+.ssp-situ-nowcard .ssp-situ-name b { color: #1e293b; }
+.ssp-situ-nowtag { margin-left: auto; padding: 1px 7px; border-radius: 999px; background: #e2e8f0; color: #475569; font-size: 11px; font-style: normal; font-weight: 700; }
+.ssp-situ-nowreco { white-space: nowrap; }
+.ssp-situ-nowreco.is-cold { color: #2563eb; } .ssp-situ-nowreco.is-warm { color: #d97706; } .ssp-situ-nowreco.is-hot { color: #dc2626; }
+.ssp .ssp-situ-nowcard.is-busy { border-style: solid; border-color: #bfdbfe; border-left-color: #2563eb; background: #eff6ff; cursor: progress; }
+.ssp-situ-nowcard.is-busy .ssp-situ-name b { display: inline-flex; align-items: center; gap: 7px; color: #1d4ed8; }
+.ssp-situ-nowcard.is-busy .ssp-situ-name b::before { content: ''; flex: none; width: 12px; height: 12px; border: 2px solid #bfdbfe; border-top-color: #2563eb; border-radius: 50%; animation: ssp-situ-spin .9s linear infinite; }
+.ssp .ssp-situ-nowcard.is-used { border-style: solid; border-color: #86efac; border-left-color: #16a34a; background: #f0fdf4; }
+.ssp-situ-nowcard.is-used .ssp-situ-when { color: #15803d; font-weight: 700; }
+.ssp .ssp-situ-nowcard.is-failed { border-style: solid; border-color: #fecaca; border-left-color: #dc2626; background: #fef2f2; }
+.ssp-situ-nowcard.is-failed .ssp-situ-sub { color: #b91c1c; }
+.ssp .ssp-situ-nowcard.is-used:hover:not(:disabled) { border-color: #4ade80; border-left-color: #16a34a; background: #dcfce7; }
+.ssp .ssp-situ-nowcard.is-failed:hover:not(:disabled) { border-color: #fca5a5; border-left-color: #dc2626; background: #fee2e2; }
+.ssp-situ-or { align-self: center; color: #94a3b8; font-size: 12.5px; font-weight: 700; }
+@media (prefers-reduced-motion: reduce) { .ssp-situ-nowcard.is-busy .ssp-situ-name b::before { animation: none; } }
+@media screen and (max-width: 1100px) {
+  .ssp-situ-pick.has-now { grid-template-columns: minmax(0, 1fr); }
+  .ssp-situ-or { justify-self: center; }
 }
